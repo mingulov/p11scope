@@ -86,7 +86,7 @@ fn late_holder_relief_preserves_protected_requests_and_bound() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), reaped_pid).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     reaped.close();
 
     assert!(
@@ -377,7 +377,7 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
         1,
         "the learned file stages"
     );
-    let notes: Vec<_> = engine.learned_notes.values().collect();
+    let notes: Vec<_> = engine.learn.learned_notes.values().collect();
     assert_eq!(notes.len(), 1, "one loader note per staged file");
     assert_eq!(notes[0].exe.as_deref(), Some("/usr/bin/pkcs11-tool"));
     assert_eq!(
@@ -536,7 +536,7 @@ fn learned_terminal_flush_under_an_exhausted_budget_refuses_everything_loudly() 
         "an exhausted budget stages nothing"
     );
     assert!(
-        engine.learned_notes.is_empty(),
+        engine.learn.learned_notes.is_empty(),
         "an exhausted budget files no loader notes"
     );
     let mut refused: Vec<_> = engine
@@ -794,7 +794,7 @@ fn learned_scan_covered_file_stays_unstaged_and_silent() {
     let _drain_alive = &tx;
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 0);
-    assert!(engine.learned_notes.is_empty());
+    assert!(engine.learn.learned_notes.is_empty());
     let public: Vec<_> = engine
         .counters
         .object_skips
@@ -850,11 +850,11 @@ fn learned_pin_failure_retries_before_filing() {
         engine.counters.object_skips
     );
     assert!(
-        !engine.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains(&(dev, ino)),
         "a retried pin settles nothing yet"
     );
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "a retried pin requeues the candidate"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -864,7 +864,7 @@ fn learned_pin_failure_retries_before_filing() {
         1,
         "the retry stages once the file settles"
     );
-    assert!(engine.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     let public: Vec<_> = engine
         .counters
         .object_skips

@@ -14,7 +14,7 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     assert_eq!(engine.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
-    assert_eq!(engine.polled_pids.len(), 2, "both views poll");
+    assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
 
     let victim = sleeps
         .iter()
@@ -27,9 +27,9 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     kept.sort_unstable();
     assert_eq!(kept, vec![pids[1]], "the exited view retires");
     assert!(
-        engine.polled_pids.is_empty(),
+        engine.turnover.polled_pids.is_empty(),
         "the exited view's poll is forgotten: {:?}",
-        engine.polled_pids
+        engine.turnover.polled_pids
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -67,15 +67,15 @@ fn optional_polling_waits_while_enumerated_newcomers_are_unserved() {
 
     engine.queue_polling_rescans(&pids);
     assert!(
-        engine.polled_pids.is_empty(),
+        engine.turnover.polled_pids.is_empty(),
         "polls wait for the unserved newcomer"
     );
-    assert_eq!(engine.polling_rescans_queued, 0);
+    assert_eq!(engine.turnover.polling_rescans_queued, 0);
 
     engine.refresh_queue.remove_for_test(&newcomer);
     engine.queue_polling_rescans(&pids);
     assert_eq!(
-        engine.polled_pids.len(),
+        engine.turnover.polled_pids.len(),
         2,
         "polls resume once newcomers are served"
     );
@@ -96,7 +96,7 @@ fn a_polled_view_is_not_evictable_before_its_rescan() {
     assert_eq!(engine.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
-    assert_eq!(engine.polled_pids.len(), 2, "both views poll");
+    assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
 
     let victim = engine
         .views
@@ -115,7 +115,7 @@ fn a_polled_view_is_not_evictable_before_its_rescan() {
         "the eviction attempt displaces nothing"
     );
     assert!(
-        engine.polled_pids.contains(&pids[0]),
+        engine.turnover.polled_pids.contains(&pids[0]),
         "the protected poll stays pending for its rescan"
     );
 }
@@ -161,12 +161,12 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
             .any(|module| module.path.ends_with("unload-lazy.so")),
         "phase 1 upgrades the loader view"
     );
-    assert!(engine.exploratory_dirty.contains(&loader_view));
+    assert!(engine.turnover.exploratory_dirty.contains(&loader_view));
     assert!(
         !engine.loader_registry.ids_for_view(loader_view).is_empty(),
         "phase 1 arms the upgraded view"
     );
-    assert_eq!(engine.loader_arms, 1, "exactly one arm attempt so far");
+    assert_eq!(engine.loader.loader_arms, 1, "exactly one arm attempt so far");
 
     // Phase 2: unload it. Owned views rely on event-driven refresh (in
     // production the armed loader context fires; here the request models
@@ -183,7 +183,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         "phase 2 replaces the modules with verified emptiness"
     );
     assert!(
-        engine.exploratory_dirty.contains(&loader_view),
+        engine.turnover.exploratory_dirty.contains(&loader_view),
         "dirty history survives the unload"
     );
     assert!(
@@ -198,7 +198,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         "no live loader context remains after the unload"
     );
     assert_eq!(
-        engine.loader_arms, 1,
+        engine.loader.loader_arms, 1,
         "the emptied view never re-arms: the ownership gate holds"
     );
 
@@ -207,7 +207,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
     let sleep_b = newcomers[0].pid();
     let sleep_c = newcomers[1].pid();
     e06_write_listing(scope_dir.path(), &[loader_pid, sleep_a, sleep_b, sleep_c]);
-    let evictions_before = engine.exploratory_evictions;
+    let evictions_before = engine.turnover.exploratory_evictions;
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     for frame in 1..=12 {
         refresh_inventory_once(&mut engine);
@@ -219,7 +219,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         seen.extend(kept);
     }
     assert!(
-        engine.exploratory_evictions > evictions_before,
+        engine.turnover.exploratory_evictions > evictions_before,
         "rotation cycled the sleep slot around the pinned view"
     );
     assert!(
@@ -227,7 +227,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         "both newcomers were covered around the pinned view: {seen:?}"
     );
     assert!(
-        engine.exploratory_dirty.contains(&loader_view),
+        engine.turnover.exploratory_dirty.contains(&loader_view),
         "still pinned at the end"
     );
 }
@@ -280,10 +280,10 @@ fn exploratory_rotation_respects_per_pass_eviction_bound() {
 
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     for _ in 1..=16 {
-        let evictions_before = engine.exploratory_evictions;
+        let evictions_before = engine.turnover.exploratory_evictions;
         refresh_inventory_once(&mut engine);
         assert!(
-            engine.exploratory_evictions - evictions_before <= 1,
+            engine.turnover.exploratory_evictions - evictions_before <= 1,
             "no tick evicts past the bound of one"
         );
         assert_eq!(engine.views.len(), 3, "the cap binds throughout");
@@ -328,9 +328,9 @@ fn rotation_covers_every_pid_within_a_finite_bound() {
         );
     }
     assert!(
-        engine.exploratory_evictions >= 4,
+        engine.turnover.exploratory_evictions >= 4,
         "rotation walked the whole set: {}",
-        engine.exploratory_evictions
+        engine.turnover.exploratory_evictions
     );
 }
 
@@ -397,10 +397,10 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
         "every member is admitted at the cap"
     );
     assert_eq!(
-        engine.deep_scans, 256,
+        engine.turnover.deep_scans, 256,
         "every member is deep-scanned exactly once"
     );
-    assert_eq!(engine.loader_arms, 0, "discovery alone arms nothing");
+    assert_eq!(engine.loader.loader_arms, 0, "discovery alone arms nothing");
     let mut objects = BTreeMap::new();
     for name in ["scale-a.so", "scale-b.so", "scale-c.so"] {
         let modules: Vec<_> = engine
@@ -489,11 +489,11 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
         );
     }
     assert!(
-        engine.exploratory_evictions > 0,
+        engine.turnover.exploratory_evictions > 0,
         "rotation evicted to make room"
     );
     assert!(
-        engine.deep_scans > 256,
+        engine.turnover.deep_scans > 256,
         "rotation deep-scanned past discovery"
     );
     drop(provider_children);
@@ -864,7 +864,7 @@ fn maps_sweep_refusal_does_not_retire_a_retained_generation() {
     assert_eq!(engine.views.len(), 1);
     assert_eq!(engine.views[0].id(), ProcessViewId(7));
     assert!(engine.views[0].still_the_same());
-    assert!(engine.pending_retirements.is_empty());
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
     assert_eq!(engine.counters.object_skips.len(), 1);
 }

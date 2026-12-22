@@ -51,7 +51,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     engine
         .views
         .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {

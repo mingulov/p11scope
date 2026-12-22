@@ -25,8 +25,8 @@ fn module_churn_still_rebuilds() {
     // Refreshed-with-modules arm: one incoming module on a refreshed view.
     {
         let mut engine = lifecycle_discovered(retained_views());
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         let removed: BTreeSet<ProcessViewId> =
             [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
         let mut module = overlay_module(overlay_key(90));
@@ -53,8 +53,8 @@ fn module_churn_still_rebuilds() {
     // New-view-with-modules arm: one incoming module on an admitted view.
     {
         let mut engine = lifecycle_discovered(retained_views());
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         let removed: BTreeSet<ProcessViewId> =
             [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
         let refreshed: Vec<(ProcessViewId, Vec<ScannedModule>, PinnedObjects)> = [2, 3]
@@ -84,8 +84,8 @@ fn module_churn_still_rebuilds() {
     // module, so the old-module scan rejects the fast path.
     {
         let (mut engine, module, _, _) = engine_with_overlay(42);
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         let removed: BTreeSet<ProcessViewId> = [module.view].into_iter().collect();
         let err = match engine.inventory_candidate(&removed, &[], &[], Vec::new(), &BTreeSet::new())
         {
@@ -166,7 +166,7 @@ fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let committed = engine.pinned.clone();
     let (refresh_path, refresh_key, mut refresh_pins) = pin_set("refreshed-new.so", 66);
     record_scan_ownership(
@@ -216,7 +216,7 @@ fn empty_churn_moves_pins_exactly() {
     let mut fast = pinned_churn_engine(&dir);
     let mut full = pinned_churn_engine(&dir);
     full.engine.set_disable_empty_tick_fast_path_for_test(true);
-    fast.engine.fail_full_candidate_rebuild_for_test = true;
+    fast.engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let removed: BTreeSet<ProcessViewId> = [ProcessViewId(60)].into_iter().collect();
     let fast_before = loader_planning_operation_counts(&fast.engine);
     let full_before = loader_planning_operation_counts(&full.engine);
@@ -329,7 +329,7 @@ fn empty_churn_moves_pins_exactly() {
 fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
     let dir = pinned_churn_dir();
     let mut built = pinned_churn_engine(&dir);
-    built.engine.fail_full_candidate_rebuild_for_test = true;
+    built.engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let removed: BTreeSet<ProcessViewId> = [ProcessViewId(60)].into_iter().collect();
     let refreshed = vec![(ProcessViewId(62), Vec::new(), built.refresh_pins.clone())];
     let admitted = ProcessView::open(ProcessViewId(70), std::process::id()).unwrap();
@@ -368,7 +368,7 @@ fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
     assert_eq!(outcome.disposition, ApplyDisposition::Accepted);
     assert!(additions_allowed);
     assert!(
-        !built.engine.plan_rebuild_stable,
+        !built.engine.publish.plan_rebuild_stable,
         "committing real pin moves clears stability"
     );
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
@@ -390,7 +390,7 @@ fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
         .expect("an idle tick reuses the committed candidate");
     apply_loader_planning_candidate(&mut idle.engine, settled);
     assert!(
-        idle.engine.plan_rebuild_stable,
+        idle.engine.publish.plan_rebuild_stable,
         "a commit that reproduces the pins preserves stability"
     );
 }
@@ -463,7 +463,7 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
         pending_views.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(engine.pending_discovery_records.len(), 1);
@@ -472,7 +472,7 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
         record.case_id
     );
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
     assert!(
@@ -483,18 +483,18 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
         session.detached.is_empty(),
         "retirement cannot overtake replay"
     );
-    assert_eq!(engine.loader_records_accepted, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 0);
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(engine.pending_discovery_records.is_empty());
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
     assert_eq!(
         session.detached.iter().filter(|id| **id == context).count(),
         1
     );
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
 }
 
 #[test]
@@ -525,17 +525,17 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
                 &mut Vec::new(),
             )
             .unwrap();
-        assert_eq!(engine.pending_loader_scans.len(), 1);
-        assert_eq!(engine.loader_records_accepted, 1);
+        assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+        assert_eq!(engine.loader.loader_records_accepted, 1);
         let mut consistent = add;
         consistent.announced_count = 0;
         session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
-        engine.frame_work_budget_ns = if cancelled { u64::MAX } else { 0 };
+        engine.frame.frame_work_budget_ns = if cancelled { u64::MAX } else { 0 };
         if cancelled {
             engine.set_cancel_flag(crate::run::mint_test_stop_token(true));
         }
         engine.drain_discovery_from(&mut session).unwrap();
-        assert_eq!(engine.pending_loader_scans.len(), 1);
+        assert_eq!(engine.loader.pending_loader_scans.len(), 1);
         assert_eq!(engine.pending_discovery_records.len(), 1);
         assert!(engine.loader_registry.context(context).is_some());
         assert!(session.detached.is_empty());
@@ -543,12 +543,12 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
         if cancelled {
             engine.drain_discovery_terminal_from(&mut session).unwrap();
         } else {
-            engine.frame_work_budget_ns = u64::MAX;
+            engine.frame.frame_work_budget_ns = u64::MAX;
             engine.drain_discovery_from(&mut session).unwrap();
         }
-        assert_eq!(engine.loader_records_accepted, 2);
+        assert_eq!(engine.loader.loader_records_accepted, 2);
         assert!(engine.pending_discovery_records.is_empty());
-        assert!(engine.pending_loader_scans.is_empty());
+        assert!(engine.loader.pending_loader_scans.is_empty());
         assert_eq!(engine.capture_facts().discovery_truncated, 0);
         assert_eq!(
             session.detached.iter().filter(|id| **id == context).count(),
@@ -582,7 +582,7 @@ fn benign_loader_record_exonerates_its_hit() {
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert_eq!(engine.loader_discovery().hits, 1);
     assert_eq!(
         engine.loader_discovery().benign_hits,
@@ -616,7 +616,7 @@ fn provider_loader_record_keeps_its_hit_unresolved() {
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "the rescan must rediscover the live provider or the twin is vacuous"
@@ -669,7 +669,7 @@ fn transient_close_loader_record_keeps_its_hit_unresolved() {
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.loader_records_accepted, 2);
+    assert_eq!(engine.loader.loader_records_accepted, 2);
     assert_eq!(engine.loader_discovery().hits, 2);
     assert_eq!(
         engine.loader_discovery().benign_hits,
@@ -690,7 +690,7 @@ fn pause_protected_loader_record_exonerates_despite_new_provider() {
     engine.modules.clear();
     // Direct dispatch skips protection marking; set the held-record
     // outcome a pause-owned batch would have recorded.
-    engine.paused_loader_views.insert(engine.views[0].id());
+    engine.loader.paused_loader_views.insert(engine.views[0].id());
     record.announced_count = 0;
     engine.update_counter_snapshot(&session).unwrap();
     let mut pending_views = PendingViewRetirements::new();
@@ -708,7 +708,7 @@ fn pause_protected_loader_record_exonerates_despite_new_provider() {
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
@@ -733,7 +733,7 @@ fn terminal_loader_record_ignores_stale_pause_proof() {
     engine.modules.clear();
     // Stale proof: an earlier pause-owned batch left this view paused, and
     // no ordinary record has since marked it unpaused.
-    engine.paused_loader_views.insert(engine.views[0].id());
+    engine.loader.paused_loader_views.insert(engine.views[0].id());
     record.announced_count = 0; // RT_CONSISTENT, unmatched.
     engine
         .begin_terminal_drain(context, Vec::new(), || Ok::<(), anyhow::Error>(()))
@@ -744,7 +744,7 @@ fn terminal_loader_record_ignores_stale_pause_proof() {
     engine
         .apply_discovery_batch_with(&mut session, Vec::new(), 0, true, true, &mut collect, None)
         .unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"

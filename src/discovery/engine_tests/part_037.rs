@@ -22,8 +22,8 @@ fn counter_policies_create_no_selection_bindings() {
         );
 
         assert!(session.dynamic_attach_calls.is_empty(), "{mode:?}");
-        assert!(engine.selection_bindings.is_empty(), "{mode:?}");
-        assert_eq!(engine.next_selection_binding_id, Some(1));
+        assert!(engine.selection.selection_bindings.is_empty(), "{mode:?}");
+        assert_eq!(engine.selection.next_selection_binding_id, Some(1));
         assert!(closure.required_complete());
         assert!(!engine.counters.object_skips.iter().any(|skip| {
             skip.subject.contains("selection") || skip.reason.contains("selection")
@@ -47,13 +47,13 @@ fn selection_binding_ids_never_reuse() {
         )
         .unwrap();
     assert_eq!(ordinary.id, 1);
-    engine.selection_bindings.insert(ordinary.id, ordinary);
+    engine.selection.selection_bindings.insert(ordinary.id, ordinary);
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&ordinary.id)
         .unwrap()
         .retired = true;
-    assert!(engine.selection_bindings.remove(&ordinary.id).is_some());
+    assert!(engine.selection.selection_bindings.remove(&ordinary.id).is_some());
 
     let replacement = engine
         .selection_binding_candidate(
@@ -67,10 +67,10 @@ fn selection_binding_ids_never_reuse() {
         .unwrap();
     assert!(replacement.id > ordinary.id);
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .insert(replacement.id, replacement);
 
-    engine.next_selection_binding_id = Some(u64::MAX);
+    engine.selection.next_selection_binding_id = Some(u64::MAX);
 
     let last = engine
         .selection_binding_candidate(
@@ -83,7 +83,7 @@ fn selection_binding_ids_never_reuse() {
         )
         .unwrap();
     assert_eq!(last.id, u64::MAX);
-    engine.selection_bindings.insert(last.id, last);
+    engine.selection.selection_bindings.insert(last.id, last);
     assert_eq!(
         engine
             .selection_binding_candidate(
@@ -112,7 +112,7 @@ fn selection_binding_ids_never_reuse() {
             .is_none(),
         "exhaustion refuses rather than wrapping to zero"
     );
-    assert_eq!(engine.next_selection_binding_id, None);
+    assert_eq!(engine.selection.next_selection_binding_id, None);
 }
 
 #[test]
@@ -128,10 +128,10 @@ fn selection_binding_start_failure_restores_capture_state() {
             plan::ModuleId(0),
         )
         .unwrap();
-    engine.selection_bindings.insert(binding.id, binding);
+    engine.selection.selection_bindings.insert(binding.id, binding);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
-    assert!(engine.selection_bindings.is_empty());
-    assert_eq!(engine.next_selection_binding_id, Some(1));
+    assert!(engine.selection.selection_bindings.is_empty());
+    assert_eq!(engine.selection.next_selection_binding_id, Some(1));
     let attempted = engine
         .selection_binding_candidate(
             LoaderContextId::from_case_id(1),
@@ -142,7 +142,7 @@ fn selection_binding_start_failure_restores_capture_state() {
             plan::ModuleId(0),
         )
         .unwrap();
-    engine.selection_bindings.insert(attempted.id, attempted);
+    engine.selection.selection_bindings.insert(attempted.id, attempted);
 
     let error = engine
         .finish_start_capture_attempt::<()>(snapshot, Err(anyhow!("late start failure")))
@@ -150,10 +150,10 @@ fn selection_binding_start_failure_restores_capture_state() {
 
     assert_eq!(error.to_string(), "late start failure");
     assert_eq!(
-        engine.selection_bindings,
+        engine.selection.selection_bindings,
         [(1, binding)].into_iter().collect()
     );
-    assert_eq!(engine.next_selection_binding_id, Some(2));
+    assert_eq!(engine.selection.next_selection_binding_id, Some(2));
 }
 
 #[test]
@@ -174,8 +174,8 @@ fn selection_postcheck_failure_retains_attached_binding() {
         &mut closure,
     );
 
-    assert_eq!(engine.selection_bindings.len(), 1);
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    assert_eq!(engine.selection.selection_bindings.len(), 1);
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     assert!(binding.attached);
     assert_eq!(binding.coverage, SelectionCoverageState::Uncovered);
     assert!(
@@ -204,7 +204,7 @@ fn owned_run_selection_coverage() {
         Some(SelectionCoverageVerdict::AbsentUncovered)
     );
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .observed = true;
@@ -213,7 +213,7 @@ fn owned_run_selection_coverage() {
         Some(SelectionCoverageVerdict::Observed)
     );
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .observed = false;
@@ -221,7 +221,7 @@ fn owned_run_selection_coverage() {
     let generation = std::num::NonZeroU64::new(7).unwrap();
     engine.mark_owned_selection_pending(generation);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedPending(generation)
     );
     assert_eq!(
@@ -230,7 +230,7 @@ fn owned_run_selection_coverage() {
     );
     engine.open_owned_selection(binding.id);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedOpen(generation)
     );
 
@@ -249,7 +249,7 @@ fn owned_run_selection_coverage() {
         }),
         DiscoveryRecordOutcome::applied(false, true)
     );
-    assert!(engine.selection_bindings[&binding.id].observed);
+    assert!(engine.selection.selection_bindings[&binding.id].observed);
     assert_eq!(
         engine.selection_coverage(provider),
         Some(SelectionCoverageVerdict::Observed)
@@ -260,32 +260,32 @@ fn owned_run_selection_coverage() {
         coverage: SelectionCoverageState::Uncovered,
         ..binding
     };
-    engine.selection_bindings.insert(uncovered.id, uncovered);
+    engine.selection.selection_bindings.insert(uncovered.id, uncovered);
     assert_eq!(
         engine.selection_coverage(provider),
         Some(SelectionCoverageVerdict::ObservedUncovered)
     );
-    engine.selection_bindings.remove(&uncovered.id);
+    engine.selection.selection_bindings.remove(&uncovered.id);
 
     engine.close_owned_selection(binding.id);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedClosed(generation)
     );
 
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .observed = false;
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .coverage = SelectionCoverageState::OwnedOpen(generation);
     engine.finish_owned_selection_coverage(true);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedClosed(generation)
     );
     assert_eq!(
@@ -294,13 +294,13 @@ fn owned_run_selection_coverage() {
     );
 
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .coverage = SelectionCoverageState::OwnedOpen(generation);
     engine.finish_owned_selection_coverage(false);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
@@ -327,7 +327,7 @@ fn public_selection_coverage_uses_the_private_four_state_reducer() {
         ),
     ];
     for (observed, coverage, expected) in cases {
-        let retained = engine.selection_bindings.get_mut(&binding.id).unwrap();
+        let retained = engine.selection.selection_bindings.get_mut(&binding.id).unwrap();
         retained.observed = observed;
         retained.coverage = coverage;
         let public = engine.interface_selection();
@@ -337,9 +337,9 @@ fn public_selection_coverage_uses_the_private_four_state_reducer() {
     silent.id = binding.id + 1;
     silent.observed = false;
     silent.coverage = SelectionCoverageState::Uncovered;
-    engine.selection_bindings.insert(silent.id, silent);
+    engine.selection.selection_bindings.insert(silent.id, silent);
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .observed = true;
@@ -356,14 +356,14 @@ fn selection_ring_loss_invalidates_silent_coverage() {
     engine.mark_owned_selection_pending(generation);
     engine.open_owned_selection(binding.id);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedOpen(generation)
     );
 
     session.counters.ring_loss = 1;
     engine.update_counter_snapshot(&session).unwrap();
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
@@ -373,24 +373,24 @@ fn selection_ring_loss_invalidates_silent_coverage() {
 
     engine.mark_owned_selection_pending(generation);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered,
         "a loss known before prearm cannot mint covered silence"
     );
 
-    engine.counter_snapshot.ring_loss = 0;
+    engine.publish.counter_snapshot.ring_loss = 0;
     session.counters.ring_loss = 0;
     engine.mark_owned_selection_pending(generation);
     engine.open_owned_selection(binding.id);
     engine.finish_owned_selection_coverage(true);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedClosed(generation)
     );
     session.counters.ring_loss = 1;
     engine.update_counter_snapshot(&session).unwrap();
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered,
         "loss discovered after closure invalidates the historical proof"
     );
@@ -406,13 +406,13 @@ fn selection_abi_refusal_invalidates_silent_coverage() {
     session.counters.abi_refusals = 1;
     engine.update_counter_snapshot(&session).unwrap();
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
 
     engine.mark_owned_selection_pending(generation);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered,
         "an unsupported target ABI cannot mint covered silence"
     );
@@ -424,14 +424,14 @@ fn selection_counter_regression_invalidates_silent_coverage() {
     let generation = NonZeroU64::new(13).unwrap();
     engine.mark_owned_selection_pending(generation);
     engine.open_owned_selection(binding.id);
-    engine.counter_snapshot.loader_hits = 2;
+    engine.publish.counter_snapshot.loader_hits = 2;
     session.counters.loader_hits = 1;
     session.counters.ring_loss = 1;
 
     engine.update_counter_snapshot(&session).unwrap();
 
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
 }
@@ -508,7 +508,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
         ..first_binding
     };
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .extend([(1, first_binding), (2, second_binding)]);
 
     for (binding_id, module) in [(1, first_id), (2, second_id)] {
@@ -605,11 +605,11 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
         .unwrap();
     assert!(candidate.plan.slots.len() >= engine.plan.slots.len());
     assert_eq!(
-        engine.selection_bindings[&1].coverage,
+        engine.selection.selection_bindings[&1].coverage,
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
-        engine.selection_bindings[&2].coverage,
+        engine.selection.selection_bindings[&2].coverage,
         SelectionCoverageState::OwnedOpen(generation)
     );
 }
@@ -632,7 +632,7 @@ fn interface_list_truncation_preserves_selection_coverage() {
 
     assert_eq!(engine.discovery_truncated, 1);
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedOpen(generation)
     );
 }
@@ -649,7 +649,7 @@ fn attributed_selection_loss_does_not_poison_another_provider() {
         coverage: SelectionCoverageState::OwnedOpen(generation),
         ..binding
     };
-    engine.selection_bindings.insert(unrelated.id, unrelated);
+    engine.selection.selection_bindings.insert(unrelated.id, unrelated);
 
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
@@ -665,11 +665,11 @@ fn attributed_selection_loss_does_not_poison_another_provider() {
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
     );
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
-        engine.selection_bindings[&unrelated.id].coverage,
+        engine.selection.selection_bindings[&unrelated.id].coverage,
         SelectionCoverageState::OwnedOpen(generation)
     );
 }
@@ -687,7 +687,7 @@ fn c_get_interface_selection_never_mutates_inventory() {
         &mut pending,
         &mut closure,
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     let before_plan = engine.plan.clone();
     let before_modules = engine.modules.clone();
     let before_discovery = engine.discovery.clone();
@@ -720,7 +720,7 @@ fn c_get_interface_selection_never_mutates_inventory() {
     assert_eq!(engine.discovery, before_discovery);
 
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .retired = true;
@@ -799,8 +799,8 @@ fn c_get_interface_selection_tuples_are_capture_bounded_and_counted() {
         engine.plan, before_plan,
         "selection tuples never mutate inventory"
     );
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
 }
 
 #[test]

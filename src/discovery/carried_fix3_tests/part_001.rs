@@ -36,7 +36,7 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
         .expect("the seed row commits")
         .object;
     engine
-        .newcomer_first_seen
+        .newcomer.newcomer_first_seen
         .insert(424200 + key_minor as u32, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
@@ -53,16 +53,16 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
         "the carrier commits under the pending mark"
     );
     engine
-        .newcomer_first_seen
+        .newcomer.newcomer_first_seen
         .remove(&(424200 + key_minor as u32));
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no timing mark remains"
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh waits");
-    assert!(engine.held_back.is_empty(), "no held-back retry waits");
+    assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
     assert!(
-        engine.views.len() < engine.max_scan_pids,
+        engine.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     (engine, object)
@@ -85,10 +85,10 @@ fn carried_fix3_incomplete_scope_walk_keeps_carrier() {
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let id_p = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_p, me).unwrap());
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.last_scope_walk_complete,
+        !engine.carried.last_scope_walk_complete,
         "the tick stashes the partial walk"
     );
     assert!(
@@ -114,10 +114,10 @@ fn carried_fix3_incomplete_scope_walk_keeps_carrier() {
     // Control: the same tick over a complete walk resumes detach.
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n"))
         .expect("a complete cgroup.procs");
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.last_scope_walk_complete,
+        engine.carried.last_scope_walk_complete,
         "the complete walk stashes true"
     );
     assert!(
@@ -148,7 +148,7 @@ fn carried_fix3_replay_partial_walk_keeps_carrier() {
     let mut pending = PendingViewRetirements::new();
     engine.replay_pending_conservative(&mut session, &mut additions, &mut pending);
     assert!(
-        !engine.last_scope_walk_complete,
+        !engine.carried.last_scope_walk_complete,
         "the replay stashes the partial walk"
     );
     assert!(
@@ -174,7 +174,7 @@ fn carried_fix3_replay_partial_walk_keeps_carrier() {
     let mut pending = PendingViewRetirements::new();
     engine.replay_pending_conservative(&mut session, &mut additions, &mut pending);
     assert!(
-        engine.last_scope_walk_complete,
+        engine.carried.last_scope_walk_complete,
         "the complete replay stashes true"
     );
     assert!(
@@ -375,7 +375,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer_first_seen.insert(424300, None);
+    engine.newcomer.newcomer_first_seen.insert(424300, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -384,7 +384,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
     engine.modules = removed.modules;
     engine.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
-    engine.newcomer_first_seen.remove(&424300);
+    engine.newcomer.newcomer_first_seen.remove(&424300);
     // Admit a live successor mapping the same file but linking the
     // interface to table B (redirected).
     let id_l = engine.allocate_view_id_for_newcomer(me).unwrap();
@@ -452,18 +452,18 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
     assert!(engine.carried_rows_would_drop(), "repeat check still drops");
     assert!(engine.carried_rows_would_drop(), "third check still drops");
     assert_eq!(
-        engine.carried_drop_computations_for_test, 1,
+        engine.carried.carried_drop_computations_for_test, 1,
         "one full scan for three identical checks"
     );
-    assert_eq!(engine.carried_drop_cache_hits_for_test, 2, "two cache hits");
+    assert_eq!(engine.carried.carried_drop_cache_hits_for_test, 2, "two cache hits");
     // A new arrival mark flips the verdict and recomputes once.
-    engine.newcomer_first_seen.insert(424400, None);
+    engine.newcomer.newcomer_first_seen.insert(424400, None);
     assert!(
         !engine.carried_rows_would_drop(),
         "a waiting mark keeps the carrier"
     );
     assert_eq!(
-        engine.carried_drop_computations_for_test, 2,
+        engine.carried.carried_drop_computations_for_test, 2,
         "the changed input recomputes"
     );
     assert!(
@@ -471,26 +471,26 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
         "the kept verdict caches too"
     );
     assert_eq!(
-        engine.carried_drop_cache_hits_for_test, 3,
+        engine.carried.carried_drop_cache_hits_for_test, 3,
         "third hit on the kept verdict"
     );
     // A partial walk flips the verdict and recomputes once.
-    engine.newcomer_first_seen.remove(&424400);
-    engine.last_scope_walk_complete = false;
+    engine.newcomer.newcomer_first_seen.remove(&424400);
+    engine.carried.last_scope_walk_complete = false;
     assert!(
         !engine.carried_rows_would_drop(),
         "a partial walk keeps the carrier"
     );
     assert_eq!(
-        engine.carried_drop_computations_for_test, 3,
+        engine.carried.carried_drop_computations_for_test, 3,
         "the walk flip recomputes"
     );
     // Walk-only flip back (marks stay empty): the key must qualify
     // the walk bit, or this hits stale and keeps wrongly.
-    engine.last_scope_walk_complete = true;
+    engine.carried.last_scope_walk_complete = true;
     assert!(engine.carried_rows_would_drop(), "the walk heals");
     assert_eq!(
-        engine.carried_drop_computations_for_test, 4,
+        engine.carried.carried_drop_computations_for_test, 4,
         "the walk-only flip recomputes"
     );
     // A new commit epoch invalidates: refresh, then the next check
@@ -498,7 +498,7 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
     engine.refresh_held_view_ids();
     assert!(engine.carried_rows_would_drop(), "still droppable");
     assert_eq!(
-        engine.carried_drop_computations_for_test, 5,
+        engine.carried.carried_drop_computations_for_test, 5,
         "the commit epoch recomputes"
     );
 }
@@ -510,10 +510,10 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
     // incremental release/allocate maintenance); a full rebuild
     // refreshes as before.
     let (mut engine, _object) = fix3_seed_carrier(921);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     // Quiet the carrier so the unchanged path is taken: a waiting mark
     // keeps it (mirror false), and the empty candidate clones rows.
-    engine.newcomer_first_seen.insert(424401, None);
+    engine.newcomer.newcomer_first_seen.insert(424401, None);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let cached = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
@@ -526,8 +526,8 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         !cached.built_by_full_rebuild || cached.modules_unchanged,
         "cached shape"
     );
-    let named_before = engine.named_view_ids.clone();
-    let held_before = engine.held_view_ids.clone();
+    let named_before = engine.view_ids.named_view_ids.clone();
+    let held_before = engine.view_ids.held_view_ids.clone();
     let mut additions = true;
     let outcome = engine
         .apply_candidate(
@@ -544,15 +544,15 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         "the cached candidate commits"
     );
     assert_eq!(
-        engine.held_refresh_skipped_for_test, 1,
+        engine.publish.held_refresh_skipped_for_test, 1,
         "the cached commit skips the rebuild"
     );
     assert_eq!(
-        engine.named_view_ids, named_before,
+        engine.view_ids.named_view_ids, named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.held_view_ids, held_before,
+        engine.view_ids.held_view_ids, held_before,
         "the held set stays exact without a rebuild"
     );
     // Control: a forced full rebuild refreshes (no skip).
@@ -575,7 +575,7 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         )
         .unwrap();
     assert_eq!(
-        engine.held_refresh_skipped_for_test, 1,
+        engine.publish.held_refresh_skipped_for_test, 1,
         "the full commit refreshes (no additional skip)"
     );
 }
@@ -611,7 +611,7 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     // files need no learning and skip): the owned pid is arbitrary
     // here, the proving view is live.
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let prover = ProcessView::open(ProcessViewId(0), me).expect("own view opens");
     engine.views.push(prover);
     // Unnamed live proofs: naming must happen under credit, via the
@@ -638,22 +638,22 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], None);
     assert_eq!(
-        engine.owned_learn_naming_for_test,
+        engine.learn.owned_learn_naming_for_test,
         super::GRAPH_STRIDE as u64,
         "the first apply names exactly one stride"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the first apply attempts exactly one stride"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test,
+        engine.learn.owned_learn_file_probes_for_test,
         super::GRAPH_STRIDE as u64,
         "every attempt reaches its file"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "staging fills to its cap"
     );
@@ -665,12 +665,12 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     // Second apply names and settles the deferred proof.
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], None);
     assert_eq!(
-        engine.owned_learn_naming_for_test,
+        engine.learn.owned_learn_naming_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "the deferred proof names exactly once"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "the deferred proof attempts exactly once"
     );
@@ -731,15 +731,15 @@ fn carried_fix3_apply_producer_gates_naming_on_owned_runs() {
         )
         .unwrap();
     assert_eq!(
-        engine.owned_learn_naming_for_test, 0,
+        engine.learn.owned_learn_naming_for_test, 0,
         "no naming outside owned runs"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "no staging outside owned runs"
     );
     assert_eq!(
-        engine.owned_learn_proofs_built_for_test, 0,
+        engine.owned_watch.owned_learn_proofs_built_for_test, 0,
         "the producer builds nothing outside owned runs"
     );
     // Under an owned run the same shape names one stride.
@@ -762,12 +762,12 @@ fn carried_fix3_apply_producer_gates_naming_on_owned_runs() {
         )
         .unwrap();
     assert_eq!(
-        engine.owned_learn_naming_for_test,
+        engine.learn.owned_learn_naming_for_test,
         super::GRAPH_STRIDE as u64,
         "the owned apply names one stride"
     );
     assert_eq!(
-        engine.owned_learn_proofs_built_for_test, MODULES as u64,
+        engine.owned_watch.owned_learn_proofs_built_for_test, MODULES as u64,
         "the owned producer builds every eligible shell (naming paces the rest)"
     );
 }
@@ -800,7 +800,7 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     // A short-lived member proves the batch, then exits before the
     // next round.
     let mut child = std::process::Command::new("sleep")
@@ -830,12 +830,12 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the batch attempts one stride"
     );
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -848,7 +848,7 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
     child.kill().expect("the member exits");
     child.wait().expect("the member reaps");
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the exit takes no queued proof"
     );
@@ -858,11 +858,11 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
     let mut drain_pins = drain_pins;
     engine.learn_owned_proofs_with_views(&mut drain_pins, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, on the drain"
     );

@@ -14,11 +14,11 @@ impl Engine {
     /// so its exit still gaps.
     pub(in crate::discovery::engine) fn seed_initial_kernel_threads(&mut self, pids: &[u32]) {
         for pid in pids {
-            if self.known_kernel_threads.len() >= MAX_SCAN_PIDS {
+            if self.newcomer.known_kernel_threads.len() >= MAX_SCAN_PIDS {
                 break;
             }
             if pid_is_kernel_thread(&self.proc_root, *pid) {
-                self.known_kernel_threads.insert(*pid, 0);
+                self.newcomer.known_kernel_threads.insert(*pid, 0);
             }
         }
     }
@@ -38,12 +38,16 @@ impl Engine {
         walk_start: Option<u64>,
         walk_end: Option<u64>,
     ) {
-        let previous_walk = self.last_scope_walk;
+        let previous_walk = self.newcomer.last_scope_walk;
         let previous_start = previous_walk.and_then(|(start, _)| start);
-        self.last_scope_walk = Some((walk_start, walk_end));
+        self.newcomer.last_scope_walk = Some((walk_start, walk_end));
         self.close_pruned_newcomer_gaps(live);
-        self.newcomer_first_seen.retain(|pid, _| live.contains(pid));
-        self.newcomer_counted.retain(|pid, _| live.contains(pid));
+        self.newcomer
+            .newcomer_first_seen
+            .retain(|pid, _| live.contains(pid));
+        self.newcomer
+            .newcomer_counted
+            .retain(|pid, _| live.contains(pid));
         if !self.admits_generations() {
             return;
         }
@@ -73,23 +77,29 @@ impl Engine {
         // the prune sweep above, so a kthread's own mark (which never
         // forms outside hand-built tests) still skips there.
         let departed: Vec<(u32, u64)> = self
+            .newcomer
             .known_kernel_threads
             .iter()
             .filter(|(pid, _)| !live.contains(pid))
             .map(|(pid, lower)| (*pid, *lower))
             .collect();
         for (pid, lower) in departed {
-            self.known_kernel_threads.remove(&pid);
+            self.newcomer.known_kernel_threads.remove(&pid);
             if let Some(upper) = upper {
                 self.remember_departed_kthread(pid, lower, upper);
             }
         }
-        self.scope_listed_since.retain(|pid, _| live.contains(pid));
+        self.newcomer
+            .scope_listed_since
+            .retain(|pid, _| live.contains(pid));
         for pid in live {
-            if !self.scope_listed_since.contains_key(pid) {
+            if !self.newcomer.scope_listed_since.contains_key(pid) {
                 self.classify_newly_listed_pid(*pid, proof_lower);
             }
-            self.scope_listed_since.entry(*pid).or_insert(bound);
+            self.newcomer
+                .scope_listed_since
+                .entry(*pid)
+                .or_insert(bound);
         }
     }
 
@@ -107,12 +117,12 @@ impl Engine {
     ) {
         if pid_is_kernel_thread(&self.proc_root, pid) {
             if let Some(lower) = proof_lower
-                && self.known_kernel_threads.len() < MAX_SCAN_PIDS
+                && self.newcomer.known_kernel_threads.len() < MAX_SCAN_PIDS
             {
-                self.known_kernel_threads.insert(pid, lower);
+                self.newcomer.known_kernel_threads.insert(pid, lower);
             }
         } else {
-            self.known_kernel_threads.remove(&pid);
+            self.newcomer.known_kernel_threads.remove(&pid);
         }
     }
 
@@ -128,17 +138,18 @@ impl Engine {
         pid: u32,
         hook_ts: u64,
     ) -> bool {
-        if let Some(lower) = self.known_kernel_threads.get(&pid)
+        if let Some(lower) = self.newcomer.known_kernel_threads.get(&pid)
             && hook_ts >= *lower
         {
             return true;
         }
-        if let Some(current) = self.scope_listed_since.get(&pid)
+        if let Some(current) = self.newcomer.scope_listed_since.get(&pid)
             && hook_ts >= *current
         {
             return false;
         }
-        self.departed_kernel_threads
+        self.newcomer
+            .departed_kernel_threads
             .range((pid, 0, 0)..=(pid, hook_ts, u64::MAX))
             .any(|(_, _, upper)| hook_ts <= *upper)
     }
@@ -156,19 +167,26 @@ impl Engine {
         if lower > upper {
             return;
         }
-        if self.departed_kernel_threads.contains(&(pid, lower, upper)) {
+        if self
+            .newcomer
+            .departed_kernel_threads
+            .contains(&(pid, lower, upper))
+        {
             return;
         }
-        if self.departed_kernel_threads.len() >= MAX_SCAN_PIDS
+        if self.newcomer.departed_kernel_threads.len() >= MAX_SCAN_PIDS
             && let Some(oldest) = self
+                .newcomer
                 .departed_kernel_threads
                 .iter()
                 .min_by(|a, b| (a.1, a.2, a.0).cmp(&(b.1, b.2, b.0)))
                 .copied()
         {
-            self.departed_kernel_threads.remove(&oldest);
+            self.newcomer.departed_kernel_threads.remove(&oldest);
         }
-        self.departed_kernel_threads.insert((pid, lower, upper));
+        self.newcomer
+            .departed_kernel_threads
+            .insert((pid, lower, upper));
     }
 
     /// Fail-closed births: every diff-discovered newcomer mark for a pid
@@ -189,31 +207,33 @@ impl Engine {
             return;
         }
         let upper = self
+            .newcomer
             .last_scope_walk
             .and_then(|(_, end)| end)
             .unwrap_or(u64::MAX);
         let pruned: Vec<u32> = self
+            .newcomer
             .newcomer_first_seen
             .keys()
             .filter(|pid| !live.contains(pid))
             .copied()
             .collect();
         for pid in pruned {
-            self.newcomer_first_seen.remove(&pid);
-            let counted = self.newcomer_counted.remove(&pid);
+            self.newcomer.newcomer_first_seen.remove(&pid);
+            let counted = self.newcomer.newcomer_counted.remove(&pid);
             if counted == Some(NewcomerGapCount::Exit) {
                 continue;
             }
             // Belt-and-braces: marks never form for live proven
             // kthreads, but a mark that somehow names one still
             // never gaps.
-            if self.known_kernel_threads.contains_key(&pid) {
+            if self.newcomer.known_kernel_threads.contains_key(&pid) {
                 continue;
             }
             let bound = self.newcomer_generation_bound(pid);
             self.remember_pruned_newcomer_gap(pid, bound, upper);
             if counted.is_none() {
-                self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
             }
         }
     }
@@ -227,9 +247,9 @@ impl Engine {
         bound: u64,
         upper: u64,
     ) {
-        if self.newcomer_gap_pids.len() >= crate::timing::MAX_NEWCOMER_MARKS {
-            if !self.newcomer_gap_overflow {
-                self.newcomer_gap_overflow = true;
+        if self.newcomer.newcomer_gap_pids.len() >= crate::timing::MAX_NEWCOMER_MARKS {
+            if !self.newcomer.newcomer_gap_overflow {
+                self.newcomer.newcomer_gap_overflow = true;
                 let subject = self.ingress_subject();
                 self.mark_partial(
                     subject,
@@ -238,7 +258,7 @@ impl Engine {
             }
             return;
         }
-        self.newcomer_gap_pids.insert((pid, bound, upper));
+        self.newcomer.newcomer_gap_pids.insert((pid, bound, upper));
     }
 
     /// End-of-run sweep: every remaining newcomer generation that never
@@ -251,18 +271,21 @@ impl Engine {
             return;
         }
         let remaining: Vec<u32> = self
+            .newcomer
             .newcomer_first_seen
             .keys()
-            .filter(|pid| !self.newcomer_counted.contains_key(pid))
+            .filter(|pid| !self.newcomer.newcomer_counted.contains_key(pid))
             .copied()
             .collect();
         for pid in remaining {
             // Belt-and-braces, like the prune sweep above.
-            if self.known_kernel_threads.contains_key(&pid) {
+            if self.newcomer.known_kernel_threads.contains_key(&pid) {
                 continue;
             }
-            self.newcomer_counted.insert(pid, NewcomerGapCount::Finish);
-            self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+            self.newcomer
+                .newcomer_counted
+                .insert(pid, NewcomerGapCount::Finish);
+            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
         }
     }
 }

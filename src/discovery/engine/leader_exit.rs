@@ -21,7 +21,11 @@ impl Engine {
         } else {
             record.hook_ts_ns
         };
-        let latest = self.group_last_record_ns.entry(pid).or_insert(stamp);
+        let latest = self
+            .leader_exit
+            .group_last_record_ns
+            .entry(pid)
+            .or_insert(stamp);
         *latest = (*latest).max(stamp);
     }
 
@@ -36,17 +40,17 @@ impl Engine {
         // master enable leaked a zero split under exact-PID scope,
         // which has no gap subpopulation; the PID consumer publishes
         // its own key.
-        (self.extensive.gap_active() && self.exit_map.enabled()).then_some(
+        (self.extensive.gap_active() && self.leader_exit.exit_map.enabled()).then_some(
             render::GapExitMappings {
-                mapped: self.exit_map.mapped,
-                unknown: self.exit_map.unknown,
+                mapped: self.leader_exit.exit_map.mapped,
+                unknown: self.leader_exit.exit_map.unknown,
             },
         )
     }
 
     #[cfg(test)]
     pub(crate) fn exit_mapping_reasons_for_test(&self) -> &[ExitMappingReason] {
-        &self.exit_map.reasons
+        &self.leader_exit.exit_map.reasons
     }
 
     /// Records one leader exit in the complete order ledger: every
@@ -70,12 +74,16 @@ impl Engine {
         if hook_ts_ns == 0 {
             return;
         }
-        if self.all_leader_exit_events.contains(&(pid, hook_ts_ns)) {
+        if self
+            .leader_exit
+            .all_leader_exit_events
+            .contains(&(pid, hook_ts_ns))
+        {
             return;
         }
-        if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
-            if !self.exit_order_overflow {
-                self.exit_order_overflow = true;
+        if self.leader_exit.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
+            if !self.leader_exit.exit_order_overflow {
+                self.leader_exit.exit_order_overflow = true;
                 // Filed under the consuming subsystem (not ingress
                 // tracking): the degradation is unavailable reuse
                 // proofs at refresh refusal, beside the R2 rows.
@@ -86,7 +94,9 @@ impl Engine {
             }
             return;
         }
-        self.all_leader_exit_events.insert((pid, hook_ts_ns));
+        self.leader_exit
+            .all_leader_exit_events
+            .insert((pid, hook_ts_ns));
     }
 
     /// hg#2: seed the exit-order ledger from every leader exit in hand
@@ -126,6 +136,7 @@ impl Engine {
             return;
         }
         if self
+            .cgroup
             .admitted_cgroup_views
             .values()
             .any(|admission| admission.covers(record.hook_ts_ns, pid))
@@ -136,22 +147,22 @@ impl Engine {
             // die with it — otherwise a reused PID consumes the dead
             // image with no loss and no PARTIAL.
             self.extensive.drop_stash_for_pid(pid);
-            self.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.exit_map.drop_exec_for_pid(pid);
             return;
         }
         let key = (pid, record.hook_ts_ns);
-        if self.unmatched_leader_exit_events.contains(&key) {
+        if self.leader_exit.unmatched_leader_exit_events.contains(&key) {
             // A redelivered exit starts no new generation; drop like
             // the first delivery did, toward `unknown` rather than a
             // stale image.
             self.extensive.drop_stash_for_pid(pid);
-            self.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.exit_map.drop_exec_for_pid(pid);
             return;
         }
-        if self.unmatched_leader_exit_events.len() >= MAX_SCAN_PIDS {
-            if !self.cgroup_ingress_overflow {
-                self.cgroup_ingress_overflow = true;
-                self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+        if self.leader_exit.unmatched_leader_exit_events.len() >= MAX_SCAN_PIDS {
+            if !self.leader_exit.cgroup_ingress_overflow {
+                self.leader_exit.cgroup_ingress_overflow = true;
+                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
                 let subject = self.ingress_subject();
                 self.mark_partial(
                     subject,
@@ -161,16 +172,16 @@ impl Engine {
             // Uncounted but still dead: the overflow sentinel must
             // not leave this PID's entries for a reused generation.
             self.extensive.drop_stash_for_pid(pid);
-            self.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.exit_map.drop_exec_for_pid(pid);
             return;
         }
-        self.unmatched_leader_exit_events.insert(key);
+        self.leader_exit.unmatched_leader_exit_events.insert(key);
         // One gap per process generation: an exit whose marked or pruned
         // generation already counted (by its exit, the end-of-run sweep or
         // its fail-closed prune) stays single-counted; the ledger still
         // records the exit.
         if !self.match_newcomer_exit(pid, record.hook_ts_ns) {
-            self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
         }
         // 6.14 Option B: exactly one static hint per novel unmatched
         // exit in extensive mode. The gap count above never depends
@@ -180,13 +191,13 @@ impl Engine {
         // unmatched kind-7 exit. Kind 6 never classifies; unarmed
         // captures record nothing.
         if record.kind == DISCOVERY_KIND_LEADER_EXIT_MAPPINGS {
-            self.exit_map.classify(record, hooks_refused);
+            self.leader_exit.exit_map.classify(record, hooks_refused);
         }
         // The novel exit consumed the stash above; the exec timing
         // behind the late-watch rule dies here, after the kind-7
         // verdict read it, so a reused PID never reads timely on the
         // dead EXEC.
-        self.exit_map.drop_exec_for_pid(pid);
+        self.leader_exit.exit_map.drop_exec_for_pid(pid);
     }
 
     pub(super) fn coalesce_pre_admission_exits(
@@ -201,20 +212,20 @@ impl Engine {
                 record.kind,
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) && admitted.iter().any(|view| {
-                    self.admitted_cgroup_views
+                    self.cgroup.admitted_cgroup_views
                         .get(view)
                         .is_some_and(|admission| {
                             admission.pid == pid && record.hook_ts_ns <= admission.admitted_ns
                         })
                 });
             if coalesced {
-                if self.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS {
-                    self.unmatched_leader_exit_events
+                if self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS {
+                    self.leader_exit.unmatched_leader_exit_events
                         .insert((pid, record.hook_ts_ns));
-                    self.consumed_leader_exit_events
+                    self.leader_exit.consumed_leader_exit_events
                         .insert((pid, record.hook_ts_ns));
                 } else {
-                    self.cgroup_ingress_overflow = true;
+                    self.leader_exit.cgroup_ingress_overflow = true;
                     let subject = self.ingress_subject();
                     self.mark_partial(
                         subject,
@@ -234,7 +245,8 @@ impl Engine {
     /// owner. The complete ledger (not the gap-attribution subset)
     /// keeps matched exits proving order after attribution.
     pub(super) fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
-        self.all_leader_exit_events
+        self.leader_exit
+            .all_leader_exit_events
             .range((pid, hook_ts_ns)..=(pid, u64::MAX))
             .next()
             .is_some()
@@ -250,7 +262,7 @@ impl Engine {
     /// the timing proof this loss already invalidated is not given back.
     pub(crate) fn settle_terminal_drain(&mut self) {
         self.note_graph_inputs_mutated();
-        self.pending_loader_arm_scans.clear();
+        self.loader.pending_loader_arm_scans.clear();
         self.settle_all_pending_loader_scans(
             "a deferred loader memory scan was unresolved at capture cancellation or shutdown",
         );
@@ -263,7 +275,7 @@ impl Engine {
         // withdraw other records, file the fixed late-attach row, or close
         // coverage, so the proof below judges the final filed state.
         self.settle_healed_pin_omissions();
-        let pending_views = self.pending_leader_exit_views.clone();
+        let pending_views = self.leader_exit.pending_leader_exit_views.clone();
         // Terminal re-poll: mid-capture settlement samples the retained
         // pidfd once, so a group torn down across the sample counts
         // eagerly as a link loss. At capture end the same pidfd answers
@@ -279,18 +291,18 @@ impl Engine {
         // at finish only.
         self.prune_exited_pending_leader_exit_views();
         finalize_pending_leader_exit_views(
-            &mut self.pending_leader_exit_views,
-            &mut self.counted_leader_exit_views,
-            &mut self.task_uprobe_link_losses,
+            &mut self.leader_exit.pending_leader_exit_views,
+            &mut self.leader_exit.counted_leader_exit_views,
+            &mut self.leader_exit.task_uprobe_link_losses,
         );
         self.withdraw_exited_counted_leader_exit_losses();
         self.withdraw_completed_quantum_deferrals();
         self.withdraw_landed_loader_context_gaps();
-        self.pending_leader_exit_order.clear();
+        self.leader_exit.pending_leader_exit_order.clear();
         for view in pending_views {
             self.close_owned_selection_for_view(view);
         }
-        if self.terminal_journal.is_some() {
+        if self.terminal.terminal_journal.is_some() {
             return;
         }
         let announced = Skipped {
@@ -307,14 +319,15 @@ impl Engine {
     /// lost link. The fail-closed terminalizer then counts the rest.
     pub(super) fn prune_exited_pending_leader_exit_views(&mut self) {
         let exited: Vec<ProcessViewId> = self
+            .leader_exit
             .pending_leader_exit_views
             .iter()
             .copied()
             .filter(|view| self.leader_exit_withdrawable(*view))
             .collect();
         for view in exited {
-            self.pending_leader_exit_views.remove(&view);
-            self.pending_leader_exit_order.remove(&view);
+            self.leader_exit.pending_leader_exit_views.remove(&view);
+            self.leader_exit.pending_leader_exit_order.remove(&view);
         }
     }
 
@@ -327,6 +340,7 @@ impl Engine {
     /// view frees exactly one count and can never double-withdraw.
     pub(super) fn withdraw_exited_counted_leader_exit_losses(&mut self) {
         let exited: Vec<ProcessViewId> = self
+            .leader_exit
             .counted_leader_exit_views
             .iter()
             .copied()
@@ -335,18 +349,20 @@ impl Engine {
             })
             .collect();
         for view in exited {
-            if self.counted_leader_exit_views.remove(&view) {
-                self.task_uprobe_link_losses = self.task_uprobe_link_losses.saturating_sub(1);
-                self.leader_exit_hook_ns.remove(&view);
+            if self.leader_exit.counted_leader_exit_views.remove(&view) {
+                self.leader_exit.task_uprobe_link_losses =
+                    self.leader_exit.task_uprobe_link_losses.saturating_sub(1);
+                self.leader_exit.leader_exit_hook_ns.remove(&view);
             }
         }
-        self.exited_removed_leader_exit_views.clear();
+        self.leader_exit.exited_removed_leader_exit_views.clear();
         // Each released proof stands for exactly one count its own process
         // added before its id was freed.
-        let released = std::mem::take(&mut self.released_leader_exit_proofs);
+        let released = std::mem::take(&mut self.leader_exit.released_leader_exit_proofs);
         for (pid, exit_ns) in released {
             if self.leader_exit_withdrawal_allowed() && self.group_quiet_since(pid, exit_ns) {
-                self.task_uprobe_link_losses = self.task_uprobe_link_losses.saturating_sub(1);
+                self.leader_exit.task_uprobe_link_losses =
+                    self.leader_exit.task_uprobe_link_losses.saturating_sub(1);
             }
         }
     }
@@ -358,21 +374,22 @@ impl Engine {
     /// truncated or left unprocessed can "no later record" mean anything.
     pub(super) fn leader_exit_withdrawal_allowed(&self) -> bool {
         matches!(self.scope, Scope::System | Scope::Cgroup { .. })
-            && self.static_probes_process_wide == Some(true)
-            && self.counter_snapshot.ring_loss == 0
-            && self.counter_snapshot.export_state_failures == 0
-            && self.counter_snapshot.export_bounded_read_failures == 0
-            && self.counter_snapshot.abi_refusals == 0
+            && self.leader_exit.static_probes_process_wide == Some(true)
+            && self.publish.counter_snapshot.ring_loss == 0
+            && self.publish.counter_snapshot.export_state_failures == 0
+            && self.publish.counter_snapshot.export_bounded_read_failures == 0
+            && self.publish.counter_snapshot.abi_refusals == 0
             && self.malformed_discovery == 0
             && self.discovery_truncated == 0
             && self.pending_discovery_records.is_empty()
-            && self.terminal_batch.is_none()
-            && self.terminal_journal.is_none()
+            && self.terminal.terminal_batch.is_none()
+            && self.terminal.terminal_journal.is_none()
     }
 
     /// No record from `pid`'s thread group is stamped at or after `exit_ns`.
     pub(super) fn group_quiet_since(&self, pid: u32, exit_ns: u64) -> bool {
-        self.group_last_record_ns
+        self.leader_exit
+            .group_last_record_ns
             .get(&pid)
             .is_none_or(|last| *last < exit_ns)
     }
@@ -383,6 +400,7 @@ impl Engine {
     pub(super) fn removed_leader_exit_withdrawable(&self, view: ProcessViewId) -> bool {
         self.leader_exit_withdrawal_allowed()
             && self
+                .leader_exit
                 .exited_removed_leader_exit_views
                 .get(&view)
                 .is_some_and(|(pid, exit_ns)| self.group_quiet_since(*pid, *exit_ns))
@@ -397,7 +415,7 @@ impl Engine {
         if !self.leader_exit_withdrawal_allowed() {
             return false;
         }
-        let Some(Some(exit_ns)) = self.leader_exit_hook_ns.get(&view).copied() else {
+        let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return false;
         };
         self.views
@@ -423,10 +441,10 @@ impl Engine {
         removed: impl IntoIterator<Item = ProcessViewId>,
     ) {
         for view in removed {
-            if self.counted_leader_exit_views.contains(&view) {
+            if self.leader_exit.counted_leader_exit_views.contains(&view) {
                 self.note_counted_leader_exit_removal(view);
             }
-            if !self.pending_leader_exit_views.contains(&view) {
+            if !self.leader_exit.pending_leader_exit_views.contains(&view) {
                 continue;
             }
             let original_exited = self
@@ -438,14 +456,14 @@ impl Engine {
                     ProcessView::original_exited,
                 );
             settle_leader_exit_view(
-                &mut self.pending_leader_exit_views,
-                &mut self.counted_leader_exit_views,
-                &mut self.task_uprobe_link_losses,
+                &mut self.leader_exit.pending_leader_exit_views,
+                &mut self.leader_exit.counted_leader_exit_views,
+                &mut self.leader_exit.task_uprobe_link_losses,
                 view,
                 original_exited,
             );
-            if !self.pending_leader_exit_views.contains(&view) {
-                self.pending_leader_exit_order.remove(&view);
+            if !self.leader_exit.pending_leader_exit_views.contains(&view) {
+                self.leader_exit.pending_leader_exit_order.remove(&view);
             }
         }
     }
@@ -454,12 +472,19 @@ impl Engine {
     /// of removed exited views still awaiting capture-end judgment.
     pub(super) fn prune_group_last_records(&mut self, retained_pids: &BTreeSet<u32>) {
         let awaiting: BTreeSet<u32> = self
+            .leader_exit
             .exited_removed_leader_exit_views
             .values()
             .map(|(pid, _)| *pid)
-            .chain(self.released_leader_exit_proofs.iter().map(|(pid, _)| *pid))
+            .chain(
+                self.leader_exit
+                    .released_leader_exit_proofs
+                    .iter()
+                    .map(|(pid, _)| *pid),
+            )
             .collect();
-        self.group_last_record_ns
+        self.leader_exit
+            .group_last_record_ns
             .retain(|pid, _| retained_pids.contains(pid) || awaiting.contains(pid));
     }
 
@@ -467,8 +492,8 @@ impl Engine {
     /// capture-wide answer read by `leader_exit_withdrawal_allowed`.
     pub(super) fn note_session_probe_scope(&mut self, session: &dyn EngineSession) {
         let wide = session.static_probes_process_wide();
-        self.static_probes_process_wide =
-            Some(self.static_probes_process_wide.unwrap_or(true) && wide);
+        self.leader_exit.static_probes_process_wide =
+            Some(self.leader_exit.static_probes_process_wide.unwrap_or(true) && wide);
     }
 
     /// The id returns to the free list, so the next process on it must not
@@ -477,15 +502,21 @@ impl Engine {
     /// leaves the id-keyed set with its count kept, and its removal proof,
     /// if any, moves to the id-free list judged at capture end.
     pub(super) fn detach_leader_exit_state_for_reuse(&mut self, id: ProcessViewId) {
-        if self.pending_leader_exit_views.remove(&id) && self.counted_leader_exit_views.insert(id) {
-            self.task_uprobe_link_losses = self.task_uprobe_link_losses.saturating_add(1);
-        }
-        let proof = self.exited_removed_leader_exit_views.remove(&id);
-        if self.counted_leader_exit_views.remove(&id)
-            && let Some(proof) = proof
-            && self.released_leader_exit_proofs.len() < self.max_scan_pids
+        if self.leader_exit.pending_leader_exit_views.remove(&id)
+            && self.leader_exit.counted_leader_exit_views.insert(id)
         {
-            self.released_leader_exit_proofs.push(proof);
+            self.leader_exit.task_uprobe_link_losses =
+                self.leader_exit.task_uprobe_link_losses.saturating_add(1);
+        }
+        let proof = self
+            .leader_exit
+            .exited_removed_leader_exit_views
+            .remove(&id);
+        if self.leader_exit.counted_leader_exit_views.remove(&id)
+            && let Some(proof) = proof
+            && self.leader_exit.released_leader_exit_proofs.len() < self.turnover.max_scan_pids
+        {
+            self.leader_exit.released_leader_exit_proofs.push(proof);
         }
     }
 
@@ -497,13 +528,14 @@ impl Engine {
         if !matches!(self.scope, Scope::System | Scope::Cgroup { .. }) {
             return;
         }
-        let Some(Some(exit_ns)) = self.leader_exit_hook_ns.get(&view).copied() else {
+        let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return;
         };
         if let Some(retained) = self.views.iter().find(|candidate| candidate.id() == view)
             && retained.original_exited() == Ok(true)
         {
-            self.exited_removed_leader_exit_views
+            self.leader_exit
+                .exited_removed_leader_exit_views
                 .insert(view, (retained.pid(), exit_ns));
         }
     }
@@ -514,19 +546,24 @@ impl Engine {
         hook_ts_ns: Option<u64>,
     ) {
         let known = hook_ts_ns.filter(|timestamp| *timestamp != 0);
-        let newly_pending = self.pending_leader_exit_views.insert(view);
+        let newly_pending = self.leader_exit.pending_leader_exit_views.insert(view);
         if newly_pending {
             // A new assessment dirties the current lap and restarts the
             // clean-pass count (R-26 N1).
-            self.collected_assessment_lap.dirty = true;
-            self.collected_assessment_lap.clean = 0;
+            self.graph.collected_assessment_lap.dirty = true;
+            self.graph.collected_assessment_lap.clean = 0;
         }
-        let earliest = self.leader_exit_hook_ns.entry(view).or_insert(known);
+        let earliest = self
+            .leader_exit
+            .leader_exit_hook_ns
+            .entry(view)
+            .or_insert(known);
         *earliest = match (*earliest, known) {
             (Some(previous), Some(next)) => Some(previous.min(next)),
             _ => None,
         };
         let order = self
+            .leader_exit
             .pending_leader_exit_order
             .entry(view)
             .or_insert(if newly_pending { known } else { None });
@@ -538,7 +575,7 @@ impl Engine {
 
     /// Consume only the next-frame scheduling hint, never admission authority.
     pub(crate) fn take_immediate_exec_recovery_frame(&mut self) -> bool {
-        std::mem::take(&mut self.immediate_exec_recovery_frame)
+        std::mem::take(&mut self.leader_exit.immediate_exec_recovery_frame)
     }
 
     /// Keep recovery work owed by a later matched EXEC. This only retains an
@@ -581,7 +618,12 @@ impl Engine {
         additions_allowed: &mut bool,
         closure: &mut PauseClosure,
     ) {
-        let exit_hook_ts_ns = self.pending_leader_exit_order.get(&view).copied().flatten();
+        let exit_hook_ts_ns = self
+            .leader_exit
+            .pending_leader_exit_order
+            .get(&view)
+            .copied()
+            .flatten();
         let result = self
             .views
             .iter()
@@ -591,14 +633,14 @@ impl Engine {
                 ProcessView::original_exited,
             );
         let assessment = settle_leader_exit_view(
-            &mut self.pending_leader_exit_views,
-            &mut self.counted_leader_exit_views,
-            &mut self.task_uprobe_link_losses,
+            &mut self.leader_exit.pending_leader_exit_views,
+            &mut self.leader_exit.counted_leader_exit_views,
+            &mut self.leader_exit.task_uprobe_link_losses,
             view,
             result,
         );
-        if !self.pending_leader_exit_views.contains(&view) {
-            self.pending_leader_exit_order.remove(&view);
+        if !self.leader_exit.pending_leader_exit_views.contains(&view) {
+            self.leader_exit.pending_leader_exit_order.remove(&view);
         }
         match assessment {
             LeaderExitAssessment::AlreadySettled => {}
@@ -624,14 +666,14 @@ impl Engine {
                         // Keep this batch closed: protected old-context
                         // records still use its admission flag. Only the
                         // next ordinary frame may service the exact EXEC.
-                        self.immediate_exec_recovery_frame = true;
+                        self.leader_exit.immediate_exec_recovery_frame = true;
                     } else {
                         self.clear_refresh_for_view(view, pid);
                     }
                     // No rescan will settle this view's pending poll, and
                     // the link loss is counted separately — forget the
                     // poll rather than publishing it twice (F1).
-                    self.polled_pids.remove(&pid);
+                    self.turnover.polled_pids.remove(&pid);
                 }
             }
         }
@@ -641,7 +683,9 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn unmatched_finish_exit_for_test(&self, pid: u32, at: u64) -> bool {
-        self.unmatched_leader_exit_events.contains(&(pid, at))
+        self.leader_exit
+            .unmatched_leader_exit_events
+            .contains(&(pid, at))
     }
 }
 
@@ -706,4 +750,57 @@ pub(super) fn finalize_pending_leader_exit_views(
             *losses = losses.saturating_add(1);
         }
     }
+}
+
+pub(super) struct LeaderExitState {
+    /// One-shot scheduling hint after an older leader loss or actual global
+    /// native retirement settles. It grants no admission authority.
+    pub(super) immediate_exec_recovery_frame: bool,
+    pub(super) pending_leader_exit_views: BTreeSet<ProcessViewId>,
+    pub(super) pending_leader_exit_order: BTreeMap<ProcessViewId, Option<u64>>,
+    pub(super) counted_leader_exit_views: BTreeSet<ProcessViewId>,
+    /// Earliest known leader-exit hook time per view with a queued
+    /// assessment (`None`: some exit of the view has unknown order). Kernel
+    /// lifecycle timestamps only, pruned when the view is released.
+    pub(super) leader_exit_hook_ns: BTreeMap<ProcessViewId, Option<u64>>,
+    /// Latest kernel hook time of any dispatched record from each thread
+    /// group other than its own leader-exit hooks (`u64::MAX`: an unstamped
+    /// record, unknown order). Bounded by retained pids plus one batch.
+    pub(super) group_last_record_ns: BTreeMap<u32, u64>,
+    /// Counted leader-exit views removed after their group provably fully
+    /// exited, with their pid and known exit hook time, so capture end can
+    /// still judge them. At most one entry per counted view.
+    pub(super) exited_removed_leader_exit_views: BTreeMap<ProcessViewId, (u32, u64)>,
+    /// Removal proofs `(pid, exit_ns)` of counted views whose ids went
+    /// back to the free list. Not keyed by id, so a later process on a
+    /// reused id can never borrow or withdraw them. Capped at the
+    /// process-view capacity; past the cap the count simply stays.
+    pub(super) released_leader_exit_proofs: Vec<(u32, u64)>,
+    /// Whether every dispatching session so far attached its static probes
+    /// process-wide (`None`: no batch yet). A pid-bound session (`--pid`,
+    /// `run`, a selected endpoint) cannot see surviving threads, so no
+    /// leader-exit loss may be withdrawn in it. Sticky once false.
+    pub(super) static_probes_process_wide: Option<bool>,
+    pub(super) unmatched_leader_exit_events: BTreeSet<(u32, u64)>,
+    /// Ledger exits already attributed to one generation (a live newcomer
+    /// mark, a pruned generation, or an admitted view by coalescing): each
+    /// exit belongs to one generation, so a later mark never claims it
+    /// again. A subset of `unmatched_leader_exit_events` (inserted only
+    /// with a ledger entry), so it shares that ledger's bound.
+    pub(super) consumed_leader_exit_events: BTreeSet<(u32, u64)>,
+    pub(super) cgroup_ingress_overflow: bool,
+    /// Every leader exit once, before matched/unmatched attribution:
+    /// the complete order ledger behind reuse proofs. Gap attribution
+    /// consumes `unmatched_leader_exit_events` without erasing the
+    /// generation-order fact a later reuse check needs; matched exits,
+    /// covered-but-viewless exits, and proved-kthread exits all land
+    /// here (a hook-unknown exit proves no ordering and is skipped).
+    /// Bounded like the unmatched ledger, with its own honest overflow.
+    pub(super) all_leader_exit_events: BTreeSet<(u32, u64)>,
+    pub(super) exit_order_overflow: bool,
+    /// 6.14 Option A exit-time mapping split: capture-local
+    /// mapped/unknown counts over the novel unmatched-exit
+    /// subpopulation. Read only while extensive mode is armed.
+    pub(super) exit_map: ExitMappingState,
+    pub(super) task_uprobe_link_losses: u64,
 }

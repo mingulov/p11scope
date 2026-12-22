@@ -122,7 +122,7 @@ fn merge_ownership_e1_inventory_shared_pin_stays_claimless() {
     // purging them, so R's carried module binds again through the rebind
     // under test (with an empty preserve set the co-owned raw would decay
     // at the purge instead — see the decay twin below).
-    engine.newcomer_first_seen.insert(999_999, Some(1));
+    engine.newcomer.newcomer_first_seen.insert(999_999, Some(1));
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];
     let next = engine
         .inventory_candidate(&empty, &refreshed, &[], Vec::new(), &empty)
@@ -205,7 +205,7 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine.plan = plan::build_from_reconciled_modules(&bound);
     engine.pinned = pins;
     engine.modules = bound;
@@ -271,7 +271,7 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     // row rides under the reserved carrier (claimless, binds only), so no
     // numeric view collides with the reused-ID generation.
     let me = std::process::id();
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, _, _) = engine.admit_inventory_new_views(
         vec![me],
         &AdmissionLedger::Free {
@@ -479,14 +479,14 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
         engine.modules.len()
     );
     assert!(
-        engine.held_view_ids.is_empty(),
+        engine.view_ids.held_view_ids.is_empty(),
         "no held ID leaks across the churn, got {:?}",
-        engine.held_view_ids
+        engine.view_ids.held_view_ids
     );
     assert!(
-        engine.next_view_id <= 4,
+        engine.view_ids.next_view_id <= 4,
         "minted IDs stay at a small stable maximum, got {}",
-        engine.next_view_id
+        engine.view_ids.next_view_id
     );
     // The named set is exact: every committed row's view and no other.
     let named_rows: BTreeSet<u32> = engine
@@ -495,7 +495,7 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
         .map(|module| module.scanned.view.0)
         .collect();
     assert_eq!(
-        engine.named_view_ids, named_rows,
+        engine.view_ids.named_view_ids, named_rows,
         "the maintained named set matches the committed rows"
     );
 }
@@ -603,7 +603,7 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
         .find(|module| module.scanned.view == id_s)
         .expect("the re-admit commits under a fresh object after the reclaim")
         .object;
-    engine.newcomer_first_seen.insert(424242, None);
+    engine.newcomer.newcomer_first_seen.insert(424242, None);
     let recarried = engine
         .inventory_candidate(&BTreeSet::from([id_s]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -620,8 +620,8 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
         engine.pinned.summary(object).is_some(),
         "the re-admitted pin survives while the new carrier holds"
     );
-    engine.newcomer_first_seen.remove(&424242);
-    engine.plan_rebuild_stable = true;
+    engine.newcomer.newcomer_first_seen.remove(&424242);
+    engine.publish.plan_rebuild_stable = true;
     let settled = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -652,7 +652,7 @@ fn carried_view_ids_owned_conservative_releases_and_bounds() {
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(std::process::id());
     engine.owned_run_pid = Some(std::process::id());
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine.plan = plan::build_from_reconciled_modules(&bound);
     engine.pinned = pins;
     engine.modules = bound;
@@ -756,7 +756,7 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
     engine.pinned = carried.pinned;
     engine.modules = carried.modules;
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomers wait, so the refresh preserves nothing"
     );
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];

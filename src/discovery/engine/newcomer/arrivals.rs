@@ -36,7 +36,7 @@ impl Engine {
         pid: u32,
         now_ns: Option<u64>,
     ) {
-        if self.newcomer_first_seen.contains_key(&pid) {
+        if self.newcomer.newcomer_first_seen.contains_key(&pid) {
             return;
         }
         // Kernel threads never count: a currently listed pid the
@@ -45,14 +45,14 @@ impl Engine {
         // walk-observed state judges here: departed proofs live in
         // the history below and never block a reused pid's mark.
         // Fail-closed: unknown pids mark on.
-        if self.known_kernel_threads.contains_key(&pid) {
+        if self.newcomer.known_kernel_threads.contains_key(&pid) {
             return;
         }
-        if self.newcomer_first_seen.len() >= crate::timing::MAX_NEWCOMER_MARKS {
-            self.newcomer_ages.note_mark_dropped();
+        if self.newcomer.newcomer_first_seen.len() >= crate::timing::MAX_NEWCOMER_MARKS {
+            self.newcomer.newcomer_ages.note_mark_dropped();
             return;
         }
-        self.newcomer_first_seen.insert(pid, now_ns);
+        self.newcomer.newcomer_first_seen.insert(pid, now_ns);
         // An exit drained before the mark, inside this generation's bound
         // (e.g. between the walk that listed the pid and this stamp), is
         // this generation's exit: it already counted the gap. An exit
@@ -60,13 +60,16 @@ impl Engine {
         // exited during the walk that pruned it) is never claimed again.
         let bound = self.newcomer_generation_bound(pid);
         let claimed = self
+            .leader_exit
             .unmatched_leader_exit_events
             .range((pid, bound)..=(pid, u64::MAX))
-            .find(|exit| !self.consumed_leader_exit_events.contains(exit))
+            .find(|exit| !self.leader_exit.consumed_leader_exit_events.contains(exit))
             .copied();
         if let Some(exit) = claimed {
-            self.consumed_leader_exit_events.insert(exit);
-            self.newcomer_counted.insert(pid, NewcomerGapCount::Exit);
+            self.leader_exit.consumed_leader_exit_events.insert(exit);
+            self.newcomer
+                .newcomer_counted
+                .insert(pid, NewcomerGapCount::Exit);
         }
     }
 
@@ -74,7 +77,11 @@ impl Engine {
     /// scope walk that did not list it, or 0 (capture start) when it was
     /// listed from the first walk on.
     pub(in crate::discovery::engine) fn newcomer_generation_bound(&self, pid: u32) -> u64 {
-        self.scope_listed_since.get(&pid).copied().unwrap_or(0)
+        self.newcomer
+            .scope_listed_since
+            .get(&pid)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Matches one drained unmatched exit for `pid` at `hook_ts` to a
@@ -92,30 +99,36 @@ impl Engine {
         pid: u32,
         hook_ts: u64,
     ) -> bool {
-        if self.newcomer_first_seen.contains_key(&pid)
+        if self.newcomer.newcomer_first_seen.contains_key(&pid)
             && self.newcomer_generation_bound(pid) <= hook_ts
         {
-            self.consumed_leader_exit_events.insert((pid, hook_ts));
+            self.leader_exit
+                .consumed_leader_exit_events
+                .insert((pid, hook_ts));
             // The exit proves this generation ended: reclaim the dead
             // entry's bounded slot (a successor's renewal keeps it).
             // A reclaimed refresh drops its poll with it: no rescan
             // is owed for a generation that ended.
             if self.refresh_queue.reclaim_on_exit(pid, hook_ts) {
-                self.polled_pids.remove(&pid);
+                self.turnover.polled_pids.remove(&pid);
             }
             return self
+                .newcomer
                 .newcomer_counted
                 .insert(pid, NewcomerGapCount::Exit)
                 .is_some();
         }
         let pruned = self
+            .newcomer
             .newcomer_gap_pids
             .range((pid, 0, 0)..=(pid, hook_ts, u64::MAX))
             .find(|(_, _, upper)| hook_ts <= *upper)
             .copied();
         if let Some(entry) = pruned {
-            self.newcomer_gap_pids.remove(&entry);
-            self.consumed_leader_exit_events.insert((pid, hook_ts));
+            self.newcomer.newcomer_gap_pids.remove(&entry);
+            self.leader_exit
+                .consumed_leader_exit_events
+                .insert((pid, hook_ts));
             return true;
         }
         false
@@ -134,7 +147,7 @@ impl Engine {
             .refresh_queue
             .get(&pid)
             .and_then(|request| request.first_seen_ns);
-        let mark = self.newcomer_first_seen.get(&pid).copied();
+        let mark = self.newcomer.newcomer_first_seen.get(&pid).copied();
         let diff_seen = mark.flatten();
         let seen = match (refresh_seen, diff_seen) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -142,9 +155,10 @@ impl Engine {
             (None, Some(b)) => Some(b),
             (None, None) => None,
         };
-        self.newcomer_ages
+        self.newcomer
+            .newcomer_ages
             .note_admitted(newcomer_age_ms(seen, now_ns));
-        self.newcomer_first_seen.remove(&pid);
-        self.newcomer_counted.remove(&pid);
+        self.newcomer.newcomer_first_seen.remove(&pid);
+        self.newcomer.newcomer_counted.remove(&pid);
     }
 }

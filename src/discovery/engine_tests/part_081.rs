@@ -138,7 +138,7 @@
     pub(crate) fn fixture() -> (Engine, Io) {
         let mut engine = Engine::empty();
         engine.scope = Scope::System;
-        engine.frame_work_budget_ns = 100_000_000;
+        engine.frame.frame_work_budget_ns = 100_000_000;
         engine
             .views
             .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
@@ -195,7 +195,7 @@
     pub(crate) fn seed(engine: &mut Engine, io: &mut Io) {
         assert!(service(engine, io).is_empty());
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             1,
             "production service must preseed an original admitted view"
         );
@@ -350,10 +350,10 @@
         let mut accepted = verify(&mut engine, &mut io);
         assert_eq!(accepted.len(), 1);
         let first = accepted.pop().unwrap();
-        if engine.trace_seeds.is_empty() {
+        if engine.trace.trace_seeds.is_empty() {
             assert!(service(&mut engine, &mut io).is_empty());
         }
-        assert_eq!(engine.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
         assert_eq!(calls(&io, io.proof.test_time() + 1, 11, 0), 1);
         assert!(service(&mut engine, &mut io).is_empty());
         empty(&io);
@@ -372,12 +372,12 @@
         let first = accepted.pop().unwrap();
         // Cancel any automatic prior-link candidate before sampling the renamed
         // link. The same original admitted ProcessView/pidfd remains in custody.
-        for id in engine.trace_seeds.keys().copied().collect::<Vec<_>>() {
+        for id in engine.trace.trace_seeds.keys().copied().collect::<Vec<_>>() {
             engine.drop_trace_seed(id);
         }
         io.link = b"/renamed/fixture".to_vec();
         assert!(service(&mut engine, &mut io).is_empty());
-        assert_eq!(engine.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
         assert_eq!(calls(&io, io.proof.test_time() + 1, 11, 0), 1);
         assert!(service(&mut engine, &mut io).is_empty());
         empty(&io);
@@ -435,7 +435,7 @@
     fn detailed_proof_owned_initial_exec_requires_new_seed() {
         let (_, mut io) = fixture();
         let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
-        engine.frame_work_budget_ns = 100_000_000;
+        engine.frame.frame_work_budget_ns = 100_000_000;
         seed(&mut engine, &mut io);
         engine.owned_initial_exec = Some(OwnedInitialExec {
             view: ProcessViewId(0),
@@ -451,7 +451,7 @@
         io.proof.test_set_time(50);
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(
-            !engine.trace_seeds.is_empty(),
+            !engine.trace.trace_seeds.is_empty(),
             "a successor requires a genuinely new sample"
         );
     }
@@ -474,7 +474,7 @@
         seed(&mut engine, &mut io);
         engine.views.clear();
         service(&mut engine, &mut io);
-        assert!(engine.trace_seeds.is_empty());
+        assert!(engine.trace.trace_seeds.is_empty());
         assert_eq!(io.proof.usage(), (0, 0));
     }
     #[test]
@@ -499,10 +499,10 @@
         engine
             .with_trace_frame(&mut io, |engine, io, work| {
                 let outer = engine
-                    .trace_frame_deadline_ns
+                    .trace.trace_frame_deadline_ns
                     .expect("trace must establish existing frame deadline");
                 engine.with_live_frame(|inner| {
-                    assert_eq!(inner.frame_deadline_ns, Some(outer));
+                    assert_eq!(inner.frame.frame_deadline_ns, Some(outer));
                     Ok(())
                 })?;
                 io.proof.test_set_time(6_000_000);
@@ -512,7 +512,7 @@
                 Ok(())
             })
             .unwrap();
-        assert_eq!(engine.frame_deadline_ns, None);
+        assert_eq!(engine.frame.frame_deadline_ns, None);
     }
     #[test]
     fn detailed_proof_full_pool_skips_unneeded_health_reads() {
@@ -546,7 +546,7 @@
             assert_eq!(calls(&io, 20, 11, 0), 1);
             io.cookie.set(Some(11));
             assert!(service(&mut engine, &mut io).is_empty());
-            assert_eq!(engine.trace_seeds.len(), 1);
+            assert_eq!(engine.trace.trace_seeds.len(), 1);
             assert_eq!(io.proof.usage(), (1, 14));
         }
     }
@@ -573,7 +573,7 @@
             io.proof = ProofSession::test_scope(&scope, agreeing);
             io.proof.test_set_time(6);
             assert!(service(&mut engine, &mut io).is_empty());
-            assert!(engine.trace_seeds.is_empty());
+            assert!(engine.trace.trace_seeds.is_empty());
             assert_eq!(io.proof.usage(), (0, 0));
             assert_eq!(
                 io.health_reads.get(),
@@ -585,7 +585,7 @@
         // charged, unsampled and unpublishable until the later C2 protocol.
         let (mut engine, mut io) = cgroup_fixture();
         assert!(service(&mut engine, &mut io).is_empty());
-        assert_eq!(engine.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
         assert_eq!(io.proof.usage(), (1, 0));
         no_cgroup_io(&io);
         let (mut engine, mut io) = fixture();
@@ -629,10 +629,10 @@
         io.expire_on_sample.set(Some(1));
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(io.samples.get(), 1);
-        assert_eq!(engine.trace_seeds.len(), 1);
-        assert_eq!(engine.trace_view_cursor, 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_view_cursor, 1);
         assert!(
-            matches!(engine.trace_phase, TracePhase::Seeding),
+            matches!(engine.trace.trace_phase, TracePhase::Seeding),
             "expiry retains the next phase opportunity"
         );
         assert_eq!(
@@ -641,7 +641,7 @@
             "ordinary delivery proceeds after expiry"
         );
         assert!(service(&mut engine, &mut io).is_empty());
-        assert_eq!(engine.trace_seeds.len(), 3);
+        assert_eq!(engine.trace.trace_seeds.len(), 3);
         assert_eq!(io.samples.get(), 3);
         assert_eq!(
             io.health_reads.get(),
@@ -655,11 +655,11 @@
         let mut leaked = None;
         engine
             .with_trace_frame(&mut io, |engine, io, work| {
-                let deadline = engine.frame_deadline_ns;
+                let deadline = engine.frame.frame_deadline_ns;
                 let allocation = work.clone();
                 engine.with_trace_frame(io, |inner, io, nested| {
                     assert!(nested.same_allocation(&allocation));
-                    assert_eq!(inner.frame_deadline_ns, deadline);
+                    assert_eq!(inner.frame.frame_deadline_ns, deadline);
                     inner.service_trace_images(io, nested, |_| {});
                     Ok(())
                 })?;
@@ -728,7 +728,7 @@
         engine.service_trace_images(&io, &mut terminal, |seed| accepted.push(seed));
         assert_eq!(accepted.len(), 1);
         assert_eq!(io.samples.get(), 1);
-        assert!(engine.trace_seeds.is_empty());
+        assert!(engine.trace.trace_seeds.is_empty());
         assert!(
             terminal.same_allocation(
                 &engine.begin_trace_terminal_work(std::time::Duration::from_secs(5))
@@ -817,11 +817,11 @@
         drop(held);
         for _ in 0..6 {
             service(&mut engine, &mut io);
-            if !engine.trace_seeds.is_empty() {
+            if !engine.trace.trace_seeds.is_empty() {
                 break;
             }
         }
-        assert_eq!(engine.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
         assert_eq!(io.health_reads.get(), 1);
     }
     #[test]
@@ -838,11 +838,11 @@
             .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
         let before = io.health_reads.get();
         assert!(service(&mut engine, &mut io).is_empty());
-        assert!(engine.trace_seeds.is_empty());
+        assert!(engine.trace.trace_seeds.is_empty());
         assert_eq!(io.health_reads.get(), before);
         assert_eq!(io.proof.usage(), (16384, 14));
         drop(accepted);
         service(&mut engine, &mut io);
-        assert_eq!(engine.trace_seeds.len(), 1);
+        assert_eq!(engine.trace.trace_seeds.len(), 1);
         drop(held);
     }

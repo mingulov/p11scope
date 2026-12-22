@@ -12,7 +12,7 @@ fn prearm_unknown_first_stop_preserves_pre_stop_close() {
     let mut engine = fixture.discover_prearm_before_load();
     assert!(engine.has_prearm_watches());
     let watch_id = engine
-        .prearm
+        .prearm_watch.prearm
         .watches()
         .keys()
         .next()
@@ -244,7 +244,7 @@ pub(crate) fn prearm_mapped_engine_with_declared_stamps(
     engine.publish_current_capture_facts().unwrap();
     engine.set_scope_start_ns(Some(50));
     let keys: Vec<_> = engine
-        .prearm
+        .prearm_watch.prearm
         .watches()
         .values()
         .flat_map(|watch| watch.declared().iter().copied())

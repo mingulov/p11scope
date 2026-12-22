@@ -41,7 +41,7 @@ fn run_learned_table_merge_cap_overflow_is_counted() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     let stored = engine
-        .run_learned_modules
+        .learn.run_learned_modules
         .iter()
         .find(|module| module.path == path)
         .expect("the over-cap proof still files its module");
@@ -57,15 +57,15 @@ fn run_learned_table_merge_cap_overflow_is_counted() {
 fn run_learned_harvest_dirties_flag_only_union_changes() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     let (dir, sleeper, mut engine, key, path) = learned_tables_engine_with(None);
-    assert_eq!(engine.run_learned_modules.len(), 1);
-    assert_eq!(engine.run_learned_modules[0].decoder_abi, None);
-    engine.learned_unapplied = false;
-    engine.learned_frame_owed = false;
-    engine.plan_rebuild_stable = true;
+    assert_eq!(engine.learn.run_learned_modules.len(), 1);
+    assert_eq!(engine.learn.run_learned_modules[0].decoder_abi, None);
+    engine.learn.learned_unapplied = false;
+    engine.learn.learned_frame_owed = false;
+    engine.publish.plan_rebuild_stable = true;
     let backing = dir.path().join("libgetteronly.so");
     let mut pins = real_scan_pin(&backing, None, 400, &"ef".repeat(32));
     let object = pins.pinned().next().expect("one pin").id;
-    let mut module = engine.run_learned_modules[0].clone();
+    let mut module = engine.learn.run_learned_modules[0].clone();
     module.view = ProcessViewId(11);
     module.decoder_abi = Some(scopekit_elf::ElfAbi::Lp64);
     let proofs = vec![OwnedLearnProof {
@@ -78,12 +78,12 @@ fn run_learned_harvest_dirties_flag_only_union_changes() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.run_learned_modules[0].decoder_abi,
+        engine.learn.run_learned_modules[0].decoder_abi,
         Some(scopekit_elf::ElfAbi::Lp64),
         "the union fills the ABI in"
     );
     assert!(
-        engine.learned_unapplied && engine.learned_frame_owed && !engine.plan_rebuild_stable,
+        engine.learn.learned_unapplied && engine.learn.learned_frame_owed && !engine.publish.plan_rebuild_stable,
         "a flag-only union change still owes the frame and the apply"
     );
     let _ = key;
@@ -125,7 +125,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -134,7 +134,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         .views
         .push(ProcessView::open(ProcessViewId(5), retained_pid).expect("retained view opens"));
     const WATCH_PID: u32 = 424242;
-    engine.owned_watch_unproven.insert(
+    engine.owned_watch.owned_watch_unproven.insert(
         WATCH_PID,
         OwnedWatchEntry {
             scans: 3,
@@ -162,7 +162,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         "the candidate staged (the prompt path runs past fresh == 0)"
     );
     let entry = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .get(&WATCH_PID)
         .expect("the watch member is still tracked");
     assert_eq!(
@@ -312,7 +312,7 @@ fn owned_loader_prearm_refuses_a_run_cgroup_missing_the_child() {
     std::fs::write(dir.path().join("cgroup.procs"), "99999999\n").unwrap();
     let mut engine = Engine::empty();
     engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -345,7 +345,7 @@ fn owned_initial_exec_preserves_the_prearm_until_later_loader_discovery() {
     );
     assert!(engine.loader_registry.context(context).is_some());
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "an EXEC is not a loader hit"
     );
     assert_eq!(engine.loader_discovery().initial_set_capture.eligible, 0);
@@ -356,12 +356,12 @@ fn owned_initial_exec_preserves_the_prearm_until_later_loader_discovery() {
     add.announced_count = 1;
     session.counters.loader_hits = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![add]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
-    assert_eq!(engine.loader_records_accepted, 1);
-    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(session.detached.is_empty());
     assert!(
         engine
@@ -376,7 +376,7 @@ fn owned_initial_exec_preserves_the_prearm_until_later_loader_discovery() {
             .any(|export| export.abi == HookAbi::FunctionList)
     );
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
-    assert!(!engine.retirement_intents.contains_key(&ProcessViewId(0)));
+    assert!(!engine.retire.retirement_intents.contains_key(&ProcessViewId(0)));
     assert!(
         !engine
             .refresh_queue
@@ -404,7 +404,7 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -499,7 +499,7 @@ fn owned_initial_exec_acknowledgment_cannot_cover_a_later_exec() {
     add.announced_count = 1;
     session.counters.loader_hits = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![add]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     // Rechecking the same direct executable cannot create a second token.
     engine
         .revalidate_owned_session_with(&child, &mut session, &mut Engine::collect_discovery_records)
@@ -517,8 +517,8 @@ fn owned_initial_exec_acknowledgment_cannot_cover_a_later_exec() {
         1
     );
     assert_eq!(engine.capture_facts().discovery_truncated, 1);
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
 }
 
 #[test]
@@ -544,7 +544,7 @@ fn owned_initial_exec_requires_an_unbroken_discovery_stream() {
                 apply_ordinary_batch(&mut engine, &mut session, vec![unknown]).unwrap();
             }
             "decrease" => {
-                engine.counter_snapshot.loader_hits = 1;
+                engine.publish.counter_snapshot.loader_hits = 1;
                 apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
             }
             "read" => {
@@ -642,7 +642,7 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
     engine.views.push(view);
     let mut session = ScriptedSession::default();
@@ -711,7 +711,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     engine.scope = crate::scope::cgroup(scope_dir.path()).unwrap();
     engine.seed_initial_cgroup_views();
     engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert!(
         engine
@@ -745,7 +745,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     apply_ordinary_batch(&mut engine, &mut session, overflow_batch).unwrap();
 
     assert_eq!(engine.discovery_truncated, 1);
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     assert!(
         engine
             .counters
@@ -786,7 +786,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         engine.discovery_truncated, 1,
         "the full-queue retry counts no further loss"
     );
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
 
     // Free capacity after the earlier work settles. No fresh lifecycle event
     // rescues the owner: ordinary later batches must service its owed refresh.
@@ -812,7 +812,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         engine.discovery_truncated, 1,
         "retrying owed work loses no new record"
     );
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
 }
 
 /// H6 slice 1 fixture: a live child mapping a provider that publishes a real

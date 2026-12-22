@@ -261,7 +261,7 @@ fn prefault_seam_refuses_without_custody() {
 fn prefault_seam_honours_the_frame_deadline() {
     let (_dir, path, _file) = prefault_fixture_file();
     let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
-    engine.frame_deadline_ns = Some(1);
+    engine.frame.frame_deadline_ns = Some(1);
     assert!(engine.frame_work_exhausted(), "the frame is already spent");
     engine.prefault_manifest_getter_data(view_id, &[(object, 0, "C_GetFunctionList".into())]);
     assert_eq!(
@@ -283,7 +283,7 @@ fn prefault_seam_honours_the_frame_deadline() {
 fn prefault_seam_entry_gate_skips_maps_and_work_when_frame_spent() {
     let (_dir, path, _file) = prefault_fixture_file();
     let (mut engine, view_id, object, _addr, len, base) = prefault_fixture_engine(&path);
-    engine.frame_deadline_ns = Some(1);
+    engine.frame.frame_deadline_ns = Some(1);
     assert!(engine.frame_work_exhausted(), "the frame is already spent");
     let attempted_before = engine.budget.attempted_io_bytes();
     let work_before = engine.budget.work_units_count();
@@ -317,7 +317,10 @@ fn prefault_scripted_run(
 ) {
     use crate::discovery::engine::getter::prefault::PrefaultGateSources;
     use std::cell::Cell;
-    let deadline = engine.frame_deadline_ns.expect("frame deadline installed");
+    let deadline = engine
+        .frame
+        .frame_deadline_ns
+        .expect("frame deadline installed");
     let now_calls = Cell::new(0usize);
     let budget_calls = Cell::new(0usize);
     let sources = PrefaultGateSources {
@@ -363,7 +366,7 @@ fn prefault_seam_frame_gate_stops_the_second_chunk() {
         0,
         "no pages resident before"
     );
-    engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    engine.frame.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
     let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(&mut engine, view_id, object, Some(3), None);
     assert_eq!(
@@ -419,7 +422,7 @@ fn prefault_two_range_gate_run(
         0,
         "no pages resident before"
     );
-    engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    engine.frame.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
     let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(
         &mut engine,
@@ -500,7 +503,7 @@ fn prefault_seam_budget_deadline_stops_the_second_chunk() {
         0,
         "no pages resident before"
     );
-    engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    engine.frame.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
     let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(&mut engine, view_id, object, None, Some(2));
     assert_eq!(resident_page_count(addr, 64 * 1024), 16, "first chunk read");

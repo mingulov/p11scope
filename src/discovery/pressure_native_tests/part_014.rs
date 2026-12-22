@@ -41,7 +41,7 @@ fn pressure_live256_unparked_head_control_admits() {
         .unwrap_or_else(|error| panic!("{WHAT}: start_session failed: {error:#}"));
     println!("t8: {WHAT}: capture live after {:?}", started.elapsed());
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: capture startup arms nothing"
     );
 
@@ -64,7 +64,7 @@ fn pressure_live256_unparked_head_control_admits() {
         Population::spawn_on(fixtures, 256, LIVE_REPEAT, false, false, Some(LIVE_REPEAT2));
     assert_eq!(population.children.len(), 256);
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: no arming before the first drain"
     );
     std::fs::write("/sys/fs/cgroup/cgroup.procs", this.to_string())
@@ -112,7 +112,7 @@ fn pressure_live256_unparked_head_control_admits() {
     // The same armed checkpoint as the twin. Passes and attempts are
     // observations only: the cgroup scope admits no ambient to park, so
     // they reflect owned-only service.
-    assert_eq!(engine.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+    assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
     assert_eq!(
         minted_ids(&engine),
         (1..=256).collect::<BTreeSet<_>>(),
@@ -122,10 +122,10 @@ fn pressure_live256_unparked_head_control_admits() {
     assert_no_episode_loss(&engine, WHAT);
     println!(
         "t8: {WHAT}: armed checkpoint: passes={} attempts={} arms={} scans={}",
-        engine.pressure_service_passes,
-        engine.pressure_attempts,
-        engine.loader_arms,
-        engine.deep_scans
+        engine.pressure.pressure_service_passes,
+        engine.pressure.pressure_attempts,
+        engine.loader.loader_arms,
+        engine.turnover.deep_scans
     );
 
     // The broken precondition: no request-map refill, so the map stays
@@ -231,7 +231,7 @@ fn pressure_live256_unparked_head_control_admits() {
         "{WHAT}: the unparked head consumes a request"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: the unparked head drops nothing"
     );
 
@@ -242,7 +242,7 @@ fn pressure_live256_unparked_head_control_admits() {
     );
     assert_no_episode_loss(&engine, WHAT);
     assert_eq!(
-        engine.loader_arms, 256,
+        engine.loader.loader_arms, 256,
         "{WHAT}: the admitted head consumes no loader ticket"
     );
     assert_eq!(
@@ -288,8 +288,8 @@ fn pressure_live256_unparked_head_control_admits() {
         .refresh_queue
         .last_serial_for_test()
         .saturating_sub(serial_before);
-    let passes_end = engine.pressure_service_passes;
-    let attempts_end = engine.pressure_attempts;
+    let passes_end = engine.pressure.pressure_service_passes;
+    let attempts_end = engine.pressure.pressure_attempts;
     population.terminate_all(WHAT, &|_| 0);
     drop(session);
     drop(engine);

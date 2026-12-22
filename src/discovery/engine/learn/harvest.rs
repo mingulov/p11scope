@@ -229,7 +229,7 @@ impl Engine {
         // (first 5-tuple match wins; a decoder-ABI mismatch against
         // it files beside, never into), so the cap below holds
         // without exceptions.
-        let will_push = match self.run_learned_modules.iter().find(|known| {
+        let will_push = match self.learn.run_learned_modules.iter().find(|known| {
             known.view == module.view
                 && known.mount_namespace == module.mount_namespace
                 && known.key == module.key
@@ -243,9 +243,10 @@ impl Engine {
             ),
         };
         if will_push
-            && self.run_learned_modules.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP
+            && self.learn.run_learned_modules.len()
+                >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP
         {
-            self.learned_cap_skipped = self.learned_cap_skipped.saturating_add(1);
+            self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 crate::render::LEARNED_TABLE_CAP_REASON,
@@ -311,7 +312,8 @@ impl Engine {
                 allowance,
             );
             if refused > 0 {
-                self.run_learned_alias_refused = self
+                self.learn.run_learned_alias_refused = self
+                    .learn
                     .run_learned_alias_refused
                     .saturating_add(u64::try_from(refused).unwrap_or(u64::MAX));
                 if crate::run::capture_diagnostics_on() {
@@ -393,8 +395,8 @@ impl Engine {
                 }
             }
         }
-        let before = self.run_learned_modules.clone();
-        let drops_before = self.merge_tables_dropped;
+        let before = self.learn.run_learned_modules.clone();
+        let drops_before = self.learn.merge_tables_dropped;
         // Display shape for the diagnostics below (normalization
         // keeps the path and the table/interface counts, so this
         // matches the incoming proof exactly).
@@ -404,7 +406,7 @@ impl Engine {
         // The harvest merges its own store field directly (a method
         // call would borrow all of `self` twice); the absorb below is
         // the same counting choke as `merge_tables_marked`.
-        let overflow = merge_scanned_module(&mut self.run_learned_modules, module);
+        let overflow = merge_scanned_module(&mut self.learn.run_learned_modules, module);
         self.absorb_merge_overflow(overflow);
         if crate::run::capture_diagnostics_on() {
             eprintln!(
@@ -412,25 +414,25 @@ impl Engine {
                 display_path,
                 display_tables,
                 display_interfaces,
-                self.run_learned_modules.len(),
+                self.learn.run_learned_modules.len(),
             );
-            let fresh_drops = self.merge_tables_dropped.saturating_sub(drops_before);
+            let fresh_drops = self.learn.merge_tables_dropped.saturating_sub(drops_before);
             if fresh_drops > 0 {
                 eprintln!(
                     "p11scope: run-learned tables for {}: {} table{} past the per-module cap dropped ({} total)",
                     display_path,
                     fresh_drops,
                     if fresh_drops == 1 { "" } else { "s" },
-                    self.merge_tables_dropped,
+                    self.learn.merge_tables_dropped,
                 );
             }
         }
-        if self.run_learned_modules == before {
+        if self.learn.run_learned_modules == before {
             return;
         }
-        self.plan_rebuild_stable = false;
-        self.learned_unapplied = true;
-        self.learned_frame_owed = true;
+        self.publish.plan_rebuild_stable = false;
+        self.learn.learned_unapplied = true;
+        self.learn.learned_frame_owed = true;
         self.note_facts_mutated();
     }
 }

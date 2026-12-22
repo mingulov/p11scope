@@ -9,7 +9,7 @@
 #[test]
 fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let pid = engine.views[0].pid();
     // A second live provider view with no loader contexts: the episode's
     // first selection. Its retirement advances the foreign journal below.
@@ -17,7 +17,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     // The foreign journal pends with an incomplete batch before the head
     // parks; the nested pull it triggers must divert, never dispatch.
     engine
@@ -64,11 +64,11 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         .expect("pressure service keeps the batch alive");
     assert!(records.is_empty(), "the first opportunity parks everything");
     assert_eq!(
-        engine.pressure_service_passes, 1,
+        engine.pressure.pressure_service_passes, 1,
         "the first opportunity runs one selected transaction"
     );
     assert_eq!(
-        engine.pressure_attempts, 1,
+        engine.pressure.pressure_attempts, 1,
         "the live selection rescans: a real attempt"
     );
     assert_eq!(engine.discovery_truncated, 0, "rotation refuses nothing");
@@ -103,7 +103,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the diverted loader keeps its terminal validation"
     );
     assert!(
-        engine.terminal_journal.is_some(),
+        engine.terminal.terminal_journal.is_some(),
         "the blocked terminal journal stays pending"
     );
     assert!(
@@ -115,7 +115,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     // The test drives the re-parked prefix the way the batch route does. A
     // drain would snapshot the session's loader-hit counter; the direct
     // pass sets the same authority explicitly.
-    engine.counter_snapshot.loader_hits = 1;
+    engine.publish.counter_snapshot.loader_hits = 1;
     let mut records = std::mem::take(&mut engine.pending_discovery_records);
     engine
         .process_discovery_records(
@@ -128,11 +128,11 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         )
         .expect("the next opportunity continues the rotation");
     assert_eq!(
-        engine.pressure_service_passes, 2,
+        engine.pressure.pressure_service_passes, 2,
         "rotation runs one transaction per opportunity"
     );
     assert_eq!(
-        engine.pressure_attempts, 2,
+        engine.pressure.pressure_attempts, 2,
         "the stale completion is the second real attempt"
     );
     assert_eq!(
@@ -162,14 +162,14 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the prefix and the diverted pull both dispatched"
     );
     assert_eq!(
-        engine.loader_records_accepted, 1,
+        engine.loader.loader_records_accepted, 1,
         "the diverted terminal loader still applied"
     );
     engine
         .drain_discovery_from(&mut session)
         .expect("the next frame resolves the continued journal");
     assert!(
-        engine.terminal_journal.is_none(),
+        engine.terminal.terminal_journal.is_none(),
         "the continued journal genuinely resolves"
     );
     assert!(
@@ -192,7 +192,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
 #[test]
 fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
     engine.proc_root = proc_root.path().to_path_buf();
     let pid = engine.views[0].pid();
@@ -200,7 +200,7 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -266,11 +266,11 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
         )
         .expect("pressure service keeps the batch alive");
     assert_eq!(
-        engine.pressure_service_passes, 1,
+        engine.pressure.pressure_service_passes, 1,
         "one opportunity runs one selected transaction"
     );
     assert_eq!(
-        engine.pressure_attempts, 1,
+        engine.pressure.pressure_attempts, 1,
         "the live selection rescans: a real attempt"
     );
     assert_eq!(
@@ -310,7 +310,7 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
 #[test]
 fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
     engine.proc_root = proc_root.path().to_path_buf();
     let pid = engine.views[0].pid();
@@ -318,7 +318,7 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -372,7 +372,7 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
         )
         .expect("pressure service keeps the batch alive");
     assert_eq!(
-        engine.pressure_service_passes, 1,
+        engine.pressure.pressure_service_passes, 1,
         "one opportunity runs one selected transaction"
     );
     assert_eq!(
@@ -403,7 +403,7 @@ fn terminal_retained_exit_for_later_refusal_files_the_refresh_loss() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
     let pid = FAKE_PID_FLOOR + 40_010;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+    engine.terminal.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
         owner: LoaderContextId::from_case_id(0),
         exports: Vec::new(),
     }));
@@ -415,7 +415,7 @@ fn terminal_retained_exit_for_later_refusal_files_the_refresh_loss() {
         .retain_terminal_batch(vec![exit], false, 0)
         .expect("the incomplete batch retains");
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, 3_000_000)),
         "the retain seeds the ledger before anything dispatches"
     );
     let mut exec = exec_record_for(pid);
@@ -434,7 +434,7 @@ fn terminal_retained_exit_for_later_refusal_files_the_refresh_loss() {
     );
     assert_eq!(
         engine
-            .terminal_batch
+            .terminal.terminal_batch
             .as_ref()
             .expect("the incomplete batch survives the batch")
             .len(),
@@ -450,7 +450,7 @@ fn terminal_retained_stale_exit_for_later_refusal_still_defers_unfinished() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
     let pid = FAKE_PID_FLOOR + 40_011;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+    engine.terminal.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
         owner: LoaderContextId::from_case_id(0),
         exports: Vec::new(),
     }));
@@ -488,7 +488,7 @@ fn terminal_restored_exit_for_later_refusal_files_the_refresh_loss() {
     let pid = FAKE_PID_FLOOR + 40_012;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     let owner = LoaderContextId::from_case_id(0);
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: false,
         retry_used: false,
@@ -505,7 +505,7 @@ fn terminal_restored_exit_for_later_refusal_files_the_refresh_loss() {
         .install_terminal_batch(batch, vec![exit])
         .expect("the restore installs");
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, 3_000_000)),
         "the install seeds the ledger before anything dispatches"
     );
     let mut exec = exec_record_for(pid);
@@ -524,7 +524,7 @@ fn terminal_restored_exit_for_later_refusal_files_the_refresh_loss() {
     );
     assert_eq!(
         engine
-            .terminal_batch
+            .terminal.terminal_batch
             .as_ref()
             .expect("the installed batch survives the batch")
             .len(),
@@ -541,7 +541,7 @@ fn terminal_restored_stale_exit_for_later_refusal_still_defers_unfinished() {
     let pid = FAKE_PID_FLOOR + 40_013;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     let owner = LoaderContextId::from_case_id(0);
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: false,
         retry_used: false,

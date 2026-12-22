@@ -91,7 +91,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         .unwrap_or_else(|error| panic!("{WHAT}: start_session failed: {error:#}"));
     println!("t8: {WHAT}: capture live after {:?}", started.elapsed());
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: capture startup arms nothing"
     );
 
@@ -115,7 +115,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         Population::spawn_on(fixtures, 256, LIVE_REPEAT, false, false, Some(LIVE_REPEAT2));
     assert_eq!(population.children.len(), 256);
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: no arming before the first drain"
     );
     std::fs::write("/sys/fs/cgroup/cgroup.procs", this.to_string())
@@ -169,7 +169,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // scope admits no ambient EXEC to park, so they reflect owned-only
     // service (the positive tolerates the same); only the deferral's own
     // deltas pin zero transactions/attempts.
-    assert_eq!(engine.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+    assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
     assert_eq!(
         minted_ids(&engine),
         (1..=256).collect::<BTreeSet<_>>(),
@@ -179,17 +179,17 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     assert_no_episode_loss(&engine, WHAT);
     println!(
         "t8: {WHAT}: armed checkpoint: passes={} attempts={} arms={} scans={}",
-        engine.pressure_service_passes,
-        engine.pressure_attempts,
-        engine.loader_arms,
-        engine.deep_scans
+        engine.pressure.pressure_service_passes,
+        engine.pressure.pressure_attempts,
+        engine.loader.loader_arms,
+        engine.turnover.deep_scans
     );
     assert!(
         engine.exec_rearm_views.is_empty(),
         "{WHAT}: no rearm markers before the deferral"
     );
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "{WHAT}: arming queues no retirements"
     );
     let armed_views = engine
@@ -327,9 +327,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // deferral is observed. No nested ring pull can run here: with
     // every candidate blocked, no service pass runs to invoke the
     // collector, so the batch in hand is the whole input.
-    let passes_before_dispatch = engine.pressure_service_passes;
-    let attempts_before_dispatch = engine.pressure_attempts;
-    let scans_before_dispatch = engine.deep_scans;
+    let passes_before_dispatch = engine.pressure.pressure_service_passes;
+    let attempts_before_dispatch = engine.pressure.pressure_attempts;
+    let scans_before_dispatch = engine.turnover.deep_scans;
     let mut queued: Vec<QueuedDiscoveryRecord> = head_records
         .into_iter()
         .map(|record| QueuedDiscoveryRecord {
@@ -382,7 +382,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: a deferred head leaves no request behind"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: a deferred head drops no age; it samples at admission"
     );
     assert!(
@@ -406,19 +406,19 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: the deferred head holds no view before service"
     );
     assert_eq!(
-        engine.loader_arms, 256,
+        engine.loader.loader_arms, 256,
         "{WHAT}: the deferred head arms nothing before service"
     );
     assert_eq!(
-        engine.deep_scans, scans_before_dispatch,
+        engine.turnover.deep_scans, scans_before_dispatch,
         "{WHAT}: the all-blocked deferral runs zero safe scans"
     );
     assert_eq!(
-        engine.pressure_attempts, attempts_before_dispatch,
+        engine.pressure.pressure_attempts, attempts_before_dispatch,
         "{WHAT}: no selection was ever attempted"
     );
     assert_eq!(
-        engine.pressure_service_passes, passes_before_dispatch,
+        engine.pressure.pressure_service_passes, passes_before_dispatch,
         "{WHAT}: the deferral runs no service transaction"
     );
     // No capacity reset: every obligation survives identical.
@@ -458,7 +458,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         }
     }
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "{WHAT}: the blocked pass queues no retirements"
     );
 
@@ -499,11 +499,11 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: the suffix starts with all 256 obligations live"
     );
     assert_eq!(
-        engine.loader_arms, 256,
+        engine.loader.loader_arms, 256,
         "{WHAT}: the suffix starts with no arming past the checkpoint"
     );
-    let probation_before_suffix = engine.probationary_completions;
-    let scans_before_suffix = engine.deep_scans;
+    let probation_before_suffix = engine.turnover.probationary_completions;
+    let scans_before_suffix = engine.turnover.deep_scans;
     // At-capacity identity: the exact resident view set enters the
     // suffix here. A lost view is not a retirement: the per-tick
     // census fails on any membership change, so drops can never hide
@@ -610,7 +610,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             engine.refresh_queue.len(),
             engine.views.len(),
             census.minted_after,
-            engine.loader_arms,
+            engine.loader.loader_arms,
             census.prepares_ok,
             census.removes_ok,
             census.implicit_retires,
@@ -622,9 +622,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 HeadLatch::Admitted { .. } => "Q",
                 HeadLatch::Serviced => "S",
             },
-            engine.deep_scans,
+            engine.turnover.deep_scans,
             engine.discovery_truncated,
-            engine.newcomer_ages.dropped_unknown
+            engine.newcomer.newcomer_ages.dropped_unknown
         );
     }
     assert!(
@@ -632,7 +632,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: the suffix reached a live floor below the checkpoint (FIFO progress)"
     );
     assert!(
-        engine.deep_scans > scans_before_suffix,
+        engine.turnover.deep_scans > scans_before_suffix,
         "{WHAT}: the suffix performed scan work"
     );
     // The deferral is sticky: later service never erases the unfinished
@@ -646,7 +646,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: later service files no truncation"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: later service drops no age"
     );
     assert_eq!(
@@ -675,7 +675,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // while leaving no queue record, so any dropped-pass row fails
     // the cell (no aggregate and no published gap).
     assert!(
-        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        dropped_pass_total(&engine) == 0 && engine.newcomer.dropped_pass_gap.is_none(),
         "{WHAT}: the suffix files no dropped pass"
     );
     // At-capacity wait (negative control, part 2): all 256 owned
@@ -720,7 +720,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: every head view stays arming-gated at capacity"
     );
     assert_eq!(
-        engine.probationary_completions, probation_before_suffix,
+        engine.turnover.probationary_completions, probation_before_suffix,
         "{WHAT}: no probationary completion without a queued request"
     );
     assert_no_ambient_arms(&engine, &owned2, WHAT);
@@ -761,7 +761,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     }
     println!("t8: {WHAT}: head latch after post-suffix drain: {latch:?}");
     assert!(
-        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        dropped_pass_total(&engine) == 0 && engine.newcomer.dropped_pass_gap.is_none(),
         "{WHAT}: the post-suffix drain files no dropped pass"
     );
     for child in &population.children {
@@ -791,7 +791,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // removed from the population so the final teardown neither reaps
     // it twice nor waits on its gate.
     let truncated_before_kill = engine.discovery_truncated;
-    let exit_ended_before_kill = engine.exit_ended_truncations;
+    let exit_ended_before_kill = engine.loader.exit_ended_truncations;
     assert_ne!(
         population.children[0].role, "head",
         "{WHAT}: the sacrificed child is an owned provider, never the head"
@@ -832,8 +832,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // each counted tick first waits out the actual close, within the
     // same settle deadline the episode settles use.
     let kill_instant = Instant::now();
-    let dropped_before_kill = engine.newcomer_ages.dropped_unknown;
-    let probation_before_kill = engine.probationary_completions;
+    let dropped_before_kill = engine.newcomer.newcomer_ages.dropped_unknown;
+    let probation_before_kill = engine.turnover.probationary_completions;
     // Admission is head SERVICE (first request), not view appearance:
     // a tracking view for the deferred head is legitimate observer
     // behaviour (ruling). The latch carried through suffix and gap
@@ -853,7 +853,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         // Sampled before the wait: the wait drains the ticket, so a
         // post-wait sample is always false and the freed-slot input
         // below would be dead.
-        let ticket_before = engine.pending_global_retirement.is_some();
+        let ticket_before = engine.retire.pending_global_retirement.is_some();
         let tick_wait =
             wait_for_global_retirement(&mut engine, &mut session, &mut waits, tick, WHAT);
         engine
@@ -884,7 +884,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         // judges admission, serviced-completion lineage judges
         // service.
         let freed_slot =
-            slot_freed_this_tick(ticket_before, engine.pending_global_retirement.is_some());
+            slot_freed_this_tick(ticket_before, engine.retire.pending_global_retirement.is_some());
         let kill_out = kill_quantum_post(&engine, head_pid, kill_floor, &latch, freed_slot);
         latch = kill_out.latch;
         if let Some(violation) = kill_out.violation {
@@ -898,7 +898,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             }
         }
         kill_floor = engine.refresh_queue.refresh_ledger().len();
-        let ticket = engine.pending_global_retirement.as_ref();
+        let ticket = engine.retire.pending_global_retirement.as_ref();
         if link_total == 0
             && let Some(total) = ticket.and_then(|ticket| ticket.link_total_for_test())
         {
@@ -908,8 +908,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             ticket_present: ticket.is_some(),
             batch: ticket.and_then(|ticket| ticket.batch_status_for_test()),
             worker_running: session.cleanup_worker_running_for_test(),
-            retirements_queued: !engine.pending_retirements.is_empty(),
-            rejected_keys_queued: !engine.pending_rejected_keys.is_empty(),
+            retirements_queued: !engine.retire.pending_retirements.is_empty(),
+            rejected_keys_queued: !engine.retire.pending_rejected_keys.is_empty(),
         });
         let elapsed_ms = u64::try_from(kill_instant.elapsed().as_millis()).unwrap_or(u64::MAX);
         println!(
@@ -945,17 +945,17 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 // may legitimately exist; arming is pinned every tick
                 // above).
                 assert_eq!(
-                    engine.probationary_completions, probation_before_kill,
+                    engine.turnover.probationary_completions, probation_before_kill,
                     "{WHAT}: no probationary completion while the worker is pending"
                 );
                 assert_eq!(
-                    engine.newcomer_ages.dropped_unknown, dropped_before_kill,
+                    engine.newcomer.newcomer_ages.dropped_unknown, dropped_before_kill,
                     "{WHAT}: no age is dropped while the worker is pending"
                 );
                 assert!(
                     engine
                         .discovery_truncated
-                        .saturating_sub(engine.exit_ended_truncations)
+                        .saturating_sub(engine.loader.exit_ended_truncations)
                         <= truncated_before_kill.saturating_sub(exit_ended_before_kill),
                     "{WHAT}: worker-pending truncation growth stays exit-explained"
                 );
@@ -1003,7 +1003,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     }
     println!("t8: {WHAT}: final head latch: {latch:?}");
     assert!(
-        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        dropped_pass_total(&engine) == 0 && engine.newcomer.dropped_pass_gap.is_none(),
         "{WHAT}: the kill leg files no dropped pass"
     );
     // The leg exits only on observed admission (sight, service, or
@@ -1039,12 +1039,12 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // accounted admission above; the no-ambient-arms check below
     // proves no one else did.
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: the kill leg drops no age"
     );
     assert_eq!(
         engine.discovery_truncated - truncated_before_kill,
-        engine.exit_ended_truncations - exit_ended_before_kill,
+        engine.loader.exit_ended_truncations - exit_ended_before_kill,
         "{WHAT}: any kill-leg truncation growth is exit-explained"
     );
     assert_eq!(
@@ -1074,9 +1074,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         .refresh_queue
         .last_serial_for_test()
         .saturating_sub(serial_before);
-    let passes_end = engine.pressure_service_passes;
-    let attempts_end = engine.pressure_attempts;
-    let arms_end = engine.loader_arms;
+    let passes_end = engine.pressure.pressure_service_passes;
+    let attempts_end = engine.pressure.pressure_attempts;
+    let arms_end = engine.loader.loader_arms;
     population.terminate_all(WHAT, &|_| 0);
     drop(session);
     drop(engine);

@@ -40,7 +40,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
             .find(|module| module.scanned.view == id_r)
             .expect("the seed row commits")
             .object;
-        engine.newcomer_first_seen.insert(424249, None);
+        engine.newcomer.newcomer_first_seen.insert(424249, None);
         let removed = engine
             .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
             .unwrap();
@@ -55,14 +55,14 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
             }),
             "the carrier commits under the pending mark"
         );
-        engine.newcomer_first_seen.remove(&424249);
+        engine.newcomer.newcomer_first_seen.remove(&424249);
         // The churn newcomer files no modules; its ID differs before and
         // after the unconditional release insert (reuse vs over-held mint),
         // but either shape churns the same way.
         let id_n = engine.allocate_view_id_for_newcomer(me).unwrap();
         let view_n = ProcessView::open(id_n, me).unwrap();
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         assert!(
             engine
                 .inventory_candidate(
@@ -75,7 +75,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
                 .is_err(),
             "the armed kill switch proves the gate takes the full path (unmapped)"
         );
-        engine.fail_full_candidate_rebuild_for_test = false;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = false;
         let view_n2 = ProcessView::open(id_n, me).unwrap();
         let churned = engine
             .inventory_candidate(
@@ -105,7 +105,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
         engine.scope = Scope::System;
-        engine.next_view_id = 100;
+        engine.view_ids.next_view_id = 100;
         engine.plan = plan::build_from_reconciled_modules(&bound);
         engine.pinned = pins;
         engine.modules = bound;
@@ -136,8 +136,8 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         );
         let id_n = engine.allocate_view_id_for_newcomer(me).unwrap();
         let view_n = ProcessView::open(id_n, me).unwrap();
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         assert!(
             engine
                 .inventory_candidate(
@@ -150,7 +150,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
                 .is_err(),
             "the armed kill switch proves the gate takes the full path (redundant)"
         );
-        engine.fail_full_candidate_rebuild_for_test = false;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = false;
         let view_n2 = ProcessView::open(id_n, me).unwrap();
         let churned = engine
             .inventory_candidate(
@@ -222,7 +222,7 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer_first_seen.insert(424246, None);
+    engine.newcomer.newcomer_first_seen.insert(424246, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -237,20 +237,20 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
         }),
         "the carrier commits under the pending mark"
     );
-    engine.newcomer_first_seen.remove(&424246);
+    engine.newcomer.newcomer_first_seen.remove(&424246);
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no timing mark remains"
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh request waits");
-    assert!(engine.held_back.is_empty(), "no held-back retry waits");
+    assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
     assert!(
-        engine.views.len() < engine.max_scan_pids,
+        engine.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     // The last selection left a member outside the desired set.
-    engine.last_selection_deferred_any = true;
-    engine.plan_rebuild_stable = true;
+    engine.carried.last_selection_deferred_any = true;
+    engine.publish.plan_rebuild_stable = true;
     let held = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -276,8 +276,8 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
     );
     // Control: a clean selection re-proves absence; the carrier drops.
     engine.set_disable_empty_tick_fast_path_for_test(false);
-    engine.last_selection_deferred_any = false;
-    engine.plan_rebuild_stable = true;
+    engine.carried.last_selection_deferred_any = false;
+    engine.publish.plan_rebuild_stable = true;
     let freed = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -299,16 +299,16 @@ fn carried_fix2_selection_stash_tracks_deferral() {
     let child_b = SettledChild::spawn();
     let child_c = SettledChild::spawn();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[child_a.id(), child_b.id(), child_c.id()]);
-    engine.max_scan_pids = 2;
+    engine.turnover.max_scan_pids = 2;
     refresh_inventory_once_changed(&mut engine);
     assert!(
-        engine.last_selection_deferred_any,
+        engine.carried.last_selection_deferred_any,
         "the over-cap tick stashes its deferral"
     );
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     refresh_inventory_once_changed(&mut engine);
     assert!(
-        !engine.last_selection_deferred_any,
+        !engine.carried.last_selection_deferred_any,
         "the under-cap tick clears the stash"
     );
 }
@@ -402,9 +402,9 @@ fn run_learned_harvest_refuses_heap_live_tables() {
     let mut pins = PinnedObjects::empty();
     engine.harvest_run_learned_tables(&mut pins, &proof);
     assert!(
-        engine.run_learned_modules.is_empty(),
+        engine.learn.run_learned_modules.is_empty(),
         "a heap live table must not persist as run authority: {} stored modules",
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
     );
 }
 
@@ -473,11 +473,11 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
     let mut pins = PinnedObjects::empty();
     engine.harvest_run_learned_tables(&mut pins, &proof);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the file-anchored table still persists"
     );
-    let stored = &engine.run_learned_modules[0];
+    let stored = &engine.learn.run_learned_modules[0];
     assert_eq!(
         stored
             .tables
@@ -541,12 +541,12 @@ fn run_learned_harvest_persists_interfaces_only_proof() {
     let mut pins = PinnedObjects::empty();
     engine.harvest_run_learned_tables(&mut pins, &proof);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "an interfaces-only proof persists its module"
     );
     assert_eq!(
-        engine.run_learned_modules[0].interfaces.len(),
+        engine.learn.run_learned_modules[0].interfaces.len(),
         1,
         "the interface survives the harvest"
     );
@@ -563,7 +563,7 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
     let (_dir, sleeper, mut engine, key, path) = learned_tables_engine_with(None);
     let badkey = overlay_key(99);
     assert_ne!(key, badkey, "the forwarded dependency names another file");
-    let mut module = engine.run_learned_modules[0].clone();
+    let mut module = engine.learn.run_learned_modules[0].clone();
     module.view = ProcessViewId(9);
     module.tables[0].entries.push(ScannedEntry {
         name: "C_Login",
@@ -585,7 +585,7 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
     let pins_before_second = pins.clone();
     engine.learn_owned_proofs(&mut pins, &[proof()]);
     let stored = engine
-        .run_learned_modules
+        .learn.run_learned_modules
         .iter()
         .find(|known| known.key == key)
         .expect("the re-proof unions into the stored module");
@@ -645,7 +645,7 @@ fn run_learned_repeated_proof_skips_its_absorb() {
         "setup: badkey group-rejects through the production path"
     );
     let object = pins.pinned().next().expect("one pin").id;
-    let module = engine.run_learned_modules[0].clone();
+    let module = engine.learn.run_learned_modules[0].clone();
     let proof = || OwnedLearnProof {
         view: ProcessViewId(9),
         path: path.clone(),
@@ -718,7 +718,7 @@ fn run_learned_reproof_of_aliased_module_keeps_pinned_revision() {
     let mut pins = real_scan_pin(std::path::Path::new(&path), None, 400, &"ef".repeat(32));
     record_scan_ownership(&mut pins, ProcessViewId(9), key, &path);
     let object = pins.pinned().next().expect("one pin").id;
-    let module = engine.run_learned_modules[0].clone();
+    let module = engine.learn.run_learned_modules[0].clone();
     let proof = || OwnedLearnProof {
         view: ProcessViewId(9),
         path: path.clone(),

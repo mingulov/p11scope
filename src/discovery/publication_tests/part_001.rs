@@ -837,7 +837,7 @@ fn gi_binding(
         .selection_binding_candidate(context, view, object, 0, hook_id, module)
         .expect("mint test selection binding");
     binding.attached = true;
-    engine.selection_bindings.insert(binding.id, binding);
+    engine.selection.selection_bindings.insert(binding.id, binding);
     binding
 }
 

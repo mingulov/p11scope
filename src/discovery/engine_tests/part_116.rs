@@ -468,7 +468,7 @@ fn drop_one_more_pass(
     for _round in 0..12 {
         assert!(engine.request_refresh(pid, None));
         if forced {
-            engine.fail_next_apply_for_test = true;
+            engine.apply_knobs.fail_next_apply_for_test = true;
         }
         apply_ordinary_batch(engine, session, vec![]).expect("a dropped pass still returns Ok");
         if engine.dropped_pass_count_for_test(error) > before {
@@ -576,7 +576,7 @@ fn drops_with_different_errors_share_the_one_fixed_gap() {
         .collect();
     assert_eq!(first.len(), 1, "{first:?}");
     drop_one_more_pass(&mut engine, &mut session, pid, APPLY, true);
-    engine.fail_candidate_with_pid_for_test = Some(pid);
+    engine.apply_knobs.fail_candidate_with_pid_for_test = Some(pid);
     drop_one_more_pass(&mut engine, &mut session, pid, POISON, false);
     drop_one_more_pass(&mut engine, &mut session, pid, POISON, false);
     assert_eq!(engine.dropped_pass_count_for_test(APPLY), 2);
@@ -605,7 +605,7 @@ fn idle_tick_resets_the_consecutive_drop_chain() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     drop_one_more_pass(&mut engine, &mut session, pid, ERROR, true);
-    assert_eq!(engine.consecutive_dropped_passes, 1);
+    assert_eq!(engine.newcomer.consecutive_dropped_passes, 1);
     assert!(
         engine.refresh_queue.is_empty() || engine.refresh_queue.contains_key(&pid),
         "only the dropped request may wait"
@@ -613,7 +613,7 @@ fn idle_tick_resets_the_consecutive_drop_chain() {
     engine.refresh_queue.clear_for_test();
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(
-        engine.consecutive_dropped_passes, 0,
+        engine.newcomer.consecutive_dropped_passes, 0,
         "an idle tick breaks the chain"
     );
     child.close();
@@ -632,7 +632,7 @@ fn healthy_tick_resets_the_consecutive_drop_chain() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     drop_one_more_pass(&mut engine, &mut session, pid, ERROR, true);
-    assert_eq!(engine.consecutive_dropped_passes, 1);
+    assert_eq!(engine.newcomer.consecutive_dropped_passes, 1);
     let mut healthy = false;
     for _round in 0..12 {
         assert!(engine.request_refresh(pid, None));
@@ -645,12 +645,12 @@ fn healthy_tick_resets_the_consecutive_drop_chain() {
     assert!(healthy, "a healthy tick completes the request");
     assert_eq!(engine.dropped_pass_count_for_test(ERROR), 1);
     assert_eq!(
-        engine.consecutive_dropped_passes, 0,
+        engine.newcomer.consecutive_dropped_passes, 0,
         "the healthy tick breaks the chain"
     );
     drop_one_more_pass(&mut engine, &mut session, pid, ERROR, true);
     drop_one_more_pass(&mut engine, &mut session, pid, ERROR, true);
-    assert_eq!(engine.consecutive_dropped_passes, 2);
+    assert_eq!(engine.newcomer.consecutive_dropped_passes, 2);
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "two drops after a healthy tick still retain the request for retry"
@@ -678,7 +678,7 @@ fn dropped_tail_does_not_count_toward_the_tick_drop_chain() {
         "the tail drop is recorded: {:?}",
         engine.counters.object_skips
     );
-    assert_eq!(engine.consecutive_dropped_passes, 0);
+    assert_eq!(engine.newcomer.consecutive_dropped_passes, 0);
 }
 
 fn admission_gaps(engine: &Engine) -> Vec<&Skipped> {
@@ -714,7 +714,7 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
         format!("{kept_pid}\n{poison_pid}\n"),
     )
     .unwrap();
-    engine.fail_candidate_with_pid_for_test = Some(poison_pid);
+    engine.apply_knobs.fail_candidate_with_pid_for_test = Some(poison_pid);
     for _round in 0..3 {
         apply_ordinary_batch(&mut engine, &mut session, vec![])
             .expect("a broken newcomer never aborts the capture");
@@ -808,7 +808,7 @@ fn same_pass_isolation_admits_the_healthy_newcomer_and_holds_the_broken_one() {
     let poison = sleeping_child();
     let (kept_pid, healthy_pid, poison_pid) = (kept.pid(), healthy.pid(), poison.pid());
     let (mut engine, dir, mut session) = settled_engine_over(kept_pid);
-    engine.fail_candidate_with_pid_for_test = Some(poison_pid);
+    engine.apply_knobs.fail_candidate_with_pid_for_test = Some(poison_pid);
     write_procs(&dir, &[kept_pid, healthy_pid, poison_pid]);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).expect("the pass commits");
     let pids = view_pids(&engine);
@@ -843,7 +843,7 @@ fn held_back_process_is_retried_and_admitted_once_healthy() {
     let poison = sleeping_child();
     let (kept_pid, poison_pid) = (kept.pid(), poison.pid());
     let (mut engine, dir, mut session) = settled_engine_over(kept_pid);
-    engine.fail_candidate_with_pid_for_test = Some(poison_pid);
+    engine.apply_knobs.fail_candidate_with_pid_for_test = Some(poison_pid);
     write_procs(&dir, &[kept_pid, poison_pid]);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.held_back_strikes_for_test(poison_pid), Some(1));
@@ -868,7 +868,7 @@ fn held_back_process_is_retried_and_admitted_once_healthy() {
         1,
         "one process, counted once"
     );
-    engine.fail_candidate_with_pid_for_test = None;
+    engine.apply_knobs.fail_candidate_with_pid_for_test = None;
     let mut admitted = false;
     for _round in 0..48 {
         apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();

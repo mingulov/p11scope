@@ -9,7 +9,7 @@ fn loader_pin_skip_is_silent_only_for_an_ending_group() {
         if ending {
             engine.set_final_exit_for_test(view);
         }
-        engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
             subject: "/lib/ld.so".into(),
             reason: "opening object within retained target root: injected loader pin skip".into(),
         });
@@ -49,8 +49,8 @@ fn lost_generation_after_a_failed_arm_records_nothing_only_for_an_ending_group()
         if ending {
             engine.set_final_exit_for_test(view);
         }
-        engine.fail_next_loader_locate_for_test = true;
-        engine.lose_generation_after_arm_for_test = true;
+        engine.loader.fail_next_loader_locate_for_test = true;
+        engine.loader.lose_generation_after_arm_for_test = true;
         let armed = engine.arm_loader_or_partial(
             0,
             &mut ScriptedSession::default(),
@@ -158,8 +158,8 @@ fn folded_deferral_of_a_departed_view_keeps_the_records_standing() {
     defer(&mut fixture.engine);
     fixture.engine.views[0] = ProcessView::open(view, fixture.children[1].pid()).unwrap();
     defer(&mut fixture.engine);
-    assert_eq!(fixture.engine.quantum_deferred_views.len(), 1, "bounded");
-    assert!(fixture.engine.quantum_deferral_unsettled);
+    assert_eq!(fixture.engine.tick.quantum_deferred_views.len(), 1, "bounded");
+    assert!(fixture.engine.tick.quantum_deferral_unsettled);
     fixture
         .engine
         .scheduler
@@ -170,7 +170,7 @@ fn folded_deferral_of_a_departed_view_keeps_the_records_standing() {
             .engine
             .scan_inventory_views(&BTreeSet::from([view]), "rescan", &mut || Some(0));
     assert_eq!(scans.len(), 1);
-    assert!(fixture.engine.quantum_deferred_views.is_empty());
+    assert!(fixture.engine.tick.quantum_deferred_views.is_empty());
     fixture.engine.withdraw_completed_quantum_deferrals();
     assert!(
         fixture

@@ -126,7 +126,7 @@ fn pre_window_owner_refuses_a_cold_group_without_reading_a_default_census() {
     assert!(engine.inventory_state().unwrap().owners.is_empty());
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
-    assert_eq!(engine.next_view_id, 1, "the refused ID is still burned");
+    assert_eq!(engine.view_ids.next_view_id, 1, "the refused ID is still burned");
     group.call_three();
 }
 
@@ -164,7 +164,7 @@ fn absent_cookie_or_wrong_pid_scope_cannot_admit_an_owner() {
             .is_err()
     );
     assert!(engine.views.is_empty());
-    assert_eq!(engine.next_view_id, 0);
+    assert_eq!(engine.view_ids.next_view_id, 0);
 }
 
 #[test]
@@ -204,9 +204,9 @@ fn policy_mismatch_refuses_before_work_or_owner_mutation() {
 #[test]
 fn owner_id_exhaustion_does_not_wrap_or_create_reservation() {
     let mut engine = engine(2, 1);
-    engine.next_view_id = u32::MAX;
+    engine.view_ids.next_view_id = u32::MAX;
     assert!(engine.allocate_view_id().is_err());
-    assert_eq!(engine.next_view_id, u32::MAX);
+    assert_eq!(engine.view_ids.next_view_id, u32::MAX);
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
 }
 
@@ -227,7 +227,7 @@ fn unavailable_image_refuses_before_scanner_is_called() {
         ImageCheck::Unavailable
     );
     assert_eq!(engine.views.len(), 1);
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
     engine.release_inventory_scan(&lease).unwrap();
 }
 
@@ -278,7 +278,7 @@ fn proved_image_change_cannot_be_revived_by_a_later_stale_exact_reply() {
         ImageCheck::Changed
     );
     assert_eq!(engine.views.len(), 1);
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn generic_refreshes_keep_distinct_dirty_causes_without_retirement() {
     );
     assert_eq!(record.serviced_epoch, 0);
     assert_eq!(record.last_complete_revision, None);
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
 }
 
 fn pid_scoped_engine(pid: u32) -> Engine {
@@ -507,7 +507,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
             ImageCheck::Unavailable
         );
         assert_eq!(engine.views.len(), 1);
-        assert!(engine.retirement_intents.is_empty());
+        assert!(engine.retire.retirement_intents.is_empty());
         engine.release_inventory_scan(&lease).unwrap();
         guard.release();
         assert_eq!(source.calls(), 2);
@@ -848,10 +848,10 @@ fn stale_reconciliation_refusal_preserves_newer_committed_facts() {
     let pin_debug = format!("{:?}", engine.pinned);
     let modules = engine.modules.clone();
     let plan = engine.plan.clone();
-    let bindings = engine.selection_bindings.clone();
-    let claims = engine.selection_claims.clone();
-    let tables = engine.selection_tables.clone();
-    let facts_revision = engine.facts_revision;
+    let bindings = engine.selection.selection_bindings.clone();
+    let claims = engine.selection.selection_claims.clone();
+    let tables = engine.selection.selection_tables.clone();
+    let facts_revision = engine.publish.facts_revision;
 
     // The stale epoch-1 commit refuses: a newer refresh was serviced.
     let error = engine
@@ -870,10 +870,10 @@ fn stale_reconciliation_refusal_preserves_newer_committed_facts() {
     assert_eq!(format!("{:?}", engine.pinned), pin_debug);
     assert_eq!(engine.modules, modules);
     assert_eq!(engine.plan, plan);
-    assert_eq!(engine.selection_bindings, bindings);
-    assert_eq!(engine.selection_claims, claims);
-    assert_eq!(engine.selection_tables, tables);
-    assert_eq!(engine.facts_revision, facts_revision);
+    assert_eq!(engine.selection.selection_bindings, bindings);
+    assert_eq!(engine.selection.selection_claims, claims);
+    assert_eq!(engine.selection.selection_tables, tables);
+    assert_eq!(engine.publish.facts_revision, facts_revision);
     assert_eq!(
         engine.inventory_owner_epochs(owner).unwrap(),
         committed_epochs

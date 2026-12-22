@@ -19,7 +19,8 @@ impl Engine {
     pub(in crate::discovery::engine) fn recheck_prearm_identity(
         &self,
     ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
-        self.prearm
+        self.prearm_watch
+            .prearm
             .watches()
             .keys()
             .map(|id| {
@@ -49,7 +50,7 @@ impl Engine {
             }
             let id = *id;
             let bracket = self.pinned.change_bracket(id);
-            if let Some(watch) = self.prearm.get_mut(id) {
+            if let Some(watch) = self.prearm_watch.prearm.get_mut(id) {
                 let was_ended = watch.is_ended();
                 match bracket {
                     Some(bracket) if unknown_stop => {
@@ -93,7 +94,8 @@ impl Engine {
         identity: &BTreeMap<PinnedObjectId, IdentityRecheck>,
     ) -> BTreeMap<PinnedObjectId, PrearmHealth> {
         let failed_slots: BTreeSet<u32> = attach_failures.iter().map(|(slot, _)| *slot).collect();
-        self.prearm
+        self.prearm_watch
+            .prearm
             .watches()
             .keys()
             .map(|object| {
@@ -115,6 +117,6 @@ impl Engine {
     /// The watched pinned objects, in key order (tests outside the engine).
     #[cfg(test)]
     pub(crate) fn prearm_watch_objects_for_test(&self) -> Vec<PinnedObjectId> {
-        self.prearm.watches().keys().copied().collect()
+        self.prearm_watch.prearm.watches().keys().copied().collect()
     }
 }

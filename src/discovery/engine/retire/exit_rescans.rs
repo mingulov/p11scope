@@ -24,7 +24,7 @@ impl Engine {
                 )
             })
             .collect();
-        let witnesses_complete = self.counter_snapshot.ring_loss == 0;
+        let witnesses_complete = self.publish.counter_snapshot.ring_loss == 0;
         let plan = &self.plan;
         let ledger = self.budget.exit_rescans_mut();
         for (pid, hook_ts_ns) in parked {

@@ -23,18 +23,20 @@ impl Engine {
         exit_proven: Option<&BTreeSet<plan::ModuleId>>,
     ) -> Result<ApplyOutcome> {
         #[cfg(test)]
-        if std::mem::take(&mut self.fail_next_apply_for_test) {
+        if std::mem::take(&mut self.apply_knobs.fail_next_apply_for_test) {
             let reason = self
+                .apply_knobs
                 .fail_next_apply_reason_for_test
                 .take()
                 .unwrap_or("test-forced apply failure");
             bail!("{reason}");
         }
         #[cfg(test)]
-        if self.capture_candidates_for_test {
+        if self.apply_knobs.capture_candidates_for_test {
             // Pre-mutation apply seam: the exact candidate the entry
             // built, before the currency check or any mutation.
-            self.captured_candidates_for_test
+            self.apply_knobs
+                .captured_candidates_for_test
                 .push(CapturedCandidateForTest {
                     pinned: candidate.pinned.clone(),
                     modules: candidate.modules.clone(),
@@ -100,7 +102,7 @@ impl Engine {
         }
         // A pending batch owns the whole global candidate boundary, including
         // replacement-only candidates. Never replay this candidate after close.
-        if self.pending_global_retirement.is_some() {
+        if self.retire.pending_global_retirement.is_some() {
             outcome.disposition = ApplyDisposition::Deferred;
             outcome
                 .unpublished_views
@@ -246,7 +248,8 @@ impl Engine {
                 .collect();
             #[cfg(test)]
             {
-                self.owned_learn_proofs_built_for_test = self
+                self.owned_watch.owned_learn_proofs_built_for_test = self
+                    .owned_watch
                     .owned_learn_proofs_built_for_test
                     .saturating_add(proofs.len() as u64);
             }
@@ -288,7 +291,7 @@ impl Engine {
                 // the loader-plan cache goes, exactly as on the loud path.
                 // The refusal disclosed nothing and mutated nothing.
                 outcome.silent_proven_exit_abort = true;
-                self.loader_plan_cache = None;
+                self.publish.loader_plan_cache = None;
                 self.counters.noise.note_skip(
                     "live discovery generation",
                     "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
@@ -538,7 +541,7 @@ impl Engine {
                 }
                 if self.plan.is_active(*index) {
                     self.plan.deactivate(*index);
-                    self.plan_rebuild_stable = false;
+                    self.publish.plan_rebuild_stable = false;
                     outcome.changed = true;
                 }
             }
@@ -592,7 +595,7 @@ impl Engine {
             if outcome.changed {
                 self.note_facts_mutated();
             }
-            self.pending_global_retirement = Some(ticket.clone());
+            self.retire.pending_global_retirement = Some(ticket.clone());
             outcome.disposition = ApplyDisposition::Deferred;
             outcome
                 .unpublished_views
@@ -617,7 +620,8 @@ impl Engine {
                     if let Some(slot) = candidate.plan.slots.iter().find(|slot| slot.index == index)
                         && let Some(stamp) = session.slot_attached_at(index)
                     {
-                        self.prearm
+                        self.prearm_watch
+                            .prearm
                             .note_ended_pid_deactivation(plan::AttachKey::of(slot), stamp);
                     }
                     candidate.plan.deactivate(index);
@@ -682,7 +686,7 @@ impl Engine {
                         session.attach_targets(
                             &candidate.delta.new,
                             &candidate.pinned,
-                            &self.prearm.ended_declared_keys(),
+                            &self.prearm_watch.prearm.ended_declared_keys(),
                         )
                     }
                 },
@@ -888,10 +892,12 @@ impl Engine {
                                     // map, so it survives every refresh and
                                     // needs no candidate-carried duplicate.
                                     let key = plan::AttachKey::of(slot);
-                                    self.withheld_revivable.insert(key, position as usize);
+                                    self.retire
+                                        .withheld_revivable
+                                        .insert(key, position as usize);
                                 }
                             }
-                            self.plan_rebuild_stable = false;
+                            self.publish.plan_rebuild_stable = false;
                             self.mark_partial(
                                 "live discovery attach",
                                 "fd table exhausted attaching new slots; they wait for the next tick",
@@ -1109,7 +1115,7 @@ impl Engine {
                 .filter(|module| objects.contains(&module.object))
                 .map(|module| module.scanned.view)
                 .collect();
-            self.unpaused_loader_views.extend(views);
+            self.loader.unpaused_loader_views.extend(views);
         }
         self.sync_physical_gap(session);
         self.finalize_candidate(

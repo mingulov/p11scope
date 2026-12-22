@@ -44,7 +44,7 @@ fn suffix_head_view_pins_service_without_tracking() {
     engine
         .views
         .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -206,7 +206,7 @@ fn suffix_head_request_at_capacity_fails() {
         engine
             .views
             .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-        engine.next_view_id = 2;
+        engine.view_ids.next_view_id = 2;
     };
     // Phase A (bound pin): 256 owned fillers admit; the head waiter
     // finds no relief victim and refuses, filing the deferral row.
@@ -379,7 +379,7 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     // The deferral row, as filed live at dispatch.
     engine
         .counters
@@ -505,7 +505,7 @@ fn suffix_head_request_without_service_or_row_fails() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 233, false, 5_000_000);
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
@@ -547,7 +547,7 @@ fn suffix_head_request_without_service_or_row_fails() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 233, false, 5_000_000);
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
@@ -617,7 +617,7 @@ fn refresh_ledger_records_every_queue_event() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     // Admission records pid, serial and intake occupancy.
     assert!(engine.request_refresh_consumed(head_pid, Some(1_000)));
     let entry = engine.refresh_queue.refresh_ledger()[0].clone();
@@ -792,7 +792,7 @@ fn gap_quantum_post_covers_gap_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 100, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
@@ -813,7 +813,7 @@ fn gap_quantum_post_covers_gap_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 100, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
@@ -835,7 +835,7 @@ fn gap_quantum_post_covers_gap_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
     let out = gap_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted);
@@ -851,7 +851,7 @@ fn gap_quantum_post_covers_gap_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();

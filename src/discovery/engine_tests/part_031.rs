@@ -720,7 +720,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let _force = ForcePreopenConsultGuard::new();
     let first = 1_000u64;
     let count_first = std::rc::Rc::new(std::cell::Cell::new(0u32));
@@ -858,19 +858,19 @@ fn owned_tree_watch_repeat_in_foreign_mount_ns_skips_consult() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let _force = ForcePreopenConsultGuard::new();
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
     let scans_after_first: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans_after_first, 1, "one visit after the first run");
     engine.owned_tree_watch(Some(first + OWNED_WATCH_SCAN_MIN_NS));
     let scans_after_second: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();

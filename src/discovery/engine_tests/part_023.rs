@@ -80,16 +80,16 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
     // exploratory view polls its standard pre- plus post-retirement pair.
     // (Mandated semantic change: the reconcile tick used to charge nothing
     // at all under a zero quantum.)
-    let scans_before = engine.deep_scans;
-    let polls_before = engine.polling_rescans_queued;
+    let scans_before = engine.turnover.deep_scans;
+    let polls_before = engine.turnover.polling_rescans_queued;
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.deep_scans - scans_before,
+        engine.turnover.deep_scans - scans_before,
         2,
         "polling rescans proceed under the tick quantum"
     );
     assert_eq!(
-        engine.polling_rescans_queued - polls_before,
+        engine.turnover.polling_rescans_queued - polls_before,
         1,
         "the polling round runs"
     );
@@ -303,7 +303,7 @@ fn refresh_requests_survive_allocation_exhaustion() {
     // Two further members arrive; the cap drops below the retained count.
     let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.max_scan_pids = 2;
+    engine.turnover.max_scan_pids = 2;
     // Queue event-driven refreshes for the two unknown members.
     engine.request_refresh(pids[3], None);
     engine.request_refresh(pids[4], None);
@@ -471,7 +471,7 @@ fn a_record_from_a_proven_exited_generation_is_not_a_discovery_loss() {
     // exited member already queued is what this is about.
     let scope_dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     child.close();
 
     // A loader record whose context is fine but whose address space is
@@ -508,9 +508,9 @@ fn an_exec_refresh_never_queues_its_live_view_for_conservative_retirement() {
     engine
         .views
         .push(ProcessView::open(module.view, pid).unwrap());
-    engine.next_view_id = module.view.0 + 1;
+    engine.view_ids.next_view_id = module.view.0 + 1;
     engine
-        .retirement_intents
+        .retire.retirement_intents
         .insert(module.view, RetirementCause::ExecRefresh);
     assert_eq!(engine.plan.slots.len(), 1);
     engine
@@ -548,7 +548,7 @@ fn an_exec_refresh_never_queues_its_live_view_for_conservative_retirement() {
     );
     assert_eq!(engine.plan.modules.len(), 1);
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "the retained view must never enter conservative retirement replay"
     );
     assert!(engine.refresh_queue.contains_key(&pid));
@@ -571,7 +571,7 @@ fn a_capture_refresh_ends_on_a_proven_exit_instead_of_failing() {
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
     engine.views.push(view);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     child.close();
 
     let mut session = ScriptedSession::with_records([], 0);

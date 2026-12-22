@@ -55,7 +55,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         "all carriers ride their exit tick"
     );
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, 0,
+        engine.carried.carrier_pins_reclaimed_for_test, 0,
         "no pin reclaims on the exit tick"
     );
     let objects: BTreeSet<PinnedObjectId> =
@@ -74,7 +74,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         })
         .collect();
     // Tick 1: one stride retires, one rides.
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -82,7 +82,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     engine.pinned = tick1.pinned;
     engine.modules = tick1.modules;
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test,
+        engine.carried.carrier_pins_reclaimed_for_test,
         super::GRAPH_STRIDE as u64,
         "one assembly reclaims one stride"
     );
@@ -115,7 +115,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         "the mirror stays off the fast path while a carrier rides droppable"
     );
     // Tick 2: the last retires, nothing resurrects.
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -123,7 +123,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     engine.pinned = tick2.pinned;
     engine.modules = tick2.modules;
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, CARRIERS as u64,
+        engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim"
     );
     assert!(
@@ -166,10 +166,10 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     // Absence stays unproven so normalization keeps the row and only
     // the rejection filter drops it; the full rebuild runs past the
     // keep-verdict fast path.
-    engine.newcomer_first_seen.insert(424310, None);
+    engine.newcomer.newcomer_first_seen.insert(424310, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -194,13 +194,13 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     engine
         .pinned
         .reapply_rejected_keys(&BTreeSet::from([target]));
-    engine.newcomer_first_seen.insert(424311, None);
+    engine.newcomer.newcomer_first_seen.insert(424311, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_c, me).unwrap());
     record_scan_ownership(&mut engine.pinned, id_c, overlay_key(975), OVERLAY_PATH);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -244,7 +244,7 @@ fn carried_fix4_loader_rebuild_reclaims_rejected_carrier() {
         .id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
         .expect("the loader pin resolves");
     assert!(
-        engine.loader_plan_cache.is_none(),
+        engine.publish.loader_plan_cache.is_none(),
         "the cold loader cache forces the full bind path"
     );
     let (candidate, loader) = engine
@@ -283,10 +283,10 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.newcomer_first_seen.insert(424312, None);
+    engine.newcomer.newcomer_first_seen.insert(424312, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -308,13 +308,13 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.newcomer_first_seen.insert(424313, None);
+    engine.newcomer.newcomer_first_seen.insert(424313, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_c, me).unwrap());
     record_scan_ownership(&mut engine.pinned, id_c, overlay_key(977), OVERLAY_PATH);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -340,7 +340,7 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
     let fixture = super::LoaderPlanningFixture::new();
     let mut engine = fixture.engine();
     assert_eq!(
-        engine.held_refresh_skipped_for_test, 0,
+        engine.publish.held_refresh_skipped_for_test, 0,
         "the warmup takes the full path"
     );
     let (candidate, _) = fixture.candidate(&mut engine, false);
@@ -356,8 +356,8 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         candidate.modules, engine.modules,
         "the clone carries the committed rows"
     );
-    let named_before = engine.named_view_ids.clone();
-    let held_before = engine.held_view_ids.clone();
+    let named_before = engine.view_ids.named_view_ids.clone();
+    let held_before = engine.view_ids.held_view_ids.clone();
     let outcome = super::apply_loader_planning_candidate(&mut engine, candidate);
     assert_eq!(
         outcome.disposition,
@@ -365,15 +365,15 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         "the cache-hit candidate commits"
     );
     assert_eq!(
-        engine.held_refresh_skipped_for_test, 1,
+        engine.publish.held_refresh_skipped_for_test, 1,
         "the cache-hit commit skips the rebuild"
     );
     assert_eq!(
-        engine.named_view_ids, named_before,
+        engine.view_ids.named_view_ids, named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.held_view_ids, held_before,
+        engine.view_ids.held_view_ids, held_before,
         "the held set stays exact without a rebuild"
     );
 }
@@ -390,7 +390,7 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     let me = std::process::id();
     let detach_quietly = |engine: &mut Engine| {
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-        engine.plan_rebuild_stable = true;
+        engine.publish.plan_rebuild_stable = true;
         let quiet = engine
             .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
             .unwrap();
@@ -406,7 +406,7 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_w, me).unwrap());
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 424242,
             view: id_w,
@@ -445,7 +445,7 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_w, me).unwrap());
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 424243,
             view: id_w,
@@ -484,7 +484,7 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_w, me).unwrap());
-    engine.selection_tables.insert(
+    engine.selection.selection_tables.insert(
         SelectionTableKey {
             view: id_w,
             provider,
@@ -508,7 +508,7 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     );
     // Prearm watch only (no witness).
     let (mut engine, object) = fix3_seed_carrier(984);
-    engine.prearm.install_watch_for_test(
+    engine.prearm_watch.prearm.install_watch_for_test(
         object,
         crate::prearm_module::PrearmWatch::new(BTreeSet::new()),
     );
@@ -554,7 +554,7 @@ fn carried_fix4_deferred_owned_child_skips_drain() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
         .views
@@ -577,22 +577,22 @@ fn carried_fix4_deferred_owned_child_skips_drain() {
     };
     engine.defer_owned_learn_proof(&proof, &child_view, &pins);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the owned-child proof queues (the drain skips it, the queue does not judge)"
     );
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the direct-child proof"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "the direct-child proof consumes no attempt"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "the direct-child proof stages nothing"
     );
 }
@@ -625,7 +625,7 @@ fn carried_fix4_defer_without_proving_file_refuses_loudly() {
     let loss_before = engine.learned_event_loss_for_test();
     engine.defer_owned_learn_proof(&proof, &view, &pins);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "nothing queues without a proving file"
     );
     assert_eq!(
@@ -659,7 +659,7 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(62), me).expect("own view opens");
     let key = overlay_key(9992);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -678,20 +678,20 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
     };
     engine.defer_owned_learn_proof(&proof, &view, &pins);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the real proof queues"
     );
-    engine.owned_learn_deferred[0].scan_pins = std::rc::Rc::new(PinnedObjects::empty());
+    engine.learn.owned_learn_deferred[0].scan_pins = std::rc::Rc::new(PinnedObjects::empty());
     let loss_before = engine.learned_event_loss_for_test();
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the unresolvable entry"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "no attempt is consumed"
     );
     assert_eq!(
@@ -709,7 +709,7 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
         engine.counters.object_skips,
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "nothing stages without a proving file"
     );
 }
@@ -727,7 +727,7 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(63), me).expect("own view opens");
     let key = overlay_key(9996);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -746,7 +746,7 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
     };
     engine.defer_owned_learn_proof(&proof, &view, &pins);
     let mut entry = engine
-        .owned_learn_deferred
+        .learn.owned_learn_deferred
         .pop_front()
         .expect("the real proof queues");
     entry.scan_pins = std::rc::Rc::new(PinnedObjects::empty());
@@ -775,7 +775,7 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
         engine.counters.object_skips,
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "nothing stages without a proving file"
     );
 }
@@ -831,7 +831,7 @@ fn carried_fix4_watch_shells_name_under_credit() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -850,11 +850,11 @@ fn carried_fix4_watch_shells_name_under_credit() {
     assert_eq!(shells.len(), 3, "three eligible modules build three shells");
     engine.learn_owned_proofs_with_views(&mut pins, &shells, &[], None);
     assert_eq!(
-        engine.owned_learn_naming_for_test, 3,
+        engine.learn.owned_learn_naming_for_test, 3,
         "every shell names exactly once, under credit"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 3,
+        engine.learn.owned_learn_stage_attempts_for_test, 3,
         "every shell attempts exactly once"
     );
 }

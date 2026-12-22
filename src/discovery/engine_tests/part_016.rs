@@ -14,17 +14,17 @@ fn mixed_refresh_batch_does_not_settle_new_leader_until_next_outer_batch() {
 
     apply_ordinary_batch(&mut engine, &mut session, vec![leader, exec])
         .expect("mixed refresh batch remains processable");
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(30))
     );
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("the next outer batch settles the retained assessment");
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn named_pid_link_loss_continues_with_retained_view_and_partial_evidence() {
             .iter()
             .any(|candidate| candidate.id() == ProcessViewId(28))
     );
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
 }
 
 #[test]
@@ -232,9 +232,9 @@ fn armed_expected_exit_without_views_is_not_a_lost_generation() {
     // proven exit — but the loader ids are still draining.
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
-    engine.expected_target_exit_pending = Some(view);
+    engine.expected_exit.expected_target_exit_pending = Some(view);
     assert!(!engine.expected_target_exit());
     assert!(
         !engine.loader_registry.ids_for_view(view).is_empty(),
@@ -279,19 +279,19 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     // proven exit — but the loader ids stay queued past the bound.
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     assert_eq!(
-        engine.expected_target_exit_pending,
+        engine.expected_exit.expected_target_exit_pending,
         Some(view),
         "the arm records the proven exit behind the Pid-scope gate"
     );
     assert!(
-        engine.expected_target_exit_since.is_some(),
+        engine.expected_exit.expected_target_exit_since.is_some(),
         "the arm stamps the no-progress clock"
     );
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -343,7 +343,7 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     );
     // The trip disarms the wait it ends.
     assert!(
-        engine.expected_target_exit_pending.is_none(),
+        engine.expected_exit.expected_target_exit_pending.is_none(),
         "the trip disarms the wait"
     );
     // The trip projects through the generic skip pipeline to text/JSON.
@@ -400,14 +400,14 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
     );
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
-    assert_eq!(engine.expected_target_exit_pending, Some(view));
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     let mut session = ScriptedSession::default();
     // A full bound window passes, then one loader id clears: progress
     // resets the clock instead of tripping, and the wait stays armed.
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -428,12 +428,12 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
         "a draining tick past the horizon does not trip the bound"
     );
     assert!(
-        engine.expected_target_exit_pending.is_some(),
+        engine.expected_exit.expected_target_exit_pending.is_some(),
         "the wait stays armed while the drain is still blocked"
     );
     assert!(
         engine
-            .expected_target_exit_since
+            .expected_exit.expected_target_exit_since
             .expect("the clock stays armed while the wait is pending")
             .elapsed()
             < EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT,
@@ -441,7 +441,7 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
     );
     // A second full window passes and the last id clears: the ordinary
     // all-clear latches with no trip reason.
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -480,10 +480,10 @@ fn cleanup_that_clears_in_time_ends_without_partial() {
     let view = ProcessViewId(0);
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
-    engine.expected_target_exit_pending = Some(view);
-    engine.expected_target_exit_since = Some(std::time::Instant::now());
+    engine.expected_exit.expected_target_exit_pending = Some(view);
+    engine.expected_exit.expected_target_exit_since = Some(std::time::Instant::now());
     assert!(!engine.expected_target_exit());
     let mut session = ScriptedSession::default();
     engine
@@ -527,10 +527,10 @@ fn owned_target_reaped_latches_despite_stuck_cleanup() {
     let view = ProcessViewId(0);
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
-    engine.expected_target_exit_pending = Some(view);
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_pending = Some(view);
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -561,8 +561,8 @@ fn owned_target_reaped_latches_despite_stuck_cleanup() {
 #[test]
 fn unarmed_target_alive_is_never_ended_by_the_bound() {
     let (mut engine, _owner) = Engine::retiring_loader_context(std::process::id());
-    assert!(engine.expected_target_exit_pending.is_none());
-    engine.expected_target_exit_since = Some(
+    assert!(engine.expected_exit.expected_target_exit_pending.is_none());
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -627,10 +627,10 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
     );
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
-    assert_eq!(engine.expected_target_exit_pending, Some(view));
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     let skips_before = engine.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     // One loader id clears: progress resets the clock, the wait stays armed.
@@ -650,12 +650,12 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
         "a draining tick does not trip the bound"
     );
     assert!(
-        engine.expected_target_exit_pending.is_some(),
+        engine.expected_exit.expected_target_exit_pending.is_some(),
         "the wait stays armed while the drain is still blocked"
     );
     assert!(
         engine
-            .expected_target_exit_since
+            .expected_exit.expected_target_exit_since
             .expect("the clock stays armed while the wait is pending")
             .elapsed()
             < EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT,
@@ -663,10 +663,10 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
     );
     // An equal tick with no further drain resets nothing: backdate by a
     // fresh second so a spurious reset would be visible as a forward jump.
-    engine.expected_target_exit_since =
+    engine.expected_exit.expected_target_exit_since =
         Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
     let since_before_equal = engine
-        .expected_target_exit_since
+        .expected_exit.expected_target_exit_since
         .expect("the clock stays armed while the wait is pending");
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
@@ -676,12 +676,12 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
         "a fresh equal tick does not trip the bound"
     );
     assert_eq!(
-        engine.expected_target_exit_since,
+        engine.expected_exit.expected_target_exit_since,
         Some(since_before_equal),
         "an equal tick does not reset the no-progress clock"
     );
     // A full bound window passes with no further drain: the stall trips.
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -695,7 +695,7 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
         engine.counters.object_skips
     );
     assert!(
-        engine.expected_target_exit_pending.is_none(),
+        engine.expected_exit.expected_target_exit_pending.is_none(),
         "the trip disarms the wait"
     );
     assert_eq!(
@@ -744,12 +744,12 @@ fn cleanup_cycle_without_net_drain_still_trips() {
     );
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
-    assert_eq!(engine.expected_target_exit_pending, Some(view));
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     let arm_since = engine
-        .expected_target_exit_since
+        .expected_exit.expected_target_exit_since
         .expect("the arm stamps the no-progress clock");
     let skips_before = engine.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
@@ -789,13 +789,13 @@ fn cleanup_cycle_without_net_drain_still_trips() {
         "growth alone does not trip the bound"
     );
     assert_eq!(
-        engine.expected_target_exit_since,
+        engine.expected_exit.expected_target_exit_since,
         Some(arm_since),
         "growth alone does not reset the no-progress clock"
     );
     // Backdate past the bound, then return to A. The return only reaches
     // the low-water mark, so the stale tick trips.
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -817,7 +817,7 @@ fn cleanup_cycle_without_net_drain_still_trips() {
         engine.counters.object_skips
     );
     assert!(
-        engine.expected_target_exit_pending.is_none(),
+        engine.expected_exit.expected_target_exit_pending.is_none(),
         "the trip disarms the wait"
     );
     assert_eq!(

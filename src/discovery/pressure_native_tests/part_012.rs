@@ -54,7 +54,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         .unwrap_or_else(|error| panic!("{WHAT}: start_session failed: {error:#}"));
     println!("t8: {WHAT}: capture live after {:?}", started.elapsed());
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: capture startup arms nothing"
     );
 
@@ -98,7 +98,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     let wave_elapsed = wave_start.elapsed();
     // Nothing drained yet: the whole burst is genuinely pending.
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: no arming before the first drain"
     );
     assert!(
@@ -119,7 +119,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     // Collect the burst without applying: the construction proof comes
     // from genuine kernel records, never from spawn order.
     let serial_before = engine.refresh_queue.last_serial_for_test();
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
     let (records, malformed, _) = engine
         .collect_frame_discovery(&mut session)
         .unwrap_or_else(|error| panic!("{WHAT}: burst collect failed: {error:#}"));
@@ -173,7 +173,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     // ambient EXECs and zero refusals proves exactly 256 genuine queued
     // keys behind the parked head.
     assert!(
-        engine.pressure_service_passes >= 1,
+        engine.pressure.pressure_service_passes >= 1,
         "{WHAT}: the episode must run at least one service pass"
     );
     assert!(
@@ -182,7 +182,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         engine.refresh_queue.last_serial_for_test() - serial_before
     );
     // Task 2: exact tickets on owned pids only, late rearm on 256, head 0.
-    assert_eq!(engine.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
+    assert_eq!(engine.loader.loader_arms, 256, "{WHAT}: exactly 256 arm attempts");
     assert_eq!(
         minted_ids(&engine),
         (1..=256).collect::<BTreeSet<_>>(),
@@ -216,7 +216,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     }
     // Task 2: nonempty late rescan, physical publication, zero loss.
     assert!(
-        engine.deep_scans > scans_before,
+        engine.turnover.deep_scans > scans_before,
         "{WHAT}: the late rescan is nonempty"
     );
     assert_module_joined(&engine, population.late_pid, &late_path, WHAT);
@@ -229,11 +229,11 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     assert_slots_target(&engine, &["early.so", "late.so"], WHAT);
     assert_no_episode_loss(&engine, WHAT);
     assert!(
-        engine.pressure_episode.is_none(),
+        engine.pressure.pressure_episode.is_none(),
         "{WHAT}: the episode settles clean"
     );
     assert!(
-        !engine.pressure_rotation_pending,
+        !engine.pressure.pressure_rotation_pending,
         "{WHAT}: no rotation outlives the episode"
     );
 
@@ -528,7 +528,7 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
     };
     engine.pressure_episode_begin(&head);
     let episode = engine
-        .pressure_episode
+        .pressure.pressure_episode
         .as_ref()
         .expect("{WHAT}: the held head opens an episode");
     assert_eq!(
@@ -550,7 +550,7 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
     );
     assert!(
         engine
-            .pressure_episode
+            .pressure.pressure_episode
             .as_ref()
             .is_some_and(|episode| episode.ruled_out.is_empty()),
         "{WHAT}: nothing is ruled out without an attempt"
@@ -560,7 +560,7 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
         "{WHAT}: no deferral without all-blocked"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: no dropped newcomer without all-blocked"
     );
 }

@@ -21,7 +21,7 @@ impl Engine {
         if !matches!(self.scope, Scope::System) {
             return;
         }
-        if self.file_learner.is_some() {
+        if self.learn.file_learner.is_some() {
             return;
         }
         // Operator off switch: learning stays off, named as its own
@@ -52,8 +52,8 @@ impl Engine {
         }
         match crate::fanotify::FileLearner::start() {
             Ok((learner, rx)) => {
-                self.file_learner = Some(learner);
-                self.learned_rx = Some(rx);
+                self.learn.file_learner = Some(learner);
+                self.learn.learned_rx = Some(rx);
             }
             Err(absent) => {
                 // Unavailable learning is a counted named gap, never
@@ -83,12 +83,12 @@ impl Engine {
     /// cap. A spawn
     /// failure files the unavailable gap, never a silent dead learner.
     pub(crate) fn begin_file_learning_drain(&mut self) {
-        let Some(learner) = self.file_learner.as_mut() else {
+        let Some(learner) = self.learn.file_learner.as_mut() else {
             return;
         };
         if let Err(absent) = learner.begin_drain() {
-            self.file_learner = None;
-            self.learned_rx = None;
+            self.learn.file_learner = None;
+            self.learn.learned_rx = None;
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 crate::render::LEARNED_UNAVAILABLE_REASON,
@@ -112,7 +112,7 @@ impl Engine {
     /// mirrors it at top level; a note that cannot join still
     /// publishes — it never vanishes.
     pub(in crate::discovery::engine) fn publish_terminal_learned_records(&mut self) {
-        if self.learned_notes.is_empty() {
+        if self.learn.learned_notes.is_empty() {
             return;
         }
         let planned: BTreeSet<ObjectKey> = self
@@ -136,7 +136,7 @@ impl Engine {
             .max()
             .map(|max| max.saturating_add(1))
             .unwrap_or(0);
-        for (key, note) in &self.learned_notes {
+        for (key, note) in &self.learn.learned_notes {
             // A row already carrying this file's note ends the matter
             // (its note came from this same map); this also covers a
             // stale rendering the id-based fold below would miss.
@@ -280,7 +280,7 @@ impl Engine {
     pub(crate) fn flush_learned_files_at_capture_end(&mut self) {
         // Past the boundary there is no later tick: failing pins file
         // at once instead of requeueing.
-        self.learned_finalize = true;
+        self.learn.learned_finalize = true;
         self.service_learned_files_inner(usize::MAX);
         self.service_learned_files_inner(usize::MAX);
     }
@@ -296,8 +296,8 @@ impl Engine {
         let mut lost_tail = false;
         // Set before the pump below: the drain's sender closing during
         // the join is the expected terminal state, never drain death.
-        self.learned_close_expected = true;
-        if let Some(mut learner) = self.file_learner.take() {
+        self.learn.learned_close_expected = true;
+        if let Some(mut learner) = self.learn.file_learner.take() {
             // Keep receiving while the drain decides the tail queued at
             // the stop: its candidates queue for the flush below (no
             // pin work inside the join), its tallies land as usual.
@@ -309,9 +309,9 @@ impl Engine {
         // join the flush normally.
         self.drain_owned_learn_backlog_at_shutdown();
         self.flush_learned_files_at_capture_end();
-        self.learned_rx = None;
+        self.learn.learned_rx = None;
         if lost_tail {
-            self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+            self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 crate::render::LEARNED_OVERFLOW_REASON,
@@ -331,7 +331,7 @@ impl Engine {
     /// queued entries (ordinary captures never queue).
     pub(in crate::discovery::engine) fn drain_owned_learn_backlog_at_shutdown(&mut self) {
         let mut scratch = PinnedObjects::empty();
-        while let Some(entry) = self.owned_learn_deferred.pop_front() {
+        while let Some(entry) = self.learn.owned_learn_deferred.pop_front() {
             // Same gate as the paced drain: only a retained
             // direct-child proof skips; a newcomer owned-child proof
             // stages before the flush. Defense-in-depth, as there:
@@ -340,7 +340,7 @@ impl Engine {
                 continue;
             }
             if entry.scan_pins.file_for(entry.proof.object).is_none() {
-                self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     "a deferred owned-learn proof named no proving file at capture end; it was refused",
@@ -350,7 +350,7 @@ impl Engine {
             let key = owned_learn_key(&entry.scan_pins, &entry.proof);
             if key
                 .as_ref()
-                .is_some_and(|key| self.owned_learned_staged.contains(key))
+                .is_some_and(|key| self.learn.owned_learned_staged.contains(key))
             {
                 if let Some(module) = self.harvest_prepare(&entry.scan_pins, &scratch, &entry.proof)
                 {
@@ -360,8 +360,10 @@ impl Engine {
             }
             #[cfg(test)]
             {
-                self.owned_learn_stage_attempts_for_test =
-                    self.owned_learn_stage_attempts_for_test.saturating_add(1);
+                self.learn.owned_learn_stage_attempts_for_test = self
+                    .learn
+                    .owned_learn_stage_attempts_for_test
+                    .saturating_add(1);
             }
             let (loader_exe, loader_unknown_reason) =
                 self.name_owned_learn_proof(&entry.proof, &[], None, Some(&entry.pin));
@@ -381,21 +383,21 @@ impl Engine {
         }
         const TALLY_PIDS_PER_FILE: usize = 1024;
         let mut staged_this_tick = 0usize;
-        let pending = std::mem::take(&mut self.pending_learned);
+        let pending = std::mem::take(&mut self.learn.pending_learned);
         for candidate in pending {
-            if self.learned_notes.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+            if self.learn.learned_notes.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
                 self.refuse_learned_candidate(candidate);
                 continue;
             }
             if staged_this_tick >= pin_budget {
-                self.pending_learned.push(candidate);
+                self.learn.pending_learned.push(candidate);
                 continue;
             }
             self.stage_learned_candidate(candidate);
             staged_this_tick += 1;
         }
         loop {
-            let msg = match self.learned_rx.as_ref() {
+            let msg = match self.learn.learned_rx.as_ref() {
                 Some(rx) => rx.try_recv(),
                 None => return,
             };
@@ -403,8 +405,8 @@ impl Engine {
                 Ok(msg) => msg,
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.learned_rx = None;
-                    if self.learned_close_expected {
+                    self.learn.learned_rx = None;
+                    if self.learn.learned_close_expected {
                         // Orderly shutdown: the drain was joined, so
                         // its sender closing is terminal, not death.
                         // Queued messages were delivered first (mpsc
@@ -416,10 +418,10 @@ impl Engine {
                     // the loss funnels into the overflow aggregate
                     // (row dedupes). The drain's `other` counter names
                     // the source for the next `learned_event_loss`.
-                    if let Some(learner) = self.file_learner.as_ref() {
+                    if let Some(learner) = self.learn.file_learner.as_ref() {
                         learner.note_other_loss();
                     }
-                    self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                    self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
                         crate::render::LEARNED_OVERFLOW_REASON,
@@ -429,18 +431,18 @@ impl Engine {
             };
             match msg {
                 crate::fanotify::LearnMsg::Load { dev, ino, pid } => {
-                    if self.learned_settled.contains(&(dev, ino)) {
+                    if self.learn.learned_settled.contains(&(dev, ino)) {
                         continue;
                     }
                     // Bounded bookkeeping: tallies for unstaged files
                     // cap out; the candidate still stages with at
                     // least its own first load counted.
-                    if !self.learned_load_tally.contains_key(&(dev, ino))
-                        && self.learned_load_tally.len() >= 128
+                    if !self.learn.learned_load_tally.contains_key(&(dev, ino))
+                        && self.learn.learned_load_tally.len() >= 128
                     {
                         continue;
                     }
-                    let tally = self.learned_load_tally.entry((dev, ino)).or_default();
+                    let tally = self.learn.learned_load_tally.entry((dev, ino)).or_default();
                     if tally.len() < TALLY_PIDS_PER_FILE {
                         tally.insert(pid);
                     }
@@ -460,7 +462,7 @@ impl Engine {
                     );
                 }
                 crate::fanotify::LearnMsg::QueueOverflow => {
-                    self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                    self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
                         crate::render::LEARNED_OVERFLOW_REASON,
@@ -470,7 +472,7 @@ impl Engine {
                     // One fixed-name gap row per cause, plus the
                     // aggregate count: a settled proof that stayed
                     // unproven names what it could not establish.
-                    self.learned_proof_gaps = self.learned_proof_gaps.saturating_add(1);
+                    self.learn.learned_proof_gaps = self.learn.learned_proof_gaps.saturating_add(1);
                     let cause = match reason {
                         p11scope_manifest::identity::ProofGapReason::PastRetention => {
                             crate::render::LEARNED_PROOF_PAST_RETENTION_REASON
@@ -492,6 +494,7 @@ impl Engine {
                 }
                 crate::fanotify::LearnMsg::Candidate(candidate) => {
                     if self
+                        .learn
                         .learned_settled
                         .contains(&(candidate.dev, candidate.ino))
                     {
@@ -502,7 +505,9 @@ impl Engine {
                     // note (post-pin classification below), and a
                     // replaced file shares only the spelling. Each
                     // identity pins at most once (settled above).
-                    if self.learned_notes.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+                    if self.learn.learned_notes.len()
+                        >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP
+                    {
                         self.refuse_learned_candidate(candidate);
                         continue;
                     }

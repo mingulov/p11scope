@@ -30,11 +30,11 @@ impl Engine {
         &mut self,
         record: DiscoveryRecord,
     ) -> Result<()> {
-        let previous_budget = self.frame_work_budget_ns;
-        self.frame_work_budget_ns = 0;
+        let previous_budget = self.frame.frame_work_budget_ns;
+        self.frame.frame_work_budget_ns = 0;
         let mut session = session_fixture::ScriptedSession::with_records([record], 0);
         let result = self.drain_discovery_from(&mut session);
-        self.frame_work_budget_ns = previous_budget;
+        self.frame.frame_work_budget_ns = previous_budget;
         result.map(|_| ())
     }
 }

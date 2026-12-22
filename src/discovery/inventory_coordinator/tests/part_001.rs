@@ -405,9 +405,9 @@ fn collected_graph_pool_engine() -> (
     use p11scope_manifest::maps::{Device, ObjectKey};
 
     let mut coordinator = coordinator();
-    let view = ProcessViewId(coordinator.engine.next_view_id);
-    let retained = ProcessViewId(coordinator.engine.next_view_id + 1);
-    coordinator.engine.next_view_id += 2;
+    let view = ProcessViewId(coordinator.engine.view_ids.next_view_id);
+    let retained = ProcessViewId(coordinator.engine.view_ids.next_view_id + 1);
+    coordinator.engine.view_ids.next_view_id += 2;
     let shared_file = tempfile::NamedTempFile::new().expect("a shared pin file");
     std::fs::write(shared_file.path(), vec![0x7fu8; 8192]).expect("pin bytes");
     let shared_path = shared_file.path().to_path_buf();
@@ -469,7 +469,7 @@ fn collected_graph_pool_engine() -> (
         .views
         .push(ProcessView::open(view, std::process::id()).expect("a live process view"));
     coordinator.seed_collected_finish_work_for_test(view);
-    assert!(coordinator.engine.pending_retirements.insert(view));
+    assert!(coordinator.engine.retire.pending_retirements.insert(view));
     (coordinator, view, shared_file)
 }
 
@@ -517,7 +517,7 @@ fn collected_graph_charges_dedicated_pool_not_registry() {
     let registry_before = coordinator.registry().semantic_resource_snapshot();
     let pool_baseline = coordinator
         .engine
-        .collected_graph_pool
+        .graph.collected_graph_pool
         .snapshot()
         .charged_bytes;
     let mut drained = false;
@@ -540,10 +540,10 @@ fn collected_graph_charges_dedicated_pool_not_registry() {
     }
     assert!(drained, "one graph drains through the fixture transport");
     assert!(!failed, "the lane does not fail");
-    assert_eq!(coordinator.engine.collected_graphs_created, 1);
-    assert!(coordinator.engine.pending_retirements.is_empty());
+    assert_eq!(coordinator.engine.graph.collected_graphs_created, 1);
+    assert!(coordinator.engine.retire.pending_retirements.is_empty());
     assert!(coordinator.engine.collected_graph_refused().is_none());
-    assert_eq!(coordinator.engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(coordinator.engine.graph.collected_graph_reclaim_forgotten, 0);
     assert!(
         coordinator
             .engine
@@ -567,7 +567,7 @@ fn collected_graph_charges_dedicated_pool_not_registry() {
     assert!(
         coordinator
             .engine
-            .collected_graph_pool
+            .graph.collected_graph_pool
             .snapshot()
             .peak_charged_bytes
             > pool_baseline,
@@ -584,12 +584,12 @@ fn collected_graph_pool_refusal_fails_lane_without_registry_refusal() {
     // barrier's box reservation refuses before any graph work.
     let pool_baseline = coordinator
         .engine
-        .collected_graph_pool
+        .graph.collected_graph_pool
         .snapshot()
         .charged_bytes;
     coordinator
         .engine
-        .collected_graph_pool
+        .graph.collected_graph_pool
         .reference_set_limit(pool_baseline);
     let mut refused = false;
     let mut failed = false;
@@ -614,11 +614,11 @@ fn collected_graph_pool_refusal_fails_lane_without_registry_refusal() {
         coordinator.engine.collected_graph_refused(),
         Some("terminal graph refused before native mutation")
     );
-    assert_eq!(coordinator.engine.collected_graphs_created, 0);
-    assert!(coordinator.engine.collected_graph.is_none());
+    assert_eq!(coordinator.engine.graph.collected_graphs_created, 0);
+    assert!(coordinator.engine.graph.collected_graph.is_none());
     assert!(failed, "the lane reports the refusal");
     assert!(
-        coordinator.engine.collected_graph_pool.snapshot().refused >= 1,
+        coordinator.engine.graph.collected_graph_pool.snapshot().refused >= 1,
         "the graph pool counts the refusal"
     );
     assert_eq!(

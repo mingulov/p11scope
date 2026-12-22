@@ -11,7 +11,7 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
     let holder = b1_softhsm_holder();
@@ -23,7 +23,7 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     // Tick 1: admit with the arm phase skipped by the seam, retrying
     // until the holder owns provider exports: the first scans can race
     // holder startup (mapping-changed skips).
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     for _ in 0..6 {
         engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
         refresh_inventory_with(&mut engine, &mut session);
@@ -37,7 +37,7 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
             break;
         }
     }
-    engine.skip_tick_arm_for_test = false;
+    engine.tick.skip_tick_arm_for_test = false;
     let view = engine
         .views
         .iter()
@@ -135,7 +135,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
     let holder = b1_softhsm_holder();
@@ -148,7 +148,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     // (mapping-changed skips), so loop under skipped arms until the
     // holder owns provider modules. Skipped arms stamp retries, never
     // filings, so the asserted open tick below starts clean.
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     for _ in 0..6 {
         engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
         refresh_inventory_with(&mut engine, &mut session);
@@ -162,7 +162,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
             break;
         }
     }
-    engine.skip_tick_arm_for_test = false;
+    engine.tick.skip_tick_arm_for_test = false;
     let view = engine
         .views
         .iter()
@@ -180,7 +180,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
         engine.loader_registry.ids_for_view(view).is_empty(),
         "premise: skipped arms bound no context"
     );
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     refresh_inventory_with(&mut engine, &mut session);
     assert!(
         engine
@@ -200,7 +200,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
         "no mark when arms ran"
     );
     assert!(
-        engine.startup_arms_attempted.contains(&view),
+        engine.getter.startup_arms_attempted.contains(&view),
         "nested-tick presentations join the typed attempt set"
     );
     holder.close();
@@ -215,7 +215,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
     let holders = [
@@ -228,7 +228,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         .map(|holder| format!("{}\n", holder.pid()))
         .collect();
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     let pids: Vec<u32> = holders.iter().map(|holder| holder.pid()).collect();
     // Admit with retries: the first scans can race holder startup, and
     // every holder must own provider exports (hence a stamped mark and
@@ -250,7 +250,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
             break;
         }
     }
-    engine.skip_tick_arm_for_test = false;
+    engine.tick.skip_tick_arm_for_test = false;
     assert_eq!(engine.views.len(), 3, "premise: all three admitted");
     for pid in &pids {
         engine
@@ -260,7 +260,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
             .deferred_rearm = None;
     }
     // Closed tick with the stride forced to one: exactly one view stamps.
-    engine.stamp_stride_for_test = Some(1);
+    engine.getter.stamp_stride_for_test = Some(1);
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
     let mut tick_now = crate::attach::monotonic_ns;
     engine
@@ -300,7 +300,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         engine.counters.object_skips
     );
     // The next open tick arms and attaches all three with no gap.
-    engine.stamp_stride_for_test = None;
+    engine.getter.stamp_stride_for_test = None;
     refresh_inventory_with(&mut engine, &mut session);
     for pid in &pids {
         let view = engine

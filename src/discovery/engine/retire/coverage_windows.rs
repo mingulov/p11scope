@@ -63,19 +63,19 @@ impl Engine {
     /// retire/re-attach cycles of one endpoint count it once, and a
     /// parked zero-mapper retire counts nothing until it is promoted.
     pub(crate) fn coverage_retired_slots(&self) -> u64 {
-        self.coverage_retire.retired_slots()
+        self.retire.coverage_retire.retired_slots()
     }
 
     #[cfg(test)]
     pub(crate) fn coverage_retire_windows(
         &self,
     ) -> Vec<crate::discovery::coverage_retire::CoverageRetireWindowView> {
-        self.coverage_retire.views()
+        self.retire.coverage_retire.views()
     }
 
     #[cfg(test)]
     pub(crate) fn coverage_retire_parked(&self) -> BTreeSet<plan::ModuleId> {
-        self.coverage_retire.parked_modules()
+        self.retire.coverage_retire.parked_modules()
     }
 
     /// Snapshot the live attached cover `selected` is about to detach:
@@ -193,13 +193,13 @@ impl Engine {
                 continue;
             }
             if snapshot.zero_mapper_proven(entry) {
-                self.coverage_retire.park(
+                self.retire.coverage_retire.park(
                     &entry.modules,
                     entry.endpoint.clone(),
                     snapshot.start_ns,
                 );
             } else {
-                self.coverage_retire.open(
+                self.retire.coverage_retire.open(
                     &entry.modules,
                     entry.endpoint.clone(),
                     snapshot.start_ns,
@@ -227,10 +227,10 @@ impl Engine {
     /// has not yet dropped never count. Returns whether any parked
     /// retire was promoted.
     pub(in crate::discovery::engine) fn promote_remapped_coverage_retires(&mut self) -> bool {
-        if !self.coverage_retire.has_parked() {
+        if !self.retire.coverage_retire.has_parked() {
             return false;
         }
-        let parked = self.coverage_retire.parked_ids();
+        let parked = self.retire.coverage_retire.parked_ids();
         let listed: Vec<(plan::ModuleId, PinnedObjectId)> = self
             .plan
             .modules
@@ -254,6 +254,7 @@ impl Engine {
             .map(|(id, _)| id)
             .collect();
         if self
+            .retire
             .coverage_retire
             .promote_seen(|module| mapped.contains(&module))
             == 0
@@ -277,7 +278,7 @@ impl Engine {
     /// clock leaves windows open (fail closed: the projection reads them
     /// open-ended instead of fabricating an end).
     pub(in crate::discovery::engine) fn close_revived_coverage_windows(&mut self) {
-        if !self.coverage_retire.has_open() {
+        if !self.retire.coverage_retire.has_open() {
             return;
         }
         let Some(now) = crate::attach::monotonic_ns() else {
@@ -290,7 +291,7 @@ impl Engine {
             .filter(|slot| self.plan.is_active(slot.index))
             .flat_map(|slot| slot.module_ids.iter().copied())
             .collect();
-        self.coverage_retire.close_revived(&active, now);
+        self.retire.coverage_retire.close_revived(&active, now);
     }
 
     /// Per-process degradation for a failed first tick candidate: when the
@@ -322,14 +323,14 @@ impl Engine {
         if new_views.is_empty() {
             return None;
         }
-        self.pending_rejected_keys = saved_keys.clone();
-        self.pending_superseded_keys = saved_superseded.clone();
-        self.force_full_candidate = true;
+        self.retire.pending_rejected_keys = saved_keys.clone();
+        self.retire.pending_superseded_keys = saved_superseded.clone();
+        self.newcomer.force_full_candidate = true;
         let baseline = self.inventory_candidate(removed, refreshed, &[], skipped.clone(), declined);
-        self.force_full_candidate = false;
+        self.newcomer.force_full_candidate = false;
         let baseline = baseline.ok()?;
-        let baseline_keys = self.pending_rejected_keys.clone();
-        let baseline_superseded = self.pending_superseded_keys.clone();
+        let baseline_keys = self.retire.pending_rejected_keys.clone();
+        let baseline_superseded = self.retire.pending_superseded_keys.clone();
         let mut broken = Vec::new();
         let mut tried = 0;
         for index in 0..new_views.len() {
@@ -354,11 +355,11 @@ impl Engine {
             // The caller drops the pass: keep the baseline's fail-closed
             // rejections for refreshed views queued, as the failed first
             // build had them, without any trial's.
-            self.pending_rejected_keys = baseline_keys;
-            self.pending_superseded_keys = baseline_superseded;
+            self.retire.pending_rejected_keys = baseline_keys;
+            self.retire.pending_superseded_keys = baseline_superseded;
             return None;
         }
-        let pass = self.inventory_passes;
+        let pass = self.newcomer.inventory_passes;
         let mut held = BTreeSet::new();
         let mut released = Vec::with_capacity(new_views.len() - tried + broken.len());
         let untried = new_views.split_off(tried);
@@ -369,13 +370,13 @@ impl Engine {
             let pid = entry.0.pid();
             held.insert(pid);
             let start_time = entry.0.start_time();
-            let hold = self.held_back.entry(pid).or_insert(HeldBack {
+            let hold = self.newcomer.held_back.entry(pid).or_insert(HeldBack {
                 strikes: 0,
                 retry_pass: 0,
                 start_time,
             });
             if hold.strikes == 0 {
-                self.held_back_total = self.held_back_total.saturating_add(1);
+                self.newcomer.held_back_total = self.newcomer.held_back_total.saturating_add(1);
             }
             hold.strikes = hold.strikes.saturating_add(1);
             hold.start_time = start_time;
@@ -399,12 +400,12 @@ impl Engine {
         }
         let candidate = if new_views.is_empty() && deferred.is_empty() {
             // Every newcomer was broken: the baseline is the final candidate.
-            self.pending_rejected_keys = baseline_keys;
-            self.pending_superseded_keys = baseline_superseded;
+            self.retire.pending_rejected_keys = baseline_keys;
+            self.retire.pending_superseded_keys = baseline_superseded;
             baseline
         } else {
-            self.pending_rejected_keys = saved_keys;
-            self.pending_superseded_keys = saved_superseded;
+            self.retire.pending_rejected_keys = saved_keys;
+            self.retire.pending_superseded_keys = saved_superseded;
             self.inventory_candidate(removed, refreshed, new_views, skipped.clone(), declined)
                 .ok()?
         };

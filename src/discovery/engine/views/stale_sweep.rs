@@ -78,11 +78,12 @@ pub(in crate::discovery::engine) fn remove_stale_views(
             reason: STALE_VIEW_REASON.into(),
         };
         discovered
+            .cgroup
             .base_counters
             .noise
             .note_skip(&skipped.subject, &skipped.reason);
         attribution::note(&skipped);
-        discovered.base_counters.object_skips.push(skipped);
+        discovered.cgroup.base_counters.object_skips.push(skipped);
     }
     rebuild_discovered(discovered)?;
     // Stale removals happen during attach preparation, after the initial

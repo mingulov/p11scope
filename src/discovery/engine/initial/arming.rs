@@ -72,7 +72,7 @@ impl Engine {
         // servicing discovery between arms (below) can admit and retire
         // views, so positions are re-derived per view instead of walked.
         let initial_ids: Vec<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
-        self.startup_arms_attempted.clear();
+        self.getter.startup_arms_attempted.clear();
         let views = initial_ids.len() as u64;
         if self.module_only_active() {
             // Module-only attaches by pinned file identity, before any
@@ -91,7 +91,7 @@ impl Engine {
         }
         let mut stale = 0u64;
         let mut attached = 0u64;
-        let arms_before = self.loader_arms;
+        let arms_before = self.loader.loader_arms;
         let mut last_yield_ns: Option<u64> = None;
         let mut yielded_once = false;
         let mut visited_since_yield = 0u64;
@@ -121,7 +121,7 @@ impl Engine {
             // Presented to the arm phase, whatever the outcome: the export
             // attach must treat this view as attempted (a failed arm keeps
             // its honest gap) and stamp only the never-presented remainder.
-            self.startup_arms_attempted.insert(view_id);
+            self.getter.startup_arms_attempted.insert(view_id);
             match self.arm_loader_or_partial(position, session, additions_allowed, pending_views) {
                 Err(error) => {
                     return (
@@ -159,7 +159,7 @@ impl Engine {
             let work_waiting = session.staged_discovery_len() > 0
                 || !self.pending_discovery_records.is_empty()
                 || !self.refresh_queue.is_empty()
-                || !self.pending_loader_scans.is_empty();
+                || !self.loader.pending_loader_scans.is_empty();
             if work_waiting && !stop_requested() {
                 let now_ns = crate::attach::monotonic_ns();
                 let interval_due = match (last_yield_ns, now_ns) {
@@ -238,7 +238,7 @@ impl Engine {
         arms_before: u64,
         attached: u64,
     ) -> InitialArmCounts {
-        let attempted = self.loader_arms.saturating_sub(arms_before);
+        let attempted = self.loader.loader_arms.saturating_sub(arms_before);
         let gated = views.saturating_sub(stale).saturating_sub(attempted);
         InitialArmCounts {
             views,

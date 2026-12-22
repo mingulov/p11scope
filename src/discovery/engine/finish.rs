@@ -24,7 +24,7 @@ impl Engine {
     }
 
     pub(crate) fn finish_owned_selection_coverage(&mut self, natural_exit: bool) {
-        for binding in self.selection_bindings.values_mut() {
+        for binding in self.selection.selection_bindings.values_mut() {
             if natural_exit {
                 binding.coverage.close_naturally();
             } else {
@@ -39,7 +39,7 @@ impl Engine {
         exports: Vec<DynamicExportIdentity>,
         drain: impl FnOnce() -> Result<T>,
     ) -> Result<Result<T>> {
-        if self.terminal_journal.is_some() {
+        if self.terminal.terminal_journal.is_some() {
             bail!("terminal loader drain authority is already pending");
         }
         self.loader_registry
@@ -56,11 +56,12 @@ impl Engine {
         owner: LoaderContextId,
         exports: Vec<DynamicExportIdentity>,
     ) -> Result<()> {
-        if self.terminal_journal.is_some() {
+        if self.terminal.terminal_journal.is_some() {
             bail!("terminal loader drain authority is already pending");
         }
-        self.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority { owner, exports }));
-        self.terminal_journal = Some(TerminalJournal {
+        self.terminal.terminal_batch =
+            Some(TerminalBatch::empty(TerminalAuthority { owner, exports }));
+        self.terminal.terminal_journal = Some(TerminalJournal {
             owner,
             dispatch_started: false,
             retry_used: false,
@@ -69,7 +70,7 @@ impl Engine {
     }
 
     pub(super) fn terminal_owner(&self) -> Option<LoaderContextId> {
-        self.terminal_journal.map(|journal| journal.owner)
+        self.terminal.terminal_journal.map(|journal| journal.owner)
     }
 
     pub(super) fn handoff_precharged_terminal_records(
@@ -81,6 +82,7 @@ impl Engine {
             return Ok(());
         }
         let batch = self
+            .terminal
             .terminal_batch
             .as_mut()
             .ok_or_else(|| anyhow!("terminal loader drain batch is missing"))?;
@@ -117,6 +119,7 @@ impl Engine {
             self.note_exit_order_record(record);
         }
         let batch = self
+            .terminal
             .terminal_batch
             .as_mut()
             .ok_or_else(|| anyhow!("terminal loader drain batch is missing"))?;
@@ -169,8 +172,8 @@ impl Engine {
         closure: &mut PauseClosure,
     ) {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.plan_rebuild_stable = false;
-        let Some(journal) = self.terminal_journal.as_mut() else {
+        self.publish.plan_rebuild_stable = false;
+        let Some(journal) = self.terminal.terminal_journal.as_mut() else {
             return;
         };
         if journal.dispatch_started {
@@ -186,9 +189,9 @@ impl Engine {
         }
         let owner = journal.owner;
         journal.dispatch_started = true;
-        self.terminal_batch = None;
+        self.terminal.terminal_batch = None;
         if self.loader_registry.remove(owner).is_ok() {
-            self.terminal_journal = None;
+            self.terminal.terminal_journal = None;
         }
         *additions_allowed = false;
         closure.fail();
@@ -204,12 +207,12 @@ impl Engine {
     /// engine holds no competing batch. Move-only callers precheck before
     /// moving ownership, so a refusal never needs the batch back.
     pub(crate) fn terminal_batch_installable(&self, batch: &TerminalBatch) -> Result<()> {
-        let Some(journal) = self.terminal_journal else {
+        let Some(journal) = self.terminal.terminal_journal else {
             bail!("terminal loader drain journal is missing");
         };
         if journal.owner != batch.authority.owner
             || journal.dispatch_started
-            || self.terminal_batch.is_some()
+            || self.terminal.terminal_batch.is_some()
         {
             bail!("terminal loader drain batch cannot be restored");
         }
@@ -221,12 +224,12 @@ impl Engine {
         mut batch: TerminalBatch,
         records: impl IntoIterator<Item = DiscoveryRecord>,
     ) -> Result<()> {
-        let Some(journal) = self.terminal_journal else {
+        let Some(journal) = self.terminal.terminal_journal else {
             bail!("terminal loader drain journal is missing");
         };
         if journal.owner != batch.authority.owner
             || journal.dispatch_started
-            || self.terminal_batch.is_some()
+            || self.terminal.terminal_batch.is_some()
         {
             bail!("terminal loader drain batch cannot be restored");
         }
@@ -240,12 +243,13 @@ impl Engine {
             self.note_exit_order_record(record);
         }
         batch.extend(records);
-        self.terminal_batch = Some(batch);
+        self.terminal.terminal_batch = Some(batch);
         Ok(())
     }
 
     pub(crate) fn take_terminal_batch_for_deferred(&mut self) -> Result<TerminalBatch> {
-        self.terminal_batch
+        self.terminal
+            .terminal_batch
             .take()
             .ok_or_else(|| anyhow!("terminal loader drain batch is missing"))
     }
@@ -254,23 +258,23 @@ impl Engine {
         &mut self,
         returned: &mut Option<TerminalBatch>,
     ) -> Result<()> {
-        let Some(journal) = self.terminal_journal else {
-            if self.terminal_batch.is_some() || returned.is_some() {
+        let Some(journal) = self.terminal.terminal_journal else {
+            if self.terminal.terminal_batch.is_some() || returned.is_some() {
                 bail!("terminal loader drain authority has no journal");
             }
             return Ok(());
         };
         if journal.dispatch_started {
-            if self.terminal_batch.is_some() || returned.is_some() {
+            if self.terminal.terminal_batch.is_some() || returned.is_some() {
                 bail!("dispatched terminal authority still has a replayable batch");
             }
             return Ok(());
         }
-        match (self.terminal_batch.take(), returned.as_ref()) {
+        match (self.terminal.terminal_batch.take(), returned.as_ref()) {
             (Some(batch), None) => *returned = Some(batch),
             (None, Some(batch)) if batch.authority.owner == journal.owner => {}
             (Some(batch), Some(_)) => {
-                self.terminal_batch = Some(batch);
+                self.terminal.terminal_batch = Some(batch);
                 bail!("terminal loader drain authority has two batch owners");
             }
             (None, Some(_)) => bail!("returned terminal batch does not match its journal"),
@@ -280,20 +284,21 @@ impl Engine {
     }
 
     pub(crate) fn terminal_authority_pending(&self) -> bool {
-        self.terminal_journal.is_some()
+        self.terminal.terminal_journal.is_some()
     }
 
     pub(crate) fn cleanup_started_terminal_journal(&mut self) -> Result<()> {
         let journal = self
+            .terminal
             .terminal_journal
             .ok_or_else(|| anyhow!("terminal loader drain journal is missing"))?;
-        if !journal.dispatch_started || self.terminal_batch.is_some() {
+        if !journal.dispatch_started || self.terminal.terminal_batch.is_some() {
             bail!("terminal loader drain journal is not cleanup-only");
         }
         self.loader_registry
             .remove(journal.owner)
             .map_err(anyhow::Error::msg)?;
-        self.terminal_journal = None;
+        self.terminal.terminal_journal = None;
         Ok(())
     }
 
@@ -305,15 +310,17 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| anyhow!("returned terminal batch is missing"))?;
         let journal = self
+            .terminal
             .terminal_journal
             .ok_or_else(|| anyhow!("terminal loader drain journal is missing"))?;
         if journal.dispatch_started || journal.owner != batch.authority.owner {
             bail!("returned terminal batch does not match the undispatched journal");
         }
-        if self.terminal_batch.as_ref().is_some() {
+        if self.terminal.terminal_batch.as_ref().is_some() {
             bail!("engine still owns an undispatched terminal batch");
         }
-        self.terminal_journal
+        self.terminal
+            .terminal_journal
             .as_mut()
             .expect("journal checked above")
             .dispatch_started = true;
@@ -326,7 +333,7 @@ impl Engine {
         self.loader_registry
             .remove(journal.owner)
             .map_err(anyhow::Error::msg)?;
-        self.terminal_journal = None;
+        self.terminal.terminal_journal = None;
         Ok(())
     }
 
@@ -338,9 +345,9 @@ impl Engine {
         closure: &mut PauseClosure,
     ) -> Result<Option<bool>> {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.plan_rebuild_stable = false;
-        let Some(mut batch) = self.terminal_batch.take() else {
-            let Some(journal) = self.terminal_journal else {
+        self.publish.plan_rebuild_stable = false;
+        let Some(mut batch) = self.terminal.terminal_batch.take() else {
+            let Some(journal) = self.terminal.terminal_journal else {
                 return Ok(Some(false));
             };
             if !journal.dispatch_started || !self.take_collected_finish_action() {
@@ -354,33 +361,34 @@ impl Engine {
                 );
                 return Ok(Some(false));
             }
-            self.terminal_journal = None;
+            self.terminal.terminal_journal = None;
             return Ok(Some(false));
         };
         if !batch.complete {
-            self.terminal_batch = Some(batch);
+            self.terminal.terminal_batch = Some(batch);
             return Ok(None);
         }
-        let Some(journal) = self.terminal_journal else {
-            self.terminal_batch = Some(batch);
+        let Some(journal) = self.terminal.terminal_journal else {
+            self.terminal.terminal_batch = Some(batch);
             bail!("terminal loader drain journal is missing");
         };
         if journal.owner != batch.authority.owner
             || journal.dispatch_started != batch.dispatch.is_some()
         {
-            self.terminal_batch = Some(batch);
+            self.terminal.terminal_batch = Some(batch);
             bail!("terminal loader drain batch does not match its dispatch journal");
         }
         let owner = journal.owner;
         // Keep the original vector and its dispatch accumulators on counter
         // refusal. Once dispatch has started it is never a predispatch retry.
         if self.update_counter_snapshot(session).is_err() {
-            self.terminal_batch = Some(batch);
+            self.terminal.terminal_batch = Some(batch);
             self.retry_terminal_predispatch_failure(additions_allowed, closure);
             return Ok(Some(false));
         }
         let mut dispatch = batch.dispatch.take().unwrap_or_default();
-        self.terminal_journal
+        self.terminal
+            .terminal_journal
             .as_mut()
             .expect("journal checked above")
             .dispatch_started = true;
@@ -415,7 +423,7 @@ impl Engine {
                 // before.
                 Err(error) if error.is::<ObserverFatal>() => {
                     batch.dispatch = Some(dispatch);
-                    self.terminal_batch = Some(batch);
+                    self.terminal.terminal_batch = Some(batch);
                     return Err(error);
                 }
                 Err(_) => {
@@ -445,7 +453,7 @@ impl Engine {
             || !self.take_collected_finish_action()
         {
             batch.dispatch = Some(dispatch);
-            self.terminal_batch = Some(batch);
+            self.terminal.terminal_batch = Some(batch);
             return Ok(Some(changed));
         }
         if self.loader_registry.remove(owner).is_err() {
@@ -458,7 +466,7 @@ impl Engine {
             );
             return Ok(Some(changed));
         }
-        self.terminal_journal = None;
+        self.terminal.terminal_journal = None;
         Ok(Some(changed))
     }
 
@@ -476,6 +484,7 @@ impl Engine {
         closure: &mut PauseClosure,
     ) -> Result<Option<bool>> {
         if self
+            .terminal
             .terminal_batch
             .as_ref()
             .is_some_and(|batch| !batch.complete)
@@ -498,9 +507,9 @@ impl Engine {
     /// and retirement debt never do (system scale, §1.1).
     pub(crate) fn collected_finish_transport_blocked(&self) -> bool {
         self.discovery_backlog_pending(0)
-            || self.terminal_batch.is_some()
-            || self.terminal_journal.is_some()
-            || self.collected_graph.is_some()
+            || self.terminal.terminal_batch.is_some()
+            || self.terminal.terminal_journal.is_some()
+            || self.graph.collected_graph.is_some()
     }
 
     /// Records a terminal drain stopping at the shared allowance with
@@ -509,7 +518,8 @@ impl Engine {
     /// and the strict lossless verdict must fail on it; the drain returns
     /// without settling deferrals and never claims complete.
     pub(super) fn note_terminal_capacity_backlog(&mut self) {
-        self.terminal_capacity_backlog = self.terminal_capacity_backlog.saturating_add(1);
+        self.terminal.terminal_capacity_backlog =
+            self.terminal.terminal_capacity_backlog.saturating_add(1);
         self.discovery_truncated = self.discovery_truncated.saturating_add(1);
         self.mark_live_loss(
             "terminal discovery drain",
@@ -519,7 +529,7 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) fn terminal_capacity_backlog_for_test(&self) -> u64 {
-        self.terminal_capacity_backlog
+        self.terminal.terminal_capacity_backlog
     }
 
     /// Cancels every pre-arm watch at scope end (packet 6.13, R2-D1-7):
@@ -540,10 +550,10 @@ impl Engine {
         cause: crate::render::PrearmWatchEnd,
         now: Option<u64>,
     ) {
-        if self.prearm.is_empty() {
+        if self.prearm_watch.prearm.is_empty() {
             return;
         }
-        self.prearm.end_all(cause, now);
+        self.prearm_watch.prearm.end_all(cause, now);
         self.retire_prematurely_ended_watch_slots();
         self.rerender_prearm_watches();
     }
@@ -578,7 +588,7 @@ impl Engine {
         // Generic attach/window assembly is independent of the optional
         // pre-arm watch transitions below: a capture without pre-arm
         // watches still gets its late-discovery windows assembled.
-        if !self.prearm.is_empty() {
+        if !self.prearm_watch.prearm.is_empty() {
             // F2: terminal health is computed before any link verification,
             // so a final link-only snapshot cannot advance the proven-clean
             // bound when the counters already show loss. Identity is
@@ -589,7 +599,7 @@ impl Engine {
             let link_gap = self.physical_gap.open
                 || self.physical_gap.unknown
                 || self.physical_gap.episodes > 0
-                || self.task_uprobe_link_losses > 0
+                || self.leader_exit.task_uprobe_link_losses > 0
                 || self.multi_rebuild_gaps > 0;
             let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
                 .plan
@@ -602,12 +612,12 @@ impl Engine {
                 module_of.insert(*object, *id);
             }
             let global_health = crate::prearm_module::PrearmHealth {
-                discovery_ring_loss: self.counter_snapshot.ring_loss,
-                discovery_state_failures: self.counter_snapshot.export_state_failures,
-                discovery_read_failures: self.counter_snapshot.export_bounded_read_failures,
+                discovery_ring_loss: self.publish.counter_snapshot.ring_loss,
+                discovery_state_failures: self.publish.counter_snapshot.export_state_failures,
+                discovery_read_failures: self.publish.counter_snapshot.export_bounded_read_failures,
                 discovery_truncated: self.discovery_truncated,
                 malformed_discovery: self.malformed_discovery,
-                discovery_abi_refusals: self.counter_snapshot.abi_refusals,
+                discovery_abi_refusals: self.publish.counter_snapshot.abi_refusals,
                 kernel: *kernel,
                 use_counts_known: used.is_some(),
                 malformed_records,
@@ -627,7 +637,7 @@ impl Engine {
                 .collect();
             let global_clean = crate::prearm_module::idle_health_clean(&global_health);
             self.refresh_prearm_liveness_gated(session, now, &gate, global_clean, &identity);
-            for (object, watch) in self.prearm.watches_mut() {
+            for (object, watch) in self.prearm_watch.prearm.watches_mut() {
                 // Use the same gate for verification and truncation.
                 let health = health_by_object
                     .get(object)
@@ -641,10 +651,10 @@ impl Engine {
                     watch.end(crate::prearm_module::prearm_loss_cause(&health), now);
                 }
             }
-            self.prearm.end_all(cause, now);
+            self.prearm_watch.prearm.end_all(cause, now);
             // F3: a change detected after the stop must not extend the
             // published bound past it.
-            self.prearm.clamp_all_to_stop(now);
+            self.prearm_watch.prearm.clamp_all_to_stop(now);
             self.rerender_prearm_watches();
         }
         let stamps: BTreeMap<u32, u64> = self
@@ -661,7 +671,7 @@ impl Engine {
         // producer for owned `run` holds; later producers extend this map.
         let mut proofs = BTreeMap::new();
         proofs.extend(Self::pause_gate_exactness_proofs(
-            self.prearm.watches(),
+            self.prearm_watch.prearm.watches(),
             &self.plan,
             &stamps,
             hold,
@@ -674,14 +684,14 @@ impl Engine {
         let verdict = if owned_run {
             &None
         } else {
-            &self.prearm_witness
+            &self.prearm_watch.prearm_witness
         };
         proofs.extend(Self::ordering_evidence_exactness_proofs(
-            self.prearm.watches(),
+            self.prearm_watch.prearm.watches(),
             &self.plan,
             &stamps,
             verdict,
-            self.prearm.scope_start_ns(),
+            self.prearm_watch.prearm.scope_start_ns(),
             &self.pinned,
         ));
         let first_stamps: BTreeMap<plan::AttachKey, (Option<u64>, u64)> = self
@@ -693,7 +703,7 @@ impl Engine {
                 session.key_first_attach(key).map(|first| (key, first))
             })
             .collect();
-        self.prearm.assemble(
+        self.prearm_watch.prearm.assemble(
             &mut self.discovery.modules,
             &self.plan,
             &stamps,
@@ -702,7 +712,7 @@ impl Engine {
         );
         super::module_only::file_unproven_module_only_gaps(self);
         self.publish_terminal_learned_records();
-        if !self.prearm.is_empty() {
+        if !self.prearm_watch.prearm.is_empty() {
             // Retire after assembly: deactivation unresolves declared keys,
             // and the stamps are historical facts the assembly must still read.
             self.retire_prematurely_ended_watch_slots();
@@ -713,13 +723,13 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn terminal_batch_for_test(&self) -> Option<&TerminalBatch> {
-        self.terminal_batch.as_ref()
+        self.terminal.terminal_batch.as_ref()
     }
 
     pub(crate) fn start_cleanup_only_terminal_journal_for_test(&mut self, owner: LoaderContextId) {
-        self.retirement_intents.clear();
-        self.terminal_batch = None;
-        self.terminal_journal = Some(TerminalJournal {
+        self.retire.retirement_intents.clear();
+        self.terminal.terminal_batch = None;
+        self.terminal.terminal_journal = Some(TerminalJournal {
             owner,
             dispatch_started: true,
             retry_used: true,
@@ -741,7 +751,8 @@ impl Engine {
         (
             self.admits_generations(),
             self.views.iter().any(|view| view.pid() == pid),
-            self.admitted_cgroup_views
+            self.cgroup
+                .admitted_cgroup_views
                 .values()
                 .any(|admission| admission.covers(at, pid)),
         )
@@ -749,7 +760,8 @@ impl Engine {
 
     /// `(owner, dispatch_started, retry_used)` of the private lifecycle journal.
     pub(crate) fn terminal_journal_for_test(&self) -> Option<(LoaderContextId, bool, bool)> {
-        self.terminal_journal
+        self.terminal
+            .terminal_journal
             .map(|journal| (journal.owner, journal.dispatch_started, journal.retry_used))
     }
 }
@@ -765,4 +777,13 @@ pub(super) struct TerminalJournal {
     pub(super) owner: LoaderContextId,
     pub(super) dispatch_started: bool,
     pub(super) retry_used: bool,
+}
+
+pub(super) struct TerminalState {
+    pub(super) terminal_batch: Option<TerminalBatch>,
+    pub(super) terminal_journal: Option<TerminalJournal>,
+    /// Terminal-drain quanta that stopped at the shared allowance with
+    /// terminal work unfinished. Sticky evidence, like quiescence
+    /// overflow: a terminal drain that ends here never claims complete.
+    pub(super) terminal_capacity_backlog: u64,
 }

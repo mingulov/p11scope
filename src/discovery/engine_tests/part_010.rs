@@ -91,8 +91,8 @@ fn withheld_semantic_cell_revival_keeps_its_semantic_shape() {
         Some(&plan::RetiredPositions::at(true, 0)),
         "deactivate remembers the real shape"
     );
-    engine.withheld_revivable.insert(sem_key, 0);
-    engine.withheld_revivable.insert(co_key, 1);
+    engine.retire.withheld_revivable.insert(sem_key, 0);
+    engine.retire.withheld_revivable.insert(co_key, 1);
     engine.refresh_revivable(&ScriptedSession::default());
     assert_eq!(
         engine.plan.revivable().get(&sem_key),

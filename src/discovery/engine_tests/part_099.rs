@@ -173,11 +173,11 @@ fn midfinal_unprovable_live_pin_is_not_generation_loss() {
         .expect("an unproven identity must not abort the batch");
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "a live generation is never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert_eq!(engine.views.len(), 1, "the live view stays retained");
 }
@@ -199,11 +199,11 @@ fn midfinal_reused_pid_ends_capture_without_generation_loss() {
         .expect("a reused pid ends the capture gracefully, not fatally");
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "reuse is an expected end, never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }
 
@@ -216,7 +216,7 @@ fn midfinal_reused_pid_ends_capture_without_generation_loss() {
 fn midfinal_residual_first_exit_proof_survives_later_probe_failure() {
     let (_fixture, mut engine, _session) = continuity_route();
     let view = engine.views[0].id();
-    engine.pin_probe_script.borrow_mut().extend([
+    engine.loader.pin_probe_script.borrow_mut().extend([
         PinProbeAnswer::Exited(Ok(true)),
         PinProbeAnswer::Exited(Err("simulated stat failure after exit proof".to_string())),
     ]);
@@ -228,24 +228,24 @@ fn midfinal_residual_first_exit_proof_survives_later_probe_failure() {
         "the proven exit retires as an expected end: {pending:?}"
     );
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExpectedRemoval),
         "the proven exit records no loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "no loss is invented: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert_eq!(
-        engine.pin_probe_script.borrow().len(),
+        engine.loader.pin_probe_script.borrow().len(),
         1,
         "the failed re-read is never consulted: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -269,7 +269,7 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
         !engine.views[0].still_the_same(),
         "precondition: the reaped child reads stale"
     );
-    engine.pin_probe_script.borrow_mut().extend([
+    engine.loader.pin_probe_script.borrow_mut().extend([
         PinProbeAnswer::Exited(Ok(false)),
         PinProbeAnswer::Exited(Ok(false)),
         PinProbeAnswer::State(Some(Ok(crate::process::OriginalGenerationState::Exited))),
@@ -278,29 +278,29 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
         .expect("a late proven exit settles without failing the batch");
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the scripted race fired in order: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
     assert!(
         engine.expected_target_exit(),
         "the late exit finalized: views={:?} intents={:?}",
         engine.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine.views.iter().all(|retained| retained.id() != view),
         "the retired view is gone"
     );
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "no retirement stays queued: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "no retirement stays pending: {:?}",
-        engine.pending_retirements
+        engine.retire.pending_retirements
     );
     assert_eq!(
         engine.plan.active_slot_count(),
@@ -385,11 +385,11 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     );
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "a live generation is never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine
@@ -422,7 +422,7 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     assert!(
         engine.expected_target_exit(),
         "the exit finalized: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine.views.iter().all(|retained| retained.id() != view),
@@ -437,16 +437,16 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
         "the exited view released its loader contexts"
     );
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "no retirement stays queued: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("the settled capture stays quiet");
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "nothing re-queues after the single retirement: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }
 
@@ -640,11 +640,11 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
     );
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "a live generation is never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 
     // A later proven exit retires exactly once, then the capture is quiet.
@@ -680,9 +680,9 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
         "the exited view released its loader contexts"
     );
     assert!(
-        !engine.retirement_intents.contains_key(&id_a),
+        !engine.retire.retirement_intents.contains_key(&id_a),
         "no retirement stays queued for the exited view: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }
 
@@ -815,11 +815,11 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
     );
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "a live generation is never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         !engine.refresh_queue.contains_key(&pid_a),
@@ -858,8 +858,8 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
         "the exited view released its loader contexts"
     );
     assert!(
-        !engine.retirement_intents.contains_key(&id_a),
+        !engine.retire.retirement_intents.contains_key(&id_a),
         "no retirement stays queued for the exited view: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }

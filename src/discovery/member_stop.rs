@@ -715,8 +715,9 @@ impl Engine {
             files.push(key);
             identities.push((candidate.dev, candidate.ino));
             let identity = (candidate.dev, candidate.ino);
-            if self.learned_settled.contains(&identity)
+            if self.learn.learned_settled.contains(&identity)
                 || self
+                    .learn
                     .pending_learned
                     .iter()
                     .any(|queued| (queued.dev, queued.ino) == identity)
@@ -724,10 +725,10 @@ impl Engine {
                 continue;
             }
             self.member_stops.note_stop_staged(identity);
-            if self.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+            if self.learn.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
                 self.refuse_learned_candidate(candidate);
             } else {
-                self.pending_learned.push(candidate);
+                self.learn.pending_learned.push(candidate);
             }
         }
         if now_ns.saturating_sub(since_ns) >= MEMBER_STOP_HOLD_NS {

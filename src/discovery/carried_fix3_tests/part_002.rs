@@ -36,14 +36,14 @@ fn carried_fix3_watch_backlog_refuses_loudly_when_full() {
         engine.defer_owned_learn_proof(&proof, &view, &pins);
     }
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         128,
         "the backlog fills to 128"
     );
     let skipped_before = engine.learned_cap_skipped();
     engine.defer_owned_learn_proof(&proof, &view, &pins);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         128,
         "the 129th proof queues nowhere"
     );
@@ -74,7 +74,7 @@ fn carried_fix3_quiet_detach_reclaims_unowned_pin() {
         "the pin commits with the carrier"
     );
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let quiet = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -90,7 +90,7 @@ fn carried_fix3_quiet_detach_reclaims_unowned_pin() {
         "the carrier-only pin is reclaimed (no claimless file survives)"
     );
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, 1,
+        engine.carried.carrier_pins_reclaimed_for_test, 1,
         "exactly one pin reclaims"
     );
 }
@@ -167,7 +167,7 @@ fn carried_fix3_shared_live_row_survives_carrier_detach() {
         }),
         "the carrier rides its exit tick beside the live row"
     );
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let settled = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -192,7 +192,7 @@ fn carried_fix3_shared_live_row_survives_carrier_detach() {
         "the shared pin survives for the live row"
     );
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, 0,
+        engine.carried.carrier_pins_reclaimed_for_test, 0,
         "no pin reclaims while a live row maps the file"
     );
 }
@@ -207,7 +207,7 @@ fn carried_fix3_churn_and_replay_retirements_reclaim_pins() {
     let me = std::process::id();
     let id_b = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_b, me).unwrap());
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let churned = engine
         .inventory_candidate(
             &BTreeSet::from([id_b]),
@@ -257,7 +257,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     let me = std::process::id();
     let detach_quietly = |engine: &mut Engine| {
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-        engine.plan_rebuild_stable = true;
+        engine.publish.plan_rebuild_stable = true;
         let quiet = engine
             .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
             .unwrap();
@@ -287,7 +287,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     let id_v = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_v, me).unwrap());
     let context = LoaderContextId::view_owned(1).unwrap();
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         77,
         SelectionBindingFact {
             id: 77,
@@ -317,7 +317,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine.views.push(ProcessView::open(id_w, me).unwrap());
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 1,
             view: id_w,
@@ -339,7 +339,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
             object_path: OVERLAY_PATH.into(),
         },
     );
-    engine.selection_tables.insert(
+    engine.selection.selection_tables.insert(
         SelectionTableKey {
             view: id_w,
             provider,
@@ -379,7 +379,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     let (mut engine, object) = fix3_seed_carrier(938);
     let witness_pin =
         crate::discovery::identity::pin_of(&File::open("/dev/null").unwrap()).unwrap();
-    engine.prearm_witness = Some(BTreeMap::from([(
+    engine.prearm_watch.prearm_witness = Some(BTreeMap::from([(
         object,
         WitnessProof {
             verdict: crate::attach::prearm_witness::FileVerdict::Clear,
@@ -613,7 +613,7 @@ fn fix4_seed_two_table_carrier(key_minor: u64, mark: u32) -> (Engine, PinnedObje
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer_first_seen.insert(mark, None);
+    engine.newcomer.newcomer_first_seen.insert(mark, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -622,7 +622,7 @@ fn fix4_seed_two_table_carrier(key_minor: u64, mark: u32) -> (Engine, PinnedObje
     engine.modules = removed.modules;
     engine.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
-    engine.newcomer_first_seen.remove(&mark);
+    engine.newcomer.newcomer_first_seen.remove(&mark);
     assert!(
         engine.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
@@ -766,7 +766,7 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -794,12 +794,12 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the batch attempts one stride"
     );
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -831,19 +831,19 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
     assert_eq!(colliding.len(), PROOFS, "every colliding file is distinct");
     // Cap space for the drain: the batch's pendings already proved
     // their files, so the drain stages proof 65 observably.
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.learn_owned_proofs_with_views(&mut store_b, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, on the drain"
     );
-    assert_eq!(engine.pending_learned.len(), 1, "the drain stages proof 65");
-    let staged = &engine.pending_learned[0];
+    assert_eq!(engine.learn.pending_learned.len(), 1, "the drain stages proof 65");
+    let staged = &engine.learn.pending_learned[0];
     assert!(
         !colliding.contains(&(staged.dev, staged.ino)),
         "the drain never stages the drain store's colliding file: {:?}",

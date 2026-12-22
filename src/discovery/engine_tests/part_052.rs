@@ -26,14 +26,14 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         // finds an empty pool and admits nothing. The cooldown expires at
         // the second sweep, which admits both waiters.
         engine.scheduler.note_evicted(p3);
-        engine.max_scan_pids = 2;
+        engine.turnover.max_scan_pids = 2;
         engine
             .views
             .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
         engine
             .views
             .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-        engine.next_view_id = 2;
+        engine.view_ids.next_view_id = 2;
         assert!(engine.request_refresh_consumed(p3, Some(1_000)));
         engine
     };
@@ -89,7 +89,7 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         2,
     );
     for engine in [&fast, &full] {
-        assert_eq!(engine.probationary_completions, 0, "nobody probed");
+        assert_eq!(engine.turnover.probationary_completions, 0, "nobody probed");
         assert_eq!(
             engine.refresh_queue.get(&p3).map(|request| request.serial),
             Some(1),
@@ -207,14 +207,14 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     let (mut recorder, _dir) = engine_over_cgroup_naming(&[p1, p2, p3]);
     recorder.scheduler.set_quantum_ns_for_test(u64::MAX);
     recorder.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    recorder.max_scan_pids = 2;
+    recorder.turnover.max_scan_pids = 2;
     recorder
         .views
         .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
     recorder
         .views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    recorder.next_view_id = 2;
+    recorder.view_ids.next_view_id = 2;
     assert!(recorder.request_refresh_consumed(p3, Some(1_000)));
     refresh_inventory_once(&mut recorder);
     let mut recorded: Vec<Skipped> = recorder.counters.object_skips.clone();
@@ -239,7 +239,7 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     // surface, then verifies the fixpoint); each round rebuilds exactly once
     // until both engines report stable.
     let mut rounds = 0;
-    while !(fast.plan_rebuild_stable && full.plan_rebuild_stable) {
+    while !(fast.publish.plan_rebuild_stable && full.publish.plan_rebuild_stable) {
         assert!(
             rounds < 4,
             "reuse state converges within a few full builds, round {rounds}"
@@ -326,7 +326,7 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     apply_loader_planning_candidate(&mut full, rebuilt);
     assert_tick_evidence_equal(&fast, &full);
     assert_eq!(fast.plan, full.plan);
-    assert!(fast.plan_rebuild_stable && full.plan_rebuild_stable);
+    assert!(fast.publish.plan_rebuild_stable && full.publish.plan_rebuild_stable);
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn add_published_loader_planning_state(engine: &mut Engine) {
         .counters
         .corroboration
         .push(([object].into_iter().collect(), "single_source"));
-    engine.selection_tables.insert(
+    engine.selection.selection_tables.insert(
         SelectionTableKey {
             view: module.scanned.view,
             provider,
@@ -477,7 +477,7 @@ fn loader_pin_reuse_preserves_published_proof_and_selection_state() {
     fixture.warm(&mut engine);
     fixture.warm(&mut reference);
     assert!(!engine.counters.corroboration.is_empty());
-    assert!(!engine.selection_tables.is_empty());
+    assert!(!engine.selection.selection_tables.is_empty());
     assert_eq!(engine.interface_selection().tuples[0].count, 2);
     let before = loader_planning_operation_counts(&engine);
     let (candidate, _) = fixture.candidate(&mut engine, false);
@@ -646,7 +646,7 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
         .unwrap();
     apply_loader_planning_candidate(&mut engine, settled);
     fixture.warm(&mut engine);
-    assert_eq!(engine.facts_revision, engine.published_facts_revision);
+    assert_eq!(engine.publish.facts_revision, engine.publish.published_facts_revision);
     assert!(!engine.pinned.has_overlay_uncertainty());
     let mut loader_module = overlay_module(overlay_key(102));
     loader_module.tables.clear();
@@ -717,8 +717,8 @@ fn assert_publish_deferral_history_equal(left: &CaptureHistory, right: &CaptureH
 
 fn assert_publish_deferral_cache_equal(deferred: &Engine, full: &Engine) {
     match (
-        deferred.loader_plan_cache.as_ref(),
-        full.loader_plan_cache.as_ref(),
+        deferred.publish.loader_plan_cache.as_ref(),
+        full.publish.loader_plan_cache.as_ref(),
     ) {
         (None, None) => {}
         (Some(left), Some(right)) => {
@@ -744,12 +744,12 @@ fn assert_publish_deferral_evidence_equal(deferred: &Engine, full: &Engine) {
         &deferred.capture_facts.history,
         &full.capture_facts.history,
     );
-    assert_eq!(deferred.facts_revision, full.facts_revision);
+    assert_eq!(deferred.publish.facts_revision, full.publish.facts_revision);
     assert_eq!(
-        deferred.published_facts_revision,
-        full.published_facts_revision
+        deferred.publish.published_facts_revision,
+        full.publish.published_facts_revision
     );
-    assert_eq!(deferred.plan_rebuild_stable, full.plan_rebuild_stable);
+    assert_eq!(deferred.publish.plan_rebuild_stable, full.publish.plan_rebuild_stable);
     assert_publish_deferral_cache_equal(deferred, full);
 }
 

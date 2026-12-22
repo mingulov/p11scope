@@ -88,7 +88,7 @@ fn async_global_quiet_handoff_still_runs_one_fresh_scoped_scan_after_hint_consum
     let mut case = Case::new();
     let _scope = case.bounded_scope();
     assert!(case.engine.refresh_queue.is_empty());
-    let scans = case.engine.deep_scans;
+    let scans = case.engine.turnover.deep_scans;
     let candidate = case.candidate();
     let outcome = case
         .engine
@@ -116,7 +116,7 @@ fn async_global_quiet_handoff_still_runs_one_fresh_scoped_scan_after_hint_consum
         .drain_discovery_shallow_from(&mut case.session, false)
         .unwrap();
     assert!(
-        case.engine.deep_scans > scans,
+        case.engine.turnover.deep_scans > scans,
         "the owed frame must rescan actual current scope despite quiet queues"
     );
     assert_eq!(
@@ -125,7 +125,7 @@ fn async_global_quiet_handoff_still_runs_one_fresh_scoped_scan_after_hint_consum
         "fresh scanning cannot replay the synthetic peer candidate"
     );
     assert!(case.session.attached_slots.iter().all(|count| *count == 0));
-    assert!(!case.engine.global_retirement_frame_owed);
+    assert!(!case.engine.retire.global_retirement_frame_owed);
     assert!(!case.engine.take_immediate_exec_recovery_frame());
 }
 
@@ -141,9 +141,9 @@ fn async_global_fix_round_fallback_first_scan_parks_other_held_view() {
     let second = case.scan_context(other_id, None);
     // Service is freshest-first: the handoff-triggering scan carries the
     // newer hook timestamp so it is served first and parks the other.
-    case.engine.pending_loader_scans.insert(first, (22, 1));
-    case.engine.pending_loader_scans.insert(second, (11, 1));
-    let scans = case.engine.deep_scans;
+    case.engine.loader.pending_loader_scans.insert(first, (22, 1));
+    case.engine.loader.pending_loader_scans.insert(second, (11, 1));
+    let scans = case.engine.turnover.deep_scans;
     let outcome = case
         .engine
         .service_pending_loader_scans(
@@ -154,18 +154,18 @@ fn async_global_fix_round_fallback_first_scan_parks_other_held_view() {
         )
         .unwrap();
     assert!(
-        case.engine.pending_global_retirement.is_some(),
+        case.engine.retire.pending_global_retirement.is_some(),
         "the first real scan handed off its original owned static pair"
     );
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(!outcome.required_complete());
     assert_eq!(
-        case.engine.deep_scans,
+        case.engine.turnover.deep_scans,
         scans + 1,
         "the later held view must not be scanned behind the ticket"
     );
     assert_eq!(
-        case.engine.pending_loader_scans.get(&second),
+        case.engine.loader.pending_loader_scans.get(&second),
         Some(&(11, 1))
     );
     assert!(case.session.attached_slots.is_empty());
@@ -219,7 +219,7 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     case.engine.defer_loader_memory_scan(stale, 11, 1);
     case.engine.defer_loader_memory_scan(fresh, 22, 1);
     assert_eq!(
-        case.engine.pending_loader_scans.len(),
+        case.engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS,
         "the ledger must be full before the newcomer arrives"
     );
@@ -233,16 +233,16 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     let truncated = case.engine.discovery_truncated;
     case.engine.defer_loader_memory_scan(newcomer, 2000, 1);
     assert_eq!(
-        case.engine.pending_loader_scans.len(),
+        case.engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS,
         "eviction keeps the ledger bounded"
     );
     assert!(
-        !case.engine.pending_loader_scans.contains_key(&dead),
+        !case.engine.loader.pending_loader_scans.contains_key(&dead),
         "the dead worker's scan leaves for the live newcomer"
     );
     assert!(
-        case.engine.pending_loader_scans.contains_key(&newcomer),
+        case.engine.loader.pending_loader_scans.contains_key(&newcomer),
         "the live newcomer's arrival is admitted"
     );
     assert_eq!(
@@ -252,7 +252,7 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     );
     // Service serves the live view's freshest scan first: it hands off and
     // parks the stale one behind the handoff.
-    let scans = case.engine.deep_scans;
+    let scans = case.engine.turnover.deep_scans;
     let outcome = case
         .engine
         .service_pending_loader_scans(
@@ -263,22 +263,22 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
         )
         .unwrap();
     assert!(
-        case.engine.pending_global_retirement.is_some(),
+        case.engine.retire.pending_global_retirement.is_some(),
         "the first real scan handed off its original owned static pair"
     );
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(!outcome.required_complete());
     assert_eq!(
-        case.engine.deep_scans,
+        case.engine.turnover.deep_scans,
         scans + 1,
         "only the freshest scan runs before the handoff parks the rest"
     );
     assert!(
-        !case.engine.pending_loader_scans.contains_key(&fresh),
+        !case.engine.loader.pending_loader_scans.contains_key(&fresh),
         "the freshest scan was served first"
     );
     assert_eq!(
-        case.engine.pending_loader_scans.get(&stale),
+        case.engine.loader.pending_loader_scans.get(&stale),
         Some(&(11, 1)),
         "the stale scan parks behind the handoff"
     );
@@ -319,13 +319,13 @@ fn async_global_fix_round_nonpressure_backlog_handoff_keeps_fifo_over_one_quantu
         .service_backlog_quantum(&mut case.session)
         .unwrap();
     assert!(outcome.pending && outcome.changed);
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(
-        case.engine.pressure_service_passes, 0,
+        case.engine.pressure.pressure_service_passes, 0,
         "this is an ordinary loader handoff"
     );
-    assert!(!case.engine.pressure_rotation_pending && !case.engine.frame_deferred);
+    assert!(!case.engine.pressure.pressure_rotation_pending && !case.engine.frame.frame_deferred);
     let actual: Vec<_> = case
         .engine
         .pending_discovery_records
@@ -359,7 +359,7 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
                     .as_ref()
                     .unwrap()
                     .borrow_mut()
-                    .poll(case.engine.pending_global_retirement.as_ref().unwrap())
+                    .poll(case.engine.retire.pending_global_retirement.as_ref().unwrap())
                     == crate::attach::RetirementPoll::Refused
             });
         }
@@ -394,7 +394,7 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
             [3, 4, 5, 0],
             "fresh absolute producer loss stays visible while ownership is deferred"
         );
-        assert_eq!(case.engine.counter_snapshot.loader_state_read_failures, 7);
+        assert_eq!(case.engine.publish.counter_snapshot.loader_state_read_failures, 7);
         assert!(
             case.engine
                 .plan
@@ -409,7 +409,7 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
                 .iter()
                 .any(|skip| skip.reason.contains("could not reserve"))
         );
-        assert!(case.engine.pending_global_retirement.is_some());
+        assert!(case.engine.retire.pending_global_retirement.is_some());
         assert!(case.session.attached_slots.is_empty());
     }
     let mut case = Case::new();
@@ -426,7 +426,7 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
         1,
         "failed loss reads must retain the undispatched prefix"
     );
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
 }
 
 /// Task 7 wiring: a pid first enumerated this pass (no arrival mark yet)
@@ -457,7 +457,7 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
     );
     assert!(!kept.contains(&backlog_tail), "the tail defers: {kept:?}");
     assert!(
-        engine.newcomer_first_seen.contains_key(&backlog_tail),
+        engine.newcomer.newcomer_first_seen.contains_key(&backlog_tail),
         "the deferred tail is marked backlog"
     );
 
@@ -466,7 +466,7 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
         &[initial, backlog_head, backlog_tail, newcomer],
     );
     assert!(
-        !engine.newcomer_first_seen.contains_key(&newcomer),
+        !engine.newcomer.newcomer_first_seen.contains_key(&newcomer),
         "the fresh pid is an unmarked newcomer"
     );
     refresh_inventory_once(&mut engine);
@@ -530,7 +530,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     assert_eq!(backlog.len(), 40, "forty backlog pids defer");
     for pid in &backlog {
         assert!(
-            engine.newcomer_first_seen.contains_key(pid),
+            engine.newcomer.newcomer_first_seen.contains_key(pid),
             "deferred pid {pid} is marked backlog"
         );
     }
@@ -541,7 +541,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     e06_write_listing(scope_dir.path(), &listing);
     for pid in &fresh_pool {
         assert!(
-            !engine.newcomer_first_seen.contains_key(pid),
+            !engine.newcomer.newcomer_first_seen.contains_key(pid),
             "fresh pid {pid} is an unmarked newcomer"
         );
     }
@@ -578,7 +578,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     assert_eq!(deferred.len(), 16, "sixteen pids defer to the next tick");
     for pid in &deferred {
         assert!(
-            engine.newcomer_first_seen.contains_key(pid),
+            engine.newcomer.newcomer_first_seen.contains_key(pid),
             "deferred pid {pid} stays marked"
         );
     }
@@ -592,7 +592,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
 fn async_global_pending_refresh_keeps_a_learned_staging_unapplied() {
     let mut case = Case::new();
     case.hold_pending();
-    case.engine.learned_unapplied = true;
+    case.engine.learn.learned_unapplied = true;
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
     let mut tick_now = crate::attach::monotonic_ns;
     let refreshed = case.engine.refresh_inventory(
@@ -609,7 +609,7 @@ fn async_global_pending_refresh_keeps_a_learned_staging_unapplied() {
         "the pending retirement ends the tick early: {refreshed:?}"
     );
     assert!(
-        case.engine.learned_unapplied,
+        case.engine.learn.learned_unapplied,
         "no candidate applied, so the staging is still unapplied"
     );
 }

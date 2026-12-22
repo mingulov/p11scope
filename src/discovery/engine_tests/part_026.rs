@@ -65,11 +65,11 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
 
     // Records are not counts. Dispatching loader records moves neither
     // `hits` nor `state_read_failures`; only the BPF producer counters do.
-    engine.loader_records_accepted = 9;
+    engine.loader.loader_records_accepted = 9;
     assert_eq!(engine.loader_discovery().hits, 0);
     assert_eq!(engine.loader_discovery().state_read_failures, 0);
-    engine.counter_snapshot.loader_hits = 7;
-    engine.counter_snapshot.loader_state_read_failures = 2;
+    engine.publish.counter_snapshot.loader_hits = 7;
+    engine.publish.counter_snapshot.loader_state_read_failures = 2;
     let aggregate = engine.loader_discovery();
     assert_eq!(aggregate.hits, 7);
     assert_eq!(aggregate.state_read_failures, 2);
@@ -81,9 +81,9 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
     // `capture_facts()` publishes the BPF-owned discovery losses verbatim
     // and derives the truncation accumulator, never a second copy of the
     // loader state-read counter.
-    engine.counter_snapshot.ring_loss = 4;
-    engine.counter_snapshot.export_state_failures = 5;
-    engine.counter_snapshot.export_bounded_read_failures = 6;
+    engine.publish.counter_snapshot.ring_loss = 4;
+    engine.publish.counter_snapshot.export_state_failures = 5;
+    engine.publish.counter_snapshot.export_bounded_read_failures = 6;
     engine.discovery_truncated = 1;
     engine.malformed_discovery = 2;
     let facts = engine.capture_facts();
@@ -294,14 +294,14 @@ fn expected_target_exit_completes_only_after_conservative_cleanup() {
     let view = ProcessViewId(17);
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(1);
-    engine.expected_target_exit_pending = Some(view);
-    engine.pending_retirements.insert(view);
+    engine.expected_exit.expected_target_exit_pending = Some(view);
+    engine.retire.pending_retirements.insert(view);
 
     engine.finalize_expected_target_exit();
-    assert!(!engine.expected_target_exit);
-    assert_eq!(engine.expected_target_exit_pending, Some(view));
+    assert!(!engine.expected_exit.expected_target_exit);
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
 
-    engine.pending_retirements.clear();
+    engine.retire.pending_retirements.clear();
     let owner = LoaderContextId::from_case_id(1);
     let journal = TerminalJournal {
         owner,
@@ -333,21 +333,21 @@ fn expected_target_exit_completes_only_after_conservative_cleanup() {
             None,
         ),
     ] {
-        engine.terminal_journal = pending_journal;
-        engine.terminal_batch = pending_batch;
+        engine.terminal.terminal_journal = pending_journal;
+        engine.terminal.terminal_batch = pending_batch;
         engine.finalize_expected_target_exit();
         assert!(
-            !engine.expected_target_exit,
+            !engine.expected_exit.expected_target_exit,
             "a pending terminal lifecycle state cannot prove expected exit"
         );
-        assert_eq!(engine.expected_target_exit_pending, Some(view));
+        assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     }
 
-    engine.terminal_batch = None;
-    engine.terminal_journal = None;
+    engine.terminal.terminal_batch = None;
+    engine.terminal.terminal_journal = None;
     engine.finalize_expected_target_exit();
-    assert!(engine.expected_target_exit);
-    assert_eq!(engine.expected_target_exit_pending, None);
+    assert!(engine.expected_exit.expected_target_exit);
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, None);
 }
 /// The tombstoned registry context a real terminal drain leaves behind is
 /// carried through detach and return: finalization stays blocked until the
@@ -378,12 +378,12 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
     );
 
     let retained = std::mem::take(&mut engine.views);
-    let intents = std::mem::take(&mut engine.retirement_intents);
-    engine.expected_target_exit_pending = Some(view);
+    let intents = std::mem::take(&mut engine.retire.retirement_intents);
+    engine.expected_exit.expected_target_exit_pending = Some(view);
     engine.finalize_expected_target_exit();
 
     assert!(
-        !engine.expected_target_exit,
+        !engine.expected_exit.expected_target_exit,
         "a tombstoned context with an undispatched batch is not a clean exit"
     );
     assert_eq!(
@@ -392,17 +392,17 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
     );
 
     engine.views = retained;
-    engine.retirement_intents = intents;
+    engine.retire.retirement_intents = intents;
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
     assert!(engine.views.is_empty());
-    assert!(engine.retirement_intents.is_empty());
-    assert!(engine.pending_retirements.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
     engine.finalize_expected_target_exit();
-    assert!(engine.expected_target_exit);
+    assert!(engine.expected_exit.expected_target_exit);
 }
 #[test]
 fn delayed_pre_admission_exec_cannot_refresh_a_reused_pid() {
@@ -465,14 +465,14 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
     );
 
     assert_eq!(
-        engine.retirement_intents.get(&ProcessViewId(20)),
+        engine.retire.retirement_intents.get(&ProcessViewId(20)),
         Some(&RetirementCause::ExpectedRemoval)
     );
-    assert!(engine.ready_expected_removals.contains(&ProcessViewId(20)));
+    assert!(engine.retire.ready_expected_removals.contains(&ProcessViewId(20)));
     assert!(!engine.refresh_queue.contains_key(&std::process::id()));
     pending.clear();
     assert_eq!(
-        engine.retirement_intents.get(&ProcessViewId(20)),
+        engine.retire.retirement_intents.get(&ProcessViewId(20)),
         Some(&RetirementCause::ExpectedRemoval),
         "an unconsumed drain retry keeps the selected exact view"
     );
@@ -529,7 +529,7 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
     );
 
     assert_eq!(
-        engine.retirement_intents.get(&ProcessViewId(15)),
+        engine.retire.retirement_intents.get(&ProcessViewId(15)),
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert_eq!(
@@ -550,7 +550,7 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
     // A recorded loss (inserted directly: no queue path records one
     // without positive evidence anymore) stays sticky through later merges.
     engine
-        .retirement_intents
+        .retire.retirement_intents
         .insert(ProcessViewId(15), RetirementCause::GenerationLost);
     engine.queue_retirement(
         ProcessViewId(15),
@@ -558,7 +558,7 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
         &mut pending,
     );
     assert_eq!(
-        engine.retirement_intents.get(&ProcessViewId(15)),
+        engine.retire.retirement_intents.get(&ProcessViewId(15)),
         Some(&RetirementCause::GenerationLost)
     );
     assert_eq!(
@@ -588,16 +588,16 @@ fn expected_exit_waits_for_the_original_process_pin() {
     );
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(16))
     );
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
 
     child.close();
 
     let mut additions_allowed = true;
     let mut closure = PauseClosure::new(true);
-    let assessments = engine.pending_leader_exit_views.clone();
+    let assessments = engine.leader_exit.pending_leader_exit_views.clone();
     engine.settle_leader_exit_assessments(
         &assessments,
         &mut pending,
@@ -608,7 +608,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
         pending.get(&ProcessViewId(16)),
         Some(&RetirementCause::ExpectedRemoval)
     );
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert!(retirement_ready(RetirementCause::ExpectedRemoval, &engine.views[0]).unwrap());
 }
 

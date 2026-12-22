@@ -59,7 +59,7 @@ impl Engine {
         // tick's spent budget and file false loud gaps on busy hosts.
         self.begin_teardown_pass();
         self.charge_discovery_drain(records.len(), malformed);
-        self.held_records = if self.pause_owned_batch {
+        self.frame.held_records = if self.pause_owned_batch {
             records.iter().map(held_record_key).collect()
         } else {
             BTreeSet::new()
@@ -88,7 +88,7 @@ impl Engine {
         };
         if self.poll_global_retirement_barrier(session).is_some() {
             self.pending_discovery_records = queued;
-            self.held_records.clear();
+            self.frame.held_records.clear();
             self.publish_batch_tail(false)?;
             return Ok(DiscoveryBatchOutcome {
                 changed: false,
@@ -97,7 +97,7 @@ impl Engine {
         }
         // Only an actual ordinary frame can discharge the owed frame; a
         // backlog poll and consuming the run hint cannot make it disappear.
-        self.global_retirement_frame_owed = false;
+        self.retire.global_retirement_frame_owed = false;
         if self.module_only_active() {
             // Module-only: discovery records are drained (above) and
             // dropped. No record processing, loader scan, scope walk or
@@ -109,9 +109,9 @@ impl Engine {
             for queued in &queued {
                 self.note_module_only_leader_exit(&queued.record);
             }
-            self.pending_loader_scans.clear();
-            self.pending_loader_arm_scans.clear();
-            self.held_records.clear();
+            self.loader.pending_loader_scans.clear();
+            self.loader.pending_loader_arm_scans.clear();
+            self.frame.held_records.clear();
             self.publish_batch_tail(false)?;
             // Required-complete by definition: module-only owes no
             // discovery work for any record (the pins attached before
@@ -122,8 +122,8 @@ impl Engine {
                 required_complete: true,
             });
         }
-        let fallback_due: BTreeSet<_> = self.pending_loader_scans.keys().copied().collect();
-        let loader_arm_due = self.pending_loader_arm_scans.clone();
+        let fallback_due: BTreeSet<_> = self.loader.pending_loader_scans.keys().copied().collect();
+        let loader_arm_due = self.loader.pending_loader_arm_scans.clone();
         let mut records = queued;
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
@@ -149,7 +149,7 @@ impl Engine {
         let mut additions_allowed = additions_allowed;
         let mut closure = PauseClosure::new(additions_allowed && malformed == 0);
         let mut pending_views = PendingViewRetirements::new();
-        let leader_exit_assessments = self.pending_leader_exit_views.clone();
+        let leader_exit_assessments = self.leader_exit.pending_leader_exit_views.clone();
         self.settle_leader_exit_assessments(
             &leader_exit_assessments,
             &mut pending_views,
@@ -165,7 +165,7 @@ impl Engine {
             &mut closure,
         )?;
         records.extend(deferred_exits);
-        if self.pending_global_retirement.is_some() {
+        if self.retire.pending_global_retirement.is_some() {
             self.pending_discovery_records.append(&mut records);
             self.publish_batch_tail(changed)?;
             return Ok(DiscoveryBatchOutcome {
@@ -207,7 +207,7 @@ impl Engine {
                 &mut closure,
             )?;
         }
-        if self.frame_deadline_ns.is_some()
+        if self.frame.frame_deadline_ns.is_some()
             && !terminal_dispatch
             && !self.pause_owned_batch
             && matches!(self.scope, Scope::Pid(_))
@@ -236,30 +236,30 @@ impl Engine {
         // quantum and admission bound still apply), with every view a
         // queued record names shielded. Queued records keep their ring
         // order for the next frame.
-        let live_frame = self.frame_deadline_ns.is_some()
+        let live_frame = self.frame.frame_deadline_ns.is_some()
             && !terminal_dispatch
             && !self.pause_owned_batch
-            && self.collected_finish_actions.is_none();
-        let tick_blocked = self.frame_deferred || self.pressure_rotation_pending;
-        let starved = live_frame && self.deferred_live_frames >= MAX_DEFERRED_LIVE_FRAMES;
-        if self.pending_retirements.is_empty()
-            && self.pending_rejected_keys.is_empty()
+            && self.graph.collected_finish_actions.is_none();
+        let tick_blocked = self.frame.frame_deferred || self.pressure.pressure_rotation_pending;
+        let starved = live_frame && self.frame.deferred_live_frames >= MAX_DEFERRED_LIVE_FRAMES;
+        if self.retire.pending_retirements.is_empty()
+            && self.retire.pending_rejected_keys.is_empty()
             && (!tick_blocked || starved)
         {
             let mut tick_now = crate::attach::monotonic_ns;
             if starved {
-                self.starvation_ticks = self.starvation_ticks.saturating_add(1);
-                let saved_deadline = self.frame_deadline_ns;
-                let saved_protection = self.pressure_protection.clone();
+                self.frame.starvation_ticks = self.frame.starvation_ticks.saturating_add(1);
+                let saved_deadline = self.frame.frame_deadline_ns;
+                let saved_protection = self.pressure.pressure_protection.clone();
                 let mut protection = self.pressure_protection_for(&records, &[]);
                 protection
                     .pids
                     .extend(saved_protection.pids.iter().copied());
                 protection.block_all |= saved_protection.block_all;
-                self.pressure_protection = protection;
-                self.starvation_tick_active = true;
+                self.pressure.pressure_protection = protection;
+                self.frame.starvation_tick_active = true;
                 // Keep the operator-stop check; lift only the time budget.
-                self.frame_deadline_ns = Some(u64::MAX);
+                self.frame.frame_deadline_ns = Some(u64::MAX);
                 let result = self.refresh_inventory(
                     session,
                     &mut additions_allowed,
@@ -269,10 +269,10 @@ impl Engine {
                     &mut closure,
                     &mut tick_now,
                 );
-                self.frame_deadline_ns = saved_deadline;
-                self.starvation_tick_active = false;
-                self.pressure_protection = saved_protection;
-                self.deferred_live_frames = 0;
+                self.frame.frame_deadline_ns = saved_deadline;
+                self.frame.starvation_tick_active = false;
+                self.pressure.pressure_protection = saved_protection;
+                self.frame.deferred_live_frames = 0;
                 changed |= result?;
             } else {
                 changed |= self.refresh_inventory(
@@ -305,12 +305,14 @@ impl Engine {
             // starvation counter every frame and the bound would never
             // fire — under sustained churn the inventory tick then runs
             // ~never while newcomers wait unboundedly.
-            self.deferred_live_frames =
-                if tick_blocked || self.frame_deferred || self.pressure_rotation_pending {
-                    self.deferred_live_frames.saturating_add(1)
-                } else {
-                    0
-                };
+            self.frame.deferred_live_frames = if tick_blocked
+                || self.frame.frame_deferred
+                || self.pressure.pressure_rotation_pending
+            {
+                self.frame.deferred_live_frames.saturating_add(1)
+            } else {
+                0
+            };
         }
         self.publish_batch_tail(changed)?;
         Ok(DiscoveryBatchOutcome {

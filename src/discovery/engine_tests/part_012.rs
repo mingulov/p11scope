@@ -10,7 +10,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     let view = ProcessView::open(ProcessViewId(7005), pid).expect("track the sleeper");
     let old_start = view.start_time();
     engine.views.push(view);
-    engine.next_view_id = 7006;
+    engine.view_ids.next_view_id = 7006;
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);
@@ -28,7 +28,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     engine.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.newcomer_first_seen.contains_key(&pid),
+        engine.newcomer.newcomer_first_seen.contains_key(&pid),
         "reused running pid with a pending view must still mark"
     );
     child.inner_mut().wait().ok();
@@ -51,7 +51,7 @@ fn tick_still_marks_zombie_leader_with_live_threads() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the zombie leader is processed, never skipped.
-    let marked = engine.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
     let admitted = engine.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -121,7 +121,7 @@ int main(void) {
     // Live proc root: the tick parses the real field 20, not a fixture.
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     refresh_inventory_once(&mut engine);
-    let marked = engine.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
     let admitted = engine.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -137,14 +137,14 @@ int main(void) {
 fn admitted_pid_counts_match_views_after_admit_close_churn() {
     fn counts_of(engine: &Engine) -> BTreeMap<u32, usize> {
         let mut counts = BTreeMap::new();
-        for admission in engine.admitted_cgroup_views.values() {
+        for admission in engine.cgroup.admitted_cgroup_views.values() {
             *counts.entry(admission.pid).or_insert(0) += 1;
         }
         counts
     }
     fn assert_mirrored(engine: &Engine, step: &str) {
         assert_eq!(
-            engine.admitted_cgroup_pid_counts,
+            engine.cgroup.admitted_cgroup_pid_counts,
             counts_of(engine),
             "count map drifts from the recorded admissions ({step})"
         );
@@ -161,10 +161,10 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
             .views
             .push(ProcessView::open(ProcessViewId(id), pid).expect("track the sleeper"));
     }
-    engine.next_view_id = 7104;
+    engine.view_ids.next_view_id = 7104;
     engine.seed_initial_cgroup_views();
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 2usize), (pid_b, 1usize)]),
         "seed must count two admissions for the shared pid"
     );
@@ -172,7 +172,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     // Re-seeding the same views overwrites the same ids: counts stay put.
     engine.seed_initial_cgroup_views();
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 2usize), (pid_b, 1usize)]),
         "re-seed must not double-count"
     );
@@ -181,10 +181,10 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(7104), pid_b).expect("track the sleeper"));
-    engine.next_view_id = 7105;
+    engine.view_ids.next_view_id = 7105;
     engine.record_cgroup_view_admissions([ProcessViewId(7104)]);
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 2usize), (pid_b, 2usize)]),
         "record must count the fresh admission"
     );
@@ -192,7 +192,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     // Closing is not removal: the closed admission stays on record.
     engine.close_cgroup_admission(ProcessViewId(7101), 100);
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 2usize), (pid_b, 2usize)]),
         "close must keep the retained admission counted"
     );
@@ -203,7 +203,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     assert_mirrored(&engine, "remove-closed");
     engine.update_cgroup_admissions_at_removal(&BTreeSet::from([ProcessViewId(7102)]), None);
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 1usize), (pid_b, 2usize)]),
         "removal must drop one count for the shared pid"
     );
@@ -213,7 +213,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
         None,
     );
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_a, 1usize)]),
         "the last admission takes its pid out of the map"
     );
@@ -226,7 +226,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
         .push(ProcessView::open(ProcessViewId(7101), pid_b).expect("track the sleeper"));
     engine.record_cgroup_view_admissions([ProcessViewId(7101)]);
     assert_eq!(
-        engine.admitted_cgroup_pid_counts,
+        engine.cgroup.admitted_cgroup_pid_counts,
         BTreeMap::from([(pid_b, 1usize)]),
         "recycled view id overwrite must drop the old pid count and raise the new one"
     );
@@ -749,13 +749,13 @@ fn cgroup_exec_reopens_before_same_batch_leader_exit() {
     apply_ordinary_batch(&mut engine, &mut session, vec![exec, exit])
         .expect("same-batch exec and exit remain processable");
     assert_eq!(
-        engine.admitted_cgroup_views[&ProcessViewId(38)].closed_ns,
+        engine.cgroup.admitted_cgroup_views[&ProcessViewId(38)].closed_ns,
         Some(admitted.saturating_add(2))
     );
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(38))
     );
 }
@@ -778,22 +778,22 @@ fn a_view_retired_after_its_group_exited_is_not_a_link_loss() {
     child.close();
     engine.settle_leader_exits_at_removal([ProcessViewId(40)]);
     assert!(
-        engine.pending_leader_exit_views.is_empty(),
+        engine.leader_exit.pending_leader_exit_views.is_empty(),
         "retirement must settle the assessment while the pidfd can still answer it"
     );
     assert_eq!(
-        engine.task_uprobe_link_losses, 0,
+        engine.leader_exit.task_uprobe_link_losses, 0,
         "a whole-group exit is the ordinary end of a capture, not a lost link"
     );
     // The fail-closed path is untouched: an assessment that never became
     // answerable is still counted at capture end.
     engine.queue_leader_exit_assessment(ProcessViewId(41), None);
     finalize_pending_leader_exit_views(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -808,8 +808,8 @@ fn a_view_retired_while_its_group_lives_is_still_a_link_loss() {
     engine.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(42), None);
     engine.settle_leader_exits_at_removal([ProcessViewId(42)]);
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     child.close();
 }
 
@@ -832,23 +832,23 @@ fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     let polled = engine.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     let assessment = settle_leader_exit_view(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
         ProcessViewId(60),
         polled,
     );
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     child.close();
     assert_eq!(engine.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
     assert_eq!(
-        engine.task_uprobe_link_losses, 0,
+        engine.leader_exit.task_uprobe_link_losses, 0,
         "a group that provably exited by capture end left no surviving member"
     );
     assert!(
-        engine.counted_leader_exit_views.is_empty(),
+        engine.leader_exit.counted_leader_exit_views.is_empty(),
         "withdrawal releases the counted view"
     );
 }
@@ -868,9 +868,9 @@ fn terminal_drain_prunes_a_pending_assessment_whose_group_exited() {
     child.close();
     assert_eq!(engine.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert_eq!(
-        engine.task_uprobe_link_losses, 0,
+        engine.leader_exit.task_uprobe_link_losses, 0,
         "a proven whole-group exit at capture end is ordinary retirement"
     );
 }

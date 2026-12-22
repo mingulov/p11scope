@@ -157,8 +157,8 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
         before_batches.iter().sum::<usize>(),
         "no physical target work was added"
     );
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
     assert_eq!(engine.capture_facts.history.selections.len(), 16);
     assert_eq!(engine.capture_facts.history.selections[0].count, 2);
     assert!(
@@ -180,7 +180,7 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
         &mut PendingViewRetirements::new(),
         &mut PauseClosure::new(true),
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     let provider = engine.pinned.summary(binding.object).unwrap();
     let file = engine.pinned.file_for(binding.object).unwrap();
     let offset = ElfSnapshot::read(file)
@@ -281,7 +281,7 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
     assert_eq!(table.entries[0].name, "C_WaitForSlotEvent");
     assert_eq!(table.null_entries.len(), 67);
     assert_eq!(table.walk, "full");
-    assert!(engine.selection_claims.is_empty() && engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty() && engine.selection.selection_tables.is_empty());
     assert_eq!(
         engine.capture_facts.history.selections.len(),
         MAX_LIVE_SELECTION_TUPLES
@@ -442,7 +442,7 @@ fn public_selection_module_rows_stop_at_exactly_512_dense_indices() {
             retained.id = index as u64 + 1;
             retained.provider = stable;
             retained.observed = true;
-            engine.selection_bindings.insert(retained.id, retained);
+            engine.selection.selection_bindings.insert(retained.id, retained);
         }
 
         let selection = engine.interface_selection();
@@ -504,7 +504,7 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
         retained.id = u64::from(stable.0) + 10;
         retained.provider = stable;
         retained.observed = true;
-        engine.selection_bindings.insert(retained.id, retained);
+        engine.selection.selection_bindings.insert(retained.id, retained);
         assert_eq!(
             engine.selection_coverage(stable),
             Some(SelectionCoverageVerdict::Observed)

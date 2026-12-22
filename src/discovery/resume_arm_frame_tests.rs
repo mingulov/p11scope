@@ -23,7 +23,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
     engine
         .views
         .push(ProcessView::open(view, child.id()).unwrap());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     // A provider-owning view: multi-process scopes gate provider-free
     // views before the arm counts, so the attempt below is observable.
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
@@ -41,12 +41,12 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
         "twin: an idle frame arms nothing"
     );
 
-    engine.getter_pass_owed.insert(view);
+    engine.getter.getter_pass_owed.insert(view);
     assert!(
         !engine.discovery_shallow_idle(),
         "an owed getter pass keeps the frame awake"
     );
-    engine.getter_pass_owed.clear();
+    engine.getter.getter_pass_owed.clear();
 
     engine.record_resume_arm(view);
     assert!(
@@ -75,9 +75,12 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
         "the queued view was the one attempted: {:?}",
         engine.arm_outcomes(),
     );
-    assert!(engine.resume_arms.queue.is_empty(), "intent consumed");
     assert!(
-        engine.startup_arms_attempted.contains(&view),
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent consumed"
+    );
+    assert!(
+        engine.getter.startup_arms_attempted.contains(&view),
         "served by the stride, not by a rescan"
     );
 }
@@ -100,7 +103,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
     engine
         .views
         .push(ProcessView::open(view, pid).expect("sleeper view opens"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -193,7 +196,7 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     engine
         .views
         .push(ProcessView::open(view_b, b.id()).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     retain_provider_module_for(view_b, &mut engine, "/opt/p.so");
     let prepared = engine
         .loader_registry
@@ -219,8 +222,8 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     engine.record_resume_arm(view_b);
     crate::discovery::engine::resume_arm::SKIP_STRIDE_EXPORTS_FOR_TEST.with(|flag| flag.set(true));
     assert!(engine.request_refresh(a.id(), None));
-    engine.fail_inventory_candidate_call_for_test =
-        Some(engine.inventory_candidate_calls_for_test + 1);
+    engine.apply_knobs.fail_inventory_candidate_call_for_test =
+        Some(engine.apply_knobs.inventory_candidate_calls_for_test + 1);
 
     let mut session = ScriptedSession::with_records([], 0);
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
@@ -340,7 +343,7 @@ fn stride_export_skipped_is_requested_when_the_target_preflight_refuses() {
     engine
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     // The loader object is pinned, so the candidate misses no loader
     // context and the refusal takes the first-preflight return.
     let (_seed, _seed_view, _scanned, pins) = loaded_seed_provider();
@@ -362,7 +365,7 @@ fn stride_export_skipped_is_requested_when_the_target_preflight_refuses() {
         engine.counters.object_skips
     );
     assert!(
-        engine.resume_arms.queue.is_empty(),
+        engine.resume_arm.resume_arms.queue.is_empty(),
         "the stride served the intent"
     );
     assert!(
@@ -385,7 +388,7 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
     engine
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     bind_view_with_skipped_stride_export(&mut engine, view, PinnedObjectId(10));
     let mut session = ScriptedSession::default();
     session.lose_generations_at_preflight([Some(newcomer.pid())]);
@@ -401,7 +404,7 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
         engine.counters.object_skips
     );
     assert!(
-        engine.resume_arms.queue.is_empty(),
+        engine.resume_arm.resume_arms.queue.is_empty(),
         "the stride served the intent"
     );
     assert!(
@@ -509,8 +512,11 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
     );
     assert!(additions, "a refused maps read leaves additions open");
     assert!(incomplete.contains(&id), "booked incomplete");
-    assert!(!engine.getter_sites_settled.contains(&id));
-    assert!(engine.resume_arms.queue.is_empty(), "intent served");
+    assert!(!engine.getter.getter_sites_settled.contains(&id));
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent served"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "the stride requests the skipped view"
@@ -562,7 +568,10 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
         .map(|call| (call.object, call.file_offset))
         .collect();
     assert_eq!(hooked, vec![(loader, 0x80)], "the getter site is hooked");
-    assert!(engine.getter_sites_settled.contains(&id), "and settles");
+    assert!(
+        engine.getter.getter_sites_settled.contains(&id),
+        "and settles"
+    );
 }
 
 /// Startup twin of the stride retry: a manifest getter maps read refused
@@ -603,7 +612,7 @@ fn startup_getter_maps_refusal_is_requested_open_and_closed() {
             .mark_attached(context)
             .expect("mark attached");
         // The arm phase presented it: no deferred-arm stamp.
-        engine.startup_arms_attempted.insert(id);
+        engine.getter.startup_arms_attempted.insert(id);
         REFUSE_GETTER_MAPS_READ_FOR_TEST.with(|flag| flag.set(true));
         let _ = skipped_export_requests();
         assert!(engine.refresh_queue.is_empty());
@@ -622,7 +631,7 @@ fn startup_getter_maps_refusal_is_requested_open_and_closed() {
             "the attach leaves additions as they were"
         );
         assert!(
-            !engine.getter_sites_settled.contains(&id),
+            !engine.getter.getter_sites_settled.contains(&id),
             "the getter sites stay unsettled (additions_open={additions_open})"
         );
         let origin = if additions_open {
@@ -664,8 +673,8 @@ fn refused_getter_scope(
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    assert!(engine.getter_pass_owed.is_empty());
-    assert!(!engine.getter_sites_settled.contains(&view));
+    assert!(engine.getter.getter_pass_owed.is_empty());
+    assert!(!engine.getter.getter_sites_settled.contains(&view));
     let _ = skipped_export_requests();
     crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST
         .with(|flag| flag.set(true));
@@ -690,7 +699,7 @@ fn tick_export_getter_maps_refusal_with_additions_open_stays_requested() {
         "the tick's export attach read the maps"
     );
     assert_eq!(engine.views[0].id(), view, "the refresh kept the view");
-    assert!(!engine.getter_sites_settled.contains(&view));
+    assert!(!engine.getter.getter_sites_settled.contains(&view));
     assert_eq!(
         skipped_export_requests(),
         vec![(view, SkipOrigin::AttachOpen)]
@@ -709,9 +718,12 @@ fn tick_export_getter_maps_refusal_with_additions_open_stays_requested() {
 fn owed_getter_pass_maps_refusal_with_additions_open_is_requested() {
     let sleeps = e06_spawn_sleeps(1);
     let (mut engine, _scope, view, pid) = refused_getter_scope(&sleeps);
-    engine.getter_pass_owed.insert(view);
+    engine.getter.getter_pass_owed.insert(view);
     refresh_inventory_once(&mut engine);
-    assert!(engine.getter_pass_owed.is_empty(), "the debt was paid");
+    assert!(
+        engine.getter.getter_pass_owed.is_empty(),
+        "the debt was paid"
+    );
     assert!(
         !crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST
             .with(std::cell::Cell::get),

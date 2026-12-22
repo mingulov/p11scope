@@ -401,7 +401,7 @@ impl Engine {
         self.modules = candidate.modules;
         self.plan = candidate.plan;
         self.note_facts_mutated();
-        for binding in self.selection_bindings.values_mut() {
+        for binding in self.selection.selection_bindings.values_mut() {
             if let Some(module) = self
                 .plan
                 .modules
@@ -413,8 +413,8 @@ impl Engine {
         }
         self.counters.corroboration = candidate.corroboration;
         self.counters.manifest_fallbacks = candidate.manifest_fallbacks;
-        self.selection_claims = candidate.selection_claims;
-        self.selection_tables = candidate.selection_tables;
+        self.selection.selection_claims = candidate.selection_claims;
+        self.selection.selection_tables = candidate.selection_tables;
         let state = self.inventory.as_mut().expect("checked Inventory state");
         state.owners.remove(&owner);
         state.leases.remove(&owner);

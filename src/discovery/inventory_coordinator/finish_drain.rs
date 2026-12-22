@@ -397,7 +397,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// consumers read it through [`Self::collected_graph_refused`].
     #[cfg(test)]
     pub(crate) fn seed_collected_graph_refusal_for_test(&mut self, reason: &'static str) {
-        self.engine.collected_graph_refusal = Some(reason);
+        self.engine.graph.collected_graph_refusal = Some(reason);
     }
 
     /// Existing retained Engine work and actual Session FIFO occupancy only.

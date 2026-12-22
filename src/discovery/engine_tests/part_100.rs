@@ -55,7 +55,7 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
             .accepted()
     );
     assert_eq!(
-        engine.selection_claims.len(),
+        engine.selection.selection_claims.len(),
         1,
         "precondition: the claim is admitted"
     );
@@ -69,8 +69,8 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         1,
         "precondition: the selection target holds one active slot"
     );
-    let claims_before = engine.selection_claims.clone();
-    let tables_before = engine.selection_tables.clone();
+    let claims_before = engine.selection.selection_claims.clone();
+    let tables_before = engine.selection.selection_tables.clone();
     let contexts_before = engine.loader_registry.ids_for_view(view);
     assert!(
         !contexts_before.is_empty(),
@@ -95,11 +95,11 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         "the deferred view stays retained"
     );
     assert_eq!(
-        engine.selection_claims, claims_before,
+        engine.selection.selection_claims, claims_before,
         "the deferred view keeps its selection claims without an accepted removal"
     );
     assert_eq!(
-        engine.selection_tables, tables_before,
+        engine.selection.selection_tables, tables_before,
         "the deferred view keeps its selection tables without an accepted removal"
     );
     assert_eq!(
@@ -114,11 +114,11 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     );
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "a live generation is never loss: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine
@@ -190,7 +190,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
             .accepted()
     );
     assert_eq!(
-        engine.selection_claims.len(),
+        engine.selection.selection_claims.len(),
         1,
         "precondition: the claim is admitted"
     );
@@ -206,18 +206,18 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
     assert!(
         engine.expected_target_exit(),
         "the exit finalized: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine.views.iter().all(|retained| retained.id() != view),
         "the exited view is gone"
     );
     assert!(
-        engine.selection_claims.is_empty(),
+        engine.selection.selection_claims.is_empty(),
         "the accepted removal retires the selection claims"
     );
     assert!(
-        engine.selection_tables.is_empty(),
+        engine.selection.selection_tables.is_empty(),
         "the accepted removal retires the selection tables"
     );
     assert!(
@@ -230,9 +230,9 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
         "the ended target retired its slots"
     );
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "no retirement stays queued: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }
 
@@ -856,7 +856,7 @@ struct CollectedFinishDebtOriginal {
 
 fn collected_finish_terminal_originals(engine: &Engine) -> Vec<CollectedFinishDebtOriginal> {
     engine
-        .terminal_batch
+        .terminal.terminal_batch
         .as_ref()
         .into_iter()
         .flat_map(|batch| &batch.records)

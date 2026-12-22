@@ -13,8 +13,8 @@ fn collected_finish_refusal_computes_no_waiter_proof() {
     engine
         .views
         .push(ProcessView::open(view, pid).expect("live view"));
-    engine.next_view_id = 6_042;
-    engine.collected_finish_actions = Some(1);
+    engine.view_ids.next_view_id = 6_042;
+    engine.graph.collected_finish_actions = Some(1);
     let before = crate::process::generation_probe_test::count();
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert!(!accepted, "the full queue refuses");
@@ -51,7 +51,7 @@ fn hg2_full_queue_engine() -> (Engine, tempfile::TempDir) {
             std::fs::create_dir(dir).unwrap();
         }
     }
-    engine.in_refresh_tick = true;
+    engine.tick.in_refresh_tick = true;
     (engine, proc_root)
 }
 
@@ -62,7 +62,7 @@ fn refresh_queue_full_consumed_live_member_defers_unfinished() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let live = FAKE_PID_FLOOR + 20_000;
     std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
-    engine.newcomer_first_seen.insert(live, Some(1_000_000));
+    engine.newcomer.newcomer_first_seen.insert(live, Some(1_000_000));
     let accepted = engine.request_refresh_consumed(live, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -158,9 +158,9 @@ fn refresh_queue_full_consumed_record_exit_orders_reuse() {
         let pid = FAKE_PID_FLOOR + 30_000;
         // A live successor answers under the pid.
         std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-        engine.all_leader_exit_events.insert((pid, exit));
+        engine.leader_exit.all_leader_exit_events.insert((pid, exit));
         assert!(
-            engine.all_leader_exit_events.contains(&(pid, exit)),
+            engine.leader_exit.all_leader_exit_events.contains(&(pid, exit)),
             "{label}: fixture precondition: the exit is recorded"
         );
         let accepted = match hook {
@@ -198,7 +198,7 @@ fn refresh_queue_full_consumed_export_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
     record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
@@ -237,8 +237,8 @@ fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.all_leader_exit_events.insert((pid, 6_000));
-    engine.selection_bindings.insert(
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.selection.selection_bindings.insert(
         7,
         SelectionBindingFact {
             id: 7,
@@ -293,8 +293,8 @@ fn refresh_queue_full_consumed_loader_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.all_leader_exit_events.insert((pid, 6_000));
-    engine.counter_snapshot.loader_hits = 1;
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.publish.counter_snapshot.loader_hits = 1;
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LOADER;
     record.pid_tgid = u64::from(pid) << 32;
@@ -337,7 +337,7 @@ fn refresh_queue_full_consumed_exec_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let mut record = exec_record_for(pid);
     record.hook_ts_ns = 5_000;
     engine.dispatch_lifecycle_record(
@@ -365,7 +365,7 @@ fn refresh_queue_full_consumed_under_collected_finish_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let live = FAKE_PID_FLOOR + 20_000;
     std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
-    engine.collected_finish_actions = Some(64);
+    engine.graph.collected_finish_actions = Some(64);
     let accepted = engine.request_refresh_consumed(live, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -475,7 +475,7 @@ fn relief_refuses_a_reused_pid_waiter_and_files_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -677,7 +677,7 @@ fn relief_refuses_a_recorded_zombie_waiter_and_files_loss() {
         .kill()
         .expect("kill the waiter without reaping it");
     wait_sleep_child_zombie(pid);
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -848,7 +848,7 @@ fn mixed_viewless_hook_ordered_loss_despite_live_sibling() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
     child.close();
     assert_eq!(
@@ -874,7 +874,7 @@ fn mixed_viewless_hook_ordered_skips_relief_despite_victims() {
     engine.views.push(dead);
     engine.views.push(live);
     let victim = FAKE_PID_FLOOR;
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
     child.close();
     assert_eq!(

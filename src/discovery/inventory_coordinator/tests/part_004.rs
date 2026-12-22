@@ -563,7 +563,7 @@ fn batch_publishes_registry_edges_synchronously_with_the_return() {
         .observe_entries(CallerId(0), &key, 3, 110);
     // Invisible before the batch returns.
     assert!(coordinator.registry().module_id_for(&key).is_none());
-    let tails_before = coordinator.engine.tail_publishes;
+    let tails_before = coordinator.engine.publish.tail_publishes;
     let receipt = coordinator.commit_batch(false).unwrap();
     // Visible after: the batch return already carries the arrival,
     // on both revisions at once.
@@ -572,7 +572,7 @@ fn batch_publishes_registry_edges_synchronously_with_the_return() {
     assert_eq!(edge.entry_count, 3);
     assert_eq!(receipt.registry_facts, receipt.registry_published);
     assert_eq!(receipt.engine_facts, receipt.engine_published);
-    assert!(coordinator.engine.tail_publishes > tails_before || receipt.engine_facts > 1);
+    assert!(coordinator.engine.publish.tail_publishes > tails_before || receipt.engine_facts > 1);
 }
 
 #[test]

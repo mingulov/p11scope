@@ -458,7 +458,7 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
         "a retired candidate cannot confirm pause completeness"
     );
     let mut pending = PendingViewRetirements::new();
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     engine.queue_conservative_outcome(
         &retired,
         &[view].into_iter().collect(),
@@ -466,7 +466,7 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
         &mut pending,
     );
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "conservative cleanup clears the retry intent it consumed"
     );
 
@@ -479,7 +479,7 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
         .unwrap();
 
     assert!(refused.refused());
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     engine.queue_conservative_outcome(
         &refused,
         &[view].into_iter().collect(),
@@ -487,7 +487,7 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
         &mut pending,
     );
     assert_eq!(
-        engine.pending_retirements,
+        engine.retire.pending_retirements,
         [view].into_iter().collect(),
         "a refusal retains the retry intent it never consumed"
     );
@@ -790,12 +790,12 @@ fn generic_batches_cannot_consume_or_tag_terminal_authority() {
         exports: Vec::new(),
     };
     let mut engine = Engine::empty();
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: false,
         retry_used: false,
     });
-    engine.terminal_batch = Some(TerminalBatch::empty(authority));
+    engine.terminal.terminal_batch = Some(TerminalBatch::empty(authority));
     let queued = |case_id| {
         let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
         record.kind = DISCOVERY_KIND_LOADER;
@@ -815,14 +815,14 @@ fn generic_batches_cannot_consume_or_tag_terminal_authority() {
         .unwrap();
     assert!(
         engine
-            .terminal_batch
+            .terminal.terminal_batch
             .as_ref()
             .unwrap()
             .records
             .iter()
             .all(|record| record.terminal_owner == Some(owner))
     );
-    assert!(engine.terminal_journal.is_some());
+    assert!(engine.terminal.terminal_journal.is_some());
 }
 
 #[test]
@@ -844,7 +844,7 @@ fn a_second_terminal_authority_is_rejected_without_replacing_the_first() {
     assert!(error.to_string().contains("already pending"), "{error:#}");
     assert_eq!(
         engine
-            .terminal_journal
+            .terminal.terminal_journal
             .as_ref()
             .map(|journal| journal.owner),
         Some(first)
@@ -870,12 +870,12 @@ fn fallible_terminal_drain_keeps_tombstoned_authority_for_retry() {
 
     assert!(drained.is_err());
     assert!(engine.loader_registry.is_tombstoned(context));
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(batch.authority.owner, context);
     assert_eq!(batch.authority.exports, [export]);
     assert!(!batch.complete());
 
-    assert!(engine.terminal_batch.is_some());
-    assert!(engine.terminal_journal.is_some());
+    assert!(engine.terminal.terminal_batch.is_some());
+    assert!(engine.terminal.terminal_journal.is_some());
     engine.loader_registry.remove(context).unwrap();
 }

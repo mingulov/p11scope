@@ -326,7 +326,7 @@ fn exit_mappings_kind6_inventory_build_still_counts_gap() {
 #[test]
 fn exit_mappings_overflow_sentinel_carries_no_split() {
     let mut engine = armed_cgroup_engine();
-    engine.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
+    engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
         .map(|index| (index as u32 + 1, index as u64 + 1))
         .collect();
     let mut session = ScriptedSession::default();
@@ -338,7 +338,7 @@ fn exit_mappings_overflow_sentinel_carries_no_split() {
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.cgroup_ingress_overflow);
+    assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
             .counters
@@ -373,7 +373,7 @@ fn exit_mappings_coalesced_exit_carries_no_split() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unmatched_leader_exit_events.contains(&(pid, 0)));
+    assert!(engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 0)));
     assert_eq!(
         engine
             .gap_exit_mappings()
@@ -406,7 +406,7 @@ fn exit_mappings_matched_exit_retires_like_kind6() {
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(51))
     );
     assert_eq!(

@@ -53,7 +53,7 @@ fn scarce_backlog_attempt_repays_owed_debt() {
             && engine.refresh_queue.contains_key(&backlog2),
         "both backlogs wait another tick"
     );
-    assert_eq!(engine.probationary_completions, 1);
+    assert_eq!(engine.turnover.probationary_completions, 1);
     listing.push(fresh2);
     listing.sort_unstable();
     e06_write_listing(scope_dir.path(), &listing);
@@ -67,7 +67,7 @@ fn scarce_backlog_attempt_repays_owed_debt() {
         engine.refresh_queue.contains_key(&backlog2) && engine.refresh_queue.contains_key(&fresh2),
         "the second backlog and the second fresh wait"
     );
-    assert_eq!(engine.probationary_completions, 2);
+    assert_eq!(engine.turnover.probationary_completions, 2);
     opus_probe_refresh_with_permits(&mut engine, 1);
     assert!(
         !engine.refresh_queue.contains_key(&fresh2),
@@ -77,13 +77,13 @@ fn scarce_backlog_attempt_repays_owed_debt() {
         engine.refresh_queue.contains_key(&backlog2),
         "the remaining backlog waits"
     );
-    assert_eq!(engine.probationary_completions, 3);
+    assert_eq!(engine.turnover.probationary_completions, 3);
     opus_probe_refresh_with_permits(&mut engine, 1);
     assert!(
         !engine.refresh_queue.contains_key(&backlog2),
         "the remaining backlog completes last"
     );
-    assert_eq!(engine.probationary_completions, 4);
+    assert_eq!(engine.turnover.probationary_completions, 4);
 }
 
 /// Scarce owed debt repaid through an eviction-freed slot: the same
@@ -148,7 +148,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         "pass 1 defers both backlogs past the evictable view"
     );
     assert_eq!(engine.views.len(), 2);
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Both fresh pids request after the ordinary pass, newer than any
     // working tick, so every later pass classifies them as newcomers.
     listing.push(fresh2);
@@ -174,7 +174,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
             && engine.refresh_queue.contains_key(&fresh2),
         "the backlogs and the second fresh wait"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 3 (ordinary): the owed window leads backlog, which defers at
     // the full cap; the debt survives the zero-attempt pass.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -184,7 +184,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
             && engine.refresh_queue.contains_key(&fresh2),
         "pass 3 defers everything past the evictable fresh view"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 4 (reconcile): evicts the fresh view and serves the pending
     // backlog first — the owed lead, recorded through the freed slot.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -197,7 +197,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         engine.refresh_queue.contains_key(&backlog2) && engine.refresh_queue.contains_key(&fresh2),
         "the second backlog and the second fresh wait"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 5 (ordinary): the repaid window leads fresh, which defers at
     // the full cap.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -205,7 +205,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         engine.refresh_queue.contains_key(&backlog2) && engine.refresh_queue.contains_key(&fresh2),
         "pass 5 defers the backlog and the fresh past the evictable view"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 6 (reconcile): evicts the backlog view and serves the waiting
     // fresh pid first — the debt was repaid, so the lead is newcomer.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -218,14 +218,14 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         engine.refresh_queue.contains_key(&backlog2),
         "the remaining backlog waits"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 7 (ordinary): the lone backlog defers at the full cap.
     opus_probe_refresh_with_permits(&mut engine, 1);
     assert!(
         engine.refresh_queue.contains_key(&backlog2),
         "pass 7 defers the lone backlog past the evictable view"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 8 (reconcile): the remaining backlog completes last, and no
     // request survives the choreography.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -235,7 +235,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         "the remaining backlog completes last"
     );
     assert!(engine.refresh_queue.is_empty());
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
 }
 
 /// A failed scarce rotation attempt through an eviction-freed slot
@@ -282,7 +282,7 @@ fn failed_scarce_rotation_attempt_skips_failed_newcomer_sink() {
         Some(rotation_pid),
         "the rotation pid was attempted through the freed slot"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Pass 3 (ordinary): one view under a cap of two with no eviction,
     // so a free-slots window opens — and the failed rotation pid is not
     // in the failed-newcomer sink it settles.
@@ -310,7 +310,7 @@ fn dropped_apply_keeps_earlier_data_and_names_gap() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.views.len(), 1, "first pass admits the live member");
     assert!(engine.request_refresh(pid, None));
-    engine.fail_next_apply_for_test = true;
+    engine.apply_knobs.fail_next_apply_for_test = true;
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a dropped pass still returns Ok");
     assert!(
@@ -346,9 +346,9 @@ fn dropped_first_candidate_keeps_earlier_data() {
     assert_eq!(engine.views.len(), 1);
     // First tick built candidates 1 (First) and 2 (Final); the second
     // tick's First is call 3.
-    assert_eq!(engine.inventory_candidate_calls_for_test, 2);
+    assert_eq!(engine.apply_knobs.inventory_candidate_calls_for_test, 2);
     assert!(engine.request_refresh(pid, None));
-    engine.fail_inventory_candidate_call_for_test = Some(3);
+    engine.apply_knobs.fail_inventory_candidate_call_for_test = Some(3);
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a dropped pass still returns Ok");
     assert!(!outcome.required_complete);
@@ -375,9 +375,9 @@ fn dropped_final_candidate_keeps_earlier_data() {
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.inventory_candidate_calls_for_test, 2);
+    assert_eq!(engine.apply_knobs.inventory_candidate_calls_for_test, 2);
     assert!(engine.request_refresh(pid, None));
-    engine.fail_inventory_candidate_call_for_test = Some(4);
+    engine.apply_knobs.fail_inventory_candidate_call_for_test = Some(4);
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a dropped pass still returns Ok");
     assert!(!outcome.required_complete);
@@ -448,20 +448,20 @@ fn stable_refresh_reuses_the_first_candidate_and_matches_the_full_twin() {
     assert_eq!(reused.views.len(), 1);
     assert_eq!(full.views.len(), 1);
 
-    let reused_calls = reused.inventory_candidate_calls_for_test;
-    let full_calls = full.inventory_candidate_calls_for_test;
+    let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
+    let full_calls = full.apply_knobs.inventory_candidate_calls_for_test;
     assert!(reused.request_refresh(pid, None));
     assert!(full.request_refresh(pid, None));
     let outcome_a = apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     let outcome_b = apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
     assert_eq!(outcome_a.required_complete, outcome_b.required_complete);
     assert_eq!(
-        reused.inventory_candidate_calls_for_test - reused_calls,
+        reused.apply_knobs.inventory_candidate_calls_for_test - reused_calls,
         1,
         "a stable refresh builds only the First candidate"
     );
     assert_eq!(
-        full.inventory_candidate_calls_for_test - full_calls,
+        full.apply_knobs.inventory_candidate_calls_for_test - full_calls,
         2,
         "the full twin still builds First and Final"
     );
@@ -493,13 +493,13 @@ fn changed_inputs_between_builds_disable_candidate_reuse() {
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.views.len(), 1);
-    let calls = engine.inventory_candidate_calls_for_test;
+    let calls = engine.apply_knobs.inventory_candidate_calls_for_test;
     child.close();
 
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.views.len(), 0, "the departed view is removed");
     assert_eq!(
-        engine.inventory_candidate_calls_for_test - calls,
+        engine.apply_knobs.inventory_candidate_calls_for_test - calls,
         2,
         "a departing view rebuilds First and Final"
     );
@@ -538,19 +538,19 @@ fn between_builds_pinned_latch_disables_candidate_reuse() {
     // the Final build, exactly as a between-builds detection would.
     reused.set_latch_pinned_changed_between_builds_for_test(true);
     full.set_latch_pinned_changed_between_builds_for_test(true);
-    let reused_calls = reused.inventory_candidate_calls_for_test;
-    let full_calls = full.inventory_candidate_calls_for_test;
+    let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
+    let full_calls = full.apply_knobs.inventory_candidate_calls_for_test;
     assert!(reused.request_refresh(pid, None));
     assert!(full.request_refresh(pid, None));
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
     assert_eq!(
-        reused.inventory_candidate_calls_for_test - reused_calls,
+        reused.apply_knobs.inventory_candidate_calls_for_test - reused_calls,
         2,
         "a between-builds latch rebuilds First and Final"
     );
     assert_eq!(
-        full.inventory_candidate_calls_for_test - full_calls,
+        full.apply_knobs.inventory_candidate_calls_for_test - full_calls,
         2,
         "the full twin still builds First and Final"
     );
@@ -631,8 +631,8 @@ fn candidate_reuse_matches_full_rebuild_over_random_delta_sequences() {
                 "seed {seed:#x} step {step}: views diverge"
             );
             assert!(
-                reused.inventory_candidate_calls_for_test
-                    <= full.inventory_candidate_calls_for_test,
+                reused.apply_knobs.inventory_candidate_calls_for_test
+                    <= full.apply_knobs.inventory_candidate_calls_for_test,
                 "seed {seed:#x} step {step}: reuse built more candidates than full"
             );
         }
@@ -712,10 +712,10 @@ fn tails_with_missing_module_pin_publish_others_plus_gap() {
     engine.modules.clear();
     for tail in 1..=2 {
         engine.mark_partial("degraded tail dirties", "a new input must publish");
-        let published_before = engine.published_facts_revision;
+        let published_before = engine.publish.published_facts_revision;
         engine.publish_batch_tail(false).unwrap();
         assert!(
-            engine.published_facts_revision > published_before,
+            engine.publish.published_facts_revision > published_before,
             "tail {tail}: the publication advances instead of freezing"
         );
         let ids: Vec<_> = engine

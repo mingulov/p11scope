@@ -71,7 +71,7 @@ fn facts_queue_rejected_key(
     assert!(!outcome.accepted() && outcome.retains_intent());
     assert!(outcome.newly_rejected_keys.contains(&key));
     engine.queue_apply_outcome(&outcome, &mut PendingViewRetirements::new());
-    assert!(engine.pending_rejected_keys.contains(&key));
+    assert!(engine.retire.pending_rejected_keys.contains(&key));
     session.refuse_preflights([]);
 }
 
@@ -113,7 +113,7 @@ fn facts_inject_pair1_rows(
         .find(|module| module.object == survivor)
         .unwrap()
         .id;
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         7,
         SelectionBindingFact {
             id: 7,
@@ -151,7 +151,7 @@ fn facts_inject_pair1_rows(
         object_path: survivor_slot.object_path.clone(),
     };
     engine
-        .selection_claims
+        .selection.selection_claims
         .insert(survivor_key.clone(), survivor_claim.clone());
     // The latched table is computed, never hand-shaped, so the actives
     // loop meets its own latch exactly.
@@ -161,7 +161,7 @@ fn facts_inject_pair1_rows(
     assert_eq!(tables.len(), 1);
     let (table_key, table_fact) = tables.into_iter().next().unwrap();
     assert_eq!(table_key, selection_table_key(&survivor_key));
-    engine.selection_tables.insert(table_key, table_fact);
+    engine.selection.selection_tables.insert(table_key, table_fact);
     // Drops: a rejected-target claim with and without a binding, a
     // retired binding's claim, an inactive target and a stale view.
     let rejected_slot = engine
@@ -179,7 +179,7 @@ fn facts_inject_pair1_rows(
         .find(|module| module.object == rejected)
         .unwrap()
         .id;
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         8,
         SelectionBindingFact {
             id: 8,
@@ -200,7 +200,7 @@ fn facts_inject_pair1_rows(
         (8u64, (rejected, rejected_slot.file_offset)),
         (999u64, (rejected, rejected_slot.file_offset)),
     ] {
-        engine.selection_claims.insert(
+        engine.selection.selection_claims.insert(
             SelectionClaimKey {
                 binding_id,
                 view,
@@ -223,7 +223,7 @@ fn facts_inject_pair1_rows(
             },
         );
     }
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         996,
         SelectionBindingFact {
             id: 996,
@@ -240,7 +240,7 @@ fn facts_inject_pair1_rows(
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 996,
             view,
@@ -262,7 +262,7 @@ fn facts_inject_pair1_rows(
             object_path: survivor_slot.object_path.clone(),
         },
     );
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 7,
             view,
@@ -284,7 +284,7 @@ fn facts_inject_pair1_rows(
             object_path: survivor_slot.object_path.clone(),
         },
     );
-    engine.selection_claims.insert(
+    engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 7,
             view: ProcessViewId(999),
@@ -306,7 +306,7 @@ fn facts_inject_pair1_rows(
             object_path: survivor_slot.object_path.clone(),
         },
     );
-    engine.selection_tables.insert(
+    engine.selection.selection_tables.insert(
         SelectionTableKey {
             view,
             provider: rejected_provider,
@@ -377,7 +377,7 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
     // No registry context: the exited view drops every claim before the
     // binding half is read, and an attached context would make the twin
     // select conservative retirement instead of committing.
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         7,
         SelectionBindingFact {
             id: 7,
@@ -395,7 +395,7 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
         },
     );
     for binding_id in [7u64, 999u64] {
-        engine.selection_claims.insert(
+        engine.selection.selection_claims.insert(
             SelectionClaimKey {
                 binding_id,
                 view,
@@ -447,11 +447,11 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
 /// ids, and every consumer is contains/emptiness/set-based.
 fn facts_assert_twins_match(graph: &Engine, twin: &Engine, label: &str) {
     assert_eq!(
-        graph.selection_claims, twin.selection_claims,
+        graph.selection.selection_claims, twin.selection.selection_claims,
         "{label}: claims"
     );
     assert_eq!(
-        graph.selection_tables, twin.selection_tables,
+        graph.selection.selection_tables, twin.selection.selection_tables,
         "{label}: tables"
     );
     assert_eq!(
@@ -518,11 +518,11 @@ fn facts_assert_twins_match(graph: &Engine, twin: &Engine, label: &str) {
         "{label}: published uncorroborated"
     );
     assert!(
-        graph.pending_retirements.is_empty() && twin.pending_retirements.is_empty(),
+        graph.retire.pending_retirements.is_empty() && twin.retire.pending_retirements.is_empty(),
         "{label}: retirements drained"
     );
     assert!(
-        graph.pending_rejected_keys.is_empty() && twin.pending_rejected_keys.is_empty(),
+        graph.retire.pending_rejected_keys.is_empty() && twin.retire.pending_rejected_keys.is_empty(),
         "{label}: rejections drained"
     );
 }
@@ -581,7 +581,7 @@ fn collected_graph_matches_conservative_reference() {
         .filter(|(subject, _)| subject == "live interface selection")
         .cloned()
         .collect();
-    let twin_bindings_before = twin.selection_bindings.clone();
+    let twin_bindings_before = twin.selection.selection_bindings.clone();
     let mut replay_session = ScriptedSession::default();
     let mut additions = true;
     let outcome = twin.replay_pending_conservative(
@@ -611,7 +611,7 @@ fn collected_graph_matches_conservative_reference() {
     );
     for (id, before) in &twin_bindings_before {
         assert_eq!(
-            twin.selection_bindings
+            twin.selection.selection_bindings
                 .get(id)
                 .map(|binding| binding.provider),
             Some(before.provider),
@@ -639,7 +639,7 @@ fn collected_graph_matches_conservative_reference() {
     facts_inject_pair2_rows(&mut twin_case.engine);
     twin_case.child.reap().unwrap();
     let retired = twin_case.view;
-    twin_case.engine.pending_retirements.insert(retired);
+    twin_case.engine.retire.pending_retirements.insert(retired);
     let mut replay_session = ScriptedSession::default();
     let mut additions = true;
     let outcome = twin_case.engine.replay_pending_conservative(
@@ -675,7 +675,7 @@ fn collected_finish_lowered_original_is_consumed_without_pin_io() {
     engine.views.push(view);
     let revision = engine.pinned.revision();
     let modules = engine.modules.len();
-    engine.collected_finish_actions = Some(1);
+    engine.graph.collected_finish_actions = Some(1);
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -722,8 +722,8 @@ fn collected_finish_lowered_original_is_consumed_without_pin_io() {
 #[test]
 fn collected_finish_pressure_head_disposes_without_refresh() {
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
-    engine.max_scan_pids = 2;
+    engine.frame.frame_work_budget_ns = u64::MAX;
+    engine.turnover.max_scan_pids = 2;
     let selected = fixture.spawn_peer();
     wait_peer_mapped(selected, "seed-provider.so");
     engine.scope = Scope::Pid(selected);
@@ -735,7 +735,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
     // Departed pressure: every filled request is ownerless and departed,
     // so during live operation relief could evict one for the live heads
@@ -749,19 +749,19 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
         );
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    engine.collected_finish_actions = Some(64);
+    engine.graph.collected_finish_actions = Some(64);
     session.refuse_preflights([false, false]);
     // Two refused heads: the suffix advances in ring order behind the
     // first, and the second refusal dedups against the first disclosure.
     let second_pid = 7_000_000u32;
     let mut records = vec![refresh_exec(head_pid), refresh_exec(second_pid)];
     let mut collect = Engine::collect_discovery_records;
-    let deep_scans = engine.deep_scans;
+    let deep_scans = engine.turnover.deep_scans;
     let truncated = engine.discovery_truncated;
     let mut credits = 0usize;
     for _ in 0..64 {
         // Each drive is one service call with a fresh action budget.
-        engine.collected_finish_actions = Some(64);
+        engine.graph.collected_finish_actions = Some(64);
         engine
             .process_discovery_records(
                 &mut session,
@@ -775,7 +775,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
         credits += 1;
         if records.is_empty()
             && engine.pending_discovery_records.is_empty()
-            && !engine.pressure_rotation_pending
+            && !engine.pressure.pressure_rotation_pending
         {
             break;
         }
@@ -786,10 +786,10 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     );
     assert!(credits <= 2, "the head disposes within two credits");
     assert!(
-        !engine.pressure_rotation_pending,
+        !engine.pressure.pressure_rotation_pending,
         "no rotation is re-parked"
     );
-    assert_eq!(engine.deep_scans, deep_scans, "no scan runs");
+    assert_eq!(engine.turnover.deep_scans, deep_scans, "no scan runs");
     assert!(
         engine.views.iter().any(|view| view.pid() == head_pid),
         "the protected view survives"
@@ -840,7 +840,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
         "refresh retry exceeded the bounded pending queue; work remains unfinished"
     );
     assert!(
-        engine.pressure_service_passes == 0,
+        engine.pressure.pressure_service_passes == 0,
         "no service pass runs under the terminal stop"
     );
     headpeer.close();

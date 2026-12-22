@@ -7,7 +7,7 @@ use super::*;
 impl Engine {
     pub(crate) fn pid_descendant_gaps(&self) -> u64 {
         if self.admits_generations() {
-            self.pid_descendant_gaps
+            self.cgroup.pid_descendant_gaps
         } else {
             0
         }
@@ -20,7 +20,7 @@ impl Engine {
     /// minus this, saturating.
     pub(crate) fn pid_descendant_gaps_admitted(&self) -> u64 {
         if self.admits_generations() {
-            self.pid_descendant_gaps_admitted
+            self.cgroup.pid_descendant_gaps_admitted
         } else {
             0
         }
@@ -36,7 +36,7 @@ impl Engine {
         admission: CgroupAdmission,
     ) -> Option<CgroupAdmission> {
         let pid = admission.pid;
-        let old = self.admitted_cgroup_views.insert(view, admission);
+        let old = self.cgroup.admitted_cgroup_views.insert(view, admission);
         match old.as_ref().map(|previous| previous.pid) {
             Some(previous) if previous == pid => {}
             Some(previous) => {
@@ -50,17 +50,25 @@ impl Engine {
 
     /// Bump the admitted-pid count for one fresh admission.
     pub(super) fn note_cgroup_admission_added(&mut self, pid: u32) {
-        *self.admitted_cgroup_pid_counts.entry(pid).or_insert(0) += 1;
+        *self
+            .cgroup
+            .admitted_cgroup_pid_counts
+            .entry(pid)
+            .or_insert(0) += 1;
     }
 
     /// Drop the admitted-pid count for one removed admission; the pid
     /// leaves the map only when its last admission goes, so a reused pid
     /// keeps its older retained admission on record.
     pub(super) fn note_cgroup_admission_removed(&mut self, pid: u32) {
-        let count = self.admitted_cgroup_pid_counts.entry(pid).or_insert(0);
+        let count = self
+            .cgroup
+            .admitted_cgroup_pid_counts
+            .entry(pid)
+            .or_insert(0);
         *count = count.saturating_sub(1);
         if *count == 0 {
-            self.admitted_cgroup_pid_counts.remove(&pid);
+            self.cgroup.admitted_cgroup_pid_counts.remove(&pid);
         }
     }
 
@@ -108,21 +116,21 @@ impl Engine {
             };
             let pid = view_data.pid;
             if self.insert_cgroup_admission(view, view_data).is_none() {
-                self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
-                self.pid_descendant_gaps_admitted =
-                    self.pid_descendant_gaps_admitted.saturating_add(1);
+                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+                self.cgroup.pid_descendant_gaps_admitted =
+                    self.cgroup.pid_descendant_gaps_admitted.saturating_add(1);
             }
             // 6.14 Option B: an admitted PID's exits match its
             // admission, never a gap, so its stash entry is dead.
             self.extensive.drop_stash_for_pid(pid);
             // 6.14 Option A: same for the exec timing behind the
             // late-watch rule.
-            self.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.exit_map.drop_exec_for_pid(pid);
         }
     }
 
     pub(super) fn close_cgroup_admission(&mut self, view: ProcessViewId, closed_ns: u64) {
-        if let Some(admission) = self.admitted_cgroup_views.get_mut(&view)
+        if let Some(admission) = self.cgroup.admitted_cgroup_views.get_mut(&view)
             && admission.closed_ns.is_none()
         {
             admission.closed_ns = Some(closed_ns);
@@ -152,7 +160,8 @@ impl Engine {
         let removed_pids: Vec<u32> = views
             .iter()
             .filter_map(|view| {
-                self.admitted_cgroup_views
+                self.cgroup
+                    .admitted_cgroup_views
                     .get(view)
                     .filter(|admission| admission.closed_ns.is_none())
                     .map(|admission| admission.pid)
@@ -160,7 +169,7 @@ impl Engine {
             .collect();
         for pid in removed_pids {
             self.extensive.drop_stash_for_pid(pid);
-            self.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.exit_map.drop_exec_for_pid(pid);
         }
         if let Some(closed_ns) = closed_ns {
             for view in views {
@@ -168,31 +177,33 @@ impl Engine {
             }
             return;
         }
-        let before = self.admitted_cgroup_views.len();
+        let before = self.cgroup.admitted_cgroup_views.len();
         // The complement of the retain predicate below: open admissions
         // for the removed views. Their pids leave the count map with them.
         let uncounted_pids: Vec<u32> = self
+            .cgroup
             .admitted_cgroup_views
             .iter()
             .filter(|(view, admission)| views.contains(*view) && admission.closed_ns.is_none())
             .map(|(_, admission)| admission.pid)
             .collect();
-        self.admitted_cgroup_views
+        self.cgroup
+            .admitted_cgroup_views
             .retain(|view, admission| !views.contains(view) || admission.closed_ns.is_some());
         for pid in uncounted_pids {
             self.note_cgroup_admission_removed(pid);
         }
-        if self.admitted_cgroup_views.len() == before {
+        if self.cgroup.admitted_cgroup_views.len() == before {
             return;
         }
         let skipped = Skipped {
             subject: self.admission_removal_subject().into(),
             reason: "the monotonic removal boundary was unavailable; the descendant gap count is a lower bound".into(),
         };
-        if !self.base_counters.object_skips.contains(&skipped) {
-            self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+        if !self.cgroup.base_counters.object_skips.contains(&skipped) {
+            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
             attribution::note(&skipped);
-            self.base_counters.object_skips.push(skipped.clone());
+            self.cgroup.base_counters.object_skips.push(skipped.clone());
         }
         if !self.counters.object_skips.contains(&skipped) {
             self.counters.object_skips.push(skipped);
@@ -218,8 +229,8 @@ impl Engine {
             && (session.process_creation_tracking_unavailable().is_some()
                 || session.lifecycle_tracking_unavailable().is_some())
         {
-            if self.pid_descendant_gaps == 0 {
-                self.pid_descendant_gaps = 1;
+            if self.cgroup.pid_descendant_gaps == 0 {
+                self.cgroup.pid_descendant_gaps = 1;
             }
             let boundary = match self.scope {
                 Scope::System => {
@@ -301,4 +312,21 @@ impl CgroupAdmission {
                 .closed_ns
                 .is_none_or(|closed_ns| hook_ts_ns <= closed_ns)
     }
+}
+
+pub(super) struct EngineCgroupState {
+    pub(super) base_counters: DiscoveryCounters,
+    pub(super) pid_descendant_gaps: u64,
+    /// Fresh mid-run admissions inside `pid_descendant_gaps`: the gap
+    /// sites for exits, prune and finish sweeps, sentinels,
+    /// removal-boundary gaps and the lifecycle floor never bump this.
+    /// Read alongside the total; the remainder was never observed.
+    pub(super) pid_descendant_gaps_admitted: u64,
+    pub(super) admitted_cgroup_views: BTreeMap<ProcessViewId, CgroupAdmission>,
+    /// Per-pid admission counts behind `admitted_cgroup_views`: one entry
+    /// per pid on record (open or closed), counting its admissions. The
+    /// tick reads the keys instead of rebuilding the pid set from every
+    /// admission, so per-tick newcomer work stays proportional to live
+    /// admissions, not to admissions since capture start.
+    pub(super) admitted_cgroup_pid_counts: BTreeMap<u32, usize>,
 }

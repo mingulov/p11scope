@@ -85,7 +85,7 @@ fn mo_entry_e2_engine() -> (tempfile::TempDir, Engine, PinnedObjectId, ProcessVi
 fn mo_entry_e2_retirement() -> MoEntryOutcome {
     let (_dir, mut engine, object, view) = mo_entry_e2_engine();
     assert_eq!(mo_generation_markers(&engine), 0);
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     let mut session = ScriptedSession::with_records([], 0);
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -202,7 +202,7 @@ fn mo_entry_e4_carried() -> MoEntryOutcome {
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
     let slots_before = engine.plan.slots.len();
     assert_eq!(mo_generation_markers(&engine), 0);
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     mo_apply_lowered(&mut engine, &lowered, 1003);
     assert!(
         engine
@@ -273,7 +273,7 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
     assert_eq!(mo_generation_markers(&engine), 0);
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     let outcome = e07_rescan(
         &mut engine,
         &mut session,
@@ -339,7 +339,7 @@ fn mo_entry_e5_healthy() -> MoEntryOutcome {
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
     assert_eq!(mo_generation_markers(&engine), 0);
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
     let outcome = e07_rescan(
         &mut engine,
         &mut session,
@@ -352,7 +352,7 @@ fn mo_entry_e5_healthy() -> MoEntryOutcome {
         "the entry returns normally"
     );
     assert_eq!(
-        engine.loader_memory_scan_attempts, 1,
+        engine.loader.loader_memory_scan_attempts, 1,
         "the healthy rescan ran its memory scan"
     );
     assert!(
@@ -369,15 +369,15 @@ fn mo_entry_e5_healthy() -> MoEntryOutcome {
 /// currency check (the D2 guard shape, asserting the outcome bits).
 fn mo_entry_e6_carried() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
-    engine.learned_unapplied = true;
+    engine.learn.learned_unapplied = true;
     let modules_before = engine.modules.clone();
     let plan_before = engine.plan.clone();
     assert_eq!(mo_generation_markers(&engine), 0);
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
     assert!(
-        engine.learned_unapplied,
+        engine.learn.learned_unapplied,
         "the refused apply leaves the latch set"
     );
     assert_eq!(
@@ -408,12 +408,12 @@ fn mo_entry_e6_healthy() -> MoEntryOutcome {
     engine
         .modules
         .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
-    engine.learned_unapplied = true;
+    engine.learn.learned_unapplied = true;
     assert_eq!(mo_generation_markers(&engine), 0);
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
     assert!(
-        !engine.learned_unapplied,
+        !engine.learn.learned_unapplied,
         "the healthy staging clears the latch"
     );
     MoEntryOutcome {
@@ -429,15 +429,15 @@ fn mo_entry_e6_no_latch() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     let modules_before = engine.modules.clone();
     let plan_before = engine.plan.clone();
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
     assert!(
-        engine.captured_candidates_for_test.is_empty(),
+        engine.apply_knobs.captured_candidates_for_test.is_empty(),
         "no staging work attempts no apply"
     );
     assert!(
-        !engine.learned_unapplied,
+        !engine.learn.learned_unapplied,
         "the latch stays unset without staging work"
     );
     assert_eq!(
@@ -593,7 +593,7 @@ fn mo_entry_e7_carried() -> MoEntryOutcome {
     let modules_before = engine.modules.clone();
     let slots_before = engine.plan.slots.clone();
     assert_eq!(mo_generation_markers(&engine), 0);
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
     // The production selection entry itself (dispatch routes here):
@@ -617,7 +617,7 @@ fn mo_entry_e7_carried() -> MoEntryOutcome {
         "the refused selection authorizes no claim"
     );
     assert!(
-        engine.selection_claims.is_empty(),
+        engine.selection.selection_claims.is_empty(),
         "the refused selection commits no claim"
     );
     assert_eq!(
@@ -675,7 +675,7 @@ fn mo_entry_e7_healthy() -> MoEntryOutcome {
         DiscoveryRecordOutcome::applied(true, true),
         "the healthy selection authorizes its claim"
     );
-    let committed = !engine.selection_claims.is_empty();
+    let committed = !engine.selection.selection_claims.is_empty();
     assert!(committed, "the healthy selection commits its claim");
     MoEntryOutcome {
         committed,

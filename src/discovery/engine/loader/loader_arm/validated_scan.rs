@@ -28,8 +28,9 @@ impl Engine {
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         #[cfg(test)]
         if mode == LoaderScanMode::Memory {
-            self.loader_memory_scan_attempts = self.loader_memory_scan_attempts.saturating_add(1);
-            if std::mem::take(&mut self.fail_next_loader_memory_scan) {
+            self.loader.loader_memory_scan_attempts =
+                self.loader.loader_memory_scan_attempts.saturating_add(1);
+            if std::mem::take(&mut self.loader.fail_next_loader_memory_scan) {
                 return Err(classify_loader_step_error(
                     LoaderStep::Scan,
                     LoaderHelper::ScanChannel,
@@ -38,10 +39,10 @@ impl Engine {
             }
         }
         #[cfg(test)]
-        if let Some(pid) = self.kill_pid_before_loader_scan_for_test.take() {
+        if let Some(pid) = self.loader.kill_pid_before_loader_scan_for_test.take() {
             Self::reap_pid_for_test_hook(pid);
         }
-        let broad_admit = self.broad_admit;
+        let broad_admit = self.selection.broad_admit;
         let record_path = catchup_authority.is_none();
         let cancel = self.cancel_flag.as_deref();
         // The scan takes this mark on entry (see the initial scan above).
@@ -59,7 +60,7 @@ impl Engine {
                 &mut self.teardown_deferral,
                 cancel,
                 None,
-                Filing::Acquire(&mut self.handle_table, DeferredReason::Live),
+                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
             ),
             LoaderScanMode::MetadataOnly => Self::scan_retained_view_without_memory(
                 &self.views[position],
@@ -70,7 +71,7 @@ impl Engine {
                 &mut self.stage_timings,
                 &mut self.teardown_deferral,
                 cancel,
-                Filing::Acquire(&mut self.handle_table, DeferredReason::Live),
+                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
             ),
         };
         #[cfg(test)]
@@ -78,16 +79,16 @@ impl Engine {
             self.inject_scan_fault_for_test(scan_result, scan_counters);
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
-        self.deep_scans = self.deep_scans.saturating_add(1);
+        self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
         #[cfg(test)]
         if catchup_authority.is_some()
-            && let Some(after_scan) = self.loader_arm_scan_after_scan.take()
+            && let Some(after_scan) = self.loader.loader_arm_scan_after_scan.take()
         {
             after_scan(self);
         }
         #[cfg(test)]
         if catchup_authority.is_none()
-            && let Some(after_scan) = self.loader_record_scan_after_scan.take()
+            && let Some(after_scan) = self.loader.loader_record_scan_after_scan.take()
         {
             after_scan(self);
         }
@@ -243,12 +244,13 @@ impl Engine {
         // (the catch-up path already fails closed above), so the
         // dispatch twin pins the live `found_complete` plumbing.
         #[cfg(test)]
-        let found_complete =
-            if record_path_scan && std::mem::take(&mut self.loader_force_record_scan_incomplete) {
-                false
-            } else {
-                found_complete
-            };
+        let found_complete = if record_path_scan
+            && std::mem::take(&mut self.loader.loader_force_record_scan_incomplete)
+        {
+            false
+        } else {
+            found_complete
+        };
         self.note_scan_observed(
             self.views[position].id(),
             self.views[position].view_admission(),
@@ -259,7 +261,9 @@ impl Engine {
         // followed by that tick's own export pass). No rescan is requested:
         // it would retire this loader context with its deferred scans.
         if record_path && self.getter_manifest_active() {
-            self.getter_pass_owed.insert(self.views[position].id());
+            self.getter
+                .getter_pass_owed
+                .insert(self.views[position].id());
         }
         if mode == LoaderScanMode::MetadataOnly {
             Self::restore_retained_decode_state(&mut found, &self.modules);
@@ -444,7 +448,11 @@ impl Engine {
                 .cloned()
                 .collect();
             #[cfg(test)]
-            if let Some(pid) = self.kill_pid_between_revalidate_and_repin_for_test.take() {
+            if let Some(pid) = self
+                .loader
+                .kill_pid_between_revalidate_and_repin_for_test
+                .take()
+            {
                 Self::reap_pid_for_test_hook(pid);
             }
             let pin_start = crate::attach::monotonic_ns();
@@ -453,7 +461,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                &mut self.handle_table,
+                &mut self.handles.handle_table,
                 DeferredReason::Live,
             );
             self.stage_timings.span(
@@ -556,7 +564,11 @@ impl Engine {
                 .cloned()
                 .collect();
             #[cfg(test)]
-            if let Some(pid) = self.kill_pid_between_revalidate_and_repin_for_test.take() {
+            if let Some(pid) = self
+                .loader
+                .kill_pid_between_revalidate_and_repin_for_test
+                .take()
+            {
                 Self::reap_pid_for_test_hook(pid);
             }
             let pin_start = crate::attach::monotonic_ns();
@@ -565,7 +577,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                &mut self.handle_table,
+                &mut self.handles.handle_table,
                 DeferredReason::Live,
             );
             self.stage_timings.span(
@@ -752,6 +764,7 @@ impl Engine {
             for work in &collected.dynamic {
                 if let Some(binding) = work.selection_binding
                     && self
+                        .selection
                         .selection_bindings
                         .get(&binding.id)
                         .is_some_and(|binding| binding.attached)

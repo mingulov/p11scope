@@ -29,8 +29,8 @@ fn selection_unknown_result_flags_remain_factual_without_authority() {
             .flags,
         p11scope_ebpf_common::DISCOVERY_INTERFACE_FLAGS_OTHER
     );
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
     assert!(!engine.capture_facts.history.selection_truncated);
 }
 
@@ -318,7 +318,7 @@ fn selection_facts_follow_capture_stage_commit_and_rollback() {
 fn terminal_selection_success_survives_view_loss_as_unmatched_fact() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .retired = true;
@@ -350,8 +350,8 @@ fn terminal_selection_success_survives_view_loss_as_unmatched_fact() {
     assert!(engine.capture_facts.history.losses.values().any(|loss| {
         loss.reason == "a terminal selection result had no stable live table assessment"
     }));
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
 }
 
 #[test]
@@ -438,8 +438,8 @@ fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
     let (claims, tables, _) = engine
         .propose_selection_claim(&binding, provider.clone(), &first, &result)
         .unwrap();
-    engine.selection_claims = claims.clone();
-    engine.selection_tables = tables.clone();
+    engine.selection.selection_claims = claims.clone();
+    engine.selection.selection_tables = tables.clone();
 
     let (same_claims, same_tables, _) = engine
         .propose_selection_claim(&binding, provider.clone(), &first, &result)
@@ -447,8 +447,8 @@ fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
     assert_eq!(same_claims, claims);
     assert_eq!(same_tables, tables);
 
-    engine.selection_claims.clear();
-    assert_eq!(engine.selection_tables, tables);
+    engine.selection.selection_claims.clear();
+    assert_eq!(engine.selection.selection_tables, tables);
 
     let changed = selection_only_table(
         &engine,
@@ -462,8 +462,8 @@ fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
             .propose_selection_claim(&binding, provider, &changed, &result)
             .is_none()
     );
-    assert!(engine.selection_claims.is_empty());
-    assert_eq!(engine.selection_tables, tables);
+    assert!(engine.selection.selection_claims.is_empty());
+    assert_eq!(engine.selection.selection_tables, tables);
     assert!(engine.capture_facts.history.selection_truncated);
 }
 
@@ -515,8 +515,8 @@ fn selection_table_partial_attach_rolls_back_the_successful_prefix() {
         .unwrap();
 
     assert!(!outcome.selection_authorized);
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
     assert!(
         engine
             .plan
@@ -587,8 +587,8 @@ fn selection_candidate_preflight_refusal_keeps_claims_and_latch_unchanged() {
 
     assert!(!outcome.selection_authorized);
     assert_eq!(engine.plan, before_plan);
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
     assert!(session.attached_slots.is_empty());
 }
 
@@ -611,7 +611,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
     let (_, latched, _) = engine
         .propose_selection_claim(&binding, provider.clone(), &table, &result)
         .unwrap();
-    engine.selection_tables = latched;
+    engine.selection.selection_tables = latched;
     let (claims, tables, pending) = engine
         .propose_selection_claim(&binding, provider, &table, &result)
         .unwrap();
@@ -640,8 +640,8 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
         .unwrap();
 
     assert!(!outcome.selection_authorized);
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
 }
 
 #[test]
@@ -848,12 +848,12 @@ fn rt_add_deferral_state_table_keeps_zero_ambiguous_and_defers_add_delete() {
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
         assert_eq!(
-            engine.pending_loader_scans.len(),
+            engine.loader.pending_loader_scans.len(),
             expected_pending,
             "r_state={state}, read_failures={read_failures}"
         );
         assert_eq!(
-            engine.loader_memory_scan_attempts, expected_memory_scans,
+            engine.loader.loader_memory_scan_attempts, expected_memory_scans,
             "r_state={state}, read_failures={read_failures}"
         );
         if state == 0 {
@@ -876,12 +876,12 @@ fn rt_add_deferral_authenticated_add_accounts_and_arms_without_memory_scan() {
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
     assert!(outcome.required_complete);
-    assert_eq!(engine.loader_records_accepted, 1);
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
     assert_eq!(session.dynamic_attach_calls.len(), 3);
     assert_eq!(
         engine
-            .pending_loader_scans
+            .loader.pending_loader_scans
             .keys()
             .copied()
             .collect::<Vec<_>>(),
@@ -890,5 +890,5 @@ fn rt_add_deferral_authenticated_add_accounts_and_arms_without_memory_scan() {
             context,
         }]
     );
-    assert!(engine.pending_loader_scans.len() <= crate::discovery::loader::MAX_LOADER_CONTEXTS);
+    assert!(engine.loader.pending_loader_scans.len() <= crate::discovery::loader::MAX_LOADER_CONTEXTS);
 }

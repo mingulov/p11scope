@@ -10,13 +10,13 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(2);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     // Dead child, but exit unproven: script route 1's predicate false.
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
 
@@ -26,7 +26,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         .expect("an unproven fallback failure degrades to a loss gap, never fatal");
     assert!(!outcome.required_complete);
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(
         !engine
             .views
@@ -55,9 +55,9 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         "the typed loss gap record (exact subject, reason, and cardinality)"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "route 1 consumed its scripted exit probe: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
     // Later live process still attached and counted: admitted after the
     // failure, its announced record defers and its deferred scan succeeds
@@ -92,16 +92,16 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    let attempts_before = engine.loader_memory_scan_attempts;
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
     let losses_before = engine.capture_facts().discovery_losses()[3];
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "the later scan serviced"
     );
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         attempts_before + 1,
         "the later scan ran"
     );
@@ -700,17 +700,17 @@ fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     // The target stays alive (no kill): the forced failure models a live
     // target the scan could not read (transient /proc pressure).
-    engine.fail_next_loader_memory_scan = true;
+    engine.loader.fail_next_loader_memory_scan = true;
     let truncated_before = engine.discovery_truncated;
     let exit_before = engine.capture_facts().exit_ended_truncations();
 
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("a live target's deferred scan failure must not abort the capture");
     assert!(!outcome.required_complete);
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.discovery_truncated > truncated_before);
     assert_eq!(
         engine.capture_facts().exit_ended_truncations(),
@@ -758,7 +758,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
         view: ProcessViewId(0),
         context,
     };
-    assert!(engine.pending_loader_scans.contains_key(&key));
+    assert!(engine.loader.pending_loader_scans.contains_key(&key));
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
@@ -772,7 +772,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
         engine.original_exited(ProcessViewId(0)),
     );
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 1);
 }

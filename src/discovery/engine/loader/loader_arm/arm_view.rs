@@ -24,8 +24,9 @@ impl Engine {
             return Err(LoaderArmFailure::NotArmable);
         }
         #[cfg(test)]
-        if std::mem::take(&mut self.fail_next_loader_locate_for_test) {
+        if std::mem::take(&mut self.loader.fail_next_loader_locate_for_test) {
             let reason = self
+                .loader
                 .fail_next_loader_locate_reason_for_test
                 .take()
                 .unwrap_or("No such file or directory (os error 2)");
@@ -46,7 +47,7 @@ impl Engine {
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
-            &mut self.handle_table,
+            &mut self.handles.handle_table,
             DeferredReason::Live,
         );
         self.stage_timings.span(
@@ -58,7 +59,7 @@ impl Engine {
         #[allow(unused_mut)]
         let (loader_pins, mut loader_skips) = pinned.map_err(anyhow::Error::msg)?;
         #[cfg(test)]
-        if let Some(skip) = self.inject_loader_pin_skip_for_test.take() {
+        if let Some(skip) = self.loader.inject_loader_pin_skip_for_test.take() {
             loader_skips.push(skip);
         }
         // A budget wait defers arming for a refresh with its counted
@@ -264,7 +265,7 @@ impl Engine {
                     self.budget.note_loader_elf_facts(key, loader_facts);
                 }
                 if matches!(self.scope, Scope::Pid(_))
-                    && self.frame_deadline_ns.is_some()
+                    && self.frame.frame_deadline_ns.is_some()
                     && !self.pause_owned_batch
                     && self.capture_facts.staged.is_none()
                 {
@@ -272,10 +273,10 @@ impl Engine {
                         view: view_id,
                         context,
                     };
-                    if self.pending_loader_arm_scans.len()
+                    if self.loader.pending_loader_arm_scans.len()
                         < crate::discovery::loader::MAX_LOADER_CONTEXTS
                     {
-                        self.pending_loader_arm_scans.insert(key);
+                        self.loader.pending_loader_arm_scans.insert(key);
                     } else {
                         self.mark_partial(
                             "post-arm provider discovery",

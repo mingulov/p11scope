@@ -17,7 +17,7 @@ impl Engine {
         serviced: &BTreeMap<u32, u64>,
         failed: &BTreeSet<u32>,
     ) {
-        if self.consecutive_dropped_passes > DROPPED_PASS_RETAIN_LIMIT {
+        if self.newcomer.consecutive_dropped_passes > DROPPED_PASS_RETAIN_LIMIT {
             // Test-only provenance: this completion sheds requests
             // whose inventory transaction failed, so the ledger must
             // not mistake it for service.
@@ -42,7 +42,8 @@ impl Engine {
             // retirement-intent replay waits for capacity before finishing
             // ExecRefresh. Stronger existing retirement causes still win.
             for view in self.views.iter().filter(|view| view.pid() == pid) {
-                self.retirement_intents
+                self.retire
+                    .retirement_intents
                     .entry(view.id())
                     .and_modify(|cause| *cause = cause.merge(RetirementCause::ExecRefresh))
                     .or_insert(RetirementCause::ExecRefresh);
@@ -118,7 +119,7 @@ impl Engine {
         owner: Option<ProcessViewId>,
         record_hook_ts_ns: Option<u64>,
     ) -> bool {
-        let collected_finish = self.collected_finish_actions.is_some();
+        let collected_finish = self.graph.collected_finish_actions.is_some();
         // The waiter proof is owed only when relief or refusal can run
         // (a full queue without an entry): idempotent retries and roomy
         // accepts cost no liveness read. Collected finish consumes no
@@ -163,8 +164,14 @@ impl Engine {
                 if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
-                    let seen = self.newcomer_first_seen.get(&pid).copied().flatten();
-                    self.newcomer_ages
+                    let seen = self
+                        .newcomer
+                        .newcomer_first_seen
+                        .get(&pid)
+                        .copied()
+                        .flatten();
+                    self.newcomer
+                        .newcomer_ages
                         .note_dropped(newcomer_age_ms(seen, now_ns));
                     self.mark_live_loss("live discovery refresh", REFRESH_QUEUE_DROPPED_REASON);
                     return false;
@@ -187,13 +194,19 @@ impl Engine {
                 if consumed {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     let refresh_seen = existing_first_seen;
-                    let diff_seen = self.newcomer_first_seen.get(&pid).copied().flatten();
+                    let diff_seen = self
+                        .newcomer
+                        .newcomer_first_seen
+                        .get(&pid)
+                        .copied()
+                        .flatten();
                     let seen = match (refresh_seen, diff_seen) {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (Some(a), None) | (None, Some(a)) => Some(a),
                         (None, None) => None,
                     };
-                    self.newcomer_ages
+                    self.newcomer
+                        .newcomer_ages
                         .note_dropped(newcomer_age_ms(seen, now_ns));
                     self.mark_live_loss(
                         "live discovery refresh",
@@ -277,7 +290,7 @@ impl Engine {
         owner: Option<ProcessViewId>,
         record_hook_ts_ns: Option<u64>,
     ) -> bool {
-        self.collected_finish_actions.is_none()
+        self.graph.collected_finish_actions.is_none()
             && self.waiter_proof(pid, owner, record_hook_ts_ns).is_live()
     }
 
@@ -360,16 +373,17 @@ impl Engine {
             .iter()
             .map(|module| module.scanned.view.0)
             .collect();
-        self.held_view_ids = self
+        self.view_ids.held_view_ids = self
+            .view_ids
             .retired_view_ids
             .iter()
             .copied()
             .filter(|id| named.contains(id))
             .collect();
-        self.named_view_ids = named;
+        self.view_ids.named_view_ids = named;
         // A new commit epoch: committed modules/views changed, so the
         // cached carrier-drop verdict no longer qualifies.
-        self.carried_drop_cache = None;
+        self.carried.carried_drop_cache = None;
     }
 
     /// Withholds fresh attach work a declined view solely owns. A declined
@@ -428,7 +442,7 @@ impl Engine {
         }
         // Withholding deactivates and excises cells a rebuild would derive,
         // so committing this candidate no longer installs rebuild output.
-        self.plan_rebuild_stable = false;
+        self.publish.plan_rebuild_stable = false;
         candidate
             .delta
             .new

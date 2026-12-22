@@ -160,7 +160,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     ];
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     let candidate = engine
         .live_candidate(pins, vec![module], Vec::new())
@@ -231,10 +231,10 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     let mut consistent = scan;
     consistent.announced_count = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "the drain retires the deferred scan"
     );
     assert!(
@@ -354,7 +354,7 @@ fn attached_selection_route() -> (
         &mut PendingViewRetirements::new(),
         &mut PauseClosure::new(true),
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     (fixture, engine, session, binding)
 }
 /// v0.7.2 metrics disclosure: gap-bearing engines for the metrics
@@ -366,8 +366,8 @@ fn attached_selection_route() -> (
 pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     let mut gapped = Engine::empty();
     gapped.scope = Scope::System;
-    gapped.pid_descendant_gaps = 3;
-    gapped.pid_descendant_gaps_admitted = 1;
+    gapped.cgroup.pid_descendant_gaps = 3;
+    gapped.cgroup.pid_descendant_gaps_admitted = 1;
     let mut owned = Engine::empty();
     owned.scope = Scope::Cgroup {
         id: 1,
@@ -375,8 +375,8 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
     owned.owned_run_pid = Some(4242);
-    owned.pid_descendant_gaps = 3;
-    owned.pid_descendant_gaps_admitted = 1;
+    owned.cgroup.pid_descendant_gaps = 3;
+    owned.cgroup.pid_descendant_gaps_admitted = 1;
     let mut quiet = Engine::empty();
     quiet.scope = Scope::System;
     (gapped, owned, quiet)
@@ -388,15 +388,15 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
 pub(crate) fn metrics_scope_all_admitted_engine() -> Engine {
     let mut admitted = Engine::empty();
     admitted.scope = Scope::System;
-    admitted.pid_descendant_gaps = 2;
-    admitted.pid_descendant_gaps_admitted = 2;
+    admitted.cgroup.pid_descendant_gaps = 2;
+    admitted.cgroup.pid_descendant_gaps_admitted = 2;
     admitted
 }
 
 pub(crate) fn selection_output_engines() -> (Engine, Engine) {
     let (_fixture, mut clean, _session, binding) = attached_selection_route();
     clean
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .coverage = SelectionCoverageState::OwnedClosed(NonZeroU64::new(1).unwrap());

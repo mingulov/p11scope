@@ -34,7 +34,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
 
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(view.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     engine.manifests.push(manifest.clone());
     engine.manifest_ordinals.push(0);
@@ -569,7 +569,7 @@ fn armed_seed_route(
     let pid = view.pid();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     let mut session = ScriptedSession::default();
     session.counters.loader_hits = loader_hits;
@@ -676,7 +676,7 @@ fn loader_readiness_refuses_retiring_gone_or_unowned_views() {
     let before = engine.budget.attempted_io_bytes();
     assert_eq!(engine.active_loader_hook_count(&session), 0);
     assert_eq!(engine.budget.attempted_io_bytes(), before);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     assert_eq!(engine.active_loader_hook_count(&session), 1);
     let pin = engine.pinned.clone();
     engine
@@ -854,7 +854,7 @@ fn owned_prearmed_seed_route(
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());

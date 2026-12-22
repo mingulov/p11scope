@@ -6,23 +6,23 @@ use super::*;
 #[cfg(test)]
 impl Engine {
     pub(crate) fn learned_staged_files_for_test(&self) -> u64 {
-        self.learned_staged_files
+        self.learn.learned_staged_files
     }
 
     pub(crate) fn learned_event_loss_for_test(&self) -> u64 {
-        self.learned_event_loss
+        self.learn.learned_event_loss
     }
 
     pub(crate) fn learned_cap_skipped_for_test(&self) -> u64 {
-        self.learned_cap_skipped
+        self.learn.learned_cap_skipped
     }
 
     pub(crate) fn learned_proof_gaps_for_test(&self) -> u64 {
-        self.learned_proof_gaps
+        self.learn.learned_proof_gaps
     }
 
     pub(crate) fn learned_frame_owed_for_test(&self) -> bool {
-        self.learned_frame_owed
+        self.learn.learned_frame_owed
     }
 
     /// Installs a scripted drain channel: the twins drive production
@@ -31,6 +31,6 @@ impl Engine {
         &mut self,
         rx: std::sync::mpsc::Receiver<crate::fanotify::LearnMsg>,
     ) {
-        self.learned_rx = Some(rx);
+        self.learn.learned_rx = Some(rx);
     }
 }

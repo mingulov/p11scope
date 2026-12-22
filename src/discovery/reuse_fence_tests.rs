@@ -26,11 +26,11 @@ fn between_builds_newest_count_upsert_disables_candidate_reuse() {
     assert_eq!(reused.views.len(), 1);
     assert_eq!(full.views.len(), 1);
     // Control: without a between-builds upsert the stable refresh reuses.
-    let reused_calls = reused.inventory_candidate_calls_for_test;
+    let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
     assert!(reused.request_refresh(pid, None));
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     assert_eq!(
-        reused.inventory_candidate_calls_for_test - reused_calls,
+        reused.apply_knobs.inventory_candidate_calls_for_test - reused_calls,
         1,
         "a stable refresh builds only the First candidate"
     );
@@ -50,19 +50,19 @@ fn between_builds_newest_count_upsert_disables_candidate_reuse() {
     full.mark_deferral("live discovery tick", older);
     reused.set_restage_deferral_between_builds_for_test("live discovery tick", newer);
     full.set_restage_deferral_between_builds_for_test("live discovery tick", newer);
-    let reused_calls = reused.inventory_candidate_calls_for_test;
-    let full_calls = full.inventory_candidate_calls_for_test;
+    let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
+    let full_calls = full.apply_knobs.inventory_candidate_calls_for_test;
     assert!(reused.request_refresh(pid, None));
     assert!(full.request_refresh(pid, None));
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
     assert_eq!(
-        reused.inventory_candidate_calls_for_test - reused_calls,
+        reused.apply_knobs.inventory_candidate_calls_for_test - reused_calls,
         2,
         "an in-place newest-count upsert rebuilds First and Final"
     );
     assert_eq!(
-        full.inventory_candidate_calls_for_test - full_calls,
+        full.apply_knobs.inventory_candidate_calls_for_test - full_calls,
         2,
         "the full twin still builds First and Final"
     );

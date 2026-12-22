@@ -27,7 +27,7 @@ fn member_stop_pending_rejection_refuses_the_hold() {
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
-    engine.pending_rejected_keys.insert(staged_key);
+    engine.retire.pending_rejected_keys.insert(staged_key);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(
         !engine.member_stops_held(),
@@ -93,7 +93,7 @@ fn member_stop_shared_staging_key_refuses_both_holds() {
         .expect("staging records its key");
     engine.member_stops.note_staged_key(id1, shared);
     engine.member_stops.note_staged_key(id2, shared);
-    engine.pending_rejected_keys.insert(shared);
+    engine.retire.pending_rejected_keys.insert(shared);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(
         !engine.member_stops_held(),
@@ -444,7 +444,7 @@ fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
     // The batch ends: the next pass applies the staging and resumes.
     engine.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     assert!(!engine.member_stops_held());
     assert!(
         io.cleared.contains(&key),
@@ -510,7 +510,7 @@ fn member_stop_holds_a_second_mapper_of_a_stop_staged_provider() {
     // The batch ends: the staging applies once and both resume attached.
     engine.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     assert!(!engine.member_stops_held());
     assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 2);
     assert_eq!(engine.member_stop_stats_for_test().timed_out, 0);
@@ -583,7 +583,7 @@ fn member_stop_keeps_holding_when_the_staging_apply_preflight_refuses() {
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(
-        engine.learned_unapplied,
+        engine.learn.learned_unapplied,
         "a refused preflight applied nothing"
     );
     assert!(
@@ -638,7 +638,7 @@ fn member_stop_staging_stays_unapplied_after_an_accept_without_additions() {
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Accepted);
     assert!(
-        engine.learned_unapplied,
+        engine.learn.learned_unapplied,
         "an accept that attached nothing leaves the staging unapplied"
     );
 }
@@ -663,7 +663,7 @@ fn member_stop_counter_refusal_clears_the_latch_and_still_files_the_row() {
     session.capture_policy = Some(CapturePolicy::Counter(CounterMode::Counts));
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
-    assert!(engine.learned_unapplied, "the staging waits for the batch");
+    assert!(engine.learn.learned_unapplied, "the staging waits for the batch");
     engine.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(
@@ -671,7 +671,7 @@ fn member_stop_counter_refusal_clears_the_latch_and_still_files_the_row() {
         "the apply ran the counter growth"
     );
     assert!(
-        !engine.learned_unapplied,
+        !engine.learn.learned_unapplied,
         "an accepted apply whose attach call ran consumed the staging"
     );
     assert!(
@@ -872,7 +872,7 @@ fn member_stop_attaches_and_resumes_a_provider_mapper_in_one_pass() {
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
-    assert!(!engine.learned_unapplied, "the staging applied in the pass");
+    assert!(!engine.learn.learned_unapplied, "the staging applied in the pass");
     assert!(!engine.member_stops_held());
     assert!(io.cleared.contains(&key));
     assert!(member_resumed_for_test(pid));
@@ -893,6 +893,6 @@ fn watch_engine_with_member(member: u32) -> (tempfile::TempDir, Engine) {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     (dir, engine)
 }

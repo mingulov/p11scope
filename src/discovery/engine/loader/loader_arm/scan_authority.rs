@@ -17,12 +17,13 @@ impl Engine {
         // re-proof window). Production observations run after it,
         // never instead of it.
         #[cfg(test)]
-        if let Some(effect) = self.authority_entered_for_test.take() {
+        if let Some(effect) = self.loader.authority_entered_for_test.take() {
             effect(self);
         }
         #[cfg(test)]
-        if std::mem::take(&mut self.fail_next_loader_arm_authority) {
+        if std::mem::take(&mut self.loader.fail_next_loader_arm_authority) {
             let reason = self
+                .loader
                 .fail_next_loader_arm_authority_reason_for_test
                 .take()
                 .unwrap_or("test-forced loader arm authority failure");
@@ -85,7 +86,7 @@ impl Engine {
         // rewrite in a sibling process must not cancel this process's
         // catch-up. Latching is per-entry, so the scope change keeps it.
         #[cfg(test)]
-        let pins_unchanged = if std::mem::take(&mut self.fail_authority_pins_for_test) {
+        let pins_unchanged = if std::mem::take(&mut self.loader.fail_authority_pins_for_test) {
             Err("injected fstat failure on held pin".to_string())
         } else {
             self.pinned.check_object_unchanged(spec.loader)
@@ -159,7 +160,7 @@ impl Engine {
             }
         }
         #[cfg(test)]
-        let snapshot = if std::mem::take(&mut self.fail_authority_snapshot_for_test) {
+        let snapshot = if std::mem::take(&mut self.loader.fail_authority_snapshot_for_test) {
             Err("injected snapshot read failure on held file".to_string())
         } else {
             FileSnapshot::read(loader_file)

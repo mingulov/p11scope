@@ -30,11 +30,11 @@ fn learned_pin_failure_files_immediately_at_flush() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.flush_learned_files_at_capture_end();
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "the flush settles a failing pin"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "the flush requeues nothing"
     );
     let public: Vec<_> = engine
@@ -88,15 +88,15 @@ fn learned_pin_failure_files_immediately_when_capture_exhausted() {
     let _drain_alive = &tx;
     engine.service_learned_files();
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "an exhausted pin settles at once"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "an exhausted pin requeues nothing"
     );
     assert!(
-        !engine.learned_pin_retries.contains_key(&(dev, ino)),
+        !engine.learn.learned_pin_retries.contains_key(&(dev, ino)),
         "an exhausted pin leaves no retry count"
     );
     let public: Vec<_> = engine
@@ -144,27 +144,27 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     for index in 0u64..128 {
         let foreign = (u64::MAX - index, u64::MAX - 1000 - index);
         assert_ne!(foreign, (dev, ino));
-        engine.learned_pin_retries.insert(foreign, 1);
+        engine.learn.learned_pin_retries.insert(foreign, 1);
     }
-    assert_eq!(engine.learned_pin_retries.len(), 128);
+    assert_eq!(engine.learn.learned_pin_retries.len(), 128);
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "a past-cap pin settles at once"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "a past-cap pin requeues nothing"
     );
     assert!(
-        !engine.learned_pin_retries.contains_key(&(dev, ino)),
+        !engine.learn.learned_pin_retries.contains_key(&(dev, ino)),
         "a past-cap pin takes no retry slot"
     );
     assert_eq!(
-        engine.learned_pin_retries.len(),
+        engine.learn.learned_pin_retries.len(),
         128,
         "a past-cap pin evicts nothing"
     );
@@ -220,7 +220,7 @@ fn learned_run_learned_scan_covered_file_still_stages() {
         "the run-learned file stages despite scan coverage"
     );
     assert_eq!(
-        engine.learned_notes.len(),
+        engine.learn.learned_notes.len(),
         1,
         "one loader note per staged file"
     );
@@ -278,7 +278,7 @@ fn learned_run_learned_retained_covered_file_stages_silently() {
         "the covered file still stages its persistent piece"
     );
     assert_eq!(
-        engine.learned_notes.len(),
+        engine.learn.learned_notes.len(),
         1,
         "one loader note per staged file"
     );
@@ -373,7 +373,7 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
         "the same file under another spelling stages nothing new"
     );
     assert!(
-        engine.learned_notes.contains_key(&prearmed_key),
+        engine.learn.learned_notes.contains_key(&prearmed_key),
         "the duplicate still gains the loader note"
     );
     let public: Vec<_> = engine
@@ -472,7 +472,7 @@ fn split_note() -> render::FirstLoadedBy {
 #[test]
 fn terminal_learned_note_folds_onto_the_planned_split_object() {
     let (mut engine, _, fd_key, maps_key) = split_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -498,7 +498,7 @@ fn terminal_learned_note_folds_onto_the_planned_split_object() {
 #[test]
 fn terminal_learned_note_folds_onto_a_stale_rendered_row() {
     let (mut engine, _, fd_key, _) = split_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(fd_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -535,7 +535,7 @@ fn terminal_learned_note_for_a_distinct_file_keeps_its_row() {
     let mut foreign = split_prearm_pin(other_fd_key, other_maps_key, SHA, 1);
     reback(&mut foreign, &other);
     assert!(engine.pinned.absorb(foreign).is_empty());
-    engine.learned_notes.insert(other_fd_key, split_note());
+    engine.learn.learned_notes.insert(other_fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -573,8 +573,8 @@ fn terminal_learned_note_fold_never_clobbers_an_attached_note() {
     first.exe = Some("/usr/bin/first-loader".to_string());
     let mut second_note = split_note();
     second_note.exe = Some("/usr/bin/second-loader".to_string());
-    engine.learned_notes.insert(fd_key, first);
-    engine.learned_notes.insert(second_fd_key, second_note);
+    engine.learn.learned_notes.insert(fd_key, first);
+    engine.learn.learned_notes.insert(second_fd_key, second_note);
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -598,7 +598,7 @@ fn terminal_learned_note_fold_never_clobbers_an_attached_note() {
 #[test]
 fn terminal_learned_note_for_an_unprojected_object_still_publishes() {
     let (mut engine, _, fd_key, _) = split_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = Vec::new();
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -687,7 +687,7 @@ fn split_refiled_terminal_state() -> (
 #[test]
 fn terminal_learned_note_folds_onto_a_merged_rekeyed_object() {
     let (mut engine, _, fd_key, maps_key) = split_merged_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -707,7 +707,7 @@ fn terminal_learned_note_folds_onto_a_merged_rekeyed_object() {
 #[test]
 fn terminal_learned_note_folds_through_a_refiled_alias() {
     let (mut engine, _, fd_key, maps_key) = split_refiled_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -745,7 +745,7 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
     let mut foreign = split_prearm_pin(other_fd_key, other_maps_key, SHA, 1);
     reback(&mut foreign, &other);
     assert!(engine.pinned.absorb(foreign).is_empty());
-    engine.learned_notes.insert(other_fd_key, split_note());
+    engine.learn.learned_notes.insert(other_fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -801,7 +801,7 @@ fn terminal_ambiguous_note_publishes_a_minimal_row() {
         3,
         "the divergent twin pair-files beside the plain pin"
     );
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -848,7 +848,7 @@ fn terminal_unpinned_note_publishes_a_minimal_row() {
     use crate::discovery::identity::test_fixture::overlay;
     let maps_key = overlay(21);
     let (mut engine, _, _, _) = split_terminal_state();
-    engine.learned_notes.insert(overlay(99), split_note());
+    engine.learn.learned_notes.insert(overlay(99), split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(

@@ -24,9 +24,9 @@ fn named_contradicted_loss_report_defers_without_bail() {
         "a declined report queues nothing: {pending:?}"
     );
     assert!(
-        !engine.retirement_intents.contains_key(&view),
+        !engine.retire.retirement_intents.contains_key(&view),
         "a declined report records no intent: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert!(
         engine.counters.object_skips.iter().any(|skip| skip.reason
@@ -46,11 +46,12 @@ fn named_contradicted_loss_report_defers_without_bail() {
         .expect("a contradicted report must not abort the batch");
     assert!(
         !engine
+            .retire
             .retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "no loss is invented: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     assert_eq!(engine.views.len(), 1, "the live view stays retained");
     assert!(!engine.expected_target_exit());
@@ -83,6 +84,7 @@ fn recorded_named_loss_still_fails_closed() {
     // queue path records one without positive evidence anymore), the
     // named capture still fails closed instead of publishing over it.
     engine
+        .retire
         .retirement_intents
         .insert(view, RetirementCause::GenerationLost);
     let error = engine
@@ -111,6 +113,7 @@ fn named_cancellation_with_current_original_does_not_invent_generation_loss() {
     assert!(engine.views[0].still_the_same());
     assert!(
         !engine
+            .retire
             .retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost)

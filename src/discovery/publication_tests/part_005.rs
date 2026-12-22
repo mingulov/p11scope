@@ -409,7 +409,7 @@ fn f_e08_named_gi_heap_matches_list_element() {
         assert_eq!(tuples[0].rv, 0);
         assert_eq!(tuples[0].authority, SelectionAuthority::None);
         assert!(
-            gi_engine.selection_claims.is_empty(),
+            gi_engine.selection.selection_claims.is_empty(),
             "{variant}: no selection claim from a vendor name"
         );
         assert_count_only(&gi_engine);
@@ -615,7 +615,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
         "NULL-default GI admits the legacy table's exact target"
     );
     assert!(
-        legacy_engine.selection_claims.is_empty(),
+        legacy_engine.selection.selection_claims.is_empty(),
         "no selection claim is needed for publication admission"
     );
 

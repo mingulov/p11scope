@@ -741,7 +741,7 @@ fn member_stop_refused_provider_is_no_attached_resume() {
     let mut engine = member_stop_engine();
     for index in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP as u64 {
         engine
-            .pending_learned
+            .learn.pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file: std::fs::File::open("/dev/null").unwrap(),
                 dev: u64::MAX,

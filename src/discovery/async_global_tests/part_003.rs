@@ -173,7 +173,7 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
         corroboration: Vec::new(),
         manifest_fallbacks: Vec::new(),
         selection_claims: std::collections::BTreeMap::new(),
-        selection_tables: engine.selection_tables.clone(),
+        selection_tables: engine.selection.selection_tables.clone(),
         selection_admission: None,
         manifest_selection_admissions: Vec::new(),
         manifest_inventory_slots: std::collections::BTreeMap::new(),
@@ -241,7 +241,7 @@ fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
         "premise: the scripted detach commits"
     );
     assert!(
-        engine.pending_global_retirement.is_none(),
+        engine.retire.pending_global_retirement.is_none(),
         "premise: the owned retire detaches synchronously"
     );
     assert_eq!(
@@ -448,7 +448,7 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
     let peers = e06_spawn_sleeps(1);
     let descendant_view = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
     engine.views.push(descendant_view);
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     let peer = peer_candidate(&mut engine, &modules);
     let mut additions = true;
     engine
@@ -535,7 +535,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     let modules = snapshot_two_provider_modules(&owned_view);
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(owned);
-    engine.next_view_id = 4;
+    engine.view_ids.next_view_id = 4;
     engine.views.push(owned_view);
     engine.owned_run_pid = Some(owned);
     let pins = pin_test_modules(&engine.views[0], &modules[..1]);
@@ -577,7 +577,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     );
     let descendant_view = ProcessView::open(ProcessViewId(4), descendant_pid).unwrap();
     engine.views.push(descendant_view);
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     let mut pins = engine.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[..1]));
     let mut retire = engine

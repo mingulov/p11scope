@@ -5,13 +5,13 @@ fn scan_engine_over_pids(pids: &[u32], broad_admit: bool) -> Engine {
     let hooks = HookRegistry::builtin();
     let mut engine = Engine::empty();
     engine.hooks = hooks.clone();
-    engine.broad_admit = broad_admit;
+    engine.selection.broad_admit = broad_admit;
     for pid in pids {
         let id = engine.allocate_view_id().expect("view id");
         let view = ProcessView::open(id, *pid).expect("retain child view");
         engine.retain_view_id(id).expect("retain view id");
         let mut counters = DiscoveryCounters::default();
-        let broad = engine.broad_admit;
+        let broad = engine.selection.broad_admit;
         let (found, pins) = scan_and_pin(
             &view,
             &[],

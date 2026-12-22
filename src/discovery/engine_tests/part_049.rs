@@ -655,12 +655,12 @@ fn assert_loader_planning_evidence_equal(left: &Engine, right: &Engine) {
         left.counters.manifest_fallbacks,
         right.counters.manifest_fallbacks
     );
-    assert_eq!(left.selection_claims, right.selection_claims);
-    assert_eq!(left.selection_tables, right.selection_tables);
+    assert_eq!(left.selection.selection_claims, right.selection.selection_claims);
+    assert_eq!(left.selection.selection_tables, right.selection.selection_tables);
     assert_eq!(left.discovery_truncated, right.discovery_truncated);
     assert_eq!(
-        left.newcomer_ages.dropped_unknown,
-        right.newcomer_ages.dropped_unknown
+        left.newcomer.newcomer_ages.dropped_unknown,
+        right.newcomer.newcomer_ages.dropped_unknown
     );
     assert_eq!(
         left.capture_facts.history.decoded,
@@ -711,8 +711,8 @@ fn loader_pin_reuse_carries_one_stationary_snapshot_across_applies() {
         let full_outcome = apply_loader_planning_candidate(&mut reference, full);
         assert_eq!(outcome.changed, full_outcome.changed);
         assert_loader_planning_evidence_equal(&engine, &reference);
-        let cache = engine.loader_plan_cache.as_ref().unwrap();
-        assert_eq!(cache.revision, engine.published_facts_revision);
+        let cache = engine.publish.loader_plan_cache.as_ref().unwrap();
+        assert_eq!(cache.revision, engine.publish.published_facts_revision);
         assert_eq!(cache.plan.slots.len(), engine.plan.slots.len());
         assert_eq!(cache.plan.surfaces.len(), 2);
         assert_eq!(engine.plan.surfaces.len(), 3);
@@ -725,8 +725,8 @@ fn loader_pin_reuse_invalidates_on_standalone_projection_and_failed_publication(
     let fixture = LoaderPlanningFixture::new();
     for failed_publication in [false, true] {
         let mut engine = fixture.engine();
-        assert!(engine.loader_plan_cache.is_some());
-        let revision = engine.facts_revision;
+        assert!(engine.publish.loader_plan_cache.is_some());
+        let revision = engine.publish.facts_revision;
         if failed_publication {
             // Reach the actual merge's manifest/ordinal preflight failure.
             engine.manifest_ordinals.push(0);
@@ -735,9 +735,9 @@ fn loader_pin_reuse_invalidates_on_standalone_projection_and_failed_publication(
         } else {
             engine.project_capture_facts();
         }
-        assert_eq!(engine.facts_revision, revision);
-        assert_eq!(engine.facts_revision, engine.published_facts_revision);
-        assert!(engine.loader_plan_cache.is_none());
+        assert_eq!(engine.publish.facts_revision, revision);
+        assert_eq!(engine.publish.facts_revision, engine.publish.published_facts_revision);
+        assert!(engine.publish.loader_plan_cache.is_none());
         let before = loader_planning_operation_counts(&engine);
         let (candidate, _) = fixture.candidate(&mut engine, false);
         apply_loader_planning_candidate(&mut engine, candidate);
@@ -745,7 +745,7 @@ fn loader_pin_reuse_invalidates_on_standalone_projection_and_failed_publication(
             loader_planning_operation_counts(&engine),
             (before.0 + 1, before.1 + 1)
         );
-        assert!(engine.loader_plan_cache.is_some());
+        assert!(engine.publish.loader_plan_cache.is_some());
         assert_eq!(engine.plan.active_slot_count(), 6);
         assert_eq!(
             engine.discovery_truncated, 1,
@@ -759,7 +759,7 @@ fn loader_pin_reuse_invalidates_on_full_planning_and_initial_rebuild() {
     let fixture = LoaderPlanningFixture::new();
     for initial_rebuild in [false, true] {
         let mut engine = fixture.engine();
-        assert!(engine.loader_plan_cache.is_some());
+        assert!(engine.publish.loader_plan_cache.is_some());
         if initial_rebuild {
             // The initial inventory inputs are empty in this live fixture.
             // Rebuilding replaces the provider input set before publication.
@@ -771,7 +771,7 @@ fn loader_pin_reuse_invalidates_on_full_planning_and_initial_rebuild() {
                 .live_candidate(engine.pinned.clone(), fixture.raw.clone(), Vec::new())
                 .unwrap();
         }
-        assert!(engine.loader_plan_cache.is_none());
+        assert!(engine.publish.loader_plan_cache.is_none());
         let before = loader_planning_operation_counts(&engine);
         let (candidate, _) = fixture.candidate(&mut engine, false);
         assert!(candidate_identity_is_complete(
@@ -793,7 +793,7 @@ fn loader_pin_reuse_does_not_carry_across_a_later_dirty_mutation() {
     engine.mark_partial("loader cache control", "repeated dirty input");
     engine.publish_current_capture_facts().unwrap();
     fixture.warm(&mut engine);
-    assert!(engine.loader_plan_cache.is_some());
+    assert!(engine.publish.loader_plan_cache.is_some());
     let published_plan = engine.plan.clone();
     let discovery = engine.discovery.clone();
     let before = loader_planning_operation_counts(&engine);
@@ -806,12 +806,12 @@ fn loader_pin_reuse_does_not_carry_across_a_later_dirty_mutation() {
     apply_loader_planning_candidate(&mut engine, candidate);
     assert_eq!(engine.plan, published_plan);
     assert_eq!(engine.discovery, discovery);
-    assert!(engine.loader_plan_cache.is_none());
+    assert!(engine.publish.loader_plan_cache.is_none());
     let (candidate, _) = fixture.candidate(&mut engine, false);
     apply_loader_planning_candidate(&mut engine, candidate);
     assert_eq!(
         loader_planning_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
     );
-    assert!(engine.loader_plan_cache.is_some());
+    assert!(engine.publish.loader_plan_cache.is_some());
 }

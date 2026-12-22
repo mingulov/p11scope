@@ -28,7 +28,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -84,7 +84,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the scan-proven file still stages"
     );
@@ -179,7 +179,7 @@ fn learned_tables_engine_with(
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -234,7 +234,7 @@ fn learned_tables_engine_with(
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the scan-proven file still stages"
     );
@@ -308,7 +308,7 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
     let mut candidate_pins = engine.pinned.clone();
     // A later prover re-proves the same file (same identity; the
     // generation-local addresses normalize away at harvest).
-    let mut module = engine.run_learned_modules[0].clone();
+    let mut module = engine.learn.run_learned_modules[0].clone();
     module.view = ProcessViewId(9);
     let object = candidate_pins
         .id_for_scanned(&module, key, &path)
@@ -478,13 +478,13 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
         "baseline: the learned module binds before the ABI disagrees"
     );
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the store holds the one learned module to disagree"
     );
     // The retained pins stay Lp64; only the module's scan-time
     // decoder ABI flips, as after a re-pinned or replaced object.
-    engine.run_learned_modules[0].decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
+    engine.learn.run_learned_modules[0].decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
     let candidate = engine
         .live_candidate_with_pending(
             engine.pinned.clone(),
@@ -536,17 +536,17 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
     use crate::discovery::identity::test_fixture::{module as fixture_module, real_scan_pin};
     let (dir, sleeper, mut engine, _key, _path) =
         learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
-    assert_eq!(engine.run_learned_modules.len(), 1);
+    assert_eq!(engine.learn.run_learned_modules.len(), 1);
     let cap = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
     for index in 1..cap {
-        let mut filler = fixture_module(engine.run_learned_modules[0].key);
+        let mut filler = fixture_module(engine.learn.run_learned_modules[0].key);
         filler.key.inode += index as u64;
         filler.path = format!("/tmp/cap-fill-{index}.so");
         filler.view = Engine::RUN_LEARNED_VIEW_ID;
-        engine.run_learned_modules.push(filler);
+        engine.learn.run_learned_modules.push(filler);
     }
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         cap,
         "the store fills to its cap"
     );
@@ -592,12 +592,12 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         cap,
         "the over-cap tables do not grow the store"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "the refused tables do not block the file: it still stages"
     );
@@ -647,7 +647,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -689,7 +689,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the learned tables really flow into the store"
     );
@@ -819,11 +819,11 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the new generation files no module beside the old one"
     );
-    let stored = &engine.run_learned_modules[0];
+    let stored = &engine.learn.run_learned_modules[0];
     assert!(
         !stored
             .tables
@@ -865,7 +865,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
         "a generation refusal is not a cap refusal"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the refused tables do not duplicate the staged file"
     );

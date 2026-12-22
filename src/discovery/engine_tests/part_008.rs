@@ -106,9 +106,9 @@ fn incomplete_record_scan_keeps_its_hit_unresolved_through_dispatch() {
     let (_fixture, mut engine, _context, mut record, mut session) =
         armed_seed_route_with_retained_provider(1);
     record.announced_count = 0; // RT_CONSISTENT, unmatched: a failed/refcount open.
-    engine.loader_force_record_scan_incomplete = true;
+    engine.loader.loader_force_record_scan_incomplete = true;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "vacuous unless the scan still observes the retained provider"
@@ -134,13 +134,13 @@ fn pause_owned_batch_loader_record_exonerates_through_real_marking() {
     engine.set_pause_owned_batch(true);
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     engine.set_pause_owned_batch(false);
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert!(
-        engine.paused_loader_views.contains(&view),
+        engine.loader.paused_loader_views.contains(&view),
         "the real marking must record the held view as paused"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -162,13 +162,13 @@ fn ordinary_batch_loader_record_marks_its_view_unpaused() {
     record.announced_count = 0;
     let view = engine.views[0].id();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
         !engine.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert!(
-        engine.unpaused_loader_views.contains(&view),
+        engine.loader.unpaused_loader_views.contains(&view),
         "the real marking must record the unheld view as unpaused"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -186,7 +186,7 @@ fn ordinary_batch_loader_record_marks_its_view_unpaused() {
 #[test]
 fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let mut session = ScriptedSession::default();
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
         exec_record_for(FAKE_PID_FLOOR + 20),
@@ -203,7 +203,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
         "a deferral is not a loss: {:?}",
         engine.counters.object_skips
     );
-    engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+    engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
@@ -216,7 +216,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     );
     // The terminal drain dispatches deferred records first, so a capture
     // whose terminal drain completes has nothing left to settle either.
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let mut deferred = ScriptedSession::default();
     deferred.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
         exec_record_for(FAKE_PID_FLOOR + 21),
@@ -245,7 +245,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     );
     // Work still deferred when the capture ends — never completed by the
     // terminal drain — is a loss, published exactly once.
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let mut unfinished = ScriptedSession::default();
     unfinished.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
         exec_record_for(FAKE_PID_FLOOR + 22),
@@ -276,7 +276,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
 #[test]
 fn a_live_frame_defers_its_work_once_the_capture_is_interrupted() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+    engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.set_cancel_flag(crate::run::mint_test_stop_token(true));
     let mut session = ScriptedSession::default();
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
@@ -307,19 +307,19 @@ fn deferred_loader_scans_wait_for_a_frame_with_budget() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    let scans_before = engine.loader_memory_scan_attempts;
-    engine.frame_work_budget_ns = 0;
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    let scans_before = engine.loader.loader_memory_scan_attempts;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1, "still pending");
-    assert_eq!(engine.loader_memory_scan_attempts, scans_before);
-    engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1, "still pending");
+    assert_eq!(engine.loader.loader_memory_scan_attempts, scans_before);
+    engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "serviced next frame"
     );
-    assert_eq!(engine.loader_memory_scan_attempts, scans_before + 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, scans_before + 1);
 }
 
 /// RB-2: a live frame applied one 256-item quantum and left the rest for
@@ -775,7 +775,7 @@ fn candidate_publication_is_not_repeated_by_unchanged_batch_tail() {
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
     assert_eq!(engine.plan, plan);
     assert!(outcome.changed);
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 }
 
 /// Characterization (§8.3): the merge assigns occurrence indices per

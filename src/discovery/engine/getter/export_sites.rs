@@ -42,10 +42,12 @@ impl Engine {
             // and load kind: the earlier arm bound nothing, and the
             // aggregate counts contexts, not attempts — keeping both
             // would count one live context as bound and unavailable.
-            self.loader_contexts
+            self.getter
+                .loader_contexts
                 .remove(&(view, LoaderAggregateKey::Unbound, initial_set));
         }
-        self.loader_contexts
+        self.getter
+            .loader_contexts
             .entry((view, bound_key, initial_set))
             .and_modify(|known| known.bound = class.bound)
             .or_insert(class);
@@ -350,7 +352,7 @@ impl Engine {
                 return;
             };
             if terminal
-                && !self.selection_bindings.values().any(|binding| {
+                && !self.selection.selection_bindings.values().any(|binding| {
                     binding.context == context
                         && binding.object == object
                         && binding.file_offset == file_offset
@@ -603,7 +605,7 @@ impl Engine {
             .copied()
             .filter(|view| !self.owned_run_view(*view))
             .collect();
-        self.startup_views.extend(startup);
+        self.getter.startup_views.extend(startup);
         // Views admitted during arming (via the service yields between
         // arms — a fork-after-attach newcomer lands here while the
         // "capturing" gates are already released) were never presented:
@@ -616,11 +618,11 @@ impl Engine {
         let candidates: Vec<_> = self
             .views
             .iter()
-            .filter(|view| !self.startup_arms_attempted.contains(&view.id()))
+            .filter(|view| !self.getter.startup_arms_attempted.contains(&view.id()))
             .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
             .collect();
         #[cfg(test)]
-        let stamp_stride = self.stamp_stride_for_test.unwrap_or(GRAPH_STRIDE);
+        let stamp_stride = self.getter.stamp_stride_for_test.unwrap_or(GRAPH_STRIDE);
         #[cfg(not(test))]
         let stamp_stride = GRAPH_STRIDE;
         let deferred = self.stamp_skipped_arm_marks(&candidates, stamp_stride);
@@ -661,7 +663,7 @@ impl Engine {
         context: LoaderContextId,
         view: ProcessViewId,
     ) -> bool {
-        self.view_getter_contexts.get(&view) == Some(&context)
+        self.getter.view_getter_contexts.get(&view) == Some(&context)
             || self.loader_registry.context(context).is_some_and(|loader| {
                 loader.spec.view == view && !self.loader_registry.is_tombstoned(context)
             })

@@ -65,7 +65,7 @@ fn resume_arms_without_rescan_when_nothing_changed() {
     let pid = engine.views[0].pid();
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
     engine.record_resume_arm(view);
-    assert_eq!(engine.resume_arms.queue.len(), 1);
+    assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
     assert!(
         !engine.refresh_queue.contains_key(&pid),
         "recording queues no refresh"
@@ -77,13 +77,16 @@ fn resume_arms_without_rescan_when_nothing_changed() {
 
     assert_eq!(engine.loader_arms(), arms_before + 1, "one arm attempted");
     assert_eq!(engine.deep_scans(), scans_before, "no rescan spent");
-    assert!(engine.resume_arms.queue.is_empty(), "intent consumed");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent consumed"
+    );
     assert!(
         !engine.refresh_queue.contains_key(&pid),
         "serving queues no refresh"
     );
     assert!(
-        engine.startup_arms_attempted.contains(&view),
+        engine.getter.startup_arms_attempted.contains(&view),
         "a resumed arm presents like a late-phase arm"
     );
 }
@@ -97,7 +100,7 @@ fn resume_after_recycled_view_id_drops_silently_without_rerequest() {
     let (_child, view) = retained_sleeper_view(&mut engine, 9);
     let first_pid = engine.views[0].pid();
     engine.record_resume_arm(view);
-    assert_eq!(engine.resume_arms.queue.len(), 1);
+    assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
 
     // The id is recycled by a new generation: same id, new admission.
     let recycler = SettledChild::spawn();
@@ -107,7 +110,10 @@ fn resume_after_recycled_view_id_drops_silently_without_rerequest() {
     serve_up_to(&mut engine, GRAPH_STRIDE);
 
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         !engine.refresh_queue.contains_key(&first_pid),
         "the dead generation schedules nothing"
@@ -132,7 +138,10 @@ fn resume_after_view_release_drops_silently() {
     serve_up_to(&mut engine, GRAPH_STRIDE);
 
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         !engine.refresh_queue.contains_key(&pid),
         "a released view schedules nothing"
@@ -156,7 +165,10 @@ fn resume_after_module_set_change_drops_and_rerequests() {
     serve_up_to(&mut engine, GRAPH_STRIDE);
 
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "the changed image re-requests its rescan"
@@ -178,7 +190,10 @@ fn resume_yields_to_a_pending_refresh_without_double_arm() {
     serve_up_to(&mut engine, GRAPH_STRIDE);
 
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert!(engine.resume_arms.queue.is_empty(), "intent yielded");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent yielded"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "the refresh request still owns the view"
@@ -196,7 +211,11 @@ fn rerecording_after_a_rescan_replaces_the_intent() {
     retain_provider_module_for(view, &mut engine, "/opt/q.so");
     engine.record_resume_arm(view);
 
-    assert_eq!(engine.resume_arms.queue.len(), 1, "no duplicate intent");
+    assert_eq!(
+        engine.resume_arm.resume_arms.queue.len(),
+        1,
+        "no duplicate intent"
+    );
     let arms_before = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
     assert_eq!(
@@ -204,7 +223,7 @@ fn rerecording_after_a_rescan_replaces_the_intent() {
         arms_before + 1,
         "the fresh intent arms against the new set"
     );
-    assert!(engine.resume_arms.queue.is_empty());
+    assert!(engine.resume_arm.resume_arms.queue.is_empty());
 }
 
 /// Option 2, fairness: a capped stride serves in rotation order, parks
@@ -224,8 +243,12 @@ fn stride_cap_parks_the_remainder_for_the_next_pass() {
     serve_up_to(&mut engine, 2);
 
     assert_eq!(engine.loader_arms(), arms_before + 2, "two attempts");
-    assert_eq!(engine.resume_arms.queue.len(), 1, "one intent parked");
-    assert_eq!(engine.resume_arms.cursor, Some(ProcessViewId(2)));
+    assert_eq!(
+        engine.resume_arm.resume_arms.queue.len(),
+        1,
+        "one intent parked"
+    );
+    assert_eq!(engine.resume_arm.resume_arms.cursor, Some(ProcessViewId(2)));
     let order: Vec<ProcessViewId> = engine
         .arm_outcomes()
         .iter()
@@ -239,8 +262,11 @@ fn stride_cap_parks_the_remainder_for_the_next_pass() {
 
     serve_up_to(&mut engine, 2);
     assert_eq!(engine.loader_arms(), arms_before + 3, "remainder served");
-    assert!(engine.resume_arms.queue.is_empty());
-    assert_eq!(engine.resume_arms.cursor, None, "drained rotation resets");
+    assert!(engine.resume_arm.resume_arms.queue.is_empty());
+    assert_eq!(
+        engine.resume_arm.resume_arms.cursor, None,
+        "drained rotation resets"
+    );
 }
 
 /// Option 2, closed tick: closed additions serve nothing and move no
@@ -270,8 +296,8 @@ fn closed_additions_serve_nothing_and_keep_intents() {
 
     assert!(!changed);
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert_eq!(engine.resume_arms.queue.len(), 1, "intent kept");
-    assert_eq!(engine.resume_arms.cursor, None, "cursor unmoved");
+    assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1, "intent kept");
+    assert_eq!(engine.resume_arm.resume_arms.cursor, None, "cursor unmoved");
 }
 
 /// Option 2, spent frame: the stride stops at the first unservable view,
@@ -285,7 +311,7 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
     engine.record_resume_arm(ProcessViewId(1));
     engine.record_resume_arm(ProcessViewId(2));
 
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -308,8 +334,15 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
 
     assert!(!changed);
     assert_eq!(engine.loader_arms(), arms_before, "no arm attempted");
-    assert_eq!(engine.resume_arms.queue.len(), 2, "both intents kept");
-    assert_eq!(engine.resume_arms.cursor, None, "nothing examined");
+    assert_eq!(
+        engine.resume_arm.resume_arms.queue.len(),
+        2,
+        "both intents kept"
+    );
+    assert_eq!(
+        engine.resume_arm.resume_arms.cursor, None,
+        "nothing examined"
+    );
     assert_eq!(
         engine.discovery_deferrals(),
         deferrals_before + 1,
@@ -320,7 +353,7 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
     // expires (deadline saturates at u64::MAX), so the post-arm
     // spent-frame leg cannot fire on a slow host: one arm, one export
     // attach, one intent left — independent of wall-clock timing.
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -339,8 +372,8 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
         })
         .unwrap();
     assert_eq!(engine.loader_arms(), arms_before + 1);
-    assert_eq!(engine.resume_arms.queue.len(), 1);
-    assert_eq!(engine.resume_arms.cursor, Some(ProcessViewId(1)));
+    assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
+    assert_eq!(engine.resume_arm.resume_arms.cursor, Some(ProcessViewId(1)));
 }
 
 /// End to end: a tick whose frame expires in the arm phase records an
@@ -357,7 +390,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), pid).expect("sleeper view opens"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
 
     let mut session = ScriptedSession::with_records([], 0);
@@ -368,7 +401,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     let tick_start = crate::attach::monotonic_ns().expect("monotonic clock");
     let mut tick_now = || Some(tick_start);
     let mut additions = true;
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let arms_before = engine.loader_arms();
     engine
         .with_live_frame(|live| {
@@ -389,7 +422,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         "the spent frame attempts no arm"
     );
     assert_eq!(
-        engine.resume_arms.queue.len(),
+        engine.resume_arm.resume_arms.queue.len(),
         1,
         "the skipped arm records an intent"
     );
@@ -430,7 +463,12 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         engine.loader_arms(),
         arms_before + 1,
         "exactly one arm attempted: queue={:?} outcomes={:?}",
-        engine.resume_arms.queue.keys().collect::<Vec<_>>(),
+        engine
+            .resume_arm
+            .resume_arms
+            .queue
+            .keys()
+            .collect::<Vec<_>>(),
         engine.arm_outcomes(),
     );
     assert_eq!(
@@ -444,7 +482,10 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         "the attempt ran past gating to revalidation",
     );
     assert_eq!(engine.deep_scans(), scans_before, "no rescan spent");
-    assert!(engine.resume_arms.queue.is_empty(), "intent consumed");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent consumed"
+    );
     assert!(
         !engine.refresh_queue.contains_key(&pid),
         "still no re-request"
@@ -467,7 +508,10 @@ fn resume_after_pid_death_drops_and_rerequests() {
     let arms = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
     assert_eq!(engine.loader_arms(), arms, "no arm on a dead pid");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "fresh arm re-requested"
@@ -520,7 +564,10 @@ fn resume_after_exec_drops_and_rerequests() {
     let arms = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
     assert_eq!(engine.loader_arms(), arms, "no arm on an exec'd image");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "fresh arm re-requested"
@@ -576,7 +623,7 @@ fn resume_after_file_replacement_drops_and_rerequests() {
         "only the unchanged twin arms"
     );
     assert!(
-        engine.resume_arms.queue.is_empty(),
+        engine.resume_arm.resume_arms.queue.is_empty(),
         "changed intents dropped"
     );
     for pid in [child_dev.pid(), child_ino.pid(), child_map.pid()] {
@@ -626,7 +673,7 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
         .expect("mark attached");
     assert!(engine.loader_view_has_live_context(view));
     engine.record_resume_arm(view);
-    engine.lose_frame_after_arm_for_test = true;
+    engine.resume_arm.lose_frame_after_arm_for_test = true;
     let arms = engine.loader_arms();
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -646,7 +693,7 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
     assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
     assert!(!strided, "a bound no-op reports no change");
     assert_eq!(
-        engine.resume_arms.queue.len(),
+        engine.resume_arm.resume_arms.queue.len(),
         1,
         "armed leg re-records the intent"
     );
@@ -659,7 +706,7 @@ fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
         "armed leg rides the tick incomplete set"
     );
     assert!(
-        !engine.lose_frame_after_arm_for_test,
+        !engine.resume_arm.lose_frame_after_arm_for_test,
         "exhaustion hook consumed"
     );
 }
@@ -674,8 +721,8 @@ fn post_arm_frame_exhaustion_without_context_queues_refresh() {
     let (_child, view) = retained_sleeper_view(&mut engine, 48);
     let pid = _child.pid();
     engine.record_resume_arm(view);
-    engine.fail_next_loader_locate_for_test = true;
-    engine.lose_frame_after_arm_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
+    engine.resume_arm.lose_frame_after_arm_for_test = true;
     let arms = engine.loader_arms();
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -694,7 +741,7 @@ fn post_arm_frame_exhaustion_without_context_queues_refresh() {
         .unwrap();
     assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
     assert!(
-        engine.resume_arms.queue.is_empty(),
+        engine.resume_arm.resume_arms.queue.is_empty(),
         "unarmed leg drops the intent"
     );
     assert!(
@@ -716,10 +763,10 @@ fn stride_skips_pressure_service_transaction_and_keeps_intents() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 49);
     engine.record_resume_arm(view);
-    engine.pressure_service_active = true;
+    engine.pressure.pressure_service_active = true;
     // No shield covers this view: only the transaction gate may stop
     // the stride (a block-all shield would mask a removed gate).
-    engine.pressure_protection = PressureProtection {
+    engine.pressure.pressure_protection = PressureProtection {
         pids: BTreeSet::new(),
         block_all: false,
     };
@@ -741,11 +788,11 @@ fn stride_skips_pressure_service_transaction_and_keeps_intents() {
     assert!(!strided, "transaction serves no stride");
     assert_eq!(engine.loader_arms(), arms, "no arms inside a transaction");
     assert_eq!(
-        engine.resume_arms.queue.len(),
+        engine.resume_arm.resume_arms.queue.len(),
         1,
         "intent waits for the normal pass"
     );
-    assert_eq!(engine.resume_arms.cursor, None, "cursor unmoved");
+    assert_eq!(engine.resume_arm.resume_arms.cursor, None, "cursor unmoved");
 }
 
 /// Devin 3, shield leg: with the service flag down but a rotation
@@ -759,9 +806,9 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
     let (_twin, twin) = retained_sleeper_view(&mut engine, 51);
     engine.record_resume_arm(shielded);
     engine.record_resume_arm(twin);
-    engine.pressure_service_active = false;
-    engine.pressure_rotation_pending = true;
-    engine.pressure_protection = PressureProtection {
+    engine.pressure.pressure_service_active = false;
+    engine.pressure.pressure_rotation_pending = true;
+    engine.pressure.pressure_protection = PressureProtection {
         pids: BTreeSet::from([shielded_child.pid()]),
         block_all: false,
     };
@@ -781,9 +828,13 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
         )
         .unwrap();
     assert_eq!(engine.loader_arms(), arms + 1, "only the twin arms");
-    assert_eq!(engine.resume_arms.queue.len(), 1, "shielded intent kept");
+    assert_eq!(
+        engine.resume_arm.resume_arms.queue.len(),
+        1,
+        "shielded intent kept"
+    );
     assert!(
-        engine.resume_arms.queue.contains_key(&shielded),
+        engine.resume_arm.resume_arms.queue.contains_key(&shielded),
         "the kept intent is the shielded one"
     );
 }
@@ -823,7 +874,7 @@ fn intent_covered_view_is_never_evicted_and_twin_evicts() {
         "twin evicts"
     );
     assert!(
-        engine.resume_arms.queue.contains_key(&owner),
+        engine.resume_arm.resume_arms.queue.contains_key(&owner),
         "owed arm not stranded"
     );
 }
@@ -865,7 +916,7 @@ fn changed_image_at_a_full_queue_keeps_the_intent() {
     serve_up_to(&mut engine, GRAPH_STRIDE);
     assert_eq!(engine.loader_arms(), arms, "no arm on a changed image");
     assert!(
-        engine.resume_arms.queue.contains_key(&view),
+        engine.resume_arm.resume_arms.queue.contains_key(&view),
         "refused re-request keeps the intent"
     );
 }
@@ -880,8 +931,8 @@ fn zero_bound_serves_nothing_and_keeps_intents() {
     let arms = engine.loader_arms();
     assert!(!serve_up_to(&mut engine, 0), "zero bound changes nothing");
     assert_eq!(engine.loader_arms(), arms, "no arms on a zero bound");
-    assert_eq!(engine.resume_arms.queue.len(), 1, "intent kept");
-    assert_eq!(engine.resume_arms.cursor, None, "cursor unmoved");
+    assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1, "intent kept");
+    assert_eq!(engine.resume_arm.resume_arms.cursor, None, "cursor unmoved");
 }
 
 /// Devin 1, pid reuse: the generation leg's isolated killer. Same live
@@ -908,7 +959,10 @@ fn resume_after_pid_reuse_drops_and_rerequests() {
     let arms = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
     assert_eq!(engine.loader_arms(), arms, "no arm on a reused pid");
-    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.resume_arm.resume_arms.queue.is_empty(),
+        "intent dropped"
+    );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "fresh arm re-requested"
@@ -926,7 +980,7 @@ fn stride_arm_error_rerequests_and_propagates() {
     let (_child, view) = retained_sleeper_view(&mut engine, 56);
     let pid = _child.pid();
     engine.record_resume_arm(view);
-    engine.fail_stride_arm_for_test = true;
+    engine.resume_arm.fail_stride_arm_for_test = true;
     let arms = engine.loader_arms();
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -948,10 +1002,13 @@ fn stride_arm_error_rerequests_and_propagates() {
         "popped intent re-driven as a refresh"
     );
     assert!(
-        engine.resume_arms.queue.is_empty(),
+        engine.resume_arm.resume_arms.queue.is_empty(),
         "the refresh owns the retry now, not a duplicate intent"
     );
-    assert!(!engine.fail_stride_arm_for_test, "injection hook consumed");
+    assert!(
+        !engine.resume_arm.fail_stride_arm_for_test,
+        "injection hook consumed"
+    );
 }
 
 #[path = "resume_arm_frame_tests.rs"]

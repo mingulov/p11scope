@@ -91,9 +91,9 @@ fn refresh_completion_interleaving(same_pid: bool) {
     if same_pid {
         fixture.engine.request_refresh(newcomer_pid, Some(20));
     }
-    let scans_before = fixture.engine.deep_scans;
+    let scans_before = fixture.engine.turnover.deep_scans;
     fixture.run(vec![refresh_exec(newcomer_pid)], &mut || Some(0));
-    assert!(fixture.engine.deep_scans > scans_before);
+    assert!(fixture.engine.turnover.deep_scans > scans_before);
     assert!(
         fixture
             .engine
@@ -139,7 +139,7 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
     let retained = fixture.children[0].pid();
     let newcomer = fixture.children[1].pid();
     e06_write_listing(fixture.listing.path(), &[retained, newcomer]);
-    fixture.engine.frame_work_budget_ns = 0;
+    fixture.engine.frame.frame_work_budget_ns = 0;
     let slots_before = fixture.engine.plan.slots.len();
     let late_provider = fixture.providers[1].display().to_string();
     let admitted = |engine: &Engine| {
@@ -178,7 +178,7 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
         "deferred records stay queued for the next frame, none dropped"
     );
     assert_eq!(fixture.engine.discovery_truncated, 0);
-    fixture.engine.frame_work_budget_ns = u64::MAX;
+    fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     frame(&mut fixture.engine, 3);
     assert_eq!(
         fixture.engine.pending_discovery_records_for_test(),
@@ -202,10 +202,10 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     let mut fixture = RefreshFairnessFixture::new();
     let retained = fixture.children[0].pid();
     let newcomer = fixture.children[1].pid();
-    fixture.engine.frame_work_budget_ns = u64::MAX;
+    fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     // Room for the retained view, the pushed peers and the late provider:
     // the fixture cap of 4 would refuse the newcomer admission outright.
-    fixture.engine.max_scan_pids = 16;
+    fixture.engine.turnover.max_scan_pids = 16;
     let exit_for = |pid: u32| {
         let mut exit = exec_record_for(pid);
         exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -220,15 +220,15 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     .into();
     fixture.engine.drain_discovery_from(&mut session).unwrap();
     assert!(
-        fixture.engine.inventory_passes >= 1,
+        fixture.engine.newcomer.inventory_passes >= 1,
         "the healthy frame ran its tick"
     );
     assert_eq!(
-        fixture.engine.deferred_live_frames, 0,
+        fixture.engine.frame.deferred_live_frames, 0,
         "a healthy frame accrues no starvation debt"
     );
     assert_eq!(
-        fixture.engine.starvation_ticks, 0,
+        fixture.engine.frame.starvation_ticks, 0,
         "a healthy frame runs no starvation tick"
     );
     // The late provider is listed but not yet admitted; live peers fill the
@@ -245,7 +245,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     let mut listed = vec![retained, newcomer];
     listed.extend(peers.iter().copied());
     e06_write_listing(fixture.listing.path(), &listed);
-    let mut next_id = fixture.engine.next_view_id;
+    let mut next_id = fixture.engine.view_ids.next_view_id;
     for peer in &peers {
         fixture
             .engine
@@ -253,7 +253,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
             .push(ProcessView::open(ProcessViewId(next_id), *peer).unwrap());
         next_id += 1;
     }
-    fixture.engine.next_view_id = next_id;
+    fixture.engine.view_ids.next_view_id = next_id;
     for peer in &peers {
         assert!(fixture.engine.request_refresh_consumed(*peer, Some(1_000)));
     }
@@ -305,7 +305,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         "a blocked first frame still skips its tick"
     );
     assert!(
-        !fixture.engine.frame_deferred && !fixture.engine.pressure_rotation_pending,
+        !fixture.engine.frame.frame_deferred && !fixture.engine.pressure.pressure_rotation_pending,
         "the clean tail reset the transient flags"
     );
     assert!(
@@ -313,7 +313,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         "the parked head keeps its place past the clean tail"
     );
     assert_eq!(
-        fixture.engine.deferred_live_frames, 1,
+        fixture.engine.frame.deferred_live_frames, 1,
         "the blocked first frame counts toward starvation despite the clean tail"
     );
     // Second blocked frame: the re-parked head blocks the tick again.
@@ -323,7 +323,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         "a blocked second frame still skips its tick"
     );
     assert_eq!(
-        fixture.engine.deferred_live_frames, 2,
+        fixture.engine.frame.deferred_live_frames, 2,
         "two consecutive blocked frames accrue two of debt"
     );
     assert!(
@@ -332,7 +332,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     );
     for pid in fixture
         .engine
-        .pressure_episode
+        .pressure.pressure_episode
         .as_ref()
         .map(|episode| episode.ruled_out.clone())
         .unwrap_or_default()
@@ -347,7 +347,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     // late provider is admitted; the parked head still waits first.
     frame(&mut fixture.engine, vec![exit_for(FAKE_PID_FLOOR + 403)]);
     assert_eq!(
-        fixture.engine.starvation_ticks, 1,
+        fixture.engine.frame.starvation_ticks, 1,
         "the third consecutive blocked frame runs the starvation tick"
     );
     assert!(
@@ -355,7 +355,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         "the starvation tick admits the late provider"
     );
     assert_eq!(
-        fixture.engine.deferred_live_frames, 0,
+        fixture.engine.frame.deferred_live_frames, 0,
         "the starvation tick clears the debt"
     );
     assert!(
@@ -419,14 +419,14 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     for _ in 0..2 {
         assert!(!engine.request_refresh(pid, Some(50)));
         assert_eq!(engine.refresh_queue.snapshot_map_for_test(), requested);
-        assert_eq!(engine.retirement_intents.len(), 1);
+        assert_eq!(engine.retire.retirement_intents.len(), 1);
         assert_eq!(
-            engine.retirement_intents.get(&view),
+            engine.retire.retirement_intents.get(&view),
             Some(&RetirementCause::ExecRefresh)
         );
     }
     assert_eq!(engine.discovery_truncated, 0);
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(engine.pending_discovery_records.len(), 1);
@@ -435,13 +435,13 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
         session.detached.is_empty(),
         "owed setup cannot retire ahead of the collected record"
     );
-    assert_eq!(engine.loader_records_accepted, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 0);
     engine.refresh_queue.remove_for_test(&FAKE_PID_FLOOR);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(engine.pending_discovery_records.is_empty());
-    assert_eq!(engine.loader_records_accepted, 1);
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert_eq!(engine.loader.loader_records_accepted, 1);
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert_eq!(
         session.detached.iter().filter(|id| **id == context).count(),
         1
@@ -451,7 +451,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     assert_eq!(armed.len(), 1);
     assert_ne!(armed[0], context);
     assert_eq!(
-        engine.pending_loader_arm_scans,
+        engine.loader.pending_loader_arm_scans,
         BTreeSet::from([PendingLoaderScanKey {
             view,
             context: armed[0],
@@ -459,42 +459,42 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
         "the completed retry owes one catch-up for its newly armed context"
     );
     assert!(!engine.refresh_queue.contains_key(&pid));
-    let scans = engine.deep_scans;
-    let memory_scans = engine.loader_memory_scan_attempts;
+    let scans = engine.turnover.deep_scans;
+    let memory_scans = engine.loader.loader_memory_scan_attempts;
     let detached = session.detached.clone();
     let attached = session.attached_slots.iter().sum::<usize>();
     let exports = session.dynamic_attach_calls.clone();
     let loader_attaches = session.dynamic_loader_attach_calls;
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.deep_scans, scans + 1);
-    assert_eq!(engine.loader_memory_scan_attempts, memory_scans + 1);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.turnover.deep_scans, scans + 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, memory_scans + 1);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.loader_registry.ids_for_view(view), armed);
     assert_eq!(session.detached, detached);
     assert_eq!(session.attached_slots.iter().sum::<usize>(), attached);
     assert_eq!(session.dynamic_attach_calls, exports);
     assert_eq!(session.dynamic_loader_attach_calls, loader_attaches);
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.retirement_intents.contains_key(&view));
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert_eq!(engine.discovery_truncated, 0);
 
-    let settled_scans = engine.deep_scans;
-    let settled_memory_scans = engine.loader_memory_scan_attempts;
+    let settled_scans = engine.turnover.deep_scans;
+    let settled_memory_scans = engine.loader.loader_memory_scan_attempts;
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(
-        engine.deep_scans, settled_scans,
+        engine.turnover.deep_scans, settled_scans,
         "completed retry does not perpetuate itself"
     );
-    assert_eq!(engine.loader_memory_scan_attempts, settled_memory_scans);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, settled_memory_scans);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.loader_registry.ids_for_view(view), armed);
     assert_eq!(session.detached, detached);
     assert_eq!(session.attached_slots.iter().sum::<usize>(), attached);
     assert_eq!(session.dynamic_attach_calls, exports);
     assert_eq!(session.dynamic_loader_attach_calls, loader_attaches);
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
 
     // A normal shallow cgroup frame frees the absent requests while the
     // retained owner's retry is still waiting. That intent must itself
@@ -513,7 +513,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
         )
         .unwrap();
     let context = engine.loader_registry.ids_for_view(view)[0];
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert!(!engine.plan.slots.is_empty());
     for offset in 0..MAX_PENDING_REFRESH as u32 {
@@ -534,40 +534,40 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
         }
     }
     assert!(!engine.request_refresh(pid, Some(50)));
-    let before = engine.deep_scans;
+    let before = engine.turnover.deep_scans;
     engine
         .drain_discovery_shallow_from(&mut session, false)
         .unwrap();
     assert!(engine.refresh_queue.is_empty());
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
     assert!(engine.loader_registry.context(context).is_none());
     assert_eq!(
-        engine.deep_scans, before,
+        engine.turnover.deep_scans, before,
         "the full-queue pass did not scan its refused retry"
     );
     engine
         .drain_discovery_shallow_from(&mut session, false)
         .unwrap();
     assert!(
-        engine.deep_scans > before,
+        engine.turnover.deep_scans > before,
         "an owed retry upgrades the next quiet shallow frame"
     );
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(!engine.loader_registry.ids_for_view(view).is_empty());
     assert!(!engine.plan.slots.is_empty());
     assert_eq!(engine.discovery_truncated, 0);
-    let after = engine.deep_scans;
+    let after = engine.turnover.deep_scans;
     let detached = session.detached.len();
     assert!(
         !engine
             .drain_discovery_shallow_from(&mut session, false)
             .unwrap()
     );
-    assert_eq!(engine.deep_scans, after);
+    assert_eq!(engine.turnover.deep_scans, after);
     assert_eq!(session.detached.len(), detached);
 }
 
@@ -600,15 +600,15 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     }
     assert!(!engine.request_refresh(pid, Some(50)));
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(engine.pending_discovery_records.len(), 1);
     engine.refresh_queue.remove_for_test(&FAKE_PID_FLOOR);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
 
     // Starved: the rescan defers, the request is retained, no new arm.
     engine.scheduler.set_tick_quantum_ns_for_test(0);
@@ -634,9 +634,9 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
         "no new arm while the rescan defers: {stalled:?}"
     );
     assert!(
-        engine.pending_loader_arm_scans.is_empty(),
+        engine.loader.pending_loader_arm_scans.is_empty(),
         "no catch-up without a new arm: {:?}",
-        engine.pending_loader_arm_scans
+        engine.loader.pending_loader_arm_scans
     );
 
     // Opened: the same drain re-arms with its owed catch-up.
@@ -646,7 +646,7 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     assert_eq!(armed.len(), 1);
     assert_ne!(armed[0], context);
     assert_eq!(
-        engine.pending_loader_arm_scans,
+        engine.loader.pending_loader_arm_scans,
         BTreeSet::from([PendingLoaderScanKey {
             view,
             context: armed[0],
@@ -671,9 +671,9 @@ fn refresh_serial_exhaustion_refuses_without_reuse() {
         BTreeMap::from([(42, last.clone())])
     );
     assert_eq!(engine.discovery_truncated, 2);
-    assert_eq!(engine.newcomer_ages.dropped, 1);
-    assert_eq!(engine.newcomer_ages.max_dropped_age_ms, Some(10));
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.max_dropped_age_ms, Some(10));
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     assert!(engine.request_refresh(42, Some(40)));
     assert!(!engine.request_refresh(43, Some(40)));
     assert_eq!(
@@ -765,7 +765,7 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     fixture
         .engine
         .request_refresh_consumed(FAKE_PID_FLOOR, Some(10));
-    let scans = fixture.engine.deep_scans;
+    let scans = fixture.engine.turnover.deep_scans;
     let mut session = ScriptedSession::default();
     assert!(
         !fixture
@@ -782,7 +782,7 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
             .unwrap()
     );
     assert!(fixture.engine.refresh_queue.is_empty());
-    assert_eq!(fixture.engine.deep_scans, scans);
+    assert_eq!(fixture.engine.turnover.deep_scans, scans);
     assert!(!fixture.engine.plan.slots.is_empty());
 }
 

@@ -195,7 +195,7 @@ impl Engine {
         let pid = self.views[position].pid();
         let exe = live_exe_identity(pid);
         let modules = self.snapshot_resume_modules(view);
-        self.resume_arms.queue.insert(
+        self.resume_arm.resume_arms.queue.insert(
             view,
             ResumeArmIntent {
                 admission,
@@ -210,7 +210,7 @@ impl Engine {
     /// check must not skip a frame while either is owed, or it waits
     /// for the run loop's forced full frame.
     pub(super) fn owes_request_free_pass(&self) -> bool {
-        !self.resume_arms.queue.is_empty() || !self.getter_pass_owed.is_empty()
+        !self.resume_arm.resume_arms.queue.is_empty() || !self.getter.getter_pass_owed.is_empty()
     }
 
     /// Called only by `refresh_inventory`, once per tick, after the
@@ -244,7 +244,7 @@ impl Engine {
         closure: &mut PauseClosure,
         incomplete: &mut BTreeSet<ProcessViewId>,
     ) -> Result<bool> {
-        if self.pressure_service_active {
+        if self.pressure.pressure_service_active {
             return Ok(false);
         }
         self.serve_resume_arm_up_to(
@@ -274,14 +274,15 @@ impl Engine {
         incomplete: &mut BTreeSet<ProcessViewId>,
         bound: usize,
     ) -> Result<bool> {
-        if !*additions_allowed || bound == 0 || self.resume_arms.queue.is_empty() {
+        if !*additions_allowed || bound == 0 || self.resume_arm.resume_arms.queue.is_empty() {
             return Ok(false);
         }
         // Rotation order from the cursor: entries after the cursor
         // first, then wrap. The order snapshots because serving
         // mutates the queue.
-        let after: Vec<ProcessViewId> = match self.resume_arms.cursor {
+        let after: Vec<ProcessViewId> = match self.resume_arm.resume_arms.cursor {
             Some(cursor) => self
+                .resume_arm
                 .resume_arms
                 .queue
                 .range((Bound::Excluded(cursor), Bound::Unbounded))
@@ -289,14 +290,15 @@ impl Engine {
                 .collect(),
             None => Vec::new(),
         };
-        let before: Vec<ProcessViewId> = match self.resume_arms.cursor {
+        let before: Vec<ProcessViewId> = match self.resume_arm.resume_arms.cursor {
             Some(cursor) => self
+                .resume_arm
                 .resume_arms
                 .queue
                 .range((Bound::Unbounded, Bound::Included(cursor)))
                 .map(|(view, _)| *view)
                 .collect(),
-            None => self.resume_arms.queue.keys().copied().collect(),
+            None => self.resume_arm.resume_arms.queue.keys().copied().collect(),
         };
         let mut changed = false;
         let mut attempts = 0usize;
@@ -319,8 +321,8 @@ impl Engine {
             else {
                 // View gone: its lifecycle owns scheduling; drop
                 // silently rather than rescanning a stranger id.
-                self.resume_arms.queue.remove(&view);
-                self.resume_arms.cursor = Some(view);
+                self.resume_arm.resume_arms.queue.remove(&view);
+                self.resume_arm.resume_arms.cursor = Some(view);
                 continue;
             };
             let pid = self.views[position].pid();
@@ -334,23 +336,23 @@ impl Engine {
             let same_process = self.views[position].still_the_same();
             let exe = live_exe_identity(pid);
             let modules = self.snapshot_resume_modules(view);
-            let intent = self.resume_arms.queue.get(&view).cloned();
+            let intent = self.resume_arm.resume_arms.queue.get(&view).cloned();
             match intent {
                 None => continue,
                 Some(intent) if !intent.admission.same_allocation(&admission) => {
                     // Recycled id, new generation: the new generation
                     // owns its scheduling; drop silently.
-                    self.resume_arms.queue.remove(&view);
-                    self.resume_arms.cursor = Some(view);
+                    self.resume_arm.resume_arms.queue.remove(&view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                 }
                 Some(_) if !same_process => {
                     // Dead or recycled pid: the start-time proof no
                     // longer names this process. Drop and re-request —
                     // the rescan sorts a corpse from a newcomer.
                     if self.request_refresh(pid, crate::attach::monotonic_ns()) {
-                        self.resume_arms.queue.remove(&view);
+                        self.resume_arm.resume_arms.queue.remove(&view);
                     }
-                    self.resume_arms.cursor = Some(view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                 }
                 Some(intent) if intent.exe.is_none() || intent.exe != exe => {
                     // Changed (or unprovable) executable image: an exec
@@ -359,9 +361,9 @@ impl Engine {
                     // the new image. A refused re-request keeps the
                     // intent — the owed arm retries next rotation.
                     if self.request_refresh(pid, crate::attach::monotonic_ns()) {
-                        self.resume_arms.queue.remove(&view);
+                        self.resume_arm.resume_arms.queue.remove(&view);
                     }
-                    self.resume_arms.cursor = Some(view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                 }
                 Some(intent) if intent.modules != modules => {
                     // Changed module identity set: only a rescan
@@ -369,23 +371,23 @@ impl Engine {
                     // intent — the owed arm retries next rotation
                     // instead of vanishing.
                     if self.request_refresh(pid, crate::attach::monotonic_ns()) {
-                        self.resume_arms.queue.remove(&view);
+                        self.resume_arm.resume_arms.queue.remove(&view);
                     }
-                    self.resume_arms.cursor = Some(view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                 }
                 Some(_) if self.refresh_queue.contains_key(&pid) => {
                     // A refresh is already owed: that flow rescans and
                     // arms, so the intent would double-schedule.
-                    self.resume_arms.queue.remove(&view);
-                    self.resume_arms.cursor = Some(view);
+                    self.resume_arm.resume_arms.queue.remove(&view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                 }
                 Some(_) => {
                     // Presented to the arm phase, whatever the outcome,
                     // mirroring the late-phase bookkeeping the initial
                     // export attach reads.
-                    self.startup_arms_attempted.insert(view);
-                    self.resume_arms.queue.remove(&view);
-                    self.resume_arms.cursor = Some(view);
+                    self.getter.startup_arms_attempted.insert(view);
+                    self.resume_arm.resume_arms.queue.remove(&view);
+                    self.resume_arm.resume_arms.cursor = Some(view);
                     attempts += 1;
                     let arm_result = self.arm_loader_or_partial(
                         position,
@@ -394,11 +396,12 @@ impl Engine {
                         pending_views,
                     );
                     #[cfg(test)]
-                    let arm_result = if std::mem::take(&mut self.fail_stride_arm_for_test) {
-                        Err(anyhow::anyhow!("injected stride arm failure"))
-                    } else {
-                        arm_result
-                    };
+                    let arm_result =
+                        if std::mem::take(&mut self.resume_arm.fail_stride_arm_for_test) {
+                            Err(anyhow::anyhow!("injected stride arm failure"))
+                        } else {
+                            arm_result
+                        };
                     let armed = match arm_result {
                         Ok(armed) => armed,
                         // The intent is already popped: re-drive the arm
@@ -418,8 +421,8 @@ impl Engine {
                     // to consult).
                     let frame_spent = self.frame_work_exhausted();
                     #[cfg(test)]
-                    let frame_spent =
-                        frame_spent || std::mem::take(&mut self.lose_frame_after_arm_for_test);
+                    let frame_spent = frame_spent
+                        || std::mem::take(&mut self.resume_arm.lose_frame_after_arm_for_test);
                     if frame_spent {
                         // The arm ran but its export attach cannot: the
                         // frame is spent. Both legs route through the
@@ -455,7 +458,7 @@ impl Engine {
                             } else {
                                 outcome
                             };
-                        self.getter_pass_owed.remove(&view);
+                        self.getter.getter_pass_owed.remove(&view);
                         // Skipped with additions still open (a getter's
                         // refused maps read) is requested by the booking
                         // itself: a stride-served view holds no request to
@@ -473,9 +476,25 @@ impl Engine {
                 }
             }
         }
-        if self.resume_arms.queue.is_empty() {
-            self.resume_arms.cursor = None;
+        if self.resume_arm.resume_arms.queue.is_empty() {
+            self.resume_arm.resume_arms.cursor = None;
         }
         Ok(changed)
     }
+}
+
+pub(super) struct ResumeArmLedger {
+    /// Pending deferred-arm resume intents with the stride rotation cursor.
+    pub(super) resume_arms: ResumeArmState,
+    /// Forces the resume stride's post-arm frame check to read spent
+    /// once: the attempt runs, then the export leg deterministically
+    /// takes the re-record/re-request path. Consumed on read.
+    #[cfg(test)]
+    pub(super) lose_frame_after_arm_for_test: bool,
+    /// Forces the resume stride's next arm attempt to fail once at the
+    /// call boundary: the attempt runs, then the error handoff
+    /// deterministically re-drives the popped intent as a refresh and
+    /// propagates. Consumed on read.
+    #[cfg(test)]
+    pub(super) fail_stride_arm_for_test: bool,
 }

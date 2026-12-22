@@ -452,7 +452,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     // Fresh facts arrive under the same raw observation while the scan
     // itself reports incomplete.
     provider.retarget_table(provider.second_bootstrap);
-    engine.loader_force_record_scan_incomplete = true;
+    engine.loader.loader_force_record_scan_incomplete = true;
     e07_rescan(
         &mut engine,
         &mut session,
@@ -542,7 +542,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     );
 
     provider.retarget_table(provider.second_bootstrap);
-    engine.loader_force_record_scan_incomplete = true;
+    engine.loader.loader_force_record_scan_incomplete = true;
     e07_rescan(
         &mut engine,
         &mut session,
@@ -608,7 +608,7 @@ fn e07_incomplete_rescan_with_agreeing_pins_retains() {
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
 
-    engine.loader_force_record_scan_incomplete = true;
+    engine.loader.loader_force_record_scan_incomplete = true;
     e07_rescan(
         &mut engine,
         &mut session,
@@ -663,7 +663,7 @@ fn e07_incomplete_rescan_unions_agreed_fresh_facts() {
     assert!(!before.is_empty(), "the planted table is covered");
 
     provider.retarget_table(provider.second_bootstrap);
-    engine.loader_force_record_scan_incomplete = true;
+    engine.loader.loader_force_record_scan_incomplete = true;
     e07_rescan(
         &mut engine,
         &mut session,

@@ -9,7 +9,7 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let pid = engine.views[0].pid();
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 19,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -17,15 +17,15 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.fail_loader_scan_result_for_test = true;
-    engine.fail_loader_scan_result_reason_for_test =
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.fail_loader_scan_result_reason_for_test =
         Some("scan failed: Too many open files (os error 24)");
-    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(pid);
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -59,13 +59,13 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let pid = engine.views[0].pid();
     let ms_before = engine.counters.scan_ms;
-    engine.fail_loader_scan_result_for_test = true;
-    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(pid);
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -110,10 +110,10 @@ fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
     };
     let mut fabricated = proven.clone();
     fabricated.loader_key.inode ^= 1;
-    engine.authority_entered_for_test = Some(Box::new(|engine: &mut Engine| {
-        engine.frame_deadline_ns = Some(0);
+    engine.loader.authority_entered_for_test = Some(Box::new(|engine: &mut Engine| {
+        engine.frame.frame_deadline_ns = Some(0);
     }));
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 23,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -219,7 +219,7 @@ fn owned_prearm_ignores_unrelated_pinned_object_change() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -291,7 +291,7 @@ fn automatic_exec_loader_arm_catchup_changed_provider_keeps_scan_and_export_work
     assert_eq!(engine.loader_registry.ids_for_view(key.view), [key.context]);
     assert_eq!(session.detached, retired);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
 }
 
 #[test]
@@ -305,16 +305,16 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
         "refresh",
     ] {
         let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-        let before = engine.loader_memory_scan_attempts;
+        let before = engine.loader.loader_memory_scan_attempts;
         let losses = engine.discovery_truncated;
         let retired = session.detached.clone();
         match condition {
             "absent" => engine.views.clear(),
             "tombstoned" => engine.loader_registry.tombstone(key.context).unwrap(),
             "mismatched" => {
-                engine.pending_loader_arm_scans.clear();
+                engine.loader.pending_loader_arm_scans.clear();
                 engine
-                    .pending_loader_arm_scans
+                    .loader.pending_loader_arm_scans
                     .insert(PendingLoaderScanKey {
                         view: key.view,
                         context: LoaderContextId::from_case_id(255),
@@ -333,9 +333,9 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
                 let prepared = engine.loader_registry.preflight(spec).unwrap();
                 let context = engine.loader_registry.prepare(prepared).unwrap();
                 engine.loader_registry.mark_attached(context).unwrap();
-                engine.pending_loader_arm_scans.clear();
+                engine.loader.pending_loader_arm_scans.clear();
                 engine
-                    .pending_loader_arm_scans
+                    .loader.pending_loader_arm_scans
                     .insert(PendingLoaderScanKey {
                         view: key.view,
                         context,
@@ -353,8 +353,8 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
         }
         let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
         assert!(outcome.required_complete(), "{condition}");
-        assert!(engine.pending_loader_arm_scans.is_empty(), "{condition}");
-        assert_eq!(engine.loader_memory_scan_attempts, before, "{condition}");
+        assert!(engine.loader.pending_loader_arm_scans.is_empty(), "{condition}");
+        assert_eq!(engine.loader.loader_memory_scan_attempts, before, "{condition}");
         assert_eq!(engine.discovery_truncated, losses, "{condition}");
         assert_eq!(session.detached, retired, "{condition}");
     }
@@ -366,12 +366,12 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
 #[test]
 fn automatic_exec_loader_arm_catchup_authority_failure_records_a_named_skip() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let before = engine.loader_memory_scan_attempts;
-    engine.fail_next_loader_arm_authority = true;
+    let before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.fail_next_loader_arm_authority = true;
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, before);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     assert!(
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "post-arm provider discovery"
@@ -389,7 +389,7 @@ fn automatic_exec_loader_arm_catchup_authority_failure_records_a_named_skip() {
 #[test]
 fn automatic_exec_loader_arm_catchup_unreadable_view_records_a_named_skip() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-    let before = engine.loader_memory_scan_attempts;
+    let before = engine.loader.loader_memory_scan_attempts;
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     let position = engine
@@ -403,13 +403,13 @@ fn automatic_exec_loader_arm_catchup_unreadable_view_records_a_named_skip() {
     );
     // Exit unproven: the unreadable branch must record loss, never silence.
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, before);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     assert!(
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "post-arm provider discovery"
@@ -419,9 +419,9 @@ fn automatic_exec_loader_arm_catchup_unreadable_view_records_a_named_skip() {
         engine.counters.object_skips
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the unreadable branch consumed its scripted exit probe: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -438,14 +438,14 @@ fn automatic_exec_loader_arm_catchup_defers_without_renewing_or_losing_work() {
         "cancel",
     ] {
         let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-        let before = engine.loader_memory_scan_attempts;
+        let before = engine.loader.loader_memory_scan_attempts;
         let losses = engine.discovery_truncated;
         match condition {
-            "frame" => engine.frame_work_budget_ns = 0,
+            "frame" => engine.frame.frame_work_budget_ns = 0,
             "budget" => {
                 engine.budget.charge(u64::MAX);
             }
-            "protected" => engine.pressure_protection.block_all = true,
+            "protected" => engine.pressure.pressure_protection.block_all = true,
             "terminal" => engine.start_cleanup_only_terminal_journal_for_test(key.context),
             "stop" => {
                 session
@@ -468,18 +468,18 @@ fn automatic_exec_loader_arm_catchup_defers_without_renewing_or_losing_work() {
         assert!(!outcome.required_complete(), "{condition}");
         assert_eq!(
             engine
-                .pending_loader_arm_scans
+                .loader.pending_loader_arm_scans
                 .iter()
                 .copied()
                 .collect::<Vec<_>>(),
             [key],
             "{condition}"
         );
-        assert_eq!(engine.loader_memory_scan_attempts, before, "{condition}");
+        assert_eq!(engine.loader.loader_memory_scan_attempts, before, "{condition}");
         assert_eq!(engine.budget.work_units_count(), used, "{condition}");
         assert_eq!(engine.discovery_truncated, losses, "{condition}");
         engine.settle_terminal_drain();
-        assert!(engine.pending_loader_arm_scans.is_empty(), "{condition}");
+        assert!(engine.loader.pending_loader_arm_scans.is_empty(), "{condition}");
         assert_eq!(engine.discovery_truncated, losses, "{condition}");
     }
 }
@@ -487,7 +487,7 @@ fn automatic_exec_loader_arm_catchup_defers_without_renewing_or_losing_work() {
 #[test]
 fn automatic_exec_loader_arm_catchup_is_not_backlog_or_terminal_work() {
     let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-    let before = engine.loader_memory_scan_attempts;
+    let before = engine.loader.loader_memory_scan_attempts;
     engine.service_backlog_quantum(&mut session).unwrap();
     let mut collect = Engine::collect_discovery_records;
     engine
@@ -503,24 +503,24 @@ fn automatic_exec_loader_arm_catchup_is_not_backlog_or_terminal_work() {
             )
         })
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.contains(&key));
-    assert_eq!(engine.loader_memory_scan_attempts, before);
+    assert!(engine.loader.pending_loader_arm_scans.contains(&key));
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     engine.settle_frame_deferrals_at_capture_end();
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
 }
 
 #[test]
 fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let before = engine.loader_memory_scan_attempts;
+    let before = engine.loader.loader_memory_scan_attempts;
     let losses = engine.discovery_truncated;
-    engine.loader_arm_scan_after_scan = Some(|engine| {
+    engine.loader.loader_arm_scan_after_scan = Some(|engine| {
         engine.budget.charge(u64::MAX);
     });
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(!outcome.required_complete());
-    assert_eq!(engine.loader_memory_scan_attempts, before + 1);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.discovery_truncated, losses);
     assert_eq!(
         engine
@@ -532,7 +532,7 @@ fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial()
         1
     );
     service_arm_catchup_only(&mut engine, &mut session, true, false);
-    assert_eq!(engine.loader_memory_scan_attempts, before + 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
 }
 
 #[test]
@@ -546,7 +546,7 @@ fn automatic_exec_loader_arm_catchup_revalidates_after_fallible_scan() {
         .unwrap()
         .borrow()
         .native_attach_calls;
-    engine.loader_arm_scan_after_scan = Some(|engine| {
+    engine.loader.loader_arm_scan_after_scan = Some(|engine| {
         let context = engine.loader_registry.ids_for_view(engine.views[0].id())[0];
         engine.loader_registry.tombstone(context).unwrap();
     });
@@ -568,7 +568,7 @@ fn automatic_exec_loader_arm_catchup_revalidates_after_fallible_scan() {
             .native_attach_calls,
         native_before
     );
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
 }
 
 #[test]
@@ -577,19 +577,19 @@ fn automatic_exec_loader_arm_catchup_real_rt_add_owns_the_single_memory_scan() {
     let mut add = mapped_loader_record(&mut engine, key.context);
     add.announced_count = 1;
     session.counters.loader_hits = 1;
-    let before = engine.loader_memory_scan_attempts;
+    let before = engine.loader.loader_memory_scan_attempts;
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, vec![add]))
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.is_empty());
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_memory_scan_attempts, before);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
         .unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, before + 1);
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 1);
 }
 
@@ -602,10 +602,10 @@ fn automatic_exec_loader_arm_catchup_does_not_mint_for_global_or_prearm_contexts
         engine
             .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, vec![exec]))
             .unwrap();
-        assert!(engine.pending_loader_arm_scans.is_empty());
+        assert!(engine.loader.pending_loader_arm_scans.is_empty());
     }
     let (_fixture, _child, engine, _context, _exec, _session) = owned_prearmed_seed_route(true);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
 }
 
 /// The loader route can replace all static pairs while the matched EXEC's

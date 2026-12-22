@@ -97,12 +97,12 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     engine.timings.complete(&timing, 2_000_000);
     engine.discovery_truncated = 1;
     engine.request_refresh(std::process::id(), None);
-    engine.pending_retirements.insert(view);
-    engine.ready_expected_removals.insert(view);
-    engine.expected_target_exit_pending = Some(view);
-    engine.loader_records_accepted = 7;
-    engine.counter_snapshot.loader_hits = 11;
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.retire.pending_retirements.insert(view);
+    engine.retire.ready_expected_removals.insert(view);
+    engine.expected_exit.expected_target_exit_pending = Some(view);
+    engine.loader.loader_records_accepted = 7;
+    engine.publish.counter_snapshot.loader_hits = 11;
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: true,
         retry_used: false,
@@ -121,8 +121,8 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let before_discovery = engine.discovery.clone();
     let before_views: Vec<_> = engine.views.iter().map(ProcessView::id).collect();
     let before_refresh = engine.refresh_queue.snapshot_map_for_test();
-    let before_retirements = engine.pending_retirements.clone();
-    let before_ready = engine.ready_expected_removals.clone();
+    let before_retirements = engine.retire.pending_retirements.clone();
+    let before_ready = engine.retire.ready_expected_removals.clone();
     let before_facts = engine.capture_facts();
     let before_journal = engine.terminal_journal_for_test();
     engine.account_unvalidated_discovery(0);
@@ -139,12 +139,12 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
         before_views
     );
     assert_eq!(engine.refresh_queue.snapshot_map_for_test(), before_refresh);
-    assert_eq!(engine.loader_records_accepted, 7);
-    assert_eq!(engine.counter_snapshot.loader_hits, 11);
+    assert_eq!(engine.loader.loader_records_accepted, 7);
+    assert_eq!(engine.publish.counter_snapshot.loader_hits, 11);
     assert_eq!(engine.loader_context_state_for_test(owner), Some("live"));
-    assert_eq!(engine.pending_retirements, before_retirements);
-    assert_eq!(engine.ready_expected_removals, before_ready);
-    assert_eq!(engine.expected_target_exit_pending, Some(view));
+    assert_eq!(engine.retire.pending_retirements, before_retirements);
+    assert_eq!(engine.retire.ready_expected_removals, before_ready);
+    assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     assert_eq!(engine.terminal_journal_for_test(), before_journal);
     assert!(engine.terminal_batch_for_test().is_none());
     assert_eq!(engine.pending_discovery_records.len(), 1);
@@ -371,9 +371,9 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
 fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     assert!(engine.discovery_shallow_idle());
-    engine.pending_retirements.insert(ProcessViewId(7));
+    engine.retire.pending_retirements.insert(ProcessViewId(7));
     assert!(!engine.discovery_shallow_idle());
-    engine.pending_retirements.clear();
+    engine.retire.pending_retirements.clear();
     engine.request_refresh(std::process::id(), None);
     assert!(!engine.discovery_shallow_idle());
     engine.refresh_queue.clear_for_test();
@@ -382,11 +382,11 @@ fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     engine.capture_facts.staged = None;
     engine.scope = Scope::Pid(std::process::id());
     assert!(!engine.discovery_shallow_idle());
-    assert!(engine.pending_loader_scans.is_empty());
-    assert!(engine.pending_rejected_keys.is_empty());
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.expected_target_exit_pending.is_none());
-    assert!(engine.ready_expected_removals.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert!(engine.retire.pending_rejected_keys.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.expected_exit.expected_target_exit_pending.is_none());
+    assert!(engine.retire.ready_expected_removals.is_empty());
     assert!(engine.pending_discovery_records.is_empty());
 }
 
@@ -424,7 +424,7 @@ fn shallow_drain_skips_quiet_frames_without_side_effects() {
     );
     assert_eq!(engine.malformed_discovery, 0);
     assert!(engine.pending_discovery_records.is_empty());
-    assert!(engine.pending_retirements.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn terminal_drain_consumes_all_discovery_quanta_and_refreshes_counters() {
 fn terminal_drain_never_attaches_a_late_valid_export() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
@@ -493,7 +493,7 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
 fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,

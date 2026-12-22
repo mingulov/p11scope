@@ -109,7 +109,7 @@ fn deferred_pin_wait_arm_traces_the_pins_wait_site() {
         ),
     };
     let floor = engine.arm_outcomes().len();
-    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine.loader.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
     engine
         .arm_loader_or_partial(
             0,
@@ -147,7 +147,7 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     sibling.inner_mut().kill().unwrap();
     let sibling_pid = sibling.pid();
@@ -266,7 +266,7 @@ fn deferred_arms_count_on_the_attribution_ledger() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     engine.scope = Scope::System;
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
-    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+    engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(
             "opening object within retained target root: {}",

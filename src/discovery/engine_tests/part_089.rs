@@ -13,14 +13,14 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
     let (proven_free, skipped) = stopped.probe_newcomer_provider_free(pid);
     eprintln!(
         "R56 direct expired probe: proven_free={proven_free}, scans={}, io={}, stop={:?}, skips={}",
-        stopped.deep_scans,
+        stopped.turnover.deep_scans,
         stopped.budget.attempted_io_bytes(),
         stopped.budget.stopped_reason(),
         skipped.len(),
     );
     assert!(!proven_free, "constructor refusal grants no absence proof");
     assert_eq!(
-        stopped.deep_scans, 0,
+        stopped.turnover.deep_scans, 0,
         "the actual scan entrypoint was never reached"
     );
     assert_eq!(stopped.budget.attempted_io_bytes(), 0);
@@ -33,13 +33,13 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
     let (proven_free, skipped) = healthy.probe_newcomer_provider_free(pid);
     eprintln!(
         "R56 direct healthy probe: proven_free={proven_free}, scans={}, io={}, stop={:?}, skips={}",
-        healthy.deep_scans,
+        healthy.turnover.deep_scans,
         healthy.budget.attempted_io_bytes(),
         healthy.budget.stopped_reason(),
         skipped.len(),
     );
     assert!(proven_free, "the actual healthy sleep scan proves absence");
-    assert_eq!(healthy.deep_scans, 1);
+    assert_eq!(healthy.turnover.deep_scans, 1);
     assert!(healthy.budget.attempted_io_bytes() > 0);
 }
 
@@ -50,7 +50,7 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
 fn pressure_zero_quantum_service_defers_and_refuses_once() {
     let mut fixture = RefreshFairnessFixture::new();
     let retained_pid = fixture.engine.views[0].pid();
-    fixture.engine.frame_work_budget_ns = u64::MAX;
+    fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(0);
     assert!(
         fixture
@@ -66,7 +66,7 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
     }
     assert_eq!(fixture.engine.refresh_queue.len(), MAX_PENDING_REFRESH);
     let real_before = fixture.engine.refresh_queue[&retained_pid].clone();
-    let scans_before = fixture.engine.deep_scans;
+    let scans_before = fixture.engine.turnover.deep_scans;
     let ticks_before = fixture.engine.scheduler.under_cap_ticks_for_test();
     let head_pid = 6_000_000u32;
     let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_pid)
@@ -87,11 +87,11 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
         )
         .expect("a deferred service pass keeps the batch alive");
     assert_eq!(
-        fixture.engine.pressure_service_passes, 1,
+        fixture.engine.pressure.pressure_service_passes, 1,
         "one head episode runs exactly one service pass"
     );
     assert_eq!(
-        fixture.engine.pressure_attempts, 0,
+        fixture.engine.pressure.pressure_attempts, 0,
         "a zero quantum advances no attempt"
     );
     assert_eq!(
@@ -100,7 +100,7 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
         "the service pass leaves H1 fairness accounting untouched"
     );
     assert_eq!(
-        fixture.engine.deep_scans, scans_before,
+        fixture.engine.turnover.deep_scans, scans_before,
         "a zero quantum attempts no scan"
     );
     assert_eq!(fixture.engine.discovery_truncated, 1);
@@ -151,7 +151,7 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
 #[test]
 fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         assert!(
             engine
@@ -192,7 +192,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
     engine.set_pause_owned_batch(false);
 
     let (_fixture, mut tick_engine, _armed, _record, mut tick_session) = armed_seed_route(1);
-    tick_engine.frame_work_budget_ns = u64::MAX;
+    tick_engine.frame.frame_work_budget_ns = u64::MAX;
     let tick_pid = tick_engine.views[0].pid();
     assert!(tick_engine.request_refresh_consumed(tick_pid, Some(1_000)));
     for offset in 0..255u32 {
@@ -237,7 +237,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         "a refused leftover leaves no request behind"
     );
 
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let ticks_before = engine.scheduler.under_cap_ticks_for_test();
     let mut dequeues = vec![
         exec_record_for(6_000_002u32),
@@ -269,7 +269,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         engine.discovery_truncated, 1,
         "only the earlier refusal's loss; the deferral refuses nothing new"
     );
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine
         .drain_discovery_from(&mut session)
         .expect("the next frame dispatches the deferred prefix");
@@ -298,7 +298,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
 fn pressure_preserves_loader_exec_and_terminal_order() {
     fn run_side(pressure: bool) -> (Engine, ScriptedSession) {
         let (_fixture, mut engine, _armed, loader_record, mut session) = armed_seed_route(1);
-        engine.frame_work_budget_ns = u64::MAX;
+        engine.frame.frame_work_budget_ns = u64::MAX;
         let pid = engine.views[0].pid();
         let journal_owner = LoaderContextId::from_case_id(250);
         engine
@@ -325,7 +325,7 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
             );
         }
         // A drain would snapshot the session's loader-hit counter.
-        engine.counter_snapshot.loader_hits = 1;
+        engine.publish.counter_snapshot.loader_hits = 1;
         let mut records = vec![
             exec_record_for(6_000_000u32),
             loader_record,
@@ -352,15 +352,15 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
         "the serviceable batch drops nothing on either side"
     );
     assert_eq!(
-        pressured.loader_records_accepted, oracle.loader_records_accepted,
+        pressured.loader.loader_records_accepted, oracle.loader.loader_records_accepted,
         "the parked loader is accepted on both sides"
     );
     assert_eq!(
-        pressured.loader_records_accepted, 1,
+        pressured.loader.loader_records_accepted, 1,
         "the armed context validates the parked loader"
     );
     assert_eq!(
-        pressured.deep_scans, oracle.deep_scans,
+        pressured.turnover.deep_scans, oracle.turnover.deep_scans,
         "both sides rescan exactly once"
     );
     assert_eq!(
@@ -380,10 +380,10 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
     // stays pending with no batch on either side. Genuine terminal
     // resolution is covered by the divert test's second act.
     let pressured_journal = pressured
-        .terminal_journal
+        .terminal.terminal_journal
         .expect("pressure leaves the synthetic journal pending");
     let oracle_journal = oracle
-        .terminal_journal
+        .terminal.terminal_journal
         .expect("the oracle leaves the synthetic journal pending");
     assert_eq!(
         (
@@ -468,7 +468,7 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
 #[test]
 fn discovery_retained_prefix_dispatches_before_fresh_within_one_allowance() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let mut records: Vec<QueuedDiscoveryRecord> = (0..4000u32)
         .map(|offset| {
             let mut head = exec_record_for(1_000_000 + offset);
@@ -504,7 +504,7 @@ fn discovery_retained_prefix_dispatches_before_fresh_within_one_allowance() {
     assert!(records.is_empty());
     assert_eq!(engine.discovery_truncated, 0);
     assert_eq!(
-        engine.pressure_service_passes,
+        engine.pressure.pressure_service_passes,
         4096 - 256,
         "every head past the first block frees exactly one selected slot"
     );
@@ -535,7 +535,7 @@ fn discovery_retained_prefix_dispatches_before_fresh_within_one_allowance() {
 #[test]
 fn discovery_frame_collects_fresh_only_within_shared_allowance() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine
         .pending_discovery_records
         .extend((0..4000u32).map(|offset| {
@@ -573,7 +573,7 @@ fn discovery_frame_collects_fresh_only_within_shared_allowance() {
         "service plus the ordinary tick drains every request"
     );
     assert_eq!(
-        engine.pressure_service_passes,
+        engine.pressure.pressure_service_passes,
         4096 - 256,
         "every head past the first block frees exactly one selected slot"
     );
@@ -666,7 +666,7 @@ fn discovery_frame_reports_capacity_blocked_not_empty() {
 #[test]
 fn discovery_terminal_progress_survives_bounded_frames() {
     let (_fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let view = engine.views[0].id();
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
@@ -688,7 +688,7 @@ fn discovery_terminal_progress_survives_bounded_frames() {
         .drain_discovery_shallow_from(&mut session, false)
         .expect("the shallow frame still runs the full pass");
     assert!(
-        engine.terminal_journal.is_none(),
+        engine.terminal.terminal_journal.is_none(),
         "the continuation observes the empty ring and resolves"
     );
     assert!(engine.terminal_batch_for_test().is_none());

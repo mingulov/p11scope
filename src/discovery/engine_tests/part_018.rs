@@ -86,7 +86,7 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     // Zombie, not reaped: the pid stays held (no reuse race) while the
     // generation reads stale, the pin proves the exit, and the pid reads
@@ -142,9 +142,9 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
         engine.counters.object_skips
     );
     assert!(
-        engine.loader_contexts.is_empty(),
+        engine.getter.loader_contexts.is_empty(),
         "a denied arm records no loader context: {:?}",
-        engine.loader_contexts
+        engine.getter.loader_contexts
     );
     assert!(
         engine.loader_registry.ids_for_view(victim_id).is_empty(),
@@ -239,7 +239,7 @@ fn sibling_loud_abort_still_records_the_loader_gap() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     assert!(
         sibling.inner_mut().try_wait().unwrap().is_none(),
@@ -384,7 +384,7 @@ fn new_slot_cleanup_detach_failure_still_records_loader_gap() {
     );
     assert_eq!(aggregate.dlopen_timing.none, 1);
     assert!(
-        !engine.loader_contexts.is_empty(),
+        !engine.getter.loader_contexts.is_empty(),
         "the record path files the unbound context"
     );
     assert!(
@@ -415,7 +415,7 @@ fn replacement_detach_failure_still_records_loader_gap() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     assert!(
         engine.views[1].still_the_same(),
@@ -460,7 +460,7 @@ fn replacement_detach_failure_still_records_loader_gap() {
     );
     assert_eq!(aggregate.dlopen_timing.none, 1);
     assert!(
-        !engine.loader_contexts.is_empty(),
+        !engine.getter.loader_contexts.is_empty(),
         "the record path files the unbound context"
     );
     assert!(
@@ -490,7 +490,7 @@ fn failed_replacement_with_detach_failure_still_records_loader_gap() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     assert!(
         engine.views[1].still_the_same(),
@@ -532,7 +532,7 @@ fn failed_replacement_with_detach_failure_still_records_loader_gap() {
     );
     assert_eq!(aggregate.dlopen_timing.none, 1);
     assert!(
-        !engine.loader_contexts.is_empty(),
+        !engine.getter.loader_contexts.is_empty(),
         "the record path files the unbound context"
     );
     assert!(
@@ -558,7 +558,7 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
     engine
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.scope = Scope::Pid(victim_pid);
     assert!(
         engine.views[1].still_the_same(),
@@ -608,9 +608,9 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
         "a one-shot detach failed; additions and replacements were blocked for this cycle"
     );
     assert!(
-        engine.loader_contexts.is_empty(),
+        engine.getter.loader_contexts.is_empty(),
         "an accepted-into-closed arm records no loader context: {:?}",
-        engine.loader_contexts
+        engine.getter.loader_contexts
     );
     assert!(
         engine.loader_registry.ids_for_view(victim_id).is_empty(),

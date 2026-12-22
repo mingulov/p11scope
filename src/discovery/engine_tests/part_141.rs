@@ -375,21 +375,21 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     // Simulate the previous tick's spent budget.
     engine.teardown_deferral = TeardownDeferralBudget::with_remaining(Duration::ZERO);
-    let before = engine.loader_memory_scan_attempts;
-    engine.loader_arm_scan_after_scan = Some(|engine| {
-        engine.loader_arm_scan_teardown_remaining_for_test =
+    let before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.loader_arm_scan_after_scan = Some(|engine| {
+        engine.loader.loader_arm_scan_teardown_remaining_for_test =
             Some(engine.teardown_deferral.remaining());
     });
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
         .unwrap();
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         before + 1,
         "the batch ran the loader-arm catch-up scan"
     );
     let seen = engine
-        .loader_arm_scan_teardown_remaining_for_test
+        .loader.loader_arm_scan_teardown_remaining_for_test
         .expect("the probe ran at the loader scan");
     assert_eq!(
         seen,
@@ -409,10 +409,10 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_backlog() {
     let (_fixture, mut engine, _context, record, mut session) = armed_seed_route(1);
     // Simulate the previous tick's spent budget.
     engine.teardown_deferral = TeardownDeferralBudget::with_remaining(Duration::ZERO);
-    let scans_before = engine.deep_scans;
-    let attempts_before = engine.loader_memory_scan_attempts;
-    engine.loader_record_scan_after_scan = Some(|engine| {
-        engine.loader_record_scan_teardown_remaining_for_test =
+    let scans_before = engine.turnover.deep_scans;
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.loader_record_scan_after_scan = Some(|engine| {
+        engine.loader.loader_record_scan_teardown_remaining_for_test =
             Some(engine.teardown_deferral.remaining());
     });
     engine
@@ -426,13 +426,13 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_backlog() {
         .service_backlog_quantum(&mut session)
         .expect("the backlog quantum dispatches the loader record");
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         attempts_before + 1,
         "the quantum ran the record-path loader scan"
     );
-    assert_eq!(engine.deep_scans, scans_before + 1, "exactly that scan ran");
+    assert_eq!(engine.turnover.deep_scans, scans_before + 1, "exactly that scan ran");
     let seen = engine
-        .loader_record_scan_teardown_remaining_for_test
+        .loader.loader_record_scan_teardown_remaining_for_test
         .expect("the probe ran at the loader scan");
     assert_eq!(
         seen,
@@ -452,23 +452,23 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_collected_finish()
     let (_fixture, mut engine, _context, record, mut session) = armed_seed_route(1);
     // Simulate the previous tick's spent budget.
     engine.teardown_deferral = TeardownDeferralBudget::with_remaining(Duration::ZERO);
-    let scans_before = engine.deep_scans;
-    let attempts_before = engine.loader_memory_scan_attempts;
-    engine.loader_record_scan_after_scan = Some(|engine| {
-        engine.loader_record_scan_teardown_remaining_for_test =
+    let scans_before = engine.turnover.deep_scans;
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.loader_record_scan_after_scan = Some(|engine| {
+        engine.loader.loader_record_scan_teardown_remaining_for_test =
             Some(engine.teardown_deferral.remaining());
     });
     engine
         .service_collected_finish_records(&mut session, vec![record], 0, 1)
         .expect("finish dispatches the loader record");
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         attempts_before + 1,
         "finish ran the record-path loader scan"
     );
-    assert_eq!(engine.deep_scans, scans_before + 1, "exactly that scan ran");
+    assert_eq!(engine.turnover.deep_scans, scans_before + 1, "exactly that scan ran");
     let seen = engine
-        .loader_record_scan_teardown_remaining_for_test
+        .loader.loader_record_scan_teardown_remaining_for_test
         .expect("the probe ran at the loader scan");
     assert_eq!(
         seen,
@@ -496,23 +496,23 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_finish_drain() {
         .expect("the loader record joins the complete batch");
     // Simulate the previous tick's spent budget.
     engine.teardown_deferral = TeardownDeferralBudget::with_remaining(Duration::ZERO);
-    let scans_before = engine.deep_scans;
-    let attempts_before = engine.loader_memory_scan_attempts;
-    engine.loader_record_scan_after_scan = Some(|engine| {
-        engine.loader_record_scan_teardown_remaining_for_test =
+    let scans_before = engine.turnover.deep_scans;
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.loader_record_scan_after_scan = Some(|engine| {
+        engine.loader.loader_record_scan_teardown_remaining_for_test =
             Some(engine.teardown_deferral.remaining());
     });
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .expect("finish drains the terminal batch");
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         attempts_before + 1,
         "finish drained the terminal loader scan"
     );
-    assert_eq!(engine.deep_scans, scans_before + 1, "exactly that scan ran");
+    assert_eq!(engine.turnover.deep_scans, scans_before + 1, "exactly that scan ran");
     let seen = engine
-        .loader_record_scan_teardown_remaining_for_test
+        .loader.loader_record_scan_teardown_remaining_for_test
         .expect("the probe ran at the loader scan");
     assert_eq!(
         seen,
@@ -791,11 +791,11 @@ fn mo_assert_exact_row_claims(
 /// the entry never attempted its apply.
 fn mo_captured_carried_candidate(engine: &Engine) -> &CapturedCandidateForTest {
     assert!(
-        !engine.captured_candidates_for_test.is_empty(),
+        !engine.apply_knobs.captured_candidates_for_test.is_empty(),
         "the refused entry attempted its apply"
     );
     engine
-        .captured_candidates_for_test
+        .apply_knobs.captured_candidates_for_test
         .iter()
         .find(|captured| {
             captured

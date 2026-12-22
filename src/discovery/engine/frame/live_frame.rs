@@ -9,9 +9,9 @@ impl Engine {
     /// dropped, so it is scheduling evidence, not a loss; a provider it names
     /// is attached a frame later, which its causal timing measures.
     pub(in crate::discovery::engine) fn note_frame_deferral(&mut self) {
-        if !self.frame_deferred {
-            self.frame_deferred = true;
-            self.frame_deferrals = self.frame_deferrals.saturating_add(1);
+        if !self.frame.frame_deferred {
+            self.frame.frame_deferred = true;
+            self.frame.frame_deferrals = self.frame.frame_deferrals.saturating_add(1);
         }
     }
     /// Runs one live discovery frame under its work budget (H-1).
@@ -21,21 +21,22 @@ impl Engine {
     ) -> Result<T> {
         // A nested actual live scope reuses its existing allowance. The trace
         // wrapper alone never activates ordinary discovery or pause deferral.
-        if self.trace_active.is_some() && self.frame_deadline_ns.is_some() {
+        if self.trace.trace_active.is_some() && self.frame.frame_deadline_ns.is_some() {
             return work(self);
         }
-        let prior_deadline = self.frame_deadline_ns;
-        let prior_deferred = self.frame_deferred;
+        let prior_deadline = self.frame.frame_deadline_ns;
+        let prior_deferred = self.frame.frame_deferred;
         // Preserve the ordinary disabled clock-failure policy.
-        self.frame_deadline_ns = Some(self.trace_frame_deadline_ns.unwrap_or_else(|| {
-            crate::attach::monotonic_ns().map_or(u64::MAX, |now| {
-                now.saturating_add(self.frame_work_budget_ns)
-            })
-        }));
-        self.frame_deferred = false;
+        self.frame.frame_deadline_ns =
+            Some(self.trace.trace_frame_deadline_ns.unwrap_or_else(|| {
+                crate::attach::monotonic_ns().map_or(u64::MAX, |now| {
+                    now.saturating_add(self.frame.frame_work_budget_ns)
+                })
+            }));
+        self.frame.frame_deferred = false;
         let result = work(self);
-        self.frame_deadline_ns = prior_deadline;
-        self.frame_deferred = prior_deferred;
+        self.frame.frame_deadline_ns = prior_deadline;
+        self.frame.frame_deferred = prior_deferred;
         result
     }
     /// Called when the terminal drain is done: deferred records it still
@@ -43,14 +44,14 @@ impl Engine {
     /// end-of-run newcomer sweep runs first, so a pending birth gaps even
     /// when no deferral is owed.
     pub(crate) fn settle_frame_deferrals_at_capture_end(&mut self) {
-        let unreturned: Vec<_> = self.getter_unreturned.iter().copied().collect();
+        let unreturned: Vec<_> = self.getter.getter_unreturned.iter().copied().collect();
         for view in unreturned {
             self.note_getter_unreturned(view);
         }
         self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
-        self.pending_loader_arm_scans.clear();
+        self.loader.pending_loader_arm_scans.clear();
         if self.pending_discovery_records.is_empty() {
             return;
         }
@@ -71,11 +72,11 @@ impl Engine {
         consumed: crate::ring_accounting::RingConsumed,
         positions: crate::ring_accounting::RingPositions,
     ) -> bool {
-        if !self.produced.replace_with(produced) {
+        if !self.frame.produced.replace_with(produced) {
             return false;
         }
-        self.ring_consumed = consumed;
-        self.ring_positions = positions;
+        self.frame.ring_consumed = consumed;
+        self.frame.ring_positions = positions;
         true
     }
     /// The stashed ring triple as raw cross-check inputs: kernel
@@ -88,10 +89,10 @@ impl Engine {
     ) -> crate::ring_accounting::RingReadings {
         crate::ring_accounting::RingReadings {
             discovery: crate::ring_accounting::RingReading {
-                produced: self.produced.discovery,
-                consumed: self.ring_consumed.discovery,
-                dropped: self.counter_snapshot.ring_loss,
-                queued: self.ring_positions.discovery.and_then(|positions| {
+                produced: self.frame.produced.discovery,
+                consumed: self.frame.ring_consumed.discovery,
+                dropped: self.publish.counter_snapshot.ring_loss,
+                queued: self.frame.ring_positions.discovery.and_then(|positions| {
                     crate::ring_accounting::queued_records(
                         positions,
                         Some(crate::ring_accounting::DISCOVERY_RING_RECORD_BYTES),
@@ -99,13 +100,14 @@ impl Engine {
                 }),
             },
             events: crate::ring_accounting::RingReading {
-                produced: self.produced.events,
-                consumed: self.ring_consumed.events,
+                produced: self.frame.produced.events,
+                consumed: self.frame.ring_consumed.events,
                 // The EVENTS reserve-failure total lives in kernel
                 // evidence, which the report merges (see
                 // `evidence_for`); the engine never sees it.
                 dropped: 0,
                 queued: self
+                    .frame
                     .ring_positions
                     .events
                     .and_then(|positions| crate::ring_accounting::queued_records(positions, None)),
@@ -116,10 +118,10 @@ impl Engine {
     /// rescanned later postponed work that then completed, so its records
     /// are withdrawn. Any view still owed keeps every record.
     pub(crate) fn withdraw_completed_quantum_deferrals(&mut self) {
-        if self.quantum_deferral_unsettled || !self.quantum_deferred_views.is_empty() {
+        if self.tick.quantum_deferral_unsettled || !self.tick.quantum_deferred_views.is_empty() {
             return;
         }
-        for record in std::mem::take(&mut self.quantum_deferral_records) {
+        for record in std::mem::take(&mut self.tick.quantum_deferral_records) {
             self.counters.object_skips.retain(|skip| *skip != record);
             self.plan.skipped.retain(|skip| *skip != record);
             for input in self.scan_inputs.values_mut() {
@@ -138,20 +140,20 @@ impl Engine {
     /// deferred work, bounded by the run loop's periodic forced full frame.
     pub(in crate::discovery::engine) fn discovery_shallow_idle(&self) -> bool {
         !matches!(self.scope, Scope::Pid(_))
-            && self.pending_global_retirement.is_none()
-            && !self.global_retirement_frame_owed
+            && self.retire.pending_global_retirement.is_none()
+            && !self.retire.global_retirement_frame_owed
             && self.pending_discovery_records.is_empty()
-            && self.pending_loader_scans.is_empty()
-            && self.retirement_intents.is_empty()
-            && self.pending_retirements.is_empty()
-            && self.pending_rejected_keys.is_empty()
-            && self.ready_expected_removals.is_empty()
-            && self.expected_target_exit_pending.is_none()
-            && self.pending_leader_exit_views.is_empty()
+            && self.loader.pending_loader_scans.is_empty()
+            && self.retire.retirement_intents.is_empty()
+            && self.retire.pending_retirements.is_empty()
+            && self.retire.pending_rejected_keys.is_empty()
+            && self.retire.ready_expected_removals.is_empty()
+            && self.expected_exit.expected_target_exit_pending.is_none()
+            && self.leader_exit.pending_leader_exit_views.is_empty()
             && self.refresh_queue.is_empty()
             && !self.owes_request_free_pass()
             && self.capture_facts.staged.is_none()
-            && !self.learned_unapplied
-            && self.pending_learned.is_empty()
+            && !self.learn.learned_unapplied
+            && self.learn.pending_learned.is_empty()
     }
 }

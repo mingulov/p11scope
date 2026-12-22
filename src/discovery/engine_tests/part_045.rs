@@ -422,7 +422,7 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    engine.next_view_id = 4;
+    engine.view_ids.next_view_id = 4;
     engine.views.push(view);
     let pins = pin_test_modules(&engine.views[0], std::slice::from_ref(&busy));
     let candidate = engine
@@ -442,14 +442,14 @@ fn conservative_replays_under_churn_never_burn_capacity() {
 
     // Churn: an ambient process with no modules exits, again and again.
     for exit in 0..8 {
-        engine.pending_retirements.insert(ProcessViewId(100 + exit));
+        engine.retire.pending_retirements.insert(ProcessViewId(100 + exit));
         engine.replay_pending_conservative(
             &mut session,
             &mut true,
             &mut PendingViewRetirements::new(),
         );
         assert!(
-            engine.pending_retirements.is_empty(),
+            engine.retire.pending_retirements.is_empty(),
             "exit {exit}: the replay drained its retirement"
         );
         assert_eq!(
@@ -549,7 +549,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(view.pid());
-    engine.next_view_id = 4;
+    engine.view_ids.next_view_id = 4;
     engine.views.push(view);
     assert_eq!(
         engine.admission_scope(),
@@ -576,7 +576,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     // failed attaches are still listed, so a replay with additions closed
     // allocates nothing.
     for exit in 0..8 {
-        engine.pending_retirements.insert(ProcessViewId(100 + exit));
+        engine.retire.pending_retirements.insert(ProcessViewId(100 + exit));
         engine.replay_pending_conservative(
             &mut session,
             &mut true,

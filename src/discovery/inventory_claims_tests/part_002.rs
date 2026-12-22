@@ -650,10 +650,10 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
         corroboration: fixture.engine.counters.corroboration.clone(),
         manifest_fallbacks: fixture.engine.counters.manifest_fallbacks.clone(),
         views: fixture.engine.views.iter().map(|view| view.id()).collect(),
-        next_selection_binding_id: fixture.engine.next_selection_binding_id,
-        selection_bindings: fixture.engine.selection_bindings.clone(),
-        selection_claims: fixture.engine.selection_claims.clone(),
-        selection_tables: fixture.engine.selection_tables.clone(),
+        next_selection_binding_id: fixture.engine.selection.next_selection_binding_id,
+        selection_bindings: fixture.engine.selection.selection_bindings.clone(),
+        selection_claims: fixture.engine.selection.selection_claims.clone(),
+        selection_tables: fixture.engine.selection.selection_tables.clone(),
     };
     fixture
         .engine
@@ -764,10 +764,10 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
         corroboration: fixture.engine.counters.corroboration.clone(),
         manifest_fallbacks: fixture.engine.counters.manifest_fallbacks.clone(),
         views: fixture.engine.views.iter().map(|view| view.id()).collect(),
-        next_selection_binding_id: fixture.engine.next_selection_binding_id,
-        selection_bindings: fixture.engine.selection_bindings.clone(),
-        selection_claims: fixture.engine.selection_claims.clone(),
-        selection_tables: fixture.engine.selection_tables.clone(),
+        next_selection_binding_id: fixture.engine.selection.next_selection_binding_id,
+        selection_bindings: fixture.engine.selection.selection_bindings.clone(),
+        selection_claims: fixture.engine.selection.selection_claims.clone(),
+        selection_tables: fixture.engine.selection.selection_tables.clone(),
     };
     fixture
         .engine

@@ -83,7 +83,7 @@ impl Engine {
     /// its view, links, and pending work are all released. Never true for a
     /// cgroup capture, which continues when one member exits.
     pub fn expected_target_exit(&self) -> bool {
-        self.expected_target_exit
+        self.expected_exit.expected_target_exit
     }
 
     /// Module-only `--pid` target-exit detection: with every discovery
@@ -107,7 +107,7 @@ impl Engine {
     /// bound: the target exited but its cleanup never drained. False on
     /// the ordinary all-clear path and when the wait never armed.
     pub fn expected_target_exit_tripped(&self) -> bool {
-        self.expected_target_exit_tripped
+        self.expected_exit.expected_target_exit_tripped
     }
 
     /// Only a *named* target's expected removal can end a capture: a cgroup
@@ -116,9 +116,9 @@ impl Engine {
     pub(in crate::discovery::engine) fn arm_expected_target_exit(&mut self, view: ProcessViewId) {
         if matches!(self.scope, Scope::Pid(_)) {
             let blocked = self.snapshot_expected_target_exit_blocked(view);
-            self.expected_target_exit_pending = Some(view);
-            self.expected_target_exit_since = Some(std::time::Instant::now());
-            self.expected_target_exit_blocked = Some(blocked);
+            self.expected_exit.expected_target_exit_pending = Some(view);
+            self.expected_exit.expected_target_exit_since = Some(std::time::Instant::now());
+            self.expected_exit.expected_target_exit_blocked = Some(blocked);
         }
     }
 
@@ -131,29 +131,29 @@ impl Engine {
     ) -> ExpectedTargetExitBlocked {
         ExpectedTargetExitBlocked {
             views: self.views.len(),
-            intents: self.retirement_intents.len(),
-            retirements: self.pending_retirements.len(),
-            ended: self.ended_pid_retirement.is_some(),
-            rejected: self.pending_rejected_keys.len(),
+            intents: self.retire.retirement_intents.len(),
+            retirements: self.retire.pending_retirements.len(),
+            ended: self.retire.ended_pid_retirement.is_some(),
+            rejected: self.retire.pending_rejected_keys.len(),
             loader_ids: self.loader_registry.ids_for_view(view).len(),
-            journal: self.terminal_journal.is_some(),
-            batch: self.terminal_batch.is_some(),
+            journal: self.terminal.terminal_journal.is_some(),
+            batch: self.terminal.terminal_batch.is_some(),
             records: self.pending_discovery_records.len(),
         }
     }
 
     pub(in crate::discovery::engine) fn finalize_expected_target_exit(&mut self) {
-        let Some(view) = self.expected_target_exit_pending else {
+        let Some(view) = self.expected_exit.expected_target_exit_pending else {
             return;
         };
         let blocked = self.snapshot_expected_target_exit_blocked(view);
         if blocked == ExpectedTargetExitBlocked::CLEAR {
-            self.expected_target_exit_pending = None;
-            self.expected_target_exit_blocked = None;
-            self.expected_target_exit = true;
+            self.expected_exit.expected_target_exit_pending = None;
+            self.expected_exit.expected_target_exit_blocked = None;
+            self.expected_exit.expected_target_exit = true;
             return;
         }
-        if self.expected_target_exit {
+        if self.expected_exit.expected_target_exit {
             // Already latched — owned `run` settlement, or an all-clear
             // behind a re-armed pending: no wait is outstanding, so there
             // is nothing to bound and no PARTIAL mark to add. `run`
@@ -167,13 +167,13 @@ impl Engine {
         // marks alone, so an out-and-back cycle cannot keep resetting the
         // clock. Only a stall with no progress trips the bound below.
         let now = std::time::Instant::now();
-        match self.expected_target_exit_blocked {
+        match self.expected_exit.expected_target_exit_blocked {
             Some(previous) if blocked.drained_since(&previous) => {
-                self.expected_target_exit_since = Some(now);
-                self.expected_target_exit_blocked = Some(blocked);
+                self.expected_exit.expected_target_exit_since = Some(now);
+                self.expected_exit.expected_target_exit_blocked = Some(blocked);
             }
             None => {
-                self.expected_target_exit_blocked = Some(blocked);
+                self.expected_exit.expected_target_exit_blocked = Some(blocked);
             }
             Some(_) => {}
         }
@@ -183,7 +183,7 @@ impl Engine {
         // at `--duration` expiry sets no cancel flag, so it can still
         // trip: the target really exited and the stall is real. The
         // all-clear latch above still runs everywhere.
-        if self.cancellation_requested() || self.collected_finish_actions.is_some() {
+        if self.cancellation_requested() || self.graph.collected_finish_actions.is_some() {
             return;
         }
         // A retirement cleanup that stays queued must not hold a
@@ -193,7 +193,10 @@ impl Engine {
         // keep the calls collected so far. The arm proves the target
         // exited, so the bound can only trip after the exit — never while
         // the target is alive.
-        let since = *self.expected_target_exit_since.get_or_insert(now);
+        let since = *self
+            .expected_exit
+            .expected_target_exit_since
+            .get_or_insert(now);
         let stalled = since.elapsed();
         if stalled >= EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT {
             self.mark_partial(
@@ -204,10 +207,34 @@ impl Engine {
                     stalled.as_secs()
                 ),
             );
-            self.expected_target_exit_pending = None;
-            self.expected_target_exit_blocked = None;
-            self.expected_target_exit = true;
-            self.expected_target_exit_tripped = true;
+            self.expected_exit.expected_target_exit_pending = None;
+            self.expected_exit.expected_target_exit_blocked = None;
+            self.expected_exit.expected_target_exit = true;
+            self.expected_exit.expected_target_exit_tripped = true;
         }
     }
+}
+
+pub(super) struct ExpectedExitState {
+    pub(super) expected_target_exit_pending: Option<ProcessViewId>,
+    pub(super) expected_target_exit: bool,
+    /// When the expected-target-exit wait armed (wall clock): bounds the
+    /// `profile --pid` wait for draining retirement cleanup, so a cleanup
+    /// that stays queued ends the capture with a named PARTIAL reason
+    /// instead of holding it open until Ctrl-C. `None` until armed;
+    /// restarted whenever the drain makes progress, so only a stall with
+    /// no progress at all trips the bound.
+    pub(super) expected_target_exit_since: Option<std::time::Instant>,
+    /// Per-field low-water marks the wait above compares against:
+    /// snapshotted at the arm, set to the current snapshot on every clock
+    /// reset, left alone on stalls, cleared whenever the wait disarms. A
+    /// wait whose pending was set directly snapshots its marks on its
+    /// first observation instead.
+    pub(super) expected_target_exit_blocked: Option<ExpectedTargetExitBlocked>,
+    /// Whether the expected-target-exit wait ended by tripping the
+    /// no-progress bound (a stall) rather than by draining clear. Set once
+    /// on the trip; the capture keeps it so the stop can name the stall on
+    /// stderr beside the target-exit marker. Never set on the ordinary
+    /// all-clear path.
+    pub(super) expected_target_exit_tripped: bool,
 }

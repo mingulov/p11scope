@@ -297,7 +297,7 @@ fn discovery_evidence_refuses_an_exact_note_with_a_divergent_claimant() {
     let mut engine = Engine::empty();
     engine.pinned = pins;
     engine.plan = plan;
-    engine.learned_notes = learned;
+    engine.learn.learned_notes = learned;
     engine.discovery.modules = evidence.modules;
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -743,7 +743,7 @@ fn exec_record_for(pid: u32) -> DiscoveryRecord {
 #[test]
 fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     let mut session = ScriptedSession::default();
     session.dequeues = (1..=5)
         .map(|pid| {
@@ -767,7 +767,7 @@ fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
         order,
         (FAKE_PID_FLOOR + 1..=FAKE_PID_FLOOR + 5).collect::<Vec<_>>()
     );
-    engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+    engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(
         engine.pending_discovery_records_for_test(),
@@ -788,8 +788,8 @@ fn empty_churn_reuses_the_committed_candidate() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(retained);
-    engine.plan_rebuild_stable = true;
-    engine.fail_full_candidate_rebuild_for_test = true;
+    engine.publish.plan_rebuild_stable = true;
+    engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let removed: BTreeSet<ProcessViewId> =
         [ProcessViewId(0), ProcessViewId(1)].into_iter().collect();
     let refreshed: Vec<(ProcessViewId, Vec<ScannedModule>, PinnedObjects)> = [2, 3]

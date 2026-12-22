@@ -40,7 +40,7 @@ impl Engine {
             self.plan
                 .admit_counters_under_budget(budget)
                 .map_err(|refusal| anyhow!("{refusal}"))?;
-            self.plan_rebuild_stable = false;
+            self.publish.plan_rebuild_stable = false;
             Some(budget)
         } else {
             None
@@ -130,7 +130,7 @@ impl Engine {
                 if policy.counter_mode().is_some() {
                     self.stage_counter_initial(&mut session)?;
                 }
-                self.initial_arming_pending = true;
+                self.loader.initial_arming_pending = true;
                 return Ok(session);
             }
             let mut additions_allowed = true;
@@ -193,9 +193,9 @@ impl Engine {
             let exports_start = crate::attach::monotonic_ns();
             // The owned prearm presented exactly the owned child; every
             // other current view skipped arming and is a stamp candidate.
-            self.startup_arms_attempted.clear();
+            self.getter.startup_arms_attempted.clear();
             if let Some(view) = self.views.iter().find(|view| view.pid() == child.pid()) {
-                self.startup_arms_attempted.insert(view.id());
+                self.getter.startup_arms_attempted.insert(view.id());
             }
             self.attach_initial_exports(
                 &mut session,
@@ -271,7 +271,7 @@ impl Engine {
             // A failed start drops the witness: no verdict, and no stale
             // live witness survives for a later retry.
             Err(error) => {
-                self.prearm_witness_live = None;
+                self.prearm_watch.prearm_witness_live = None;
                 return Err(error);
             }
         };
@@ -315,10 +315,10 @@ impl Engine {
         session: &mut dyn EngineSession,
         stop_requested: &dyn Fn() -> bool,
     ) -> Result<()> {
-        if !self.initial_arming_pending {
+        if !self.loader.initial_arming_pending {
             return Ok(());
         }
-        self.initial_arming_pending = false;
+        self.loader.initial_arming_pending = false;
         // Startup markers (T1): the same clock-difference shape as the
         // start; missing samples render as `n/a` there.
         let ms = |start: Option<u64>, end: Option<u64>| match (start, end) {

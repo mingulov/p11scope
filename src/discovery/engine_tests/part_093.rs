@@ -6,12 +6,12 @@
 #[test]
 fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_next_apply_for_test = true;
+    engine.apply_knobs.fail_next_apply_for_test = true;
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -21,7 +21,7 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
         })
         .expect("an apply refusal degrades to a gap, never fatal");
     assert!(!outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -55,12 +55,12 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
         view: ProcessViewId(1),
         context: peer_context,
     };
-    engine.pending_loader_arm_scans.insert(peer_key);
+    engine.loader.pending_loader_arm_scans.insert(peer_key);
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -69,7 +69,7 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
                 .map_err(anyhow::Error::from)
         })
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert!(outcome.required_complete());
 }
 
@@ -81,14 +81,14 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
 #[test]
 fn loader_candidate_internal_failure_stays_typed_fatal_with_site() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_next_live_candidate_for_test = true;
-    engine.fail_next_live_candidate_reason_for_test =
+    engine.publish.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_reason_for_test =
         Some("admission policy changed during capture");
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -116,7 +116,7 @@ fn loader_candidate_internal_failure_stays_typed_fatal_with_site() {
 fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 7,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -124,14 +124,14 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.fail_loader_scan_result_for_test = true;
-    engine.fail_loader_scan_result_reason_for_test =
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.fail_loader_scan_result_reason_for_test =
         Some("process generation exited during discovery");
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -141,7 +141,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
         })
         .expect("a mid-scan catch-up error gaps, never fails");
     assert!(!outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     // Kept: the partial scan's telemetry and rows are recorded.
     assert_eq!(
         engine.counters.scan_ms,
@@ -192,7 +192,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
         .unwrap();
     let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
     engine
-        .pending_loader_arm_scans
+        .loader.pending_loader_arm_scans
         .insert(PendingLoaderScanKey {
             view: ProcessViewId(1),
             context: peer_context,
@@ -207,7 +207,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -216,7 +216,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
                 .map_err(anyhow::Error::from)
         })
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -236,14 +236,14 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
 #[test]
 fn loader_catchup_scan_internal_mismatch_stays_typed_fatal() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_loader_scan_result_for_test = true;
-    engine.fail_loader_scan_result_reason_for_test =
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.fail_loader_scan_result_reason_for_test =
         Some("scan request pid does not match its process view");
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -268,14 +268,14 @@ fn loader_catchup_scan_internal_mismatch_stays_typed_fatal() {
 #[test]
 fn loader_authority_resource_exhaustion_stays_typed_fatal() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_next_loader_arm_authority = true;
-    engine.fail_next_loader_arm_authority_reason_for_test =
+    engine.loader.fail_next_loader_arm_authority = true;
+    engine.loader.fail_next_loader_arm_authority_reason_for_test =
         Some("open /proc/42/exe: Too many open files (os error 24)");
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -296,14 +296,14 @@ fn loader_authority_resource_exhaustion_stays_typed_fatal() {
 #[test]
 fn loader_authority_mismatch_stays_typed_fatal() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_next_loader_arm_authority = true;
-    engine.fail_next_loader_arm_authority_reason_for_test =
+    engine.loader.fail_next_loader_arm_authority = true;
+    engine.loader.fail_next_loader_arm_authority_reason_for_test =
         Some("scan result belongs to a different process view");
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -326,18 +326,18 @@ fn loader_authority_mismatch_stays_typed_fatal() {
 #[test]
 fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
     fn arm(engine: &mut Engine) {
-        engine.fail_next_loader_arm_authority = true;
-        engine.fail_next_loader_arm_authority_reason_for_test =
+        engine.loader.fail_next_loader_arm_authority = true;
+        engine.loader.fail_next_loader_arm_authority_reason_for_test =
             Some("process generation exited during discovery");
     }
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-    let attempts_before = engine.loader_memory_scan_attempts;
-    engine.loader_arm_scan_after_scan = Some(arm);
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.loader_arm_scan_after_scan = Some(arm);
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -347,14 +347,14 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
         })
         .expect("a post-scan authority failure gaps, never fails");
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         attempts_before + 1,
         "the scan ran: this is the POST-scan arm, not the pre-scan one"
     );
     assert!(!outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert!(
-        engine.loader_memory_scan_attempts > 0,
+        engine.loader.loader_memory_scan_attempts > 0,
         "the scan ran before the re-proof failed"
     );
     assert_eq!(
@@ -395,7 +395,7 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
         .unwrap();
     let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
     engine
-        .pending_loader_arm_scans
+        .loader.pending_loader_arm_scans
         .insert(PendingLoaderScanKey {
             view: ProcessViewId(1),
             context: peer_context,
@@ -404,7 +404,7 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -424,13 +424,13 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
 #[test]
 fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
     fn arm(engine: &mut Engine) {
-        engine.fail_next_loader_arm_authority = true;
-        engine.fail_next_loader_arm_authority_reason_for_test =
+        engine.loader.fail_next_loader_arm_authority = true;
+        engine.loader.fail_next_loader_arm_authority_reason_for_test =
             Some("open /proc/42/exe: Too many open files (os error 24)");
     }
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 5,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -438,12 +438,12 @@ fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.loader_arm_scan_after_scan = Some(arm);
+    engine.loader.loader_arm_scan_after_scan = Some(arm);
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -491,7 +491,7 @@ fn loader_silent_discard_files_nothing() {
         .find(|view| view.id() == key.view)
         .expect("key view")
         .pid();
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 3,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -499,12 +499,12 @@ fn loader_silent_discard_files_nothing() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(pid);
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -536,7 +536,7 @@ fn loader_authority_pins_fstat_failure_is_typed_fatal() {
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
-    engine.fail_authority_pins_for_test = true;
+    engine.loader.fail_authority_pins_for_test = true;
     match engine.loader_arm_scan_authority(position, key) {
         AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
             let text = format!("{fatal}");
@@ -564,7 +564,7 @@ fn loader_authority_snapshot_failure_is_typed_fatal() {
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
-    engine.fail_authority_snapshot_for_test = true;
+    engine.loader.fail_authority_snapshot_for_test = true;
     match engine.loader_arm_scan_authority(position, key) {
         AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
             let text = format!("{fatal}");
@@ -614,7 +614,7 @@ fn loader_arm_authority_gap_files_despite_spent_budget() {
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -628,7 +628,7 @@ fn loader_arm_authority_gap_files_despite_spent_budget() {
         "a settled gap completes (like the named-skip path)"
     );
     assert!(
-        !engine.pending_loader_arm_scans.contains(&key),
+        !engine.loader.pending_loader_arm_scans.contains(&key),
         "the failed key settles (not retained for retry)"
     );
     assert_eq!(

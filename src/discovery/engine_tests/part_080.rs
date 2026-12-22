@@ -56,7 +56,7 @@ fn intra_scan_reserve_stop_defers_whole_view_for_retry() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![live_pid],
         &AdmissionLedger::Free {
@@ -109,7 +109,7 @@ fn intra_scan_reserve_stop_defers_whole_view_for_retry() {
         "nothing filled: no fd-table-exhausted tail: {skipped:?}"
     );
     assert!(
-        engine.handles_deferred.contains_key(&live_pid),
+        engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
     // Next-tick preservation: after capacity frees, the same pid stages
@@ -137,11 +137,11 @@ fn intra_scan_reserve_stop_defers_whole_view_for_retry() {
         "the retry waits for nothing: {skipped:?}"
     );
     assert!(
-        !engine.handles_deferred.contains_key(&live_pid),
+        !engine.handles.handles_deferred.contains_key(&live_pid),
         "the retry spends the handles-first mark"
     );
     assert!(
-        engine.handles_last_retry_delay_ns.is_some(),
+        engine.handles.handles_last_retry_delay_ns.is_some(),
         "the retry measures its defer-to-retry delay"
     );
 }
@@ -217,7 +217,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![live_pid],
         &AdmissionLedger::Free {
@@ -262,7 +262,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         "nothing over the cap was retained: no fd-table-exhausted tail: {skipped:?}"
     );
     assert!(
-        engine.handles_deferred.contains_key(&live_pid),
+        engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
     // Next-tick preservation: after the budget frees, the same pid
@@ -289,7 +289,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         "the retry waits for nothing: {skipped:?}"
     );
     assert!(
-        !engine.handles_deferred.contains_key(&live_pid),
+        !engine.handles.handles_deferred.contains_key(&live_pid),
         "the retry spends the handles-first mark"
     );
 }
@@ -329,7 +329,7 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, _) = engine.admit_inventory_new_views(
         vec![live_pid],
         &AdmissionLedger::Free {
@@ -347,11 +347,11 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
         "the over-budget pid stages no view"
     );
     assert!(
-        engine.handles_deferred.contains_key(&live_pid),
+        engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
     assert!(
-        engine.handles_last_retry_delay_ns.is_none(),
+        engine.handles.handles_last_retry_delay_ns.is_none(),
         "no retry yet: no delay measured"
     );
     // Release: drop one held input (2 held, cap 2 → 1 held, under cap).
@@ -371,11 +371,11 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
         "the next round stages the retry: {failed:?} {skipped:?}"
     );
     assert!(
-        !engine.handles_deferred.contains_key(&live_pid),
+        !engine.handles.handles_deferred.contains_key(&live_pid),
         "the retry spends the handles-first mark"
     );
     let delay = engine
-        .handles_last_retry_delay_ns
+        .handles.handles_last_retry_delay_ns
         .expect("the retry measures its defer-to-retry delay");
     eprintln!("handles_retry_delay_ns={delay}");
     drop(child);
@@ -394,7 +394,7 @@ fn handles_deferred_pid_attempted_first_in_window() {
     let live = std::process::id();
     let mut engine = Engine::empty();
     engine
-        .handles_deferred
+        .handles.handles_deferred
         .insert(live, crate::attach::monotonic_ns());
     let tick_start = 1_000_000u64;
     engine
@@ -402,7 +402,7 @@ fn handles_deferred_pid_attempted_first_in_window() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     // Window order names the other pid first; the retry must still win.
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![other, live],
@@ -419,11 +419,11 @@ fn handles_deferred_pid_attempted_first_in_window() {
         "the handles-deferred pid stages first: {staged:?} {failed:?} {skipped:?}"
     );
     assert!(
-        !engine.handles_deferred.contains_key(&live),
+        !engine.handles.handles_deferred.contains_key(&live),
         "the retry spends the handles-first mark"
     );
     assert!(
-        engine.handles_last_retry_delay_ns.is_some(),
+        engine.handles.handles_last_retry_delay_ns.is_some(),
         "the retry measures its defer-to-retry delay"
     );
 }
@@ -439,7 +439,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     // Pending + a freed library handle → the round is owed, and the
     // take clears the flag.
     let mut engine = Engine::empty();
-    engine.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(4242, Some(7));
     for id in [1001u32, 1002] {
         let pins = crate::discovery::identity::test_fixture::real_scan_pin(
             std::path::Path::new("/dev/null"),
@@ -463,7 +463,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     engine.scan_inputs.remove(&ProcessViewId(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
-        engine.handles_freed_frame_owed,
+        engine.handles.handles_freed_frame_owed,
         "a freed handle with a pending retry owes the next round"
     );
     assert!(engine.take_handles_freed_frame());
@@ -473,13 +473,13 @@ fn tick_handle_release_owes_an_immediate_round() {
     );
     // Pending + a freed view (its pidfd, no pins) → owed as well.
     let mut engine = Engine::empty();
-    engine.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(4242, Some(7));
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     engine.views.push(view);
     assert!(engine.views.pop().is_some(), "the view held, then freed");
     engine.note_tick_handle_release(0, 1);
     assert!(
-        engine.handles_freed_frame_owed,
+        engine.handles.handles_freed_frame_owed,
         "a freed view with a pending retry owes the next round"
     );
     // Nothing pending → never owed, even across a release.
@@ -504,12 +504,12 @@ fn tick_handle_release_owes_an_immediate_round() {
     engine.scan_inputs.remove(&ProcessViewId(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
-        !engine.handles_freed_frame_owed,
+        !engine.handles.handles_freed_frame_owed,
         "no pending retry: a release owes no round"
     );
     // Pending but nothing freed → no owed round (no futile spin).
     let mut engine = Engine::empty();
-    engine.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(4242, Some(7));
     let pins = crate::discovery::identity::test_fixture::real_scan_pin(
         std::path::Path::new("/dev/null"),
         None,
@@ -527,7 +527,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     engine.file_fixture_pins_for_test();
     engine.note_tick_handle_release(1, 0);
     assert!(
-        !engine.handles_freed_frame_owed,
+        !engine.handles.handles_freed_frame_owed,
         "no release: the pending retry waits for the next frame"
     );
 }
@@ -543,7 +543,7 @@ fn tick_with_release_and_pending_handles_owes_frame() {
     let dead_pid = dead.pid();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(live);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), dead_pid).unwrap());
@@ -551,11 +551,11 @@ fn tick_with_release_and_pending_handles_owes_frame() {
 
     engine.request_refresh(live, None);
     engine
-        .handles_deferred
+        .handles.handles_deferred
         .insert(live, crate::attach::monotonic_ns());
     // The live pid never attempts this tick: held back past any retry
     // pass, so the retry still pends when the release lands.
-    engine.held_back.insert(
+    engine.newcomer.held_back.insert(
         live,
         HeldBack {
             strikes: 1,
@@ -591,7 +591,7 @@ fn tick_with_release_and_pending_handles_owes_frame() {
         "the stale view retired, freeing its handles"
     );
     assert!(
-        engine.handles_deferred.contains_key(&live),
+        engine.handles.handles_deferred.contains_key(&live),
         "the unattempted retry still pends"
     );
     assert!(
@@ -617,7 +617,7 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.publish_batch_tail(false).unwrap();
     let pre_plan = engine.plan.clone();
-    let published_before = engine.published_facts_revision;
+    let published_before = engine.publish.published_facts_revision;
     // Observation 1 (pre-arrival): corroboration is unobservable.
     assert_eq!(engine.discovery.uncorroborated, 1);
     assert_eq!(engine.discovery.modules.len(), 1);
@@ -637,16 +637,16 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     assert_ne!(engine.discovery, pre_arrival);
     // Sequenced: the arrival advanced the published revision, and the
     // tail left no unpublished mutation behind.
-    assert!(engine.published_facts_revision > published_before);
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert!(engine.publish.published_facts_revision > published_before);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 
     // Observation 2 (post-publication): a scripted event drain reduces
     // CALLs through the real reducer after the batch. Sequence: arrival
     // (facts R1) → publication (published R1) → observation (the drain
     // sees the published plan at R1, with nothing unpublished left for
     // the reducer to trip over).
-    let arrival = engine.facts_revision;
-    assert_eq!(engine.published_facts_revision, arrival);
+    let arrival = engine.publish.facts_revision;
+    assert_eq!(engine.publish.published_facts_revision, arrival);
     let child_pid = fixture.child.pid();
     let call = || p11scope_ebpf_common::Event {
         event_type: p11scope_ebpf_common::event_type::CALL,
@@ -702,8 +702,8 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     );
     // ... and at observation time nothing was unpublished: no reducer can
     // observe a fact this batch did not publish.
-    assert_eq!(engine.published_facts_revision, arrival);
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, arrival);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 }
 
 /// D1: cold/warm coverage-equality harness (unprivileged-runnable). Two

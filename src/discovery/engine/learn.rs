@@ -103,3 +103,152 @@ mod small_helpers;
 mod test_support;
 pub(super) use self::small_helpers::exact_owned_string;
 pub(super) use self::small_helpers::skipped_out;
+
+pub(super) struct LearnState {
+    /// Kernel file-open learning: the fanotify drain handle, armed for
+    /// system scope only. `None` before arming, when the scope is not
+    /// system, or when fanotify is unavailable (then the capture keeps
+    /// ordinary discovery and files the unavailable-learning gap).
+    pub(super) file_learner: Option<crate::fanotify::FileLearner>,
+    /// Drain-to-engine channel. `None` exactly when no learner runs.
+    pub(super) learned_rx: Option<std::sync::mpsc::Receiver<crate::fanotify::LearnMsg>>,
+    /// Staged learned files' loader notes, keyed by the stable pin
+    /// identity (never the capture-local object id, which rebuilds
+    /// renumber): the render join for `first_loaded_by`. Presence also
+    /// enforces the per-capture learned-file cap.
+    pub(super) learned_notes: BTreeMap<ObjectKey, render::FirstLoadedBy>,
+    /// Distinct loader pids per unstaged learned identity: the staged
+    /// note's opens-before-staging count. Taken at staging; capped.
+    pub(super) learned_load_tally: BTreeMap<(u64, u64), BTreeSet<u32>>,
+    /// Learned identities past staging-or-refusal: later `Load`
+    /// tallies for these drop (their runs are covered, not missed).
+    /// Bounded: past the cap new identities are simply not retained
+    /// (a re-staged candidate dedupes by pinned identity instead).
+    pub(super) learned_settled: BTreeSet<(u64, u64)>,
+    /// Learned identities the table deferred at least once and not
+    /// yet staged-or-refused, each with the maps key its first prove
+    /// filed under: their retries requeue without re-proving while
+    /// the table stays full, and share a lendable resident row
+    /// first. Bounded: an identity enters only beside its requeue
+    /// into the bounded `pending_learned` (or settles straight out
+    /// past the bound) and leaves at settle.
+    pub(super) learned_waited: BTreeMap<(u64, u64), ObjectKey>,
+    /// Learned pin-failure retries per identity: a file-changed pin
+    /// (the file was modified mid-identify) requeues for a later tick
+    /// instead of filing immediately, so the retry re-proves the
+    /// settled file and stages. Bounded like the load tally; past the
+    /// cap a failure files at once, past the per-identity retry bound
+    /// it files as a persistent loss, and at the end-of-capture flush
+    /// it files at once (no later tick exists). Capture exhaustion
+    /// never retries (the budget never renews). Entries leave at settle.
+    pub(super) learned_pin_retries: BTreeMap<(u64, u64), u8>,
+    /// End-of-capture flush is running: failing learned pins file
+    /// immediately instead of requeueing. Set once by the flush;
+    /// the engine is discarded after it.
+    pub(super) learned_finalize: bool,
+    /// Candidates past the per-tick pin bound: staged first next tick.
+    /// Queue entries, not library handles: fanotify event fds stay
+    /// outside the table by design (D2) and only file a row once
+    /// their staging pin acquires through `DeferredReason::Learned`.
+    pub(super) pending_learned: Vec<crate::fanotify::LearnedCandidate>,
+    /// Run-persistent learned tables (E1): transient owned-run scans'
+    /// decoded tables and interfaces, unioned by file identity under
+    /// the reserved [`Self::RUN_LEARNED_VIEW_ID`] owner. Every live
+    /// candidate binds them as scan inputs, so a getter-only
+    /// provider (hidden symbols, nothing to pre-arm) attaches its
+    /// table functions without waiting for frame admission. Never
+    /// retired (no view owns them) and never rescanned; bounded by
+    /// the learned-file cap, with loud refusal past it.
+    pub(super) run_learned_modules: Vec<ScannedModule>,
+    /// Reserved-owner aliases refused past the 32-entry alias budget.
+    /// Test-only: the harvest path names refusals on the diagnostics
+    /// channel in product.
+    pub(super) run_learned_alias_refused: u64,
+    /// Provider files the fanotify drain staged for attachment.
+    pub(super) learned_staged_files: u64,
+    /// Learning loss: queue overflows, lost tails, drain deaths.
+    pub(super) learned_event_loss: u64,
+    /// Learned candidates refused by the per-capture file cap.
+    pub(super) learned_cap_skipped: u64,
+    /// Settled proofs that stayed unproven: one per parked doubt
+    /// (informational: the fixed-name gap row carries the verdict,
+    /// never this count).
+    pub(super) learned_proof_gaps: u64,
+    /// Owned-run proofs whose files already staged, settled, or refused:
+    /// exact (proving-file digest, scan identity) keys. Later proofs
+    /// for the same file skip the held-file duplicate/stat before
+    /// either check (INV-2: no repeated native calls or closes across
+    /// applies) while their tables still harvest. Bounded like
+    /// `learned_settled`: past the cap new keys are not retained and
+    /// fall back to the stat-then-settled path under the per-apply
+    /// stride. The digest (never a store-local numeric id) keys the
+    /// file: watch scans mint ids independently, so a numeric leg
+    /// would both miss skips (same file, new id) and false-skip
+    /// (different file, colliding id). Only hashed proofs consult or
+    /// record here; unhashed proofs bypass the set (fail closed).
+    pub(super) owned_learned_staged: BTreeSet<OwnedLearnedKey>,
+    /// Test-only: held-file probes (`file_for` reaches) and staging
+    /// attempts (proofs passing the per-apply stride gate) performed by
+    /// [`Self::learn_owned_proofs`], cumulative per engine.
+    #[cfg(test)]
+    pub(super) owned_learn_file_probes_for_test: u64,
+    /// Test-only: see `owned_learn_file_probes_for_test`.
+    #[cfg(test)]
+    pub(super) owned_learn_stage_attempts_for_test: u64,
+    /// Rotation offset into the owned-run proof list for the next
+    /// [`Self::learn_owned_proofs`] apply: each apply starts at
+    /// `cursor % proofs.len()` and advances the cursor past the proofs it
+    /// attempted, so a persistently unstageable head cannot starve the tail
+    /// across applies (bounded rotation over regenerated committed-row
+    /// proofs; proofs whose rows cannot regenerate wait in
+    /// `owned_learn_deferred` instead).
+    pub(super) owned_learn_cursor: u64,
+    /// Paced-out proofs whose rows cannot regenerate, held past
+    /// their scan (F4): the watch builds proofs from a transient
+    /// scan and removes its entry after the paced call, so without
+    /// this a member that exits before the next round takes its
+    /// unattempted proofs with it; newcomer proofs queue here too
+    /// when their rows may never commit. Each entry holds stable
+    /// custody (proving pin plus proving pins), so a later drain
+    /// names and stages it under credit without another scan.
+    /// Bounded by [`OWNED_LEARN_DEFERRED_CAP`]; past it excess
+    /// proofs refuse loudly with counted loss. Proofs from
+    /// committed rows never queue here (their rows regenerate next
+    /// apply).
+    pub(super) owned_learn_deferred: VecDeque<DeferredOwnedLearn>,
+    /// Test-only: loader namings (`loader_name_for_proving_view` /
+    /// pidfd naming) performed by [`Self::learn_owned_proofs`],
+    /// cumulative per engine. Producers no longer name; every naming
+    /// happens here under a stride credit.
+    #[cfg(test)]
+    pub(super) owned_learn_naming_for_test: u64,
+    /// Test-only fault injection: fail the held-file duplicate in
+    /// [`Self::stage_learned_file`] (descriptor-pressure shape).
+    #[cfg(test)]
+    pub(super) fail_learned_stage_clone_for_test: bool,
+    /// Test-only fault injection: fail the held-file stat in
+    /// [`Self::stage_learned_file`].
+    #[cfg(test)]
+    pub(super) fail_learned_stage_stat_for_test: bool,
+    /// Fresh tables the per-module merge cap dropped (counted overflow,
+    /// never silent). Drops are only possible past 64 distinct tables
+    /// for one module, far above any legitimate provider surface.
+    pub(super) merge_tables_dropped: u64,
+    /// A learned staging, or an owned member's bounded rescan after an
+    /// incomplete scan, owes an expedited discovery frame so attach lands
+    /// promptly instead of at the next cadence boundary.
+    pub(super) learned_frame_owed: bool,
+    /// A learned staging mutated the pre-arm inputs since the last
+    /// inventory refresh consumed them: shallow-idle frames must not
+    /// skip the apply that attaches the new file.
+    pub(super) learned_unapplied: bool,
+    /// The drain was shut down orderly (joined): its channel closing
+    /// afterwards is the expected terminal state, not drain death.
+    /// Genuine loss at shutdown rides the drain's lost-tail report.
+    pub(super) learned_close_expected: bool,
+    /// Test-only one-shot: unlink this path inside learned staging,
+    /// after the entry link-count check and before the pin, modelling
+    /// a deletion (or rename-over) inside that window.
+    #[cfg(test)]
+    pub(super) learned_unlink_before_pin_for_test: Option<std::path::PathBuf>,
+}

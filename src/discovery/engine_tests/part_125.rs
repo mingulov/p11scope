@@ -10,7 +10,7 @@ fn handle_table_announced_loader_scan_keeps_single_park_on_budget_wait() {
     let gaps_before = engine.counters.object_skips.len();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         1,
         "the announced key parks exactly once"
     );
@@ -29,7 +29,7 @@ fn handle_table_loader_record_reparks_resolving_on_budget_wait() {
     let (_fixture, mut engine, context, mut record, mut session) = armed_seed_route(1);
     let view = engine.views[0].id();
     let key = PendingLoaderScanKey { view, context };
-    engine.pending_loader_scans.insert(key, (12345, 7));
+    engine.loader.pending_loader_scans.insert(key, (12345, 7));
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     record.announced_count = 0;
@@ -39,7 +39,7 @@ fn handle_table_loader_record_reparks_resolving_on_budget_wait() {
     let mut deferred_mismatches = Vec::new();
     // Producer-counter authority for one direct record (the batch
     // machinery normally reads this from the session).
-    engine.counter_snapshot.loader_hits = 1;
+    engine.publish.counter_snapshot.loader_hits = 1;
     let outcome = engine
         .process_loader_record(
             QueuedDiscoveryRecord {
@@ -58,7 +58,7 @@ fn handle_table_loader_record_reparks_resolving_on_budget_wait() {
         "the record scan defers: {outcome:?}"
     );
     assert_eq!(
-        engine.pending_loader_scans.get(&key),
+        engine.loader.pending_loader_scans.get(&key),
         Some(&(12345, 7)),
         "the resolving stamps re-insert untouched"
     );
@@ -88,7 +88,7 @@ fn handle_table_owned_loader_unavailable_on_budget_wait() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -197,12 +197,12 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
     let gaps_before = engine.counters.object_skips.len();
     engine.stage_learned_candidate(candidate);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the candidate is pushed back, not settled"
     );
     assert!(
-        !engine.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains(&(dev, ino)),
         "a wait never settles"
     );
     assert!(
@@ -214,11 +214,11 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
     engine.set_table_cap_for_test(1000);
     engine.service_learned_files();
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "the retry drains the queue"
     );
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "the retry settles"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 1);
@@ -231,7 +231,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
 #[test]
 fn handle_table_live_wait_gap_files_once_across_deferrals() {
     let mut engine = Engine::empty();
-    let revision_before = engine.facts_revision;
+    let revision_before = engine.publish.facts_revision;
     engine.file_handles_wait_gap();
     engine.file_handles_wait_gap();
     let waits = engine
@@ -249,7 +249,7 @@ fn handle_table_live_wait_gap_files_once_across_deferrals() {
         engine.counters.object_skips
     );
     assert!(
-        engine.facts_revision > revision_before,
+        engine.publish.facts_revision > revision_before,
         "the wait mark dirties the publication inputs"
     );
 }
@@ -260,7 +260,7 @@ fn handle_table_live_wait_gap_files_once_across_deferrals() {
 #[test]
 fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
     let mut engine = Engine::empty();
-    let before = engine.facts_revision;
+    let before = engine.publish.facts_revision;
     engine.file_handles_wait_gap();
     assert_eq!(
         engine.counters.object_skips.len(),
@@ -268,7 +268,7 @@ fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
         "the first filing adds exactly one row"
     );
     assert_eq!(
-        engine.facts_revision,
+        engine.publish.facts_revision,
         before + 1,
         "the first filing dirties the publication inputs once"
     );
@@ -279,7 +279,7 @@ fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
         "the repeat deferral files no new row"
     );
     assert_eq!(
-        engine.facts_revision,
+        engine.publish.facts_revision,
         before + 1,
         "a repeated deferral leaves facts_revision unchanged"
     );
@@ -322,12 +322,12 @@ fn handle_table_learned_retry_shares_a_resident_row() {
     };
     stage(&mut engine);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the first staging defers under the full table"
     );
     assert!(
-        !engine.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains(&(dev, ino)),
         "a wait never settles"
     );
     // Another path files the candidate's own file: one filler drops
@@ -350,7 +350,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         }),
     );
     let ProvedEntry { file, meta } = proved;
-    match engine.handle_table.acquire(
+    match engine.handles.handle_table.acquire(
         file,
         &meta,
         crate::discovery::handle_table::DeferredReason::Live,
@@ -363,16 +363,16 @@ fn handle_table_learned_retry_shares_a_resident_row() {
             panic!("the resident row admits: deferred with {reason:?}")
         }
     }
-    assert_eq!(engine.handle_table.len(), 2, "the table is full again");
+    assert_eq!(engine.handles.handle_table.len(), 2, "the table is full again");
     let io_before = engine.budget.attempted_io_bytes();
     stage(&mut engine);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the retry shares the resident row instead of requeueing"
     );
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "the retry settles"
     );
     assert!(
@@ -447,12 +447,12 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
         "the one row is the learned wait: {new_rows:?}"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "both candidates ride the next drain"
     );
     assert!(
-        !engine.learned_settled.contains(&(dev, ino)),
+        !engine.learn.learned_settled.contains(&(dev, ino)),
         "a wait never settles"
     );
     drop(live);
@@ -514,7 +514,7 @@ fn handle_table_learned_same_subject_defers_file_once() {
         "the one row is the learned wait: {new_rows:?}"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "both candidates ride the next drain"
     );
@@ -545,7 +545,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         let held = std::fs::File::open(&path).unwrap();
         let (pending_dev, pending_ino) = crate::fanotify::file_identity(&held).unwrap();
         engine
-            .pending_learned
+            .learn.pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file: held,
                 dev: pending_dev,
@@ -571,12 +571,12 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
     };
     engine.stage_learned_candidate(candidate);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "the push-back holds the pending bound instead of growing past it"
     );
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "the excess settles so later loads drop"
     );
     assert_eq!(
@@ -646,11 +646,11 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
     engine.set_learned_rx_for_test(rx);
     engine.flush_learned_files_at_capture_end();
     assert!(
-        engine.handle_table.stats().defers > 0,
+        engine.handles.handle_table.stats().defers > 0,
         "every candidate defers or the bound assertions are vacuous"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "the flush holds the pending bound"
     );
@@ -692,7 +692,7 @@ fn handle_table_probe_pins_file_nothing() {
     let pid = (record.pid_tgid >> 32) as u32;
     let view = ProcessView::open(ProcessViewId(9), pid).unwrap();
     // The seed engine holds its own rows; the probe must add none.
-    let rows_before = engine.handle_table.len();
+    let rows_before = engine.handles.handle_table.len();
     let mut budget = CaptureWorkBudget::default();
     let mut timings = crate::timing::StageTimings::default();
     let (scan, _) = Engine::scan_retained_view(
@@ -711,7 +711,7 @@ fn handle_table_probe_pins_file_nothing() {
     assert!(!modules.is_empty(), "the scan reports its modules");
     assert_eq!(pins.pinned().count(), 0, "scratch builds no entries");
     assert_eq!(
-        engine.handle_table.len(),
+        engine.handles.handle_table.len(),
         rows_before,
         "scratch files no rows"
     );
@@ -726,7 +726,7 @@ fn handle_table_probationary_probe_keeps_verdict_without_rows() {
     let mut engine = Engine::empty();
     let (proven_free, _skipped) = engine.probe_newcomer_provider_free(pid);
     assert!(proven_free, "a sleep scan proves absence");
-    assert_eq!(engine.handle_table.len(), 0, "the probe files no rows");
+    assert_eq!(engine.handles.handle_table.len(), 0, "the probe files no rows");
 }
 
 /// B2 site-4 twin (no resolving): a deferred memory scan with nothing

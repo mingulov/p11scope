@@ -764,7 +764,7 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer_first_seen.insert(424242, None);
+    engine.newcomer.newcomer_first_seen.insert(424242, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -779,7 +779,7 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
         }),
         "the carrier commits under the pending mark"
     );
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     // Cached path 1: the unchanged tick.
     let unchanged = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)

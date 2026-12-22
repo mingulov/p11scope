@@ -305,7 +305,7 @@ fn stale_batch_shares_one_final_exit_budget() {
     engine
         .views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
     let mut pending = PendingViewRetirements::new();
@@ -349,10 +349,10 @@ fn postponement_check_shares_one_final_exit_budget() {
     engine
         .views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
-    engine.pending_retirements.insert(first);
+    engine.retire.pending_retirements.insert(first);
     let one = |engine: &Engine| {
         engine.postpones_only_ending_cleanup_within(
             true,
@@ -361,7 +361,7 @@ fn postponement_check_shares_one_final_exit_budget() {
         )
     };
     assert!(one(&engine), "one proof fits the budget");
-    engine.pending_retirements.insert(other);
+    engine.retire.pending_retirements.insert(other);
     assert!(
         !one(&engine),
         "the spent budget proves nothing for the second view"
@@ -386,11 +386,11 @@ fn queue_retirement_reports_the_real_enqueue_line() {
 
     let direct = line!() + 1;
     engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
-    assert_eq!(engine.last_retirement_caller_line_for_test, Some(direct));
+    assert_eq!(engine.retire.last_retirement_caller_line_for_test, Some(direct));
 
     let stale = line!() + 1;
     engine.queue_stale_views(&BTreeSet::from([view]), &mut pending);
-    assert_eq!(engine.last_retirement_caller_line_for_test, Some(stale));
+    assert_eq!(engine.retire.last_retirement_caller_line_for_test, Some(stale));
 
     let outcome = ApplyOutcome {
         stale_views: BTreeSet::from([view]),
@@ -398,7 +398,7 @@ fn queue_retirement_reports_the_real_enqueue_line() {
     };
     let applied = line!() + 1;
     engine.queue_apply_outcome(&outcome, &mut pending);
-    assert_eq!(engine.last_retirement_caller_line_for_test, Some(applied));
+    assert_eq!(engine.retire.last_retirement_caller_line_for_test, Some(applied));
 
     child.close();
 }
@@ -440,7 +440,7 @@ fn ending_loader_pin_skip_keeps_budget_stops_and_other_skips() {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
         let view = engine.views[0].id();
         engine.set_final_exit_for_test(view);
-        engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
             subject: "/lib/ld.so".into(),
             reason: reason.clone(),
         });
@@ -472,8 +472,8 @@ fn ending_loader_arm_failure_naming_a_budget_stop_keeps_its_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     engine.set_final_exit_for_test(view);
-    engine.fail_next_loader_locate_for_test = true;
-    engine.fail_next_loader_locate_reason_for_test = Some(SCAN_DEADLINE_REASON);
+    engine.loader.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_reason_for_test = Some(SCAN_DEADLINE_REASON);
     let armed = engine.arm_loader_or_partial(
         0,
         &mut ScriptedSession::default(),

@@ -11,7 +11,7 @@ impl Engine {
         reason: &str,
         ended: bool,
     ) -> bool {
-        if self.pending_loader_scans.remove(&key).is_none() {
+        if self.loader.pending_loader_scans.remove(&key).is_none() {
             return false;
         }
         if ended {
@@ -29,6 +29,7 @@ impl Engine {
         ended: bool,
     ) {
         let pending: Vec<_> = self
+            .loader
             .pending_loader_scans
             .keys()
             .filter(|key| key.view == view)
@@ -40,7 +41,7 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn settle_all_pending_loader_scans(&mut self, reason: &str) {
-        let pending: Vec<_> = self.pending_loader_scans.keys().copied().collect();
+        let pending: Vec<_> = self.loader.pending_loader_scans.keys().copied().collect();
         for key in pending {
             self.settle_pending_loader_scan(key, reason, false);
         }
@@ -83,20 +84,24 @@ impl Engine {
     ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
         let mut changed = false;
         let mut required_complete = true;
-        for key in Self::order_loader_scans_freshest_first(&self.pending_loader_scans, &due) {
+        for key in Self::order_loader_scans_freshest_first(&self.loader.pending_loader_scans, &due)
+        {
             // An earlier fallback can hand off native ownership. The remaining
             // keys keep their original timestamps for the fresh scoped frame.
-            if self.pending_global_retirement.is_some() || self.global_retirement_frame_owed {
+            if self.retire.pending_global_retirement.is_some()
+                || self.retire.global_retirement_frame_owed
+            {
                 required_complete = false;
                 break;
             }
             // H-1: a spent live frame leaves the rest pending; the next
             // frame's fallback pass serves them.
-            if self.pending_loader_scans.contains_key(&key) && self.frame_work_exhausted() {
+            if self.loader.pending_loader_scans.contains_key(&key) && self.frame_work_exhausted() {
                 self.note_frame_deferral();
                 break;
             }
-            let Some((hook_ts_ns, announced)) = self.pending_loader_scans.remove(&key) else {
+            let Some((hook_ts_ns, announced)) = self.loader.pending_loader_scans.remove(&key)
+            else {
                 continue;
             };
             if let Some(reason) = self.budget.stopped_now() {
@@ -120,7 +125,7 @@ impl Engine {
                 continue;
             };
             if !self.pause_owned_batch {
-                self.unpaused_loader_views.insert(key.view);
+                self.loader.unpaused_loader_views.insert(key.view);
             }
             // An early fallback scan is interim: the record's own scan at
             // its announcement, and the transaction's completion scan,
@@ -142,7 +147,8 @@ impl Engine {
                     // The table is full for every remaining key too:
                     // re-park this context with its stamps untouched,
                     // file one gap and end the service.
-                    self.pending_loader_scans
+                    self.loader
+                        .pending_loader_scans
                         .insert(key, (hook_ts_ns, announced));
                     self.file_handles_wait_gap();
                     required_complete = false;

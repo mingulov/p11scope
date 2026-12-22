@@ -47,21 +47,21 @@ fn carried_fix5_unhashed_generations_never_skip_staging() {
     let proofs = vec![make_proof(ids[0]), make_proof(ids[1])];
     engine.learn_owned_proofs_with_views(&mut store, &proofs, &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 2,
+        engine.learn.owned_learn_stage_attempts_for_test, 2,
         "both unhashed generations attempt (no false skip)"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 2,
+        engine.learn.owned_learn_file_probes_for_test, 2,
         "both unhashed generations reach their file"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "both unhashed generations stage (distinct identities)"
     );
     assert!(
         engine
-            .owned_learned_staged
+            .learn.owned_learned_staged
             .iter()
             .all(|key| !key.0.is_empty()),
         "no empty-digest key is ever recorded"
@@ -143,7 +143,7 @@ fn fix5_queue_deferred_proof_with_tables(
         &source,
     );
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the proof queues with its custody"
     );
@@ -164,15 +164,15 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(65), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9997, 8406);
-    engine.fail_learned_stage_clone_for_test = true;
+    engine.learn.fail_learned_stage_clone_for_test = true;
     let loss_before = engine.learned_event_loss_for_test();
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the failed entry"
     );
     assert_eq!(
@@ -189,11 +189,11 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
         engine.counters.object_skips,
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "no file stages without its duplicate"
     );
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the prepared tables still commit (independent outcome)"
     );
@@ -227,10 +227,10 @@ fn carried_fix5_fresh_failure_retries_silently() {
         loader_unknown_reason: Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON),
         module,
     };
-    engine.fail_learned_stage_clone_for_test = true;
+    engine.learn.fail_learned_stage_clone_for_test = true;
     engine.learn_owned_proofs_with_views(&mut pins, std::slice::from_ref(&proof), &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 1,
+        engine.learn.owned_learn_stage_attempts_for_test, 1,
         "the fresh proof attempts"
     );
     assert_eq!(
@@ -239,16 +239,16 @@ fn carried_fix5_fresh_failure_retries_silently() {
         "a fresh failure counts no loss"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "no file stages without its duplicate"
     );
     assert!(
-        engine.owned_learned_staged.is_empty(),
+        engine.learn.owned_learned_staged.is_empty(),
         "no staged key is recorded, so the next apply re-attempts"
     );
     engine.learn_owned_proofs_with_views(&mut pins, std::slice::from_ref(&proof), &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 2,
+        engine.learn.owned_learn_stage_attempts_for_test, 2,
         "the next apply re-attempts the fresh proof"
     );
     assert_eq!(
@@ -271,15 +271,15 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(66), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9998, 8407);
-    engine.fail_learned_stage_stat_for_test = true;
+    engine.learn.fail_learned_stage_stat_for_test = true;
     let loss_before = engine.learned_event_loss_for_test();
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the failed entry"
     );
     assert_eq!(
@@ -297,11 +297,11 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
         engine.counters.object_skips,
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "no file stages without its stat"
     );
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the prepared tables still commit (independent outcome)"
     );

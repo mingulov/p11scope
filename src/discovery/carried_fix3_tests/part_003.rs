@@ -15,7 +15,7 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -53,7 +53,7 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -61,25 +61,25 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
     child.wait().expect("the member reaps");
     // Cap space for the drain: the batch's single /dev/null staging
     // drops so proof 65's own staging is observable.
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, on the drain"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "proof 65's file stages from the proving store"
     );
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "proof 65's tables harvest exactly once"
     );
@@ -150,7 +150,7 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -167,14 +167,14 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     };
     engine.learn_owned_proofs_with_views(&mut store_a, &[proof_a], &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 1,
+        engine.learn.owned_learn_stage_attempts_for_test, 1,
         "the first proof attempts"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 1,
+        engine.learn.owned_learn_file_probes_for_test, 1,
         "the first proof reaches its file"
     );
-    assert_eq!(engine.pending_learned.len(), 1, "the first proof stages");
+    assert_eq!(engine.learn.pending_learned.len(), 1, "the first proof stages");
     // Same file, same observation, store B id 1: skips before any
     // file work (no duplicate dup/stat across stores).
     let proof_b = OwnedLearnProof {
@@ -187,15 +187,15 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     };
     engine.learn_owned_proofs_with_views(&mut store_b, &[proof_b], &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 1,
+        engine.learn.owned_learn_stage_attempts_for_test, 1,
         "the re-proven file attempts nothing more"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 1,
+        engine.learn.owned_learn_file_probes_for_test, 1,
         "the re-proven file repeats no file work"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the re-proven file stages nothing more"
     );
@@ -211,15 +211,15 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     };
     engine.learn_owned_proofs_with_views(&mut store_c, &[proof_c], &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 2,
+        engine.learn.owned_learn_stage_attempts_for_test, 2,
         "the colliding different file attempts"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 2,
+        engine.learn.owned_learn_file_probes_for_test, 2,
         "the colliding different file reaches its own file"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "the colliding different file stages"
     );
@@ -255,7 +255,7 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -283,7 +283,7 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -301,23 +301,23 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
     engine
         .views
         .push(ProcessView::open(reused, me).expect("the owned child view opens"));
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.learn_owned_proofs_with_views(&mut pins, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts on the drain (a recycled id never drops it)"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "proof 65 stages on the drain"
     );
-    let staged = &engine.pending_learned[0];
+    let staged = &engine.learn.pending_learned[0];
     assert!(
         staged.loader_exe.is_none() && staged.loader_unknown_reason.is_some(),
         "the drained proof names the dead proving generation, never the recycled id's exe: {:?} {:?}",
@@ -355,7 +355,7 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -383,7 +383,7 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -405,24 +405,24 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
     engine
         .views
         .push(ProcessView::open(reused, successor).expect("the successor view opens"));
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.learn_owned_proofs_with_views(&mut pins, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts on the drain"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "proof 65 stages on the drain"
     );
     assert!(
-        !engine.pending_learned[0].proving_retained,
+        !engine.learn.pending_learned[0].proving_retained,
         "a transient prover's staging owes the first-use row despite the recycled id"
     );
     sleeper.kill().expect("the successor exits");
@@ -496,16 +496,16 @@ fn carried_fix4_stale_newcomer_queues_paced_proofs() {
         "the stale apply commits no newcomer row"
     );
     assert_eq!(
-        engine.owned_learn_proofs_built_for_test, MODULES as u64,
+        engine.owned_watch.owned_learn_proofs_built_for_test, MODULES as u64,
         "the stale apply still builds every eligible shell"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the stale apply attempts one stride"
     );
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out newcomer proof queues (its rows never commit)"
     );
@@ -514,11 +514,11 @@ fn carried_fix4_stale_newcomer_queues_paced_proofs() {
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the queued newcomer proof"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, on the drain"
     );
@@ -586,12 +586,12 @@ fn carried_fix4_preflight_failure_queues_paced_proofs() {
         "the refused apply commits no newcomer row"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the refused apply attempts one stride"
     );
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out newcomer proof queues (its rows never commit)"
     );
@@ -614,7 +614,7 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut pins = PinnedObjects::empty();
     let mut proofs = Vec::with_capacity(PROOFS);
     for index in 0..PROOFS {
@@ -641,12 +641,12 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
     let loss_before = engine.learned_event_loss_for_test();
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], None);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         super::GRAPH_STRIDE as u64,
         "the batch attempts one stride"
     );
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "a viewless proof queues nowhere"
     );
     assert_eq!(
@@ -713,7 +713,7 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -741,7 +741,7 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
@@ -749,14 +749,14 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
     child.wait().expect("the member reaps");
     // The batch's pendings already proved their files; the shutdown
     // drain stages proof 65 into the end-of-capture flush.
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.shutdown_file_learning();
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "capture end settles the watch backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, at capture end"
     );

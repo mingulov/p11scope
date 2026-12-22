@@ -227,7 +227,7 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
     // Sanity: the staged key is rejected nowhere durable yet.
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     assert!(
-        !engine.pending_rejected_keys.contains(&staged_key),
+        !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // The trial: a newcomer whose pins reject the staged key, run
@@ -235,8 +235,8 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
     let mut trial_pins = engine.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     let mut new_views = vec![(view, vec![module], trial_pins)];
-    let saved = engine.pending_rejected_keys.clone();
-    let calls_before = engine.inventory_candidate_calls_for_test;
+    let saved = engine.retire.pending_rejected_keys.clone();
+    let calls_before = engine.apply_knobs.inventory_candidate_calls_for_test;
     let mut skipped = Vec::new();
     let mut tick: fn() -> Option<u64> = || None;
     let _isolation = engine.isolate_broken_newcomers(
@@ -246,15 +246,15 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         &mut skipped,
         &std::collections::BTreeSet::new(),
         saved.clone(),
-        engine.pending_superseded_keys.clone(),
+        engine.retire.pending_superseded_keys.clone(),
         &mut tick,
     );
     assert!(
-        engine.inventory_candidate_calls_for_test >= calls_before + 2,
+        engine.apply_knobs.inventory_candidate_calls_for_test >= calls_before + 2,
         "the baseline and the trial both ran"
     );
     assert_eq!(
-        engine.pending_rejected_keys, saved,
+        engine.retire.pending_rejected_keys, saved,
         "the trial leaks no rejection"
     );
     assert!(
@@ -336,7 +336,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
     );
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     assert!(
-        !engine.pending_rejected_keys.contains(&staged_key),
+        !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // The mixed trial: A healthy, B binds the rejected staged key and
@@ -344,14 +344,14 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
     let pins_a = engine.pinned.clone();
     let mut pins_b = engine.pinned.clone();
     pins_b.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
-    engine.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
     let pid_b = view2.pid();
     let mut new_views = vec![
         (view1, vec![module1], pins_a),
         (view2, vec![module2], pins_b),
     ];
-    let saved = engine.pending_rejected_keys.clone();
-    let calls_before = engine.inventory_candidate_calls_for_test;
+    let saved = engine.retire.pending_rejected_keys.clone();
+    let calls_before = engine.apply_knobs.inventory_candidate_calls_for_test;
     let mut skipped = Vec::new();
     let mut tick: fn() -> Option<u64> = || None;
     let isolation = engine.isolate_broken_newcomers(
@@ -361,10 +361,10 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         &mut skipped,
         &std::collections::BTreeSet::new(),
         saved.clone(),
-        engine.pending_superseded_keys.clone(),
+        engine.retire.pending_superseded_keys.clone(),
         &mut tick,
     );
-    engine.fail_candidate_with_pid_after_bind_for_test = None;
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = None;
     let isolation = isolation.expect("mixed newcomers rebuild a final candidate");
     assert_eq!(new_views.len(), 1, "the broken newcomer is excluded");
     assert_eq!(
@@ -373,11 +373,11 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         "exactly the broken newcomer is held back"
     );
     assert!(
-        engine.inventory_candidate_calls_for_test >= calls_before + 4,
+        engine.apply_knobs.inventory_candidate_calls_for_test >= calls_before + 4,
         "baseline, both trials and the final rebuild ran"
     );
     assert_eq!(
-        engine.pending_rejected_keys, saved,
+        engine.retire.pending_rejected_keys, saved,
         "the pre-rebuild restore clears the trial key"
     );
     assert!(
@@ -463,7 +463,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     );
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     assert!(
-        !engine.pending_rejected_keys.contains(&staged_key),
+        !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // Crafted newcomers: A healthy, B binds the rejected staged key
@@ -471,7 +471,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     let pins_a = engine.pinned.clone();
     let mut pins_b = engine.pinned.clone();
     pins_b.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
-    engine.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
     let pid_a = view1.pid();
     let pid_b = view2.pid();
     let mut new_views = vec![
@@ -484,7 +484,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     let mut collect = Engine::collect_discovery_records;
     let (mut additions, mut records) = (true, Vec::new());
     let (mut pending_views, mut closure) = (PendingViewRetirements::new(), PauseClosure::new(true));
-    let calls_before = engine.inventory_candidate_calls_for_test;
+    let calls_before = engine.apply_knobs.inventory_candidate_calls_for_test;
     let outcome = engine.refresh_inventory_inner(
         &mut session,
         &mut additions,
@@ -497,10 +497,10 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         &mut BTreeSet::new(),
         &mut false,
     );
-    engine.fail_candidate_with_pid_after_bind_for_test = None;
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = None;
     assert!(outcome.is_ok(), "recovery returns Ok: {outcome:?}");
     assert!(
-        engine.inventory_candidate_calls_for_test >= calls_before + 5,
+        engine.apply_knobs.inventory_candidate_calls_for_test >= calls_before + 5,
         "first build, baseline, trials and final rebuild ran"
     );
     // The tail consumes the newcomer vec into admitted views: the
@@ -515,7 +515,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         "the broken newcomer is excluded: {admitted:?}"
     );
     assert!(
-        !engine.pending_rejected_keys.contains(&staged_key),
+        !engine.retire.pending_rejected_keys.contains(&staged_key),
         "the first-build-only rejection is cleared, not baselined"
     );
     assert!(
@@ -592,7 +592,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     // First-build pollution: the failed first build queued the key;
     // the pre-first-build set is empty.
-    engine.pending_rejected_keys.insert(staged_key);
+    engine.retire.pending_rejected_keys.insert(staged_key);
     let mut trial_pins = engine.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     let mut new_views = vec![(view, vec![module], trial_pins)];
@@ -614,7 +614,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
         "a clean trial takes the no-broken early return"
     );
     assert_eq!(
-        engine.pending_rejected_keys, saved,
+        engine.retire.pending_rejected_keys, saved,
         "entry plus restores clear the pollution and the trial key"
     );
     assert!(
@@ -689,15 +689,15 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
     );
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     assert!(
-        !engine.pending_rejected_keys.contains(&staged_key),
+        !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // One newcomer: binds the rejected staged key, then fails.
     let mut trial_pins = engine.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
-    engine.fail_candidate_with_pid_after_bind_for_test = Some(view.pid());
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view.pid());
     let mut new_views = vec![(view, vec![module], trial_pins)];
-    let saved = engine.pending_rejected_keys.clone();
+    let saved = engine.retire.pending_rejected_keys.clone();
     let mut skipped = Vec::new();
     let mut tick: fn() -> Option<u64> = || None;
     let isolation = engine.isolate_broken_newcomers(
@@ -707,15 +707,15 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
         &mut skipped,
         &std::collections::BTreeSet::new(),
         saved.clone(),
-        engine.pending_superseded_keys.clone(),
+        engine.retire.pending_superseded_keys.clone(),
         &mut tick,
     );
-    engine.fail_candidate_with_pid_after_bind_for_test = None;
+    engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = None;
     let isolation = isolation.expect("all-broken isolation reuses the baseline");
     assert!(new_views.is_empty(), "every newcomer is excluded");
     assert_eq!(isolation.held.len(), 1, "one newcomer held back");
     assert_eq!(
-        engine.pending_rejected_keys, saved,
+        engine.retire.pending_rejected_keys, saved,
         "the baseline restore drops the broken trial key"
     );
     assert!(
@@ -768,10 +768,10 @@ fn member_stop_trial_all_broken_keeps_the_baseline_pending() {
         .expect("staging records its key");
     assert!(!engine.pinned.rejects(staged_key), "nothing committed");
     // Baseline pending: the key was queued before the isolation.
-    engine.pending_rejected_keys.insert(staged_key);
-    let saved = engine.pending_rejected_keys.clone();
+    engine.retire.pending_rejected_keys.insert(staged_key);
+    let saved = engine.retire.pending_rejected_keys.clone();
     // One poisoned newcomer: excluded before its bind.
-    engine.fail_candidate_with_pid_for_test = Some(view.pid());
+    engine.apply_knobs.fail_candidate_with_pid_for_test = Some(view.pid());
     let mut new_views = vec![(view, vec![module], engine.pinned.clone())];
     let mut skipped = Vec::new();
     let mut tick: fn() -> Option<u64> = || None;
@@ -782,15 +782,15 @@ fn member_stop_trial_all_broken_keeps_the_baseline_pending() {
         &mut skipped,
         &std::collections::BTreeSet::new(),
         saved.clone(),
-        engine.pending_superseded_keys.clone(),
+        engine.retire.pending_superseded_keys.clone(),
         &mut tick,
     );
-    engine.fail_candidate_with_pid_for_test = None;
+    engine.apply_knobs.fail_candidate_with_pid_for_test = None;
     let isolation = isolation.expect("all-broken isolation reuses the baseline");
     assert!(new_views.is_empty(), "every newcomer is excluded");
     assert_eq!(isolation.held.len(), 1, "one newcomer held back");
     assert_eq!(
-        engine.pending_rejected_keys, saved,
+        engine.retire.pending_rejected_keys, saved,
         "the baseline pending set stands"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -852,7 +852,7 @@ fn member_stop_pending_rejection_beats_live_slots() {
         engine.provider_attached_for_test((dev, ino), &session),
         "stamps landed: the attach side holds"
     );
-    engine.pending_rejected_keys.insert(staged_key);
+    engine.retire.pending_rejected_keys.insert(staged_key);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(!engine.member_stops_held(), "the hold ends");
     let stats = engine.member_stop_stats_for_test();

@@ -21,10 +21,10 @@ fn a_mid_drain_ring_failure_retains_the_already_dequeued_prefix() {
         .expect("a failed terminal drain is loss, never a batch error");
 
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "an incomplete batch dispatches nothing"
     );
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(
         batch.record_count(),
         2,
@@ -36,7 +36,7 @@ fn a_mid_drain_ring_failure_retains_the_already_dequeued_prefix() {
         [Some(owner), None],
         "only the owned record of the retained prefix carries authority"
     );
-    let journal = engine.terminal_journal.unwrap();
+    let journal = engine.terminal.terminal_journal.unwrap();
     assert!(!journal.dispatch_started && !journal.retry_used);
 
     // The one shared continuation finishes the drain and dispatches once.
@@ -48,11 +48,11 @@ fn a_mid_drain_ring_failure_retains_the_already_dequeued_prefix() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 3,
+        engine.loader.loader_records_accepted, 3,
         "every dequeued record reached dispatch exactly once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 }
 
@@ -87,10 +87,10 @@ fn a_quantum_stop_after_detach_retains_an_incomplete_batch_until_the_ring_reads_
         .expect("a quantum stop is backlog, never a batch error");
 
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "an incomplete batch dispatches nothing"
     );
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(batch.record_count(), LIVE_DISCOVERY_DRAIN_QUANTUM);
     assert!(
         !batch.complete(),
@@ -101,18 +101,18 @@ fn a_quantum_stop_after_detach_retains_an_incomplete_batch_until_the_ring_reads_
         2,
         "the record past the quantum and the sentinel stay queued"
     );
-    assert!(engine.terminal_journal.is_some());
+    assert!(engine.terminal.terminal_journal.is_some());
 
     session.dequeues.pop_back();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted as usize,
+        engine.loader.loader_records_accepted as usize,
         LIVE_DISCOVERY_DRAIN_QUANTUM + 1,
         "every dequeued record reached dispatch exactly once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 }
 
@@ -140,8 +140,8 @@ fn a_retained_terminal_prefix_is_charged_as_capture_work() {
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
-    assert_eq!(engine.loader_records_accepted, 0);
-    assert!(!engine.terminal_batch.as_ref().unwrap().complete());
+    assert_eq!(engine.loader.loader_records_accepted, 0);
+    assert!(!engine.terminal.terminal_batch.as_ref().unwrap().complete());
     assert!(
         !engine.budget.charge(1),
         "the retained quantum consumed the last work units"
@@ -169,10 +169,10 @@ fn terminal_predispatch_counter_failure_retains_the_exact_batch_for_one_retry() 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "a predispatch counter failure dispatches nothing"
     );
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(batch.record_count(), 4);
     assert!(batch.complete());
     assert_eq!(batch.authority.owner, owner);
@@ -185,10 +185,10 @@ fn terminal_predispatch_counter_failure_retains_the_exact_batch_for_one_retry() 
         [Some(owner), Some(owner), None, Some(owner)],
         "only the owned records carry terminal authority"
     );
-    let journal = engine.terminal_journal.unwrap();
+    let journal = engine.terminal.terminal_journal.unwrap();
     assert!(journal.retry_used && !journal.dispatch_started);
     assert_eq!(
-        engine.selection_bindings[&selection_export.cookie].coverage,
+        engine.selection.selection_bindings[&selection_export.cookie].coverage,
         SelectionCoverageState::OwnedClosed(NonZeroU64::new(1).unwrap()),
         "a retained retry does not invalidate the closed proof"
     );
@@ -196,11 +196,11 @@ fn terminal_predispatch_counter_failure_retains_the_exact_batch_for_one_retry() 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 3,
+        engine.loader.loader_records_accepted, 3,
         "the one retry dispatches the exact retained batch once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 }
 
@@ -215,9 +215,9 @@ fn an_exhausted_terminal_predispatch_retry_cleans_up_without_dispatching() {
     session.fail_counter_reads([false, true]);
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.terminal_journal.unwrap().retry_used);
+    assert!(engine.terminal.terminal_journal.unwrap().retry_used);
     assert_eq!(
-        engine.selection_bindings[&selection_export.cookie].coverage,
+        engine.selection.selection_bindings[&selection_export.cookie].coverage,
         SelectionCoverageState::OwnedClosed(NonZeroU64::new(1).unwrap())
     );
 
@@ -225,14 +225,14 @@ fn an_exhausted_terminal_predispatch_retry_cleans_up_without_dispatching() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "an exhausted retry never replays the records it dropped"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
     assert_eq!(
-        engine.selection_bindings[&selection_export.cookie].coverage,
+        engine.selection.selection_bindings[&selection_export.cookie].coverage,
         SelectionCoverageState::Uncovered
     );
 }
@@ -253,7 +253,7 @@ fn a_failed_owned_prearm_cleanup_uses_the_shared_predispatch_journal() {
     session.fail_counter_reads([true]);
     // A prior snapshot already authorized these hits, so only the routing
     // of the failed post-detach read is under test.
-    engine.counter_snapshot = session.counters;
+    engine.publish.counter_snapshot = session.counters;
     let mut pending_views = PendingViewRetirements::new();
 
     let error = engine
@@ -268,15 +268,15 @@ fn a_failed_owned_prearm_cleanup_uses_the_shared_predispatch_journal() {
 
     assert!(error.to_string().contains("mark-attached"), "{error:#}");
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "a failed post-detach counter snapshot dispatches nothing"
     );
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(batch.record_count(), 2);
     assert!(batch.complete());
     assert_eq!(batch.authority.exports, [terminal_export()]);
     assert_eq!(batch.tagged_owners(), [Some(owner), None]);
-    let journal = engine.terminal_journal.unwrap();
+    let journal = engine.terminal.terminal_journal.unwrap();
     assert!(journal.retry_used && !journal.dispatch_started);
     assert!(
         engine.loader_registry.is_tombstoned(owner),
@@ -286,11 +286,11 @@ fn a_failed_owned_prearm_cleanup_uses_the_shared_predispatch_journal() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 2,
+        engine.loader.loader_records_accepted, 2,
         "the shared retry dispatches the exact batch once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 }
 
@@ -321,10 +321,10 @@ fn a_failed_owned_prearm_drain_retains_its_dequeued_prefix() {
 
     assert!(error.to_string().contains("mark-attached"), "{error:#}");
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "an incomplete batch dispatches nothing"
     );
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(
         batch.record_count(),
         1,
@@ -343,11 +343,11 @@ fn a_failed_owned_prearm_drain_retains_its_dequeued_prefix() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 2,
+        engine.loader.loader_records_accepted, 2,
         "every dequeued record reached dispatch exactly once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 }
 
@@ -365,7 +365,7 @@ fn a_started_terminal_journal_retries_registry_cleanup_without_replaying_records
     );
     session.fail_counter_reads([false, true]);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert_eq!(engine.loader_records_accepted, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 0);
 
     // The tombstoned entry is gone before the retry, so the started journal
     // can never finish its cleanup.
@@ -373,23 +373,23 @@ fn a_started_terminal_journal_retries_registry_cleanup_without_replaying_records
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 2,
+        engine.loader.loader_records_accepted, 2,
         "the retry dispatched the exact batch once"
     );
-    assert!(engine.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
     assert!(
-        engine.terminal_journal.unwrap().dispatch_started,
+        engine.terminal.terminal_journal.unwrap().dispatch_started,
         "a failed registry removal keeps the started journal pending"
     );
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 2,
+        engine.loader.loader_records_accepted, 2,
         "a started journal repeats only its registry removal"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.unwrap().dispatch_started);
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.unwrap().dispatch_started);
 }
 
 #[test]

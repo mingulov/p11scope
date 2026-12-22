@@ -13,7 +13,7 @@ fn collected_graph_install_backing_refusal_swaps_nothing() {
     );
     assert!(
         case.engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("boxed")
             .pins
@@ -26,12 +26,12 @@ fn collected_graph_install_backing_refusal_swaps_nothing() {
     let slots = case.engine.plan.slots.clone();
     // Test-only seam: the backing sink is not ready at install.
     case.engine
-        .collected_graph
+        .graph.collected_graph
         .as_mut()
         .expect("boxed")
         .backing_storage = None;
     assert!(case.service(1).pending);
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert!(!graph.installed);
     // No half-swap: the pins loan is untouched and every canonical
@@ -57,11 +57,11 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     let mut case = graph_case_with_exit(true);
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Install)
     });
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::Closed));
     assert!(
         graph.removed.is_none(),
@@ -86,17 +86,17 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     // Reclaim drains both before Done, in bounded steps.
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Reclaim)
     });
     let mut rows_drained_in_reclaim = false;
     let mut selection_drained_in_reclaim = false;
     let reclaim_credits = drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
-        if engine.collected_graph.is_none() {
+        if engine.graph.collected_graph.is_none() {
             return true;
         }
-        let graph = engine.collected_graph.as_ref().expect("boxed");
+        let graph = engine.graph.collected_graph.as_ref().expect("boxed");
         assert_eq!(graph.phase, GraphPhase::Reclaim);
         if graph.removed_rows.is_empty() {
             rows_drained_in_reclaim = true;
@@ -107,7 +107,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         false
     });
     assert!(
-        case.engine.collected_graph.is_none(),
+        case.engine.graph.collected_graph.is_none(),
         "the graph reaches Done"
     );
     assert!(rows_drained_in_reclaim, "Reclaim drains the removed rows");
@@ -195,23 +195,23 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     assert_eq!(engine.plan.slots.len(), 96);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((0..40u32).map(ProcessViewId));
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Install)
     });
     let staged = engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("boxed")
         .removed_rows
@@ -224,11 +224,11 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     // The drain passes through a partial length: never whole at Done.
     let mut partial = false;
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
-        if engine.collected_graph.is_none() {
+        if engine.graph.collected_graph.is_none() {
             return true;
         }
         let len = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("boxed")
             .removed_rows
@@ -239,7 +239,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         false
     });
     assert!(
-        engine.collected_graph.is_none(),
+        engine.graph.collected_graph.is_none(),
         "the wide graph reaches Done"
     );
     assert!(
@@ -247,7 +247,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
         "the wide drain strides across credits (never whole at Done)"
     );
     assert!(engine.collected_graph_refused().is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 0);
 }
 
 #[test]
@@ -341,12 +341,12 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
     assert_eq!(multi.engine.modules, single.engine.modules);
     assert_eq!(multi.engine.plan.slots, single.engine.plan.slots);
     assert_eq!(
-        multi.engine.selection_claims.len(),
-        single.engine.selection_claims.len()
+        multi.engine.selection.selection_claims.len(),
+        single.engine.selection.selection_claims.len()
     );
     assert_eq!(
-        multi.engine.selection_tables.len(),
-        single.engine.selection_tables.len()
+        multi.engine.selection.selection_tables.len(),
+        single.engine.selection.selection_tables.len()
     );
     assert_eq!(multi.engine.tail_stats(), (0, 1));
     assert_eq!(single.engine.tail_stats(), (1, 0));
@@ -356,8 +356,8 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
     // keeps exactly its logical disclosure (no native call); the Multi
     // twin stays quiet.
     assert!(multi.engine.counters.object_skips.is_empty());
-    assert_eq!(multi.engine.collected_graph_reclaim_forgotten, 0);
-    assert_eq!(single.engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(multi.engine.graph.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(single.engine.graph.collected_graph_reclaim_forgotten, 0);
     assert_eq!(
         single
             .engine
@@ -419,7 +419,7 @@ fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
             .pinned
             .owned_timing_key(object)
             .expect("every sizing object has a timing key");
-        engine.selection_bindings.insert(
+        engine.selection.selection_bindings.insert(
             u64::from(index) + 1,
             SelectionBindingFact {
                 id: u64::from(index) + 1,
@@ -436,7 +436,7 @@ fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
                 coverage: SelectionCoverageState::OwnedOpen(generation),
             },
         );
-        engine.selection_claims.insert(
+        engine.selection.selection_claims.insert(
             SelectionClaimKey {
                 binding_id: u64::from(index) + 1,
                 view,
@@ -458,7 +458,7 @@ fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
                 object_path: format!("/sizing/provider-{index}.so"),
             },
         );
-        engine.selection_tables.insert(
+        engine.selection.selection_tables.insert(
             SelectionTableKey {
                 view,
                 provider,
@@ -548,7 +548,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
     assert_eq!(engine.plan.slots.len(), VIEWS as usize);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     // Hold the actual return close so even a worker which has not been
     // scheduled to finish cannot be mistaken for a stalled graph.
@@ -610,13 +610,13 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         .borrow_mut()
         .combine_slot_groups(&[&whole, &partial]);
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((0..VIEWS - 1).map(ProcessViewId));
     let original_plan = engine.plan.clone();
     let original_pins = engine.pinned.revision();
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativePoll)
     });
@@ -632,7 +632,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         assert!(outcome.pending && !outcome.progressed && !outcome.changed);
     }
     assert_eq!(
-        engine.collected_graph.as_ref().map(|graph| graph.phase),
+        engine.graph.collected_graph.as_ref().map(|graph| graph.phase),
         Some(GraphPhase::NativePoll)
     );
     assert_eq!(

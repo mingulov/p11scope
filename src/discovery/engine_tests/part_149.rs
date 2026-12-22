@@ -73,13 +73,13 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut incoming.clone(), &[proof()]);
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "the module persists despite the alias refusal"
     );
@@ -113,7 +113,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     // through them. Phase separation first: earlier binds filed
     // their own rows, so the retire step below must file its own.
     engine.counters.object_skips.clear();
-    let learned = engine.run_learned_modules.clone();
+    let learned = engine.learn.run_learned_modules.clone();
     engine.pinned.prove_scanned_entries_for_test(&learned);
     let baseline = engine
         .live_candidate_with_pending(
@@ -500,7 +500,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         for index in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
             let mut stored = module.clone();
             stored.key = overlay_key(100 + index as u64);
-            engine.run_learned_modules.push(stored);
+            engine.learn.run_learned_modules.push(stored);
         }
         let mut pins = PinnedObjects::empty();
         assert!(engine.budget_charge_for_test(WORK_CEILING - 1));
@@ -560,7 +560,7 @@ fn run_learned_rejected_dependency_keeps_valid_entries() {
     );
     let badkey = overlay_key(99);
     assert_ne!(key, badkey, "the forwarded dependency names another file");
-    engine.run_learned_modules[0].tables[0]
+    engine.learn.run_learned_modules[0].tables[0]
         .entries
         .push(ScannedEntry {
             name: "C_Login",
@@ -617,7 +617,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -661,9 +661,9 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
         "the candidate staged (the prompt path runs)"
     );
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "no refresh is attempted past a full queue: {} owed intents",
-        engine.retirement_intents.len(),
+        engine.retire.retirement_intents.len(),
     );
     for sleeper in sleepers {
         sleeper.close();

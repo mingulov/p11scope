@@ -24,7 +24,7 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -61,7 +61,7 @@ fn module_only_owned_prearm_never_arms_loader() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -115,7 +115,7 @@ fn module_only_owned_revalidate_never_falls_back() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(child.pid());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -142,7 +142,7 @@ fn engine_retains_pid_reports_live_views_only() {
         !engine.retains_pid(std::process::id()),
         "an empty engine retains nothing"
     );
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -171,7 +171,7 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
         engine.pid_target_pin(std::process::id()).is_none(),
         "an empty engine holds no pin"
     );
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -194,7 +194,7 @@ fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -243,35 +243,35 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Unbounded run budget: this test pins exact per-run scan counts,
     // and a wall budget is inherently load-sensitive (the budget
     // mechanism itself is pinned separately with a tight budget).
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     engine.owned_tree_watch(Some(1_000));
     assert_eq!(
-        engine.owned_watch_unproven.len(),
+        engine.owned_watch.owned_watch_unproven.len(),
         2,
         "unseen members join the rescan rotation"
     );
     assert!(
-        engine.owned_watch_seen.contains_key(&me)
-            && engine.owned_watch_seen.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_seen.contains_key(&me)
+            && engine.owned_watch.owned_watch_seen.contains_key(&sleeper.pid()),
         "noticed members take first-seen times"
     );
     assert!(
-        engine.refresh_queue.is_empty() && engine.newcomer_first_seen.is_empty(),
+        engine.refresh_queue.is_empty() && engine.newcomer.newcomer_first_seen.is_empty(),
         "the watch never queues frame work nor marks (exits gap exactly)"
     );
     // Newest plus oldest scan per run (neither maps a provider, so
     // both stay unproven for the rotation).
     let scanned: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scanned, 2, "newest plus oldest scan per watch run");
-    assert!(engine.pending_learned.is_empty(), "no proof, no staging");
+    assert!(engine.learn.pending_learned.is_empty(), "no proof, no staging");
     // Within the throttle window nothing reruns.
     engine.owned_tree_watch(Some(1_000 + 1_000_000));
     let rerun: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
@@ -279,14 +279,14 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Past the window the rotation scans both members again.
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     let rotated: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(rotated, 4, "the rotation advances past the throttle");
     assert!(
         engine
-            .owned_watch_unproven
+            .owned_watch.owned_watch_unproven
             .values()
             .all(|entry| entry.scans == 2),
         "fair rotation reaches every member"
@@ -294,17 +294,17 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Scopes the run does not own stay quiet (increasing clocks so
     // the throttle cannot vacate the gate assertions).
     engine.owned_run_pid = None;
-    engine.owned_watch_unproven.clear();
+    engine.owned_watch.owned_watch_unproven.clear();
     engine.owned_tree_watch(Some(100_000_000));
     assert!(
-        engine.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_unproven.is_empty(),
         "an unowned cgroup scope stays quiet"
     );
     engine.owned_run_pid = Some(me);
     engine.scope = Scope::Pid(me);
     engine.owned_tree_watch(Some(200_000_000));
     assert!(
-        engine.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_unproven.is_empty(),
         "a degraded exact-PID run has no tree to watch"
     );
     sleeper.close();
@@ -327,26 +327,26 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        !engine.owned_watch_unproven.contains_key(&me),
+        !engine.owned_watch.owned_watch_unproven.contains_key(&me),
         "a retained member stays with the frames"
     );
     assert!(
-        engine.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
         "an unretained member joins the rotation"
     );
     assert_eq!(
-        engine.owned_watch_unproven[&sleeper.pid()].scans,
+        engine.owned_watch.owned_watch_unproven[&sleeper.pid()].scans,
         1,
         "one member scans once when newest and oldest coincide"
     );
     assert!(
-        !engine.owned_watch_seen.contains_key(&me),
+        !engine.owned_watch.owned_watch_seen.contains_key(&me),
         "a retained member is never noticed"
     );
     // A member that leaves the tree drops at the next run.
@@ -354,7 +354,7 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
         .expect("rewrite cgroup.procs");
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     assert!(
-        engine.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_unproven.is_empty(),
         "a departed member leaves the rotation"
     );
     // A member that never proves a provider ages out at the horizon,
@@ -367,12 +367,12 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     let rejoined = 1_000 + 2 * OWNED_WATCH_SCAN_MIN_NS;
     engine.owned_tree_watch(Some(rejoined));
     assert!(
-        engine.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
         "the member rejoins while live"
     );
     engine.owned_tree_watch(Some(rejoined + OWNED_WATCH_RESCAN_HORIZON_NS));
     assert!(
-        engine.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_unproven.is_empty(),
         "an unproven member ages out at the horizon"
     );
     sleeper.close();
@@ -401,7 +401,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -410,11 +410,11 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     // The ghost was noticed (fail-closed user) then dropped from rotation
     // when its view failed to open — but its first-seen stays.
     assert!(
-        !engine.owned_watch_unproven.contains_key(&ghost),
+        !engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
         "an unopenable member leaves rotation at once"
     );
     assert_eq!(
-        engine.owned_watch_seen.get(&ghost).copied(),
+        engine.owned_watch.owned_watch_seen.get(&ghost).copied(),
         Some(first),
         "the first notice takes the clock"
     );
@@ -423,20 +423,20 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     let later = first + OWNED_WATCH_SCAN_MIN_NS;
     engine.owned_tree_watch(Some(later));
     assert_eq!(
-        engine.owned_watch_seen.get(&ghost).copied(),
+        engine.owned_watch.owned_watch_seen.get(&ghost).copied(),
         Some(first),
         "a re-noticed member keeps its original first-seen time"
     );
     // And it still ages out at the horizon from the original clock.
     engine.owned_tree_watch(Some(first + OWNED_WATCH_RESCAN_HORIZON_NS));
     assert!(
-        !engine.owned_watch_seen.contains_key(&ghost)
+        !engine.owned_watch.owned_watch_seen.contains_key(&ghost)
             || engine
-                .owned_watch_seen
+                .owned_watch.owned_watch_seen
                 .get(&ghost)
                 .is_some_and(|seen| *seen == first),
         "the ghost never refreshes past the horizon: {:?}",
-        engine.owned_watch_seen.get(&ghost)
+        engine.owned_watch.owned_watch_seen.get(&ghost)
     );
 }
 /// An unproven member that scans clean backs off: after two prompt
@@ -463,13 +463,13 @@ fn owned_tree_watch_backs_off_unproductive_members() {
     engine.owned_run_pid = Some(me);
     // Unbounded run budget: this test pins exact per-run scan counts,
     // and a wall budget is inherently load-sensitive.
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     // Every member counts as expensive here: this test pins the backoff
     // itself (cheap members keep the cadence, pinned separately).
-    engine.owned_watch_cheap_scan_bytes = 0;
+    engine.owned_watch.owned_watch_cheap_scan_bytes = 0;
     let scans = |engine: &Engine| {
         engine
-            .owned_watch_unproven
+            .owned_watch.owned_watch_unproven
             .values()
             .map(|entry| entry.scans)
             .sum::<u32>()
@@ -519,7 +519,7 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_file_bytes() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
@@ -529,14 +529,14 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_file_bytes() {
         "the first visit reads file bytes (non-vacuous): {io_after_first}"
     );
     let scans_after_first: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans_after_first, 1, "one visit after the first run");
     engine.owned_tree_watch(Some(first + OWNED_WATCH_SCAN_MIN_NS));
     let scans_after_second: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
@@ -576,7 +576,7 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_provider_metadata() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
     let count_first = std::rc::Rc::new(std::cell::Cell::new(0u32));
@@ -673,7 +673,7 @@ fn owned_tree_watch_repeat_after_file_overwrite_rereads_the_file() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
@@ -721,7 +721,7 @@ fn owned_tree_watch_repeat_getter_match_takes_full_path() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     engine
         .budget
         .set_getter_objects(vec![(exe.dev(), exe.ino())]);
@@ -869,7 +869,7 @@ fn owned_tree_watch_repeat_counts_its_hits() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));

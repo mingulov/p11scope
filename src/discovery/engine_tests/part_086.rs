@@ -15,7 +15,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     // Their exact scan/work costs prove pressure adds no extra charge.
     let (mut oracle_fixture, mut oracle, _oarmed, _orecord, mut oracle_session) =
         armed_seed_route(1);
-    oracle.frame_work_budget_ns = u64::MAX;
+    oracle.frame.frame_work_budget_ns = u64::MAX;
     // The exact scan/work pins below assert in-frame pressure outcomes:
     // hold the tick quantum's wall clock like RefreshFairnessFixture does,
     // so a loaded runner cannot defer the service pass past the 200ms
@@ -34,7 +34,7 @@ fn pressure_services_unprotected_request_before_original_head() {
             .views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    oracle.next_view_id = 3;
+    oracle.view_ids.next_view_id = 3;
     assert!(oracle.request_refresh_consumed(oracle_pid, Some(1_000)));
     assert!(oracle.request_refresh_consumed(oracle_decoy, Some(1_100)));
     assert!(oracle.request_refresh_consumed(oracle_peer, Some(1_200)));
@@ -55,7 +55,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     let oracle_decoy_before = oracle.refresh_queue[&oracle_decoy].clone();
     let oracle_cold_cache = oracle.budget.retained_counts().exports;
     assert_eq!(oracle_cold_cache, 0, "the bare refusal starts cold");
-    let oracle_scans_before = oracle.deep_scans;
+    let oracle_scans_before = oracle.turnover.deep_scans;
     let oracle_work_before = oracle.budget.work_units_count();
     oracle_session.refuse_preflights([true]);
     let refused = oracle
@@ -75,7 +75,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         )
         .expect("the bare decoy refusal completes");
     assert!(refused.attempted, "the bare refusal ran a real attempt");
-    assert_eq!(oracle.deep_scans, oracle_scans_before + 1);
+    assert_eq!(oracle.turnover.deep_scans, oracle_scans_before + 1);
     assert_eq!(
         oracle.refresh_queue.get(&oracle_decoy),
         Some(&oracle_decoy_before),
@@ -94,7 +94,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     let oracle_refusal_work_delta = oracle.budget.work_units_count() - oracle_work_before;
     assert!(oracle_refusal_work_delta > 0);
     oracle_session.refuse_preflights([false, false]);
-    let oracle_scans_before = oracle.deep_scans;
+    let oracle_scans_before = oracle.turnover.deep_scans;
     let oracle_work_before = oracle.budget.work_units_count();
     let oracle_outcome = oracle
         .pressure_service_pass(
@@ -130,7 +130,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         "the empty oracle session diverts nothing"
     );
     assert_eq!(
-        oracle.deep_scans,
+        oracle.turnover.deep_scans,
         oracle_scans_before + 2,
         "one ordinary completion scans candidate plus setup"
     );
@@ -158,7 +158,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     // rescan, rearm and publication). The armed seed request stays
     // protected and is never selected.
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     // Same in-frame hold as the oracle above: the episode pins exact
     // scans, attempts and work deltas, not scheduler wall time.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -183,7 +183,7 @@ fn pressure_services_unprotected_request_before_original_head() {
             .views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.next_view_id = 3;
+    engine.view_ids.next_view_id = 3;
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
@@ -226,7 +226,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     };
     let serial_before = engine.refresh_queue.last_serial_for_test();
     let work_before = engine.budget.work_units_count();
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
     let arms_before = engine.loader_arms();
     let head_pid = 6_000_000u32;
     let head = refresh_exec(head_pid);
@@ -275,13 +275,13 @@ fn pressure_services_unprotected_request_before_original_head() {
         !engine.refresh_queue.contains_key(&head_pid),
         "the head waits parked while rotation continues"
     );
-    assert_eq!(engine.pressure_service_passes, 1);
+    assert_eq!(engine.pressure.pressure_service_passes, 1);
     assert_eq!(
-        engine.pressure_attempts, 1,
+        engine.pressure.pressure_attempts, 1,
         "the refused rescan is a real attempt"
     );
     assert_eq!(
-        engine.deep_scans,
+        engine.turnover.deep_scans,
         scans_before + 1,
         "exactly the selected rescan ran"
     );
@@ -304,14 +304,14 @@ fn pressure_services_unprotected_request_before_original_head() {
     unrelated_unchanged(&engine);
     assert_eq!(
         engine
-            .pressure_episode
+            .pressure.pressure_episode
             .as_ref()
             .map(|episode| episode.ruled_out.clone()),
         Some(BTreeSet::from([decoy])),
         "one rotation rules out exactly the refused entry"
     );
     assert!(
-        engine.pressure_rotation_pending,
+        engine.pressure.pressure_rotation_pending,
         "rotation continues past the refused entry"
     );
     assert_eq!(
@@ -349,19 +349,19 @@ fn pressure_services_unprotected_request_before_original_head() {
         engine.pending_discovery_records.is_empty(),
         "nothing waits parked after the head settles"
     );
-    assert_eq!(engine.pressure_service_passes, 2);
+    assert_eq!(engine.pressure.pressure_service_passes, 2);
     assert_eq!(
-        engine.pressure_attempts, 2,
+        engine.pressure.pressure_attempts, 2,
         "the successful completion is a real attempt"
     );
     assert_eq!(
-        engine.deep_scans,
+        engine.turnover.deep_scans,
         scans_before + 3,
         "one refused rescan plus the ordinary two-scan completion"
     );
     assert_eq!(engine.discovery_truncated, 0, "service loses nothing");
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "no dropped age was recorded"
     );
     let head_request = engine
@@ -409,11 +409,11 @@ fn pressure_services_unprotected_request_before_original_head() {
     );
     unrelated_unchanged(&engine);
     assert!(
-        engine.pressure_episode.is_none(),
+        engine.pressure.pressure_episode.is_none(),
         "the settled head discards its episode"
     );
     assert!(
-        !engine.pressure_rotation_pending,
+        !engine.pressure.pressure_rotation_pending,
         "no rotation outlives its head"
     );
     let work_after_second = engine.budget.work_units_count();
@@ -444,7 +444,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         .expect("the suffix renewals keep the batch alive");
     assert!(records.is_empty(), "every renewal dispatched");
     assert_eq!(engine.discovery_truncated, 0, "renewals refuse nothing");
-    assert_eq!(engine.deep_scans, scans_before + 3, "renewals scan nothing");
+    assert_eq!(engine.turnover.deep_scans, scans_before + 3, "renewals scan nothing");
     assert_eq!(
         engine.budget.work_units_count(),
         work_after_second,
@@ -498,7 +498,7 @@ fn pressure_services_unprotected_request_before_original_head() {
 fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
     let mut fixture = RefreshFairnessFixture::new();
     let retained_pid = fixture.engine.views[0].pid();
-    fixture.engine.frame_work_budget_ns = u64::MAX;
+    fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     // Fresh H1 baseline: no ordinary tick has run, so every cursor starts
     // absent and the alternation starts at its default.
     assert_eq!(fixture.engine.scheduler.cursor_for_test(), None);
@@ -523,7 +523,7 @@ fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
     let retained_order_before = fixture.engine.scheduler.retained_view_order(&[3, 5, 7]);
     let poll_order_before = fixture.engine.scheduler.poll_order(&[3, 5, 7]);
     let alternation_before = fixture.engine.scheduler.newcomers_first(true, true);
-    let scans_before = fixture.engine.deep_scans;
+    let scans_before = fixture.engine.turnover.deep_scans;
     let arms_before = fixture.engine.loader_arms();
     let head_pid = 6_000_000u32;
     let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(exec_record_for(head_pid))
@@ -552,12 +552,12 @@ fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
     assert!(records.is_empty(), "the serviced prefix fully dispatched");
     let engine = &fixture.engine;
     assert_eq!(
-        engine.pressure_service_passes, 1,
+        engine.pressure.pressure_service_passes, 1,
         "the episode ran its positive service pass"
     );
-    assert_eq!(engine.pressure_attempts, 1);
+    assert_eq!(engine.pressure.pressure_attempts, 1);
     assert!(
-        engine.deep_scans > scans_before,
+        engine.turnover.deep_scans > scans_before,
         "the service pass rescanned the live provider view"
     );
     assert!(
@@ -646,7 +646,7 @@ fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
 #[test]
 fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
     let (_fixture, mut engine, armed, loader_record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let pid = engine.views[0].pid();
     // A pending terminal journal plus an incomplete batch holding a
     // selection record under terminal authority. The owner is synthetic —
@@ -675,10 +675,10 @@ fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
     // the fake requests are unprotected stale entries, of which the service
     // completes exactly its lowest selection.
     let real_before = engine.refresh_queue[&pid].clone();
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
     // A drain would snapshot the session's loader-hit counter; the direct
     // pass sets the same authority explicitly.
-    engine.counter_snapshot.loader_hits = 1;
+    engine.publish.counter_snapshot.loader_hits = 1;
     let head_pid = 6_000_000u32;
     let mut head = exec_record_for(head_pid);
     head.hook_ts_ns = u64::MAX;
@@ -733,15 +733,15 @@ fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
         "the unselected unprotected request is retained, not cleared"
     );
     assert_eq!(
-        engine.pressure_service_passes, 1,
+        engine.pressure.pressure_service_passes, 1,
         "one head episode runs exactly one service pass"
     );
     assert_eq!(
-        engine.pressure_attempts, 1,
+        engine.pressure.pressure_attempts, 1,
         "the stale completion is the episode's one real attempt"
     );
     assert_eq!(
-        engine.deep_scans,
+        engine.turnover.deep_scans,
         scans_before + 1,
         "the only scan is the parked loader's validation dispatch, not service"
     );
@@ -751,7 +751,7 @@ fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
         "the protected live request keeps its serial and age across service"
     );
     assert_eq!(
-        engine.loader_records_accepted, 1,
+        engine.loader.loader_records_accepted, 1,
         "the parked loader record still validated against its live context"
     );
     assert!(
@@ -759,7 +759,7 @@ fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
         "the armed context survived the service pass"
     );
     assert!(
-        engine.terminal_journal.is_some(),
+        engine.terminal.terminal_journal.is_some(),
         "the pending terminal journal survived the service pass"
     );
     let batch = engine

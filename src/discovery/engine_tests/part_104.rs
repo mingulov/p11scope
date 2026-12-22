@@ -26,15 +26,15 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
                 .is_none()
         );
     }
-    assert_eq!(engine.pending_leader_exit_views.len(), 2);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
     let retained = std::mem::take(&mut engine.views);
     for _ in 0..2 {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         assert!(outcome.pending);
-        assert_eq!(engine.pending_leader_exit_views.len(), 2);
-        assert_eq!(engine.task_uprobe_link_losses, 0);
+        assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     }
     engine.views = retained;
     for guard in &mut guards {
@@ -46,7 +46,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
             .iter()
             .all(|view| view.original_exited() == Ok(true))
     );
-    let scans = engine.deep_scans;
+    let scans = engine.turnover.deep_scans;
     let mut completed = false;
     for _ in 0..32 {
         let outcome = engine
@@ -61,8 +61,8 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
         completed,
         "the restored exits must retire on the second pass"
     );
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.pending_leader_exit_order.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert!(
         engine
             .views
@@ -70,11 +70,11 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
             .all(|owner| !views.contains(&owner.id()))
     );
     assert!(!engine.expected_target_exit());
-    assert_eq!(engine.task_uprobe_link_losses, 0);
-    assert_eq!(engine.deep_scans, scans);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
+    assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
     assert!(
-        engine.retired_view_ids.is_empty(),
+        engine.view_ids.retired_view_ids.is_empty(),
         "no ID returns to the free list at Q"
     );
     let quiet = engine
@@ -88,14 +88,14 @@ fn collected_finish_sticky_counters_invalidate_once() {
     let mut engine = Engine::empty();
     let mut session = ScriptedSession::default();
     session.counters.ring_loss = 1;
-    let before = engine.facts_revision;
+    let before = engine.publish.facts_revision;
     for _ in 0..8 {
         engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
     }
-    assert_eq!(engine.facts_revision, before + 1);
-    assert_eq!(engine.counter_snapshot.ring_loss, 1);
+    assert_eq!(engine.publish.facts_revision, before + 1);
+    assert_eq!(engine.publish.counter_snapshot.ring_loss, 1);
     assert_eq!(
         engine
             .counters
@@ -117,7 +117,7 @@ fn collected_finish_names_check_is_bounded() {
     for id in 1u64..=130 {
         assert!(
             engine
-                .selection_bindings
+                .selection.selection_bindings
                 .insert(
                     id,
                     SelectionBindingFact {
@@ -138,15 +138,15 @@ fn collected_finish_names_check_is_bounded() {
                 .is_none()
         );
     }
-    assert!(engine.pending_retirements.insert(view));
+    assert!(engine.retire.pending_retirements.insert(view));
     let mut session = ScriptedSession::default();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(outcome.pending);
     assert!(outcome.progressed);
-    assert!(engine.collected_graph_requested);
-    assert_eq!(engine.collected_graphs_created, 0);
+    assert!(engine.graph.collected_graph_requested);
+    assert_eq!(engine.graph.collected_graphs_created, 0);
     assert!(engine.names_inspected_for_test() <= GRAPH_STRIDE);
 }
 
@@ -162,7 +162,7 @@ fn collected_finish_names_check_small_world_settles_without_graph() {
     for id in 1u64..=3 {
         assert!(
             engine
-                .selection_bindings
+                .selection.selection_bindings
                 .insert(
                     id,
                     SelectionBindingFact {
@@ -183,16 +183,16 @@ fn collected_finish_names_check_small_world_settles_without_graph() {
                 .is_none()
         );
     }
-    assert!(engine.pending_retirements.insert(view));
+    assert!(engine.retire.pending_retirements.insert(view));
     let mut session = ScriptedSession::default();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(!outcome.pending);
     assert!(outcome.progressed);
-    assert!(!engine.collected_graph_requested);
-    assert!(engine.pending_retirements.is_empty());
-    assert_eq!(engine.collected_graphs_created, 0);
+    assert!(!engine.graph.collected_graph_requested);
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert_eq!(engine.graph.collected_graphs_created, 0);
     assert_eq!(engine.names_inspected_for_test(), 3);
 }
 
@@ -416,7 +416,7 @@ fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
     let stale = ProcessView::open(ProcessViewId(90), std::process::id()).unwrap();
     let survivor = ProcessView::open(ProcessViewId(91), std::process::id()).unwrap();
     let mut engine = lifecycle_discovered(vec![stale, survivor]);
-    engine.base_counters.noise.note_skip(
+    engine.cgroup.base_counters.noise.note_skip(
         "process view",
         "the process generation could not be retained: gone",
     );
@@ -448,7 +448,7 @@ fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
         "the stale flush clears the live accumulator"
     );
     assert!(
-        engine.base_counters.noise.is_empty(),
+        engine.cgroup.base_counters.noise.is_empty(),
         "the stale flush clears the base accumulator"
     );
     engine.counters.noise.note_skip(
@@ -478,7 +478,7 @@ fn drive_engine_graph_to_phase(
     // Check-before-service: the graph may already sit at the phase,
     // and one more credit would move it past.
     if engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .is_some_and(|graph| graph.phase == phase)
     {
@@ -486,7 +486,7 @@ fn drive_engine_graph_to_phase(
     }
     drive_graph_until(engine, session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == phase)
     });
@@ -507,16 +507,16 @@ fn engine_with_ready_graph_intent() -> (
     let mut session = ScriptedSession::default();
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(view, RetirementCause::ExpectedRemoval)
             .is_none()
     );
-    assert!(engine.ready_expected_removals.insert(view));
+    assert!(engine.retire.ready_expected_removals.insert(view));
     let first = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(first.pending);
-    assert!(engine.collected_graph_requested);
+    assert!(engine.graph.collected_graph_requested);
     (guard, engine, session, view)
 }
 
@@ -528,11 +528,11 @@ fn collected_graph_storage_refusal_keeps_originals() {
     let slots = engine.plan.slots.clone();
     let views: Vec<ProcessViewId> = engine.views.iter().map(|owner| owner.id()).collect();
     let modules = engine.modules.clone();
-    let charged = engine.collected_test_pool.snapshot().charged_bytes;
-    let refused_before = engine.collected_test_pool.snapshot().refused;
+    let charged = engine.graph.collected_test_pool.snapshot().charged_bytes;
+    let refused_before = engine.graph.collected_test_pool.snapshot().refused;
     // One-short: the pool pays nothing beyond its current charge, so the
     // pins copy's first reservation refuses.
-    engine.collected_test_pool.reference_set_limit(charged);
+    engine.graph.collected_test_pool.reference_set_limit(charged);
     let mut verdict = None;
     let mut last_pending = false;
     for _ in 0..64 {
@@ -541,7 +541,7 @@ fn collected_graph_storage_refusal_keeps_originals() {
             .unwrap();
         last_pending = outcome.pending;
         verdict = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict);
         if verdict.is_some() {
@@ -555,7 +555,7 @@ fn collected_graph_storage_refusal_keeps_originals() {
     );
     assert!(last_pending);
     let graph = engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("refused graph stays boxed");
     assert!(
@@ -573,12 +573,12 @@ fn collected_graph_storage_refusal_keeps_originals() {
         views
     );
     assert_eq!(engine.modules, modules);
-    assert!(engine.pending_retirements.contains(&view));
+    assert!(engine.retire.pending_retirements.contains(&view));
     let probe = engine.allocate_view_id().unwrap();
     assert_ne!(probe, view, "the original ID stays held");
     engine.release_view_id(probe);
     assert!(
-        engine.collected_test_pool.snapshot().refused > refused_before,
+        engine.graph.collected_test_pool.snapshot().refused > refused_before,
         "the one-short pool must record the refusal"
     );
     for _ in 0..4 {
@@ -589,7 +589,7 @@ fn collected_graph_storage_refusal_keeps_originals() {
     }
     assert_eq!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict),
         Some(Verdict::RefusedUntouched)
@@ -609,11 +609,11 @@ fn graph_case_to_native_pending(limit: Option<usize>) -> (usize, usize) {
         &collected_finish_leader_exit(case.child.pid()),
         &mut PendingViewRetirements::new(),
     );
-    assert!(case.engine.pending_leader_exit_views.contains(&case.view));
+    assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&case.view));
     // Released up front: the closer never blocks the drive to Pending.
     case.release();
     if let Some(limit) = limit {
-        case.engine.collected_test_pool.reference_set_limit(limit);
+        case.engine.graph.collected_test_pool.reference_set_limit(limit);
     }
     drive_graph_until(&mut case.engine, &mut case.session, |_, session, _| {
         session.global_retirement.as_ref().unwrap().borrow().begins == 1
@@ -627,7 +627,7 @@ fn graph_case_to_native_pending(limit: Option<usize>) -> (usize, usize) {
         .begins;
     let peak = case
         .engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .snapshot()
         .peak_charged_bytes;
     (begins, peak)
@@ -663,7 +663,7 @@ fn collected_graph_selection_reserves_before_inserting() {
         engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
-        let graph = engine.collected_graph.as_ref().expect("boxed");
+        let graph = engine.graph.collected_graph.as_ref().expect("boxed");
         if graph.phase != GraphPhase::Selection {
             break;
         }
@@ -681,7 +681,7 @@ fn collected_graph_selection_reserves_before_inserting() {
     assert!(reserved, "Selection reserves before inserting");
     // The sealed selection still carries the retirement to Pins.
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Pins);
-    let graph = engine.collected_graph.as_ref().expect("boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("boxed");
     assert!(
         graph
             .selection
@@ -698,8 +698,8 @@ fn collected_graph_selection_reserve_refusal_inserts_nothing() {
     // unchanged (nothing was inserted before the reserve).
     let (_guard, mut engine, mut session, view) = engine_with_ready_graph_intent();
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Selection);
-    let charged = engine.collected_test_pool.snapshot().charged_bytes;
-    engine.collected_test_pool.reference_set_limit(charged);
+    let charged = engine.graph.collected_test_pool.snapshot().charged_bytes;
+    engine.graph.collected_test_pool.reference_set_limit(charged);
     let mut verdict = None;
     for _ in 0..64 {
         let outcome = engine
@@ -707,7 +707,7 @@ fn collected_graph_selection_reserve_refusal_inserts_nothing() {
             .unwrap();
         assert!(outcome.pending);
         verdict = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict);
         if verdict.is_some() {
@@ -715,13 +715,13 @@ fn collected_graph_selection_reserve_refusal_inserts_nothing() {
         }
     }
     assert_eq!(verdict, Some(Verdict::RefusedUntouched));
-    let graph = engine.collected_graph.as_ref().expect("boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("boxed");
     assert!(
         graph.sel_retired.is_empty() && graph.sel_rejected.is_empty(),
         "a refused reservation inserts nothing"
     );
     assert!(graph.selection.is_none());
-    assert!(engine.pending_retirements.contains(&view));
+    assert!(engine.retire.pending_retirements.contains(&view));
 }
 
 #[test]
@@ -737,7 +737,7 @@ fn collected_graph_source_change_before_native_is_refused_untouched() {
         .unwrap();
     assert!(outcome.pending);
     let graph = engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("refused graph stays boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedUntouched));
@@ -755,7 +755,7 @@ fn collected_graph_source_change_before_native_is_refused_untouched() {
             .iter()
             .any(|module| module.scanned.view == view)
     );
-    assert!(engine.pending_retirements.contains(&view));
+    assert!(engine.retire.pending_retirements.contains(&view));
     let probe = engine.allocate_view_id().unwrap();
     assert_ne!(probe, view, "the original ID stays held");
     engine.release_view_id(probe);

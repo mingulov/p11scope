@@ -155,10 +155,10 @@ impl Engine {
             corroboration: self.counters.corroboration.clone(),
             manifest_fallbacks: self.counters.manifest_fallbacks.clone(),
             views: self.views.iter().map(ProcessView::id).collect(),
-            next_selection_binding_id: self.next_selection_binding_id,
-            selection_bindings: self.selection_bindings.clone(),
-            selection_claims: self.selection_claims.clone(),
-            selection_tables: self.selection_tables.clone(),
+            next_selection_binding_id: self.selection.next_selection_binding_id,
+            selection_bindings: self.selection.selection_bindings.clone(),
+            selection_claims: self.selection.selection_claims.clone(),
+            selection_tables: self.selection.selection_tables.clone(),
         }
     }
 
@@ -171,10 +171,10 @@ impl Engine {
             self.capture_facts.rollback_stage();
             return Err(error);
         }
-        self.next_selection_binding_id = Some(1);
-        self.selection_bindings.clear();
-        self.selection_claims.clear();
-        self.selection_tables.clear();
+        self.selection.next_selection_binding_id = Some(1);
+        self.selection.selection_bindings.clear();
+        self.selection.selection_claims.clear();
+        self.selection.selection_tables.clear();
         Ok(snapshot)
     }
 
@@ -238,15 +238,17 @@ impl Engine {
         self.counters.manifest_fallbacks = snapshot.manifest_fallbacks;
         // A restored snapshot bypasses the rebuild: committed state is no
         // longer provably what a rebuild produces.
-        self.plan_rebuild_stable = false;
+        self.publish.plan_rebuild_stable = false;
         self.note_facts_mutated();
-        self.next_selection_binding_id = snapshot.next_selection_binding_id;
-        self.selection_bindings = snapshot.selection_bindings;
-        self.selection_claims = snapshot.selection_claims;
-        self.selection_claims
+        self.selection.next_selection_binding_id = snapshot.next_selection_binding_id;
+        self.selection.selection_bindings = snapshot.selection_bindings;
+        self.selection.selection_claims = snapshot.selection_claims;
+        self.selection
+            .selection_claims
             .retain(|claim, _| !removed_views.contains(&claim.view));
-        self.selection_tables = snapshot.selection_tables;
-        self.selection_tables
+        self.selection.selection_tables = snapshot.selection_tables;
+        self.selection
+            .selection_tables
             .retain(|table, _| !removed_views.contains(&table.view));
         if removed_views.is_empty() {
             self.discovery = snapshot.discovery;
@@ -257,8 +259,8 @@ impl Engine {
                 &self.plan,
                 &self.pinned,
                 &self.counters,
-                &self.prearm,
-                &self.learned_notes,
+                &self.prearm_watch.prearm,
+                &self.learn.learned_notes,
             );
             self.discovery = discovery;
             for gap in pin_gaps {
@@ -296,7 +298,7 @@ impl Engine {
         // shared with another view. Retire the binding itself before dropping
         // this view's claims so delayed records cannot reuse its capture-local
         // ID while the surviving owner keeps the shared slot attached.
-        for binding in self.selection_bindings.values_mut() {
+        for binding in self.selection.selection_bindings.values_mut() {
             if stale_views.contains(&binding.view) {
                 binding.retired = true;
                 binding.coverage.retire();
@@ -345,7 +347,7 @@ impl Engine {
                     file_offset: target.file_offset,
                 })
                 .collect();
-        let broad_admit = self.broad_admit;
+        let broad_admit = self.selection.broad_admit;
         let inventory_plan = self.plan.rebuild_from_sources_broad(
             &cleaned_modules,
             &self.manifests,
@@ -449,7 +451,7 @@ impl Engine {
             std::slice::from_ref(lowered),
             &mut self.budget,
             None,
-            &mut self.handle_table,
+            &mut self.handles.handle_table,
             DeferredReason::Live,
         );
         self.stage_timings.span(
@@ -475,7 +477,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
-        if self.collected_finish_actions.is_some() {
+        if self.graph.collected_finish_actions.is_some() {
             self.mark_partial(
                 "live export discovery",
                 "a publication lowered after the terminal stop was not admitted; its objects were not pinned",

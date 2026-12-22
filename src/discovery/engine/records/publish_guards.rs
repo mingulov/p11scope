@@ -30,6 +30,7 @@ impl Engine {
         }
         if record.kind == DISCOVERY_KIND_INTERFACE_RETURN {
             let narrowed = self
+                .selection
                 .selection_bindings
                 .get(&record.binding_id)
                 .and_then(|binding| self.views.iter().find(|view| view.id() == binding.view))
@@ -58,6 +59,7 @@ impl Engine {
             |(view, _)| {
                 !matches!(self.scope, Scope::Cgroup { .. })
                     || self
+                        .cgroup
                         .admitted_cgroup_views
                         .get(view)
                         .is_some_and(|admission| {

@@ -75,7 +75,7 @@ fn cgroup_refresh_admit_first() -> (
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
     let first = b1_softhsm_holder();
@@ -161,22 +161,22 @@ fn cgroup_refresh_until_cover_counted(
     session: &mut ScriptedSession,
 ) -> Vec<usize> {
     let mut counts = Vec::new();
-    engine.capture_candidates_for_test = true;
+    engine.apply_knobs.capture_candidates_for_test = true;
     for _ in 0..6 {
-        engine.captured_candidates_for_test.clear();
+        engine.apply_knobs.captured_candidates_for_test.clear();
         refresh_inventory_with(engine, session);
-        counts.push(engine.captured_candidates_for_test.len());
+        counts.push(engine.apply_knobs.captured_candidates_for_test.len());
         if engine
             .plan
             .slots
             .iter()
             .any(|slot| engine.plan.is_active(slot.index))
         {
-            engine.capture_candidates_for_test = false;
+            engine.apply_knobs.capture_candidates_for_test = false;
             return counts;
         }
     }
-    engine.capture_candidates_for_test = false;
+    engine.apply_knobs.capture_candidates_for_test = false;
     // Fail loudly with the typed evidence: per-tick apply counts plus the
     // state that tells a refused scan (mapping-changed skips with an
     // admitted-but-empty view) from a starved admission (no applies at
@@ -223,7 +223,7 @@ fn cgroup_refresh_admit_and_reattach_promotes_parked_retire_closed_at_reattach()
     let mapper_pid = mapper.pid();
     std::fs::write(dir.path().join("cgroup.procs"), format!("{mapper_pid}\n"))
         .expect("a cgroup.procs");
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     let counts = cgroup_refresh_until_cover_counted(&mut engine, &mut session);
     assert_eq!(
         counts.last(),
@@ -295,7 +295,7 @@ fn cgroup_refresh_same_tick_exit_and_admit_discloses_until_reattach() {
     first.close();
     std::fs::write(dir.path().join("cgroup.procs"), format!("{mapper_pid}\n"))
         .expect("a cgroup.procs");
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     let counts = cgroup_refresh_until_cover_counted(&mut engine, &mut session);
     assert!(
         counts.last().is_some_and(|count| *count <= 2),
@@ -332,7 +332,7 @@ fn cgroup_refresh_short_lived_mapper_leaves_a_disclosed_window() {
     let mapper_pid = mapper.pid();
     std::fs::write(dir.path().join("cgroup.procs"), format!("{mapper_pid}\n"))
         .expect("a cgroup.procs");
-    engine.skip_tick_arm_for_test = true;
+    engine.tick.skip_tick_arm_for_test = true;
     let counts = cgroup_refresh_until_cover_counted(&mut engine, &mut session);
     assert_eq!(
         counts.last(),
@@ -484,7 +484,7 @@ fn kill_leg_wait_names_a_close_held_open_past_the_settle_deadline() {
         RetirementWaits, wait_for_global_retirement,
     };
     let (mut case, _release) = held_open_retirement();
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     let mut waits = RetirementWaits::default();
     wait_for_global_retirement(&mut case.engine, &mut case.session, &mut waits, 3, "twin");
 }
@@ -510,7 +510,7 @@ fn kill_leg_wait_records_only_actual_pending_closes() {
     drop(release);
     let waited =
         wait_for_global_retirement(&mut case.engine, &mut case.session, &mut waits, 1, "held");
-    assert!(case.engine.pending_global_retirement.is_none());
+    assert!(case.engine.retire.pending_global_retirement.is_none());
     assert!(waits.polls >= 1, "the pending close was polled: {waits:?}");
     assert_eq!(waits.total, waited, "the one wait is the whole record");
     let again = wait_for_global_retirement(
@@ -545,7 +545,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     e06_write_listing(scope.path(), &[case.child.pid(), newcomer]);
     let admitted = |engine: &Engine| engine.views.iter().any(|view| view.pid() == newcomer);
-    let scans = case.engine.deep_scans;
+    let scans = case.engine.turnover.deep_scans;
     for frame in 0..40 {
         case.engine
             .drain_discovery_shallow_from(&mut case.session, false)
@@ -554,7 +554,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
             .service_backlog_quantum(&mut case.session)
             .unwrap();
         assert!(
-            case.engine.pending_global_retirement.is_some(),
+            case.engine.retire.pending_global_retirement.is_some(),
             "frame {frame}: the worker still holds the detach"
         );
         assert!(
@@ -563,7 +563,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
         );
     }
     assert_eq!(
-        case.engine.deep_scans, scans,
+        case.engine.turnover.deep_scans, scans,
         "a blocked frame scans nothing it would have to discard"
     );
     case.release();
@@ -577,7 +577,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
             == 2
     });
     assert!(
-        case.engine.pending_global_retirement.is_some(),
+        case.engine.retire.pending_global_retirement.is_some(),
         "the worker finished but the engine has not polled yet: settlement happens at the next service call"
     );
     let outcome = case
@@ -585,7 +585,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
         .service_backlog_quantum(&mut case.session)
         .unwrap();
     assert!(outcome.progressed);
-    assert!(case.engine.pending_global_retirement.is_none());
+    assert!(case.engine.retire.pending_global_retirement.is_none());
     assert!(case.engine.take_immediate_exec_recovery_frame());
     case.engine
         .drain_discovery_shallow_from(&mut case.session, false)
@@ -620,7 +620,7 @@ fn async_global_newcomer_stays_deferred_when_the_detach_refuses() {
         .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     e06_write_listing(scope.path(), &[case.child.pid(), newcomer]);
     case.release();
@@ -630,7 +630,7 @@ fn async_global_newcomer_stays_deferred_when_the_detach_refuses() {
             .as_ref()
             .unwrap()
             .borrow_mut()
-            .poll(case.engine.pending_global_retirement.as_ref().unwrap())
+            .poll(case.engine.retire.pending_global_retirement.as_ref().unwrap())
             == crate::attach::RetirementPoll::Refused
     });
     for frame in 0..10 {
@@ -645,7 +645,7 @@ fn async_global_newcomer_stays_deferred_when_the_detach_refuses() {
             "frame {frame}: nothing admits behind a refused detach"
         );
         assert!(
-            case.engine.pending_global_retirement.is_some(),
+            case.engine.retire.pending_global_retirement.is_some(),
             "frame {frame}: the refused ticket stays parked"
         );
         if quarantined(&case.engine) {
@@ -668,7 +668,7 @@ fn async_global_newcomer_stays_deferred_when_the_detach_refuses() {
             "hold {frame}: the quarantine sticks"
         );
         assert!(
-            case.engine.pending_global_retirement.is_some(),
+            case.engine.retire.pending_global_retirement.is_some(),
             "hold {frame}: the refused ticket stays parked"
         );
     }
@@ -687,46 +687,46 @@ fn async_global_pending_retirements_alone_skip_the_refresh() {
     let mut case = Case::new();
     let _scope = case.bounded_scope();
     case.engine
-        .pending_retirements
+        .retire.pending_retirements
         .insert(ProcessViewId(u32::MAX));
-    case.engine.collected_finish_actions = Some(0);
+    case.engine.graph.collected_finish_actions = Some(0);
     assert!(
-        case.engine.pending_global_retirement.is_none(),
+        case.engine.retire.pending_global_retirement.is_none(),
         "premise: no ticket"
     );
-    let passes = case.engine.inventory_passes;
-    let scans = case.engine.deep_scans;
+    let passes = case.engine.newcomer.inventory_passes;
+    let scans = case.engine.turnover.deep_scans;
     apply_ordinary_batch(&mut case.engine, &mut case.session, Vec::new()).unwrap();
     assert_eq!(
-        case.engine.inventory_passes, passes,
+        case.engine.newcomer.inventory_passes, passes,
         "a queued retirement skips the refresh"
     );
     assert_eq!(
-        case.engine.deep_scans, scans,
+        case.engine.turnover.deep_scans, scans,
         "a skipped refresh scans nothing"
     );
     assert!(
-        case.engine.pending_global_retirement.is_none(),
+        case.engine.retire.pending_global_retirement.is_none(),
         "no ticket parks"
     );
     assert!(
-        !case.engine.pending_retirements.is_empty(),
+        !case.engine.retire.pending_retirements.is_empty(),
         "the skipped replay retains the queue"
     );
     // Releasing the budget lets the replay drain the queue, and the
     // next batch refreshes again.
-    case.engine.collected_finish_actions = None;
+    case.engine.graph.collected_finish_actions = None;
     apply_ordinary_batch(&mut case.engine, &mut case.session, Vec::new()).unwrap();
     assert!(
-        case.engine.pending_retirements.is_empty(),
+        case.engine.retire.pending_retirements.is_empty(),
         "the replay drains the trivial queue"
     );
     assert!(
-        case.engine.pending_global_retirement.is_none(),
+        case.engine.retire.pending_global_retirement.is_none(),
         "still no ticket"
     );
     assert_eq!(
-        case.engine.inventory_passes,
+        case.engine.newcomer.inventory_passes,
         passes + 1,
         "a clean batch refreshes"
     );
@@ -749,7 +749,7 @@ fn async_global_apply_defers_behind_a_pending_ticket() {
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
     assert!(
-        case.engine.pending_global_retirement.is_some(),
+        case.engine.retire.pending_global_retirement.is_some(),
         "premise: the detach parks its ticket"
     );
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -795,7 +795,7 @@ fn async_global_apply_defers_behind_a_pending_ticket() {
         .service_backlog_quantum(&mut case.session)
         .unwrap();
     assert!(outcome.progressed);
-    assert!(case.engine.pending_global_retirement.is_none());
+    assert!(case.engine.retire.pending_global_retirement.is_none());
 }
 
 /// Learned-staging barrier twin (B2c callers): while a global
@@ -804,12 +804,12 @@ fn async_global_apply_defers_behind_a_pending_ticket() {
 #[test]
 fn async_global_learned_staging_keeps_its_latch_behind_a_pending_ticket() {
     let mut case = Case::new();
-    case.engine.learned_unapplied = true;
+    case.engine.learn.learned_unapplied = true;
     case.hold_pending();
     let attached = case.session.attached_slots.iter().sum::<usize>();
     case.engine.apply_learned_staging(&mut case.session);
     assert!(
-        case.engine.learned_unapplied,
+        case.engine.learn.learned_unapplied,
         "the latch survives the ticket"
     );
     assert_eq!(
@@ -817,13 +817,13 @@ fn async_global_learned_staging_keeps_its_latch_behind_a_pending_ticket() {
         attached,
         "nothing attaches behind the ticket"
     );
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     case.release();
     wait_for(|| {
         case.engine
             .service_backlog_quantum(&mut case.session)
             .unwrap();
-        case.engine.pending_global_retirement.is_none()
+        case.engine.retire.pending_global_retirement.is_none()
     });
 }
 
@@ -834,7 +834,7 @@ fn async_global_learned_staging_keeps_its_latch_behind_a_pending_ticket() {
 fn async_global_conservative_replay_defers_behind_a_pending_ticket() {
     let mut case = Case::new();
     let view = case.engine.views[0].id();
-    case.engine.pending_retirements.insert(view);
+    case.engine.retire.pending_retirements.insert(view);
     case.hold_pending();
     let mut additions = true;
     let outcome = case.engine.replay_pending_conservative(
@@ -852,15 +852,15 @@ fn async_global_conservative_replay_defers_behind_a_pending_ticket() {
         "a deferred replay closes the tick for additions"
     );
     assert!(
-        case.engine.pending_retirements.contains(&view),
+        case.engine.retire.pending_retirements.contains(&view),
         "the deferred replay retains its queue"
     );
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     case.release();
     wait_for(|| {
         case.engine
             .service_backlog_quantum(&mut case.session)
             .unwrap();
-        case.engine.pending_global_retirement.is_none()
+        case.engine.retire.pending_global_retirement.is_none()
     });
 }

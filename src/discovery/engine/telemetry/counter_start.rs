@@ -60,7 +60,7 @@ impl Engine {
         self.plan
             .admit_counters_under_budget(budget)
             .map_err(|refusal| anyhow!("{refusal}"))?;
-        self.plan_rebuild_stable = false;
+        self.publish.plan_rebuild_stable = false;
         Ok(())
     }
 
@@ -167,7 +167,7 @@ impl Engine {
         self.pinned = pinned;
         self.modules = modules;
         self.refresh_held_view_ids();
-        self.plan_rebuild_stable = false;
+        self.publish.plan_rebuild_stable = false;
     }
 
     /// Test-only counter growth step through the production apply path:

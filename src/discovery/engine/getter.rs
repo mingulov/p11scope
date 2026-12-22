@@ -25,21 +25,23 @@ impl Engine {
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
         let Some(admission) = admission else {
-            self.loader_context_gap_unsettled.insert(subject);
+            self.getter.loader_context_gap_unsettled.insert(subject);
             return;
         };
-        if !self.loader_context_gap_views.iter().any(|owed| {
+        if !self.getter.loader_context_gap_views.iter().any(|owed| {
             owed.view == view
                 && owed.admission.same_allocation(&admission)
                 && owed.cause == cause
                 && owed.subject == subject
         }) {
-            self.loader_context_gap_views.push(LoaderContextGapOwed {
-                view,
-                admission,
-                cause,
-                subject,
-            });
+            self.getter
+                .loader_context_gap_views
+                .push(LoaderContextGapOwed {
+                    view,
+                    admission,
+                    cause,
+                    subject,
+                });
         }
     }
 
@@ -49,7 +51,7 @@ impl Engine {
     /// id can hold entries yet, and the entries leave before the id does.
     pub(super) fn release_loader_context_gaps(&mut self, id: ProcessViewId) {
         let mut folded = Vec::new();
-        self.loader_context_gap_views.retain(|owed| {
+        self.getter.loader_context_gap_views.retain(|owed| {
             if owed.view == id {
                 folded.push(owed.subject);
                 false
@@ -57,7 +59,7 @@ impl Engine {
                 true
             }
         });
-        self.loader_context_gap_unsettled.extend(folded);
+        self.getter.loader_context_gap_unsettled.extend(folded);
     }
 
     /// Capture end: each subject's row is withdrawn only when every view
@@ -75,7 +77,7 @@ impl Engine {
     pub(super) fn withdraw_landed_loader_context_gaps(&mut self) {
         let views = &self.views;
         let mut departed = Vec::new();
-        self.loader_context_gap_views.retain(|owed| {
+        self.getter.loader_context_gap_views.retain(|owed| {
             let retained = views.iter().any(|view| {
                 view.id() == owed.view && view.view_admission().same_allocation(&owed.admission)
             });
@@ -84,7 +86,7 @@ impl Engine {
             }
             retained
         });
-        self.loader_context_gap_unsettled.extend(departed);
+        self.getter.loader_context_gap_unsettled.extend(departed);
         for (subject, record, landed) in [
             (
                 LoaderContextGapSubject::Export,
@@ -110,9 +112,9 @@ impl Engine {
                 },
             ),
         ] {
-            if self.loader_context_gap_unsettled.contains(&subject)
+            if self.getter.loader_context_gap_unsettled.contains(&subject)
                 || self
-                    .loader_context_gap_views
+                    .getter.loader_context_gap_views
                     .iter()
                     .any(|owed| owed.subject == subject)
             {
@@ -170,7 +172,7 @@ impl Engine {
         let mut engine = Self::empty();
         engine.scope = Scope::Pid(pid);
         engine.views.push(view);
-        engine.next_view_id = 1;
+        engine.view_ids.next_view_id = 1;
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {
@@ -193,6 +195,7 @@ impl Engine {
             .mark_attached(context)
             .expect("an attached loader context");
         engine
+            .retire
             .retirement_intents
             .insert(view_id, RetirementCause::ExecRefresh);
         (engine, context)
@@ -223,4 +226,85 @@ impl PartialOrd for LoaderAggregateKey {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
+}
+
+pub(super) struct GetterState {
+    /// Views whose export/getter attach filed the no-unique-loader-context
+    /// row and whose context has not attached since. Each entry carries
+    /// the typed filing cause: a transient missing context settles when
+    /// the view later attaches under a unique context (the row announced
+    /// a retry that landed; the withdrawal keeps a typed late-attach
+    /// row for the unhooked window), while an ambiguity never settles.
+    /// Keyed by allocation like the quantum deferrals, so a reused id
+    /// never settles another view's row.
+    pub(super) loader_context_gap_views: Vec<LoaderContextGapOwed>,
+    /// Subjects with a filed view that left before its context attached:
+    /// their rows can never settle, so they stand for the rest of the
+    /// capture. Departed entries fold here at release, which keeps the
+    /// owed list bounded by the retained views.
+    pub(super) loader_context_gap_unsettled: BTreeSet<LoaderContextGapSubject>,
+    /// Attach owners for manifest-located getter hooks in views that have
+    /// no armable loader context (statically linked programs). Each view
+    /// gets one id, detached when the view retires.
+    pub(super) view_getter_contexts: BTreeMap<ProcessViewId, LoaderContextId>,
+    pub(super) next_view_getter_context: u16,
+    /// Manifest getter contexts of views released before their hooks were
+    /// detached; the next pass with a Session detaches them. Cleared from
+    /// `view_getter_contexts` at release, so a reused view id never
+    /// inherits an old owner.
+    pub(super) orphaned_getter_contexts: Vec<LoaderContextId>,
+    /// Views whose manifest getter sites are settled since their last scan
+    /// (all mapped getters hooked, or none mapped): skipped until a rescan,
+    /// retirement or release, so a tick reads no maps for them.
+    pub(super) getter_sites_settled: BTreeSet<ProcessViewId>,
+    /// Dynamically linked views a manifest getter needs a loader context
+    /// in: exempt from ownership-gated arming (`loader_arming_gated`)
+    /// until released, so the next scan arms them.
+    pub(super) getter_loader_views: BTreeSet<ProcessViewId>,
+    /// Views present when the capture started (the owned `run` child
+    /// excepted): a table such a process fetched before then gives no
+    /// getter return to read.
+    pub(super) startup_views: BTreeSet<ProcessViewId>,
+    /// Startup views whose manifest getter hooks attached and have not
+    /// returned since. One still here when it retires, or at capture end,
+    /// is named (`GETTER_NO_RETURN`): calls through a table it fetched
+    /// before the capture were not seen.
+    pub(super) getter_unreturned: BTreeSet<ProcessViewId>,
+    /// Views whose loader record scan mapped new objects while a getter
+    /// manifest is accepted: the next tick runs their getter pass without
+    /// a rescan (a refresh would retire the loader context the record
+    /// belongs to, with its deferred scans).
+    pub(super) getter_pass_owed: BTreeSet<ProcessViewId>,
+    /// The deduplicated bound-context set behind `loader_discovery`'s
+    /// strategy/timing/capture counts (design §9.2). Keyed by the exact
+    /// internal `{process generation, bound identity state, load kind}` — so
+    /// one context contributes exactly once no matter how many records it
+    /// produces, while initial-set and ordinary contexts stay partitioned.
+    /// All identity stays out: only the classification is kept, and it is all
+    /// that can be rendered.
+    pub(super) loader_contexts:
+        BTreeMap<(ProcessViewId, LoaderAggregateKey, bool), LoaderContextClass>,
+    /// Test-only stride ledger: budgeted units spent by
+    /// `stamp_skipped_arm_marks` (one per pidfd-pinned candidate, five
+    /// per fallback-pinned candidate). Twins assert exact spend around
+    /// `GRAPH_STRIDE`; `generation_probe_test` counts issued probes.
+    #[cfg(test)]
+    pub(super) stamp_units_spent_for_test: u64,
+    /// Test-only stride override for stamp passes: `None` spends the
+    /// production `GRAPH_STRIDE`. Lets the deferral twins force
+    /// mid-pass exhaustion with two views instead of sixty-five.
+    #[cfg(test)]
+    pub(super) stamp_stride_for_test: Option<usize>,
+    /// Views presented to a loader arm, in presentation order of the
+    /// last run: `arm_initial_views` clears and fills this (including
+    /// arms that failed — presentation, not success), the owned
+    /// prearm path records its child, and the tick arm loop records
+    /// every position it presents (including nested ticks serviced
+    /// during startup). `attach_initial_exports` stamps only views
+    /// outside it. Generation-scoped, not ID-scoped: release removes
+    /// the retired ID so a newcomer admitted under a recycled ID
+    /// cannot inherit its attempted mark. Never inferred, never
+    /// guessed: empty means no arm phase presented anything (direct
+    /// attach calls keep prior behavior).
+    pub(super) startup_arms_attempted: BTreeSet<ProcessViewId>,
 }

@@ -158,7 +158,7 @@
         io.proof.test_set_time(1_000);
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             1,
             "fair service must register the admitted view"
         );
@@ -189,7 +189,7 @@
         engine.views[0] = ProcessView::open(ProcessViewId(0), pid).unwrap();
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(
-            !engine.trace_seeds.contains_key(&id),
+            !engine.trace.trace_seeds.contains_key(&id),
             "reused numeric ID cannot retain old authority"
         );
         assert!(io.proof.usage().0 <= 1);
@@ -218,11 +218,11 @@
         assert_eq!(calls(&io, deadline - 2, 11, 0), 1);
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(io.proof.test_pending_times(pid).unwrap().2, deadline);
-        assert!(engine.trace_seeds.contains_key(&id));
+        assert!(engine.trace.trace_seeds.contains_key(&id));
         io.proof.test_set_time(deadline);
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(
-            !engine.trace_seeds.contains_key(&id),
+            !engine.trace.trace_seeds.contains_key(&id),
             "registration lease expires at equality"
         );
         no_cgroup_io(&io);
@@ -245,14 +245,14 @@
         let (mut engine, mut io) = cgroup_fixture();
         let mut held: Vec<_> = (0..16_384).map(|_| io.proof.reserve(0).unwrap()).collect();
         assert!(service(&mut engine, &mut io).is_empty());
-        assert!(engine.trace_seeds.is_empty());
+        assert!(engine.trace.trace_seeds.is_empty());
         assert_eq!(calls(&io, 101, 11, 0), 1);
         assert_eq!(io.proof.usage(), (16_384, 0));
         no_cgroup_io(&io);
         drop(held.pop());
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             1,
             "registration must use the released shared slot"
         );
@@ -305,14 +305,14 @@
         }
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             8,
             "registration phase visits at most eight views"
         );
-        assert_eq!(engine.trace_view_cursor, 8);
+        assert_eq!(engine.trace.trace_view_cursor, 8);
         assert!(service(&mut engine, &mut io).is_empty());
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             10,
             "saved cursor reaches later admitted views"
         );

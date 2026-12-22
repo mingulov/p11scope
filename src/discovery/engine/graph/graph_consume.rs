@@ -124,8 +124,13 @@ impl Engine {
                 let mut leaves = 0;
                 while leaves < GRAPH_STRIDE {
                     let next = match graph.consume.after_binding {
-                        None => self.selection_bindings.first_key_value().map(|(id, _)| *id),
+                        None => self
+                            .selection
+                            .selection_bindings
+                            .first_key_value()
+                            .map(|(id, _)| *id),
                         Some(after) => self
+                            .selection
                             .selection_bindings
                             .range((Excluded(after), Unbounded))
                             .next()
@@ -134,13 +139,18 @@ impl Engine {
                     let Some(id) = next else { break };
                     graph.consume.after_binding = Some(id);
                     let selected =
-                        self.selection_bindings.get(&id).is_some_and(|binding| {
-                            graph.selection.as_ref().is_some_and(|selection| {
-                                selection.retired().contains(&binding.view)
-                            }) && self.retirement_intents.get(&binding.view)
-                                == Some(&RetirementCause::ExpectedRemoval)
-                        });
-                    if selected && let Some(binding) = self.selection_bindings.get_mut(&id) {
+                        self.selection
+                            .selection_bindings
+                            .get(&id)
+                            .is_some_and(|binding| {
+                                graph.selection.as_ref().is_some_and(|selection| {
+                                    selection.retired().contains(&binding.view)
+                                }) && self.retire.retirement_intents.get(&binding.view)
+                                    == Some(&RetirementCause::ExpectedRemoval)
+                            });
+                    if selected
+                        && let Some(binding) = self.selection.selection_bindings.get_mut(&id)
+                    {
                         binding.coverage.close_naturally();
                     }
                     leaves += 1;
@@ -148,6 +158,7 @@ impl Engine {
                 let done = match graph.consume.after_binding {
                     None => true,
                     Some(after) => self
+                        .selection
                         .selection_bindings
                         .range((Excluded(after), Unbounded))
                         .next()
@@ -181,7 +192,7 @@ impl Engine {
                     };
                     let Some(key) = next else { break };
                     graph.consume.after_key = Some(key);
-                    self.pending_rejected_keys.remove(&key);
+                    self.retire.pending_rejected_keys.remove(&key);
                     leaves += 1;
                 }
                 let done = match graph.consume.after_key {
@@ -244,9 +255,9 @@ impl Engine {
             graph.consume.after_key = None;
             return Self::graph_idle(true);
         };
-        let Some(cause) = self.retirement_intents.get(&view).copied() else {
+        let Some(cause) = self.retire.retirement_intents.get(&view).copied() else {
             // No intent (pending before Q): only the pending entry drops.
-            self.pending_retirements.remove(&view);
+            self.retire.pending_retirements.remove(&view);
             graph.consume.after_view = Some(view);
             return Self::graph_idle(true);
         };
@@ -264,7 +275,8 @@ impl Engine {
         );
         // Findings merge back into the persistent intents, as legacy does.
         for (found, found_cause) in std::mem::take(&mut graph.consume.pending_views) {
-            self.retirement_intents
+            self.retire
+                .retirement_intents
                 .entry(found)
                 .and_modify(|current| {
                     current.merge(found_cause);
@@ -285,8 +297,8 @@ impl Engine {
         if cause == RetirementCause::GenerationLost && matches!(self.scope, Scope::Pid(_)) {
             service.named_generation_lost = true;
         }
-        self.retirement_intents.remove(&view);
-        self.ready_expected_removals.remove(&view);
+        self.retire.retirement_intents.remove(&view);
+        self.retire.ready_expected_removals.remove(&view);
         if cause == RetirementCause::ExpectedRemoval {
             self.close_cgroup_admission_at_removal(view);
             self.settle_leader_exits_at_removal([view]);
@@ -300,7 +312,7 @@ impl Engine {
             self.arm_expected_target_exit(view);
         }
         // Last: the pending entry drops only after every effect lands.
-        self.pending_retirements.remove(&view);
+        self.retire.pending_retirements.remove(&view);
         graph.consume.after_view = Some(view);
         service
     }

@@ -124,7 +124,7 @@ fn loader_arm_post_scan_stale_authority_discards_silently() {
     };
     let mut fabricated = proven.clone();
     fabricated.loader_key.inode ^= 1;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 11,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -189,17 +189,17 @@ fn loader_arm_post_scan_stale_authority_discards_silently() {
 #[test]
 fn loader_arm_prescan_authority_failure_after_proven_exit_is_silent() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let attempts_before = engine.loader_memory_scan_attempts;
-    engine.fail_next_loader_arm_authority = true;
+    let attempts_before = engine.loader.loader_memory_scan_attempts;
+    engine.loader.fail_next_loader_arm_authority = true;
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(true))]);
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
-        engine.loader_memory_scan_attempts, attempts_before,
+        engine.loader.loader_memory_scan_attempts, attempts_before,
         "no scan ran: this is the PRE-scan arm"
     );
     assert_eq!(
@@ -213,7 +213,7 @@ fn loader_arm_prescan_authority_failure_after_proven_exit_is_silent() {
         "no re-proof gap for a proven exit"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "exactly the settle arm probed exit"
     );
 }
@@ -224,10 +224,10 @@ fn loader_arm_prescan_authority_failure_after_proven_exit_is_silent() {
 #[test]
 fn loader_arm_catchup_candidate_failure_without_exit_proof_gaps() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    engine.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_for_test = true;
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(!outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -251,7 +251,7 @@ fn loader_arm_catchup_candidate_failure_without_exit_proof_gaps() {
 fn loader_scan_resource_failure_seals_counters_and_stays_fatal() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 7,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -259,14 +259,14 @@ fn loader_scan_resource_failure_seals_counters_and_stays_fatal() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.fail_loader_scan_result_for_test = true;
-    engine.fail_loader_scan_result_reason_for_test =
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.fail_loader_scan_result_reason_for_test =
         Some("scan failed: Too many open files (os error 24)");
     let error = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -416,7 +416,7 @@ fn selection_record_route_reaches_candidate_construction() {
 #[test]
 fn selection_candidate_target_failure_gaps_typed() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_for_test = true;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let session_ref: &mut dyn EngineSession = &mut session;
@@ -439,8 +439,8 @@ fn selection_candidate_target_failure_gaps_typed() {
 #[test]
 fn selection_candidate_internal_failure_stays_typed_fatal() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_live_candidate_for_test = true;
-    engine.fail_next_live_candidate_reason_for_test =
+    engine.publish.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_reason_for_test =
         Some("admission policy changed during capture");
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
@@ -464,7 +464,7 @@ fn selection_candidate_internal_failure_stays_typed_fatal() {
 #[test]
 fn selection_apply_target_failure_gaps_typed() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_apply_for_test = true;
+    engine.apply_knobs.fail_next_apply_for_test = true;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let session_ref: &mut dyn EngineSession = &mut session;
@@ -486,8 +486,8 @@ fn selection_apply_target_failure_gaps_typed() {
 #[test]
 fn selection_apply_internal_failure_stays_typed_fatal() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_apply_for_test = true;
-    engine.fail_next_apply_reason_for_test = Some("admission policy changed during capture");
+    engine.apply_knobs.fail_next_apply_for_test = true;
+    engine.apply_knobs.fail_next_apply_reason_for_test = Some("admission policy changed during capture");
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let session_ref: &mut dyn EngineSession = &mut session;
@@ -511,7 +511,7 @@ fn selection_apply_internal_failure_stays_typed_fatal() {
 #[test]
 fn selection_dispatch_gaps_typed_per_process_failure() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_for_test = true;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let mut exec_refresh = BTreeSet::new();
@@ -559,8 +559,8 @@ fn selection_dispatch_gaps_typed_per_process_failure() {
 #[test]
 fn selection_dispatch_reraises_typed_fatal() {
     let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
-    engine.fail_next_live_candidate_for_test = true;
-    engine.fail_next_live_candidate_reason_for_test =
+    engine.publish.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_reason_for_test =
         Some("admission policy changed during capture");
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
@@ -608,7 +608,7 @@ fn selection_dispatch_reraises_typed_fatal() {
 fn terminal_scan_fatal_seals_and_reraises_typed() {
     let (_fixture, mut engine, context, record, mut session) = armed_seed_route(1);
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 13,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -616,8 +616,8 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
         }],
         ..DiscoveryCounters::default()
     });
-    engine.fail_loader_scan_result_for_test = true;
-    engine.fail_loader_scan_result_reason_for_test =
+    engine.loader.fail_loader_scan_result_for_test = true;
+    engine.loader.fail_loader_scan_result_reason_for_test =
         Some("scan failed: Too many open files (os error 24)");
     engine
         .begin_terminal_drain(context, Vec::new(), || Ok::<(), anyhow::Error>(()))
@@ -659,7 +659,7 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
         engine.counters.object_skips
     );
     assert_eq!(
-        engine.terminal_batch.as_ref().map(|batch| batch.len()),
+        engine.terminal.terminal_batch.as_ref().map(|batch| batch.len()),
         Some(1),
         "the undispatched suffix is restored, never silently dropped"
     );
@@ -689,8 +689,8 @@ fn loader_metadata_repin_failure_files_absorbed_rows() {
         other => panic!("the live fixture proves: {other:?}"),
     };
     engine.modules.clear();
-    engine.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 17,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -813,9 +813,9 @@ fn loader_record_ignores_unrelated_pinned_object_change() {
     record.announced_count = 1;
     let _changed = change_unrelated_pinned_object(&mut engine);
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.loader_records_accepted, 1, "the record is accepted");
+    assert_eq!(engine.loader.loader_records_accepted, 1, "the record is accepted");
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         1,
         "its deferred scan is owed"
     );

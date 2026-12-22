@@ -77,13 +77,17 @@ impl Engine {
         view: ProcessViewId,
         tail_requests: bool,
     ) {
-        *self.closed_skip_debt.entry(view).or_insert(false) |= tail_requests;
+        *self
+            .attach_debt
+            .closed_skip_debt
+            .entry(view)
+            .or_insert(false) |= tail_requests;
     }
 
     /// An export attach attempted `view` again (it did not skip): its
     /// debt is paid, whatever the attempt's own outcome files.
     pub(in crate::discovery::engine) fn clear_skip_debt(&mut self, view: ProcessViewId) {
-        self.closed_skip_debt.remove(&view);
+        self.attach_debt.closed_skip_debt.remove(&view);
     }
 
     /// The batch tail: requests every view the loader-record scan owes,
@@ -93,10 +97,11 @@ impl Engine {
     /// keeps its debt (its release or capture end settles it), and the
     /// collected finish requests nothing: no service pass follows it.
     pub(in crate::discovery::engine) fn request_batch_tail_skips(&mut self) {
-        if self.collected_finish_actions.is_some() {
+        if self.graph.collected_finish_actions.is_some() {
             return;
         }
         let due: Vec<_> = self
+            .attach_debt
             .closed_skip_debt
             .iter()
             .filter(|(_, owed)| **owed)
@@ -115,7 +120,7 @@ impl Engine {
             #[cfg(not(test))]
             let _ = origin;
             self.request_refresh(pid, crate::attach::monotonic_ns());
-            self.closed_skip_debt.insert(view, false);
+            self.attach_debt.closed_skip_debt.insert(view, false);
         }
     }
 
@@ -123,7 +128,7 @@ impl Engine {
     /// its process ended (exited, or in its final exit), which can make
     /// no further call through the skipped hooks.
     pub(in crate::discovery::engine) fn name_unpaid_skip_debt_at_capture_end(&mut self) {
-        let unpaid = std::mem::take(&mut self.closed_skip_debt);
+        let unpaid = std::mem::take(&mut self.attach_debt.closed_skip_debt);
         if unpaid
             .keys()
             .any(|view| !(self.exit_proven(*view) || self.original_ending(*view)))
@@ -177,7 +182,8 @@ impl Engine {
                 incomplete.contains(&view.id())
                     && view.still_the_same()
                     && (!self.loader_registry.ids_for_view(view.id()).is_empty()
-                        || (getters_pending && !self.getter_sites_settled.contains(&view.id())))
+                        || (getters_pending
+                            && !self.getter.getter_sites_settled.contains(&view.id())))
             })
             .map(|view| (view.id(), view.pid()))
             .collect();
@@ -189,4 +195,14 @@ impl Engine {
             self.request_refresh(pid, crate::attach::monotonic_ns());
         }
     }
+}
+
+pub(super) struct AttachDebtState {
+    /// Views whose export or static hook work an attach skipped while
+    /// additions were closed, owed until an export attach attempts the
+    /// view again (`getter/skipped_exports.rs`). `true` while the batch
+    /// tail still owes the refresh request: the loader-record scan has no
+    /// pass of its own that could request it. One still owed at capture
+    /// end is named, never silent.
+    pub(super) closed_skip_debt: BTreeMap<ProcessViewId, bool>,
 }

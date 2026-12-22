@@ -6,7 +6,7 @@ fn watch_scans_over(engine: &mut Engine, member: u32, runs: u64) -> u32 {
         engine.owned_tree_watch(Some(1_000 + run * OWNED_WATCH_SCAN_MIN_NS));
     }
     engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .get(&member)
         .map(|entry| entry.scans)
         .unwrap_or(0)
@@ -31,7 +31,7 @@ fn owned_tree_watch_keeps_cheap_members_at_the_watch_cadence() {
     );
     // Its own scan cost, for the bound.
     let before = engine.budget.attempted_io_bytes();
-    if let Some(entry) = engine.owned_watch_unproven.get_mut(&member) {
+    if let Some(entry) = engine.owned_watch.owned_watch_unproven.get_mut(&member) {
         entry.next_eligible_ns = 0;
     }
     engine.scan_owned_watch_member(member, 2_000_000_000);
@@ -51,7 +51,7 @@ fn owned_tree_watch_backs_off_expensive_members_over_the_same_window() {
     let member = sleeper.pid();
 
     let (_dir, mut engine) = watch_engine_with_member(member);
-    engine.owned_watch_cheap_scan_bytes = 0;
+    engine.owned_watch.owned_watch_cheap_scan_bytes = 0;
     let scans = watch_scans_over(&mut engine, member, 30);
     assert!(
         (4..=7).contains(&scans),
@@ -113,12 +113,12 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
     // Custody from here on: a later panic must not strand the member.
     let mut member = ParkedSleep::adopt_proven(member);
     let (_dir, mut engine) = watch_engine_with_member(pid);
-    engine.owned_watch_cheap_scan_bytes = 0;
+    engine.owned_watch.owned_watch_cheap_scan_bytes = 0;
     watch_scans_over(&mut engine, pid, 10);
-    let streak = engine.owned_watch_unproven[&pid].unproductive;
+    let streak = engine.owned_watch.owned_watch_unproven[&pid].unproductive;
     assert!(streak >= 3, "the shell backed off first: {streak}");
-    let scans_before = engine.owned_watch_unproven[&pid].scans;
-    let image_before = engine.owned_watch_unproven[&pid].image;
+    let scans_before = engine.owned_watch.owned_watch_unproven[&pid].scans;
+    let image_before = engine.owned_watch.owned_watch_unproven[&pid].image;
     member
         .inner_mut()
         .stdin
@@ -133,11 +133,11 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     // One run later (well inside the old backoff) the new image scans.
-    let deadline = engine.owned_watch_unproven[&pid].next_eligible_ns;
+    let deadline = engine.owned_watch.owned_watch_unproven[&pid].next_eligible_ns;
     let now = 1_000 + 10 * OWNED_WATCH_SCAN_MIN_NS;
     assert!(deadline > now, "the old backoff still runs");
     engine.owned_tree_watch(Some(now));
-    let entry = &engine.owned_watch_unproven[&pid];
+    let entry = &engine.owned_watch.owned_watch_unproven[&pid];
     assert_eq!(entry.scans, scans_before + 1, "the new image scans at once");
     assert_eq!(
         entry.unproductive, 1,
@@ -384,7 +384,7 @@ fn member_stop_watchdog_loss_files_the_row_for_an_applied_unstamped_staging() {
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     assert!(
         engine.member_stops_held(),
         "no stamp, still held: {:?}",
@@ -625,7 +625,7 @@ fn owned_run_newcomer_with_an_incomplete_first_scan_owes_a_prompt_rescan() {
         if incomplete {
             inject_mapping_changed_scan();
         }
-        let max_scan_pids = engine.max_scan_pids;
+        let max_scan_pids = engine.turnover.max_scan_pids;
         let (new_views, failed, _) = engine.admit_inventory_new_views(
             vec![me],
             &AdmissionLedger::Free {
@@ -672,7 +672,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
         inject_mapping_changed_scan();
-        let max_scan_pids = engine.max_scan_pids;
+        let max_scan_pids = engine.turnover.max_scan_pids;
         let (new_views, _, _) = engine.admit_inventory_new_views(
             vec![me],
             &AdmissionLedger::Free {
@@ -690,7 +690,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
         engine.views.push(view);
         for retry in 1..=OWNED_INCOMPLETE_SCAN_RETRIES {
             // Each retry is its own inventory tick.
-            engine.inventory_tick_serial += 1;
+            engine.tick.inventory_tick_serial += 1;
             let complete = complete_at == Some(retry);
             if !complete {
                 inject_mapping_changed_scan();
@@ -710,7 +710,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
             }
         }
         assert!(
-            !engine.owned_incomplete_scans.contains_key(&id) || complete_at.is_none(),
+            !engine.owned_watch.owned_incomplete_scans.contains_key(&id) || complete_at.is_none(),
             "a complete rescan forgets the retry count"
         );
     }
@@ -725,7 +725,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
     inject_mapping_changed_scan();
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, _, _) = engine.admit_inventory_new_views(
         vec![me],
         &AdmissionLedger::Free {
@@ -751,7 +751,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
     };
     // The admission scan (serial 0) spent retry 1. Tick 1 spends retry 2
     // once, over both the refreshed and the post-retirement rescan.
-    engine.inventory_tick_serial += 1;
+    engine.tick.inventory_tick_serial += 1;
     assert!(rescan(&mut engine), "tick 1 owes a retry");
     assert!(
         rescan(&mut engine),
@@ -760,7 +760,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
     // Tick 2 spends retry 3, the last within the bound, and still owes the
     // rescan; tick 3 would spend a fourth and owes none.
     for (tick, owed) in [(2, true), (3, false)] {
-        engine.inventory_tick_serial += 1;
+        engine.tick.inventory_tick_serial += 1;
         assert_eq!(rescan(&mut engine), owed, "tick {tick}");
     }
 }
@@ -773,11 +773,11 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
 fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     let me = std::process::id();
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let admit = |engine: &mut Engine| {
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
         inject_mapping_changed_scan();
-        engine.learned_frame_owed = false;
+        engine.learn.learned_frame_owed = false;
         let (new_views, _, _) = engine.admit_inventory_new_views(
             vec![me],
             &AdmissionLedger::Free {
@@ -798,20 +798,20 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     engine.views.push(view);
     // Exhaust the old view's budget over later ticks.
     for _ in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
-        engine.inventory_tick_serial += 1;
+        engine.tick.inventory_tick_serial += 1;
         inject_mapping_changed_scan();
         engine.scan_inventory_views(&BTreeSet::from([id]), "rescan", &mut || Some(0));
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
     }
     // A new tick retires the view mid-tick and admits a newcomer that
     // reuses its ID.
-    engine.inventory_tick_serial += 1;
+    engine.tick.inventory_tick_serial += 1;
     engine.views.retain(|view| view.id() != id);
     engine.release_view_id(id);
     let newcomer = admit(&mut engine);
     assert_eq!(newcomer.id(), id, "the newcomer reuses the released ID");
     assert!(
-        engine.learned_frame_owed,
+        engine.learn.learned_frame_owed,
         "the newcomer's incomplete first scan owes its own prompt rescan"
     );
 }

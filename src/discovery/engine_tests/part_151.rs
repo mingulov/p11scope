@@ -47,7 +47,7 @@ fn pin_omission_initial_build_seam_settles_module_keeps_slot() {
         &engine.plan,
         &engine.pinned,
         &engine.counters,
-        &engine.prearm,
+        &engine.prearm_watch.prearm,
         &BTreeMap::new(),
     );
     engine.discovery = discovery;

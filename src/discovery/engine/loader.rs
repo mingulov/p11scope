@@ -35,20 +35,20 @@ impl Engine {
     /// Received-record counts feed neither.
     pub fn loader_discovery(&self) -> render::LoaderDiscovery {
         let mut aggregate = render::LoaderDiscovery {
-            hits: self.counter_snapshot.loader_hits,
-            benign_hits: self.loader_benign_hits,
-            state_read_failures: self.counter_snapshot.loader_state_read_failures,
+            hits: self.publish.counter_snapshot.loader_hits,
+            benign_hits: self.loader.loader_benign_hits,
+            state_read_failures: self.publish.counter_snapshot.loader_state_read_failures,
             ..render::LoaderDiscovery::default()
         };
-        for ((view, _, _), class) in &self.loader_contexts {
+        for ((view, _, _), class) in &self.getter.loader_contexts {
             // Pause-protected: every loader hit of this view was held by a
             // pause stop, nothing it published was scanned or attached while
             // the child ran, and every cycle confirmed. That needs no loader
             // timing catalog: the child was stopped at each hit and at each
             // table publication until its probes were attached.
             let protected = class.bound
-                && self.paused_loader_views.contains(view)
-                && !self.unpaused_loader_views.contains(view);
+                && self.loader.paused_loader_views.contains(view)
+                && !self.loader.unpaused_loader_views.contains(view);
             let timing = if class.initial_set {
                 // Exactly one initial-set context per owned run, and the empty
                 // catalog can never make it eligible (D3 amendment §3).
@@ -298,20 +298,20 @@ impl Engine {
         // history watch stale. Deny the proof while any watch exists:
         // pre-arm captures merge per commit, exactly as before deferral.
         self.capture_facts.staged.is_none()
-            && self.facts_revision == self.published_facts_revision
-            && self.prearm.is_empty()
+            && self.publish.facts_revision == self.publish.published_facts_revision
+            && self.prearm_watch.prearm.is_empty()
             && self.inventory.is_none()
             && self.manifests.is_empty()
             && self.manifest_ordinals.is_empty()
             && self.manifest_inputs.is_empty()
             && self.counters.manifest_fallbacks.is_empty()
-            && self.selection_claims.is_empty()
-            && self.pending_retirements.is_empty()
-            && self.retirement_intents.is_empty()
-            && self.pending_rejected_keys.is_empty()
-            && self.pending_leader_exit_views.is_empty()
-            && self.ready_expected_removals.is_empty()
-            && self.expected_target_exit_pending.is_none()
+            && self.selection.selection_claims.is_empty()
+            && self.retire.pending_retirements.is_empty()
+            && self.retire.retirement_intents.is_empty()
+            && self.retire.pending_rejected_keys.is_empty()
+            && self.leader_exit.pending_leader_exit_views.is_empty()
+            && self.retire.ready_expected_removals.is_empty()
+            && self.expected_exit.expected_target_exit_pending.is_none()
             && self.plan.active_slot_count() == self.plan.slots.len()
             && loader_module.view == view
             && loader_module.tables.is_empty()
@@ -372,17 +372,17 @@ impl Engine {
             false
         };
         let proof = stationary.then(|| LoaderPlanProof {
-            revision: self.facts_revision,
+            revision: self.publish.facts_revision,
             published_plan: self.plan.clone(),
             discovery: self.discovery.clone(),
         });
         let cached_plan = stationary
-            .then_some(self.loader_plan_cache.as_ref())
+            .then_some(self.publish.loader_plan_cache.as_ref())
             .flatten()
             .filter(|cache| {
-                cache.revision == self.published_facts_revision
-                    && cache.broad_admit == self.broad_admit
-                    && cache.counter_hint == self.counter_hint
+                cache.revision == self.publish.published_facts_revision
+                    && cache.broad_admit == self.selection.broad_admit
+                    && cache.counter_hint == self.selection.counter_hint
             })
             .map(|cache| cache.plan.clone());
         let mut candidate = if let Some(plan) = cached_plan {
@@ -403,7 +403,7 @@ impl Engine {
                 corroboration: self.counters.corroboration.clone(),
                 manifest_fallbacks: Vec::new(),
                 selection_claims: BTreeMap::new(),
-                selection_tables: self.selection_tables.clone(),
+                selection_tables: self.selection.selection_tables.clone(),
                 selection_admission: None,
                 manifest_selection_admissions: Vec::new(),
                 // No manifest/selection admission can use rollback inventory.
@@ -422,7 +422,7 @@ impl Engine {
                 modules_unchanged: true,
             }
         } else {
-            self.loader_plan_cache = None;
+            self.publish.loader_plan_cache = None;
             let raw_modules: Vec<_> = self
                 .modules
                 .iter()
@@ -449,8 +449,8 @@ impl Engine {
                 && candidate.modules == self.modules
                 && candidate.corroboration == self.counters.corroboration
                 && candidate.manifest_fallbacks == self.counters.manifest_fallbacks
-                && candidate.selection_claims == self.selection_claims
-                && candidate.selection_tables == self.selection_tables
+                && candidate.selection_claims == self.selection.selection_claims
+                && candidate.selection_tables == self.selection.selection_tables
             {
                 candidate.loader_plan_proof = proof;
             }
@@ -673,7 +673,7 @@ impl Engine {
     /// Records the capture's scope start (the `run` path overrides the
     /// discover-entry instant with its pre-spawn instant).
     pub(crate) fn set_scope_start_ns(&mut self, scope_start_ns: Option<u64>) {
-        self.prearm.set_scope_start_ns(scope_start_ns);
+        self.prearm_watch.prearm.set_scope_start_ns(scope_start_ns);
     }
 
     /// Current link facts for one watch's declared set: a key counts as
@@ -683,7 +683,8 @@ impl Engine {
         id: PinnedObjectId,
         session: &impl EngineSession,
     ) -> Vec<crate::prearm_module::DeclaredLink> {
-        self.prearm
+        self.prearm_watch
+            .prearm
             .get(id)
             .map(|watch| {
                 watch
@@ -733,7 +734,7 @@ impl Engine {
     /// Loader records that passed the real producer-counter gate, i.e. the
     /// number of records the Engine actually dispatched.
     pub(crate) fn dispatched_loader_records(&self) -> u64 {
-        self.loader_records_accepted
+        self.loader.loader_records_accepted
     }
 
     pub(crate) fn loader_context_state_for_test(
@@ -772,3 +773,143 @@ pub(super) const ELF_HEADER_BYTES: usize = 64;
 
 #[cfg(test)]
 pub(super) const ELF_PROGRAM_HEADER_BYTES: usize = 56;
+
+pub(super) struct LoaderState {
+    /// Views with at least one loader hit held by a pause stop, and views
+    /// where a loader hit, export return, deferred scan or static attach
+    /// happened while the child ran. A bound loader context is
+    /// pause-protected only in the first set and not in the second.
+    pub(super) paused_loader_views: BTreeSet<ProcessViewId>,
+    pub(super) unpaused_loader_views: BTreeSet<ProcessViewId>,
+    pub(super) loader_records_accepted: u64,
+    /// Loader hits whose records resolved benignly (accepted, scan
+    /// complete, no new provider, no suspicious close) or under pause
+    /// proof. At most one per accepted record scan, so never above
+    /// `counter_snapshot.loader_hits` by construction; the checker
+    /// refuses the report when it is.
+    pub(super) loader_benign_hits: u64,
+    /// Loader scans and loader rejects settled at a proven process
+    /// exit (a subset of `discovery_truncated`). K0's
+    /// truncation-growth rule subtracts this from the total, so a
+    /// short child that exits before its provider load is processed
+    /// leaves no voiding growth. In cgroup and system scopes a scope
+    /// departure settles here too, but K0 refuses those scopes by
+    /// name, so no consumer reads it there.
+    pub(super) exit_ended_truncations: u64,
+    /// The exit-only total above, split by route for the K0 debug
+    /// line: [deferred-scan ends (fallback, RT_ADD settle, retirement
+    /// sweep), loader rejects (missing-mapping, no-retained-view),
+    /// zero-state ends]. The buckets always sum to the total.
+    pub(super) exit_ended_by_route: [u64; 3],
+    /// Deferred loader memory scans: the hook timestamp plus the deferring
+    /// announcement (RT_ADD or RT_DELETE), so the resolving scan can tell
+    /// a close completing from an open completing.
+    pub(super) pending_loader_scans: BTreeMap<PendingLoaderScanKey, (u64, u32)>,
+    /// One noncausal catch-up owed by each newly armed live PID context.
+    /// Context retirement bounds and prunes this independently of RT_ADD work.
+    pub(super) pending_loader_arm_scans: BTreeSet<PendingLoaderScanKey>,
+    /// Loader-arm attempts driven by inventory (`arm_loader_or_partial`
+    /// calls) — the hook half of the same oracle.
+    pub(super) loader_arms: u64,
+    /// Startup T3: initial loader arming (plus the first exports attach,
+    /// backlog drain and capture-facts publication) is still owed past
+    /// session return. Set only by a non-owned start;
+    /// `complete_initial_arming` clears it first, so a second completion
+    /// is a no-op, and owned starts never set it (barrier semantics).
+    pub(super) initial_arming_pending: bool,
+    #[cfg(test)]
+    pub(super) loader_memory_scan_attempts: usize,
+    /// Test-only one-shot: the next `Memory` loader scan fails without
+    /// touching the target. Production reaches a failing resolving scan
+    /// only through a live exit race (a dead child fails earlier at maps
+    /// validation), so the zero-state negative twin forces the failure
+    /// and drives the real branch, predicate and settlement past it.
+    #[cfg(test)]
+    pub(super) fail_next_loader_memory_scan: bool,
+    #[cfg(test)]
+    pub(super) loader_arm_scan_after_scan: Option<fn(&mut Engine)>,
+    /// Test-only: teardown-deferral budget remaining observed by the last
+    /// loader-arm `after_scan` probe, so the batch-entry reset twin pins
+    /// what the loader phase saw without a real teardown wait.
+    #[cfg(test)]
+    pub(super) loader_arm_scan_teardown_remaining_for_test: Option<std::time::Duration>,
+    /// Test-only one-shot: observe the teardown budget a record-path
+    /// loader scan saw. The arm probe above fires only on the catch-up
+    /// path; backlog and finish passes dispatch loader records, so
+    /// their entry twins need their own observation point.
+    #[cfg(test)]
+    pub(super) loader_record_scan_after_scan: Option<fn(&mut Engine)>,
+    /// Test-only one-shot: SIGKILL this pid and reap it immediately
+    /// before the next validated loader scan runs, modelling a member
+    /// that exits after its record validated but before its scan runs.
+    /// Consumed on use. Drives view-to-scan race coverage deterministically.
+    #[cfg(test)]
+    pub(super) kill_pid_before_loader_scan_for_test: Option<u32>,
+    /// Test-only: replace the next validated scan's counters with these
+    /// (models partial evidence collected before a hard mid-scan failure).
+    /// Consumed on use; pairs with `fail_loader_scan_result_for_test`.
+    #[cfg(test)]
+    pub(super) inject_loader_scan_counters_for_test: Option<DiscoveryCounters>,
+    /// Test-only: fail the next validated scan's result after it ran
+    /// (models a hard mid-scan failure with partial evidence already
+    /// collected). Consumed on use.
+    #[cfg(test)]
+    pub(super) fail_loader_scan_result_for_test: bool,
+    /// Replaces the injected scan-result failure's text when set.
+    #[cfg(test)]
+    pub(super) fail_loader_scan_result_reason_for_test: Option<&'static str>,
+    /// Test-only one-shot: SIGKILL this pid and reap it immediately
+    /// before the next loader re-pin runs (after revalidation), modelling
+    /// a member that exits between the revalidation check and the re-pin.
+    /// Consumed on use. Drives re-pin race coverage deterministically.
+    #[cfg(test)]
+    pub(super) kill_pid_between_revalidate_and_repin_for_test: Option<u32>,
+    /// Test-only: teardown-deferral budget remaining observed by the last
+    /// record-path `after_scan` probe.
+    #[cfg(test)]
+    pub(super) loader_record_scan_teardown_remaining_for_test: Option<std::time::Duration>,
+    /// Test-only one-shot: force the next record-path loader scan to
+    /// report incomplete, pinning the `found_complete` plumbing from
+    /// the record-path scan to the loader-timing classifier.
+    #[cfg(test)]
+    pub(super) loader_force_record_scan_incomplete: bool,
+    /// Test-only one-shot: the next loader-arm catch-up authority
+    /// re-proof fails, driving the `Err` skip-recording branch past it.
+    #[cfg(test)]
+    pub(super) fail_next_loader_arm_authority: bool,
+    /// Replaces the injected authority failure's text when set (fail-closed
+    /// coverage for resource/internal authority errors).
+    #[cfg(test)]
+    pub(super) fail_next_loader_arm_authority_reason_for_test: Option<&'static str>,
+    /// Test-only: fail the authority pin-revalidation check with an fstat
+    /// error instead of reading pins (covers the validation-error arm).
+    #[cfg(test)]
+    pub(super) fail_authority_pins_for_test: bool,
+    /// Test-only: fail the authority interpreter-snapshot read instead of
+    /// stating the held file (covers the validation-error arm).
+    #[cfg(test)]
+    pub(super) fail_authority_snapshot_for_test: bool,
+    /// Test-only: one-shot side effect at authority re-proof entry
+    /// (production observations still run after it). Drives mid-proof
+    /// state flips a live fixture cannot schedule deterministically,
+    /// e.g. spending the frame inside the re-proof window.
+    #[cfg(test)]
+    pub(super) authority_entered_for_test: Option<AuthorityEnteredEffect>,
+    /// Scripted pin-probe answers, consumed in order by the next matching
+    /// probe. Test-only: live pins re-observe the kernel on every call, so
+    /// a race between two reads (exit proof, then observation failure)
+    /// cannot be produced deterministically with live pins.
+    #[cfg(test)]
+    pub(super) pin_probe_script: RefCell<VecDeque<PinProbeAnswer>>,
+    /// Fails the next loader locate with the `ENOENT` an exiting group's
+    /// executable or mappings return.
+    #[cfg(test)]
+    pub(super) fail_next_loader_locate_for_test: bool,
+    /// Replaces the injected locate failure's text when set.
+    #[cfg(test)]
+    pub(super) fail_next_loader_locate_reason_for_test: Option<&'static str>,
+    #[cfg(test)]
+    pub(super) inject_loader_pin_skip_for_test: Option<Skipped>,
+    #[cfg(test)]
+    pub(super) lose_generation_after_arm_for_test: bool,
+}

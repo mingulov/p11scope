@@ -14,7 +14,7 @@ pub(crate) fn wait_for_global_retirement(
 ) -> Duration {
     let start = Instant::now();
     let mut polls = 0u64;
-    while engine.pending_global_retirement.is_some() {
+    while engine.retire.pending_global_retirement.is_some() {
         let waited = start.elapsed();
         assert!(
             waited < SETTLE_DEADLINE,
@@ -27,7 +27,7 @@ pub(crate) fn wait_for_global_retirement(
             .service_backlog_quantum(session)
             .unwrap_or_else(|error| panic!("{what}: retirement poll failed: {error:#}"));
         polls += 1;
-        if engine.pending_global_retirement.is_some() {
+        if engine.retire.pending_global_retirement.is_some() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -86,8 +86,8 @@ fn settle_live_episode(
             .any(|queued| owned.contains(&record_pid(&queued.record)));
         if !owned_pending_request
             && !owned_pending_record
-            && engine.pressure_episode.is_none()
-            && !engine.pressure_rotation_pending
+            && engine.pressure.pressure_episode.is_none()
+            && !engine.pressure.pressure_rotation_pending
         {
             report.wall = start.elapsed();
             println!(
@@ -150,14 +150,14 @@ fn settle_live_episode(
                 engine.views.len(),
                 owned_views,
                 owned_armed,
-                engine.pressure_rotation_pending,
+                engine.pressure.pressure_rotation_pending,
                 engine.discovery_truncated,
-                engine.newcomer_ages.dropped_unknown,
-                engine.pressure_service_passes,
-                engine.pressure_attempts,
-                engine.loader_arms,
+                engine.newcomer.newcomer_ages.dropped_unknown,
+                engine.pressure.pressure_service_passes,
+                engine.pressure.pressure_attempts,
+                engine.loader.loader_arms,
                 minted_ids(engine).len(),
-                engine.deep_scans,
+                engine.turnover.deep_scans,
             );
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -189,9 +189,9 @@ fn pressure_live_ticket_spend_control_refuses_ambient() {
     std::thread::sleep(Duration::from_secs(2));
     engine.drain_discovery(&mut session).expect("quiet drain");
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: REFUSED: ambient arming during the quiet window ({} arms); the host is not controlled",
-        engine.loader_arms
+        engine.loader.loader_arms
     );
     assert!(
         minted_ids(&engine).is_empty(),
@@ -220,7 +220,7 @@ fn pressure_live_ticket_spend_control_refuses_ambient() {
         assert!(ledgers[0].complete, "{WHAT}: probe ledger complete");
     }
     assert_eq!(
-        engine.loader_arms, 3,
+        engine.loader.loader_arms, 3,
         "{WHAT}: exactly the 3 owned probe arms"
     );
     assert_eq!(
@@ -504,7 +504,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         .unwrap_or_else(|error| panic!("{WHAT}: start_session failed: {error:#}"));
     println!("t8: {WHAT}: capture live after {:?}", started.elapsed());
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: capture startup arms nothing"
     );
 
@@ -600,7 +600,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
                 "life: {WHAT}: tick {ticks}: views={} owned-viewed={viewed} owned-queued={queued} accounted={} gap={gap_in_counters} arms={} expired_quantum={}",
                 engine.views.len(),
                 accounted.len(),
-                engine.loader_arms,
+                engine.loader.loader_arms,
                 engine
                     .counters
                     .object_skips
@@ -617,7 +617,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
             start.elapsed(),
             engine.views.len(),
             accounted.len(),
-            engine.loader_arms,
+            engine.loader.loader_arms,
             minted_ids(&engine).len(),
             engine.capture_facts().discovery_truncated,
             engine
@@ -722,13 +722,13 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         "{WHAT}: no loader arm refused"
     );
     assert_eq!(
-        engine.loader_arms,
+        engine.loader.loader_arms,
         minted_ids(&engine).len() as u64,
         "{WHAT}: every arm attempt minted"
     );
     // Non-vacuity: the wave really flowed through views into arms.
     assert!(
-        engine.loader_arms > 0,
+        engine.loader.loader_arms > 0,
         "{WHAT}: at least one owned view armed"
     );
     assert_no_ambient_arms(&engine, &owned, WHAT);

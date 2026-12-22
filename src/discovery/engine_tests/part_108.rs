@@ -125,21 +125,21 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     );
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     // A non-blocking native carrier over all slots.
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     // The dedicated graph pool pays both graphs; no held lease. The
     // baseline is the pool's own scratch charge.
     engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
-    let baseline = engine.collected_test_pool.snapshot().charged_bytes;
+    let baseline = engine.graph.collected_test_pool.snapshot().charged_bytes;
     // Graph 1 retires 512 pre-Q views (cause None: Consume needs no
     // ProcessView). The modules name the views, so the collected branch
     // requests the graph.
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((0..512u32).map(ProcessViewId));
     let start = std::time::Instant::now();
     let mut credits = 0u64;
@@ -159,13 +159,13 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
         }
     }
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "graph 1 retires its views"
     );
     // Graph 2 retires 512 more while graph 1's installed backing is
     // still charged.
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((512..1024u32).map(ProcessViewId));
     for _ in 0..CREDITS_PER_GRAPH {
         credits += 1;
@@ -177,17 +177,17 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
         }
     }
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "graph 2 retires its views"
     );
-    assert_eq!(engine.collected_graphs_created, 2);
+    assert_eq!(engine.graph.collected_graphs_created, 2);
     assert!(
         engine.collected_graph_refused().is_none(),
         "no graph refuses at system scale"
     );
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 0);
     let elapsed = start.elapsed();
-    let peak = engine.collected_test_pool.snapshot().peak_charged_bytes;
+    let peak = engine.graph.collected_test_pool.snapshot().peak_charged_bytes;
     eprintln!(
         "sizing: peak={peak} above_baseline={} credits={credits} elapsed={elapsed:?} slots={}",
         peak - baseline,
@@ -210,10 +210,10 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     // are Engine-owned live graph state; dropping both returns the pool to
     // its baseline (§1.6 Done chains each handoff with a live lease, so
     // the backing alone cannot release).
-    drop(engine.graph_backing.take());
-    drop(engine.retired_files.take());
+    drop(engine.graph.graph_backing.take());
+    drop(engine.graph.retired_files.take());
     assert_eq!(
-        engine.collected_test_pool.snapshot().charged_bytes,
+        engine.graph.collected_test_pool.snapshot().charged_bytes,
         baseline,
         "the graphs release to baseline"
     );
@@ -298,25 +298,25 @@ fn collected_graph_charge_covers_requested_heap() {
     assert_eq!(engine.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
-    let baseline = engine.collected_test_pool.snapshot().charged_bytes;
+    let baseline = engine.graph.collected_test_pool.snapshot().charged_bytes;
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((0..VIEWS).map(ProcessViewId));
     // The drive waits on the async worker close instead of racing it
     // with a fixed count; every assertion below is unchanged.
     let (_, heap) = crate::test_alloc::requested_peak_during(|| {
         drive_graph_until(&mut engine, &mut session, |_, _, outcome| !outcome.pending);
     });
-    assert!(engine.pending_retirements.is_empty());
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert!(engine.collected_graph_refused().is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 0);
     assert!(!heap.incomplete, "the heap probe stayed complete");
     assert_eq!(heap.failed_requests, 0);
     assert!(
@@ -324,7 +324,7 @@ fn collected_graph_charge_covers_requested_heap() {
         "the probe saw a real graph heap ({} bytes)",
         heap.peak_bytes
     );
-    let charged_peak = engine.collected_test_pool.snapshot().peak_charged_bytes;
+    let charged_peak = engine.graph.collected_test_pool.snapshot().peak_charged_bytes;
     eprintln!(
         "heap-cover: pool_peak_above_baseline={} heap_peak={} heap_blocks={}",
         charged_peak - baseline,
@@ -462,13 +462,13 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         );
     }
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
-    engine.pending_retirements.insert(ProcessViewId(RETIRED));
+    engine.retire.pending_retirements.insert(ProcessViewId(RETIRED));
     // One credit at a time with the authority counter reset between
     // credits: no single credit may visit more than one stride.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -477,25 +477,25 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     let mut saw_rebind = false;
     let mut checked_sealed = false;
     loop {
-        let phase_before = engine.collected_graph.as_ref().map(|graph| graph.phase);
-        engine.graph_authority_visits = 0;
+        let phase_before = engine.graph.collected_graph.as_ref().map(|graph| graph.phase);
+        engine.graph.graph_authority_visits = 0;
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         credits += 1;
         assert!(
-            engine.graph_authority_visits <= GRAPH_STRIDE,
+            engine.graph.graph_authority_visits <= GRAPH_STRIDE,
             "one graph credit visits at most one stride of authority items \
              (credit {credits}: {} visits)",
-            engine.graph_authority_visits
+            engine.graph.graph_authority_visits
         );
         if phase_before == Some(GraphPhase::Rebind) {
             assert_eq!(
-                engine.graph_authority_visits, 0,
+                engine.graph.graph_authority_visits, 0,
                 "rebind credits reuse the sealed set with no scan (credit {credits})"
             );
         }
-        if let Some(graph) = engine.collected_graph.as_ref() {
+        if let Some(graph) = engine.graph.collected_graph.as_ref() {
             saw_auth |= graph.phase == GraphPhase::RebindAuth;
             saw_rebind |= graph.phase == GraphPhase::Rebind;
             if !checked_sealed && graph.phase == GraphPhase::Rebind {
@@ -525,7 +525,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
             "the graph did not settle within 60 s ({credits} credits)"
         );
         let worker_settling = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativePoll || graph.native_cancel_owed);
         if worker_settling {
@@ -541,8 +541,8 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         checked_sealed,
         "the drive checked the sealed authority on a rebind credit"
     );
-    assert!(engine.pending_retirements.is_empty());
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert!(engine.collected_graph_refused().is_none());
     for index in 0..VIEWS {
         if index == RETIRED {
@@ -703,16 +703,16 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     assert_eq!(engine.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.next_view_id = VIEWS;
+    engine.view_ids.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reference_set_limit(COLLECTED_GRAPH_POOL_BYTES);
-    let baseline = engine.collected_test_pool.snapshot().charged_bytes;
+    let baseline = engine.graph.collected_test_pool.snapshot().charged_bytes;
     // Graph 1 retires the first half.
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((0..16u32).map(ProcessViewId));
     // The five graph-private index leases (one per split Facts row:
     // ObjectSkips, Corroboration, Fallbacks, Claims, Tables; Lowering
@@ -720,11 +720,11 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     // while the six live leases moved to the backing at Install step 4.
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Reclaim)
     });
-    let graph = engine.collected_graph.as_ref().expect("graph 1 boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("graph 1 boxed");
     assert_eq!(
         graph.facts.storage.len(),
         5,
@@ -735,17 +735,17 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
         "graph 1 moved its live leases to the backing at Install"
     );
     drive_graph_until(&mut engine, &mut session, |_, _, outcome| !outcome.pending);
-    assert!(engine.pending_retirements.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
     assert!(
-        engine.collected_graph.is_none(),
+        engine.graph.collected_graph.is_none(),
         "graph 1 drops at Done, releasing its private leases"
     );
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert!(engine.collected_graph_refused().is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 0);
     // Six live-map leases (one per Facts row) stay with the installed
     // backing past graph 1's Done.
-    let backing = engine.graph_backing.as_ref().expect("graph 1 installed");
+    let backing = engine.graph.graph_backing.as_ref().expect("graph 1 installed");
     assert_eq!(
         backing.facts.len(),
         6,
@@ -754,15 +754,15 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     // Graph 2 retires the second half; at its reclaim the graph-1 backing
     // (with its facts leases) sits in the retired handoff.
     engine
-        .pending_retirements
+        .retire.pending_retirements
         .extend((16..32u32).map(ProcessViewId));
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Reclaim)
     });
-    let graph = engine.collected_graph.as_ref().expect("graph 2 boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("graph 2 boxed");
     assert_eq!(
         graph
             .retired_backing
@@ -786,11 +786,11 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     // stride off across steps 9-17); it releases with the graph at Done.
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Reclaim && graph.reclaim_step >= 17)
     });
-    let graph = engine.collected_graph.as_ref().expect("graph 2 boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("graph 2 boxed");
     assert_eq!(
         graph.facts.storage.len(),
         5,
@@ -798,19 +798,19 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     );
     drive_graph_until(&mut engine, &mut session, |_, _, outcome| !outcome.pending);
     assert!(
-        engine.collected_graph.is_none(),
+        engine.graph.collected_graph.is_none(),
         "graph 2 drops at Done, releasing its private leases"
     );
-    assert_eq!(engine.collected_graphs_created, 2);
+    assert_eq!(engine.graph.collected_graphs_created, 2);
     assert!(engine.collected_graph_refused().is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 0);
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 0);
     // The pool holds graph 2's installed facts leases: dropping them
     // shrinks the charge.
-    let held = engine.collected_test_pool.snapshot().charged_bytes;
+    let held = engine.graph.collected_test_pool.snapshot().charged_bytes;
     assert!(held > baseline);
     let live = std::mem::take(
         &mut engine
-            .graph_backing
+            .graph.graph_backing
             .as_mut()
             .expect("graph 2 installed")
             .facts,
@@ -818,15 +818,15 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     assert_eq!(live.len(), 6);
     drop(live);
     assert!(
-        engine.collected_test_pool.snapshot().charged_bytes < held,
+        engine.graph.collected_test_pool.snapshot().charged_bytes < held,
         "the installed facts leases stay charged while canonical"
     );
     // The handoff's reclaim released graph 1's facts leases: dropping the
     // remaining live backing returns the pool to baseline.
-    drop(engine.graph_backing.take());
-    drop(engine.retired_files.take());
+    drop(engine.graph.graph_backing.take());
+    drop(engine.graph.retired_files.take());
     assert_eq!(
-        engine.collected_test_pool.snapshot().charged_bytes,
+        engine.graph.collected_test_pool.snapshot().charged_bytes,
         baseline,
         "both graphs release to baseline"
     );

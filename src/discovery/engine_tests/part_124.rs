@@ -69,11 +69,11 @@ fn system_walk_proves_kworker_so_its_exit_never_gaps() {
     // would discard this test's fixtures.
     let live: BTreeSet<u32> = [4242, 4343].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
-    assert_eq!(engine.known_kernel_threads, BTreeMap::from([(4242, 0)]));
+    assert_eq!(engine.newcomer.known_kernel_threads, BTreeMap::from([(4242, 0)]));
     engine.mark_newcomer_arrival(4242, Some(110));
     engine.mark_newcomer_arrival(4343, Some(110));
-    assert!(!engine.newcomer_first_seen.contains_key(&4242));
-    assert!(engine.newcomer_first_seen.contains_key(&4343));
+    assert!(!engine.newcomer.newcomer_first_seen.contains_key(&4242));
+    assert!(engine.newcomer.newcomer_first_seen.contains_key(&4343));
     drain_newcomer_exit(&mut engine, 4242, 120);
     assert_eq!(engine.pid_descendant_gaps(), 0);
     drain_newcomer_exit(&mut engine, 4343, 130);
@@ -91,11 +91,11 @@ fn cgroup_mark_naming_a_proven_kthread_never_gaps() {
     let mut engine = cgroup_generation_engine();
     engine.proc_root = dir.path().to_path_buf();
     engine.mark_newcomer_arrival(4242, Some(100));
-    engine.known_kernel_threads.insert(4242, 0);
+    engine.newcomer.known_kernel_threads.insert(4242, 0);
     engine.close_pruned_newcomer_gaps(&BTreeSet::new());
     assert_eq!(engine.pid_descendant_gaps(), 0);
     engine.mark_newcomer_arrival(4343, Some(100));
-    engine.known_kernel_threads.insert(4343, 0);
+    engine.newcomer.known_kernel_threads.insert(4343, 0);
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(engine.pid_descendant_gaps(), 0);
 }
@@ -598,11 +598,11 @@ fn fill_handle_table_to_cap_for_test(
     engine.set_table_cap_for_test(cap);
     let mut live = Vec::new();
     let mut n = 0;
-    while engine.handle_table.len() < cap {
+    while engine.handles.handle_table.len() < cap {
         assert!(
             n < cap + 100,
             "prefill stuck: len {} never reaches cap {cap}",
-            engine.handle_table.len()
+            engine.handles.handle_table.len()
         );
         fill_handle_table_row_for_test(engine, dir, n, &mut live);
         n += 1;
@@ -633,7 +633,7 @@ fn fill_handle_table_row_for_test(
         None,
     );
     let crate::discovery::identity::ProvedEntry { file, meta } = proved;
-    match engine.handle_table.acquire(
+    match engine.handles.handle_table.acquire(
         file,
         &meta,
         crate::discovery::handle_table::DeferredReason::Live,
@@ -715,9 +715,9 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
     );
     assert_eq!(engine.modules.len(), modules_before, "no target applied");
     // The first target's phase-1 pins were dropped: their row is dead.
-    let stats = engine.handle_table.prune(usize::MAX);
+    let stats = engine.handles.handle_table.prune(usize::MAX);
     assert_eq!((stats.reaped, stats.pending), (1, 0));
-    assert_eq!(engine.handle_table.len(), 1);
+    assert_eq!(engine.handles.handle_table.len(), 1);
     // Retry after release admits.
     engine.set_table_cap_for_test(1000);
     let outcome = engine
@@ -736,7 +736,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
         matches!(outcome, DiscoveryRecordOutcome::Applied { .. }),
         "the retry admits after release: {outcome:?}"
     );
-    assert!(engine.handle_table.len() > 1, "the retry files the targets");
+    assert!(engine.handles.handle_table.len() > 1, "the retry files the targets");
     drop(live);
 }
 
@@ -802,9 +802,9 @@ fn handle_table_loader_scan_defers_whole_on_budget_wait() {
         "a full table defers the loader scan whole: {outcome:?}"
     );
     assert_eq!(engine.modules, modules_before, "nothing committed");
-    let _ = engine.handle_table.prune(usize::MAX);
+    let _ = engine.handles.handle_table.prune(usize::MAX);
     assert_eq!(
-        engine.handle_table.len(),
+        engine.handles.handle_table.len(),
         1,
         "the dropped pins freed their rows"
     );
@@ -831,7 +831,7 @@ fn handle_table_loader_arm_catchup_reparks_on_budget_wait() {
         "the catch-up defers with work outstanding: {outcome:?}"
     );
     assert!(
-        engine.pending_loader_arm_scans.contains(&key),
+        engine.loader.pending_loader_arm_scans.contains(&key),
         "the context re-parks for the next service"
     );
     assert_eq!(
@@ -849,9 +849,9 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     let (key, stamps) = engine
-        .pending_loader_scans
+        .loader.pending_loader_scans
         .iter()
         .next()
         .map(|(key, stamps)| (*key, *stamps))
@@ -859,7 +859,7 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     let gaps_before = engine.counters.object_skips.len();
-    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
+    let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
     let outcome = engine
@@ -881,7 +881,7 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
         "the catch-up defers with work outstanding: {outcome:?}"
     );
     assert_eq!(
-        engine.pending_loader_scans.get(&key),
+        engine.loader.pending_loader_scans.get(&key),
         Some(&stamps),
         "the context re-parks with its stamps untouched"
     );

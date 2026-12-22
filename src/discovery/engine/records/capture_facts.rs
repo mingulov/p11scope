@@ -12,13 +12,13 @@ impl Engine {
             .saturating_add(self.malformed_discovery)
             .saturating_add(self.loader_registry.discovery_truncated())
             .saturating_add(self.loader_registry.context_failures());
-        let exit_ended = self.exit_ended_truncations;
+        let exit_ended = self.loader.exit_ended_truncations;
         debug_assert!(
             exit_ended <= discovery_truncated,
             "exit-only stays a subset of the truncation total"
         );
         debug_assert_eq!(
-            self.exit_ended_by_route.iter().sum::<u64>(),
+            self.loader.exit_ended_by_route.iter().sum::<u64>(),
             exit_ended,
             "the per-route exit-only buckets sum to the total"
         );
@@ -43,7 +43,7 @@ impl Engine {
         // View-collapse fix1: the initial deep-scan selection snapshot
         // rides every read the same way, so a live re-projection never
         // wipes the counted gap.
-        discovery.deep_scan_selection = self.deep_scan_selection;
+        discovery.deep_scan_selection = self.turnover.deep_scan_selection;
         // Coverage-retire windows ride every read the same way: each
         // record appends the windows of its own module id. Open windows
         // read open-ended at now (an unreadable clock omits them rather
@@ -52,13 +52,13 @@ impl Engine {
         // window also publishes how many later retires folded into its
         // last window past the cap (0 when none did), so the cap never
         // hides a retire.
-        if !self.coverage_retire.is_empty() {
+        if !self.retire.coverage_retire.is_empty() {
             let now = crate::attach::monotonic_ns();
             for record in discovery.modules.iter_mut() {
-                let windows = self.coverage_retire.windows_for(record.id);
+                let windows = self.retire.coverage_retire.windows_for(record.id);
                 if !windows.is_empty() {
                     record.coverage_retired_folded =
-                        Some(self.coverage_retire.folded_for(record.id));
+                        Some(self.retire.coverage_retire.folded_for(record.id));
                 }
                 let mut extra: Vec<render::UnobservedWindow> = windows
                     .iter()
@@ -103,16 +103,16 @@ impl Engine {
                     .max()
             },
             loader_discovery: self.loader_discovery(),
-            discovery_ring_loss: self.counter_snapshot.ring_loss,
-            discovery_state_failures: self.counter_snapshot.export_state_failures,
-            discovery_read_failures: self.counter_snapshot.export_bounded_read_failures,
+            discovery_ring_loss: self.publish.counter_snapshot.ring_loss,
+            discovery_state_failures: self.publish.counter_snapshot.export_state_failures,
+            discovery_read_failures: self.publish.counter_snapshot.export_bounded_read_failures,
             ring_readings: self.stashed_ring_readings(),
-            task_uprobe_link_losses: self.task_uprobe_link_losses,
+            task_uprobe_link_losses: self.leader_exit.task_uprobe_link_losses,
             discovery_truncated,
             // The exit-ended subset of the truncation total above: K0
             // subtracts it from the total.
             exit_ended_truncations: exit_ended,
-            exit_ended_by_route: self.exit_ended_by_route,
+            exit_ended_by_route: self.loader.exit_ended_by_route,
         }
     }
     pub(crate) fn account_unvalidated_discovery(&mut self, count: u64) {
@@ -289,7 +289,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn publish_current_capture_facts(&mut self) -> Result<()> {
         // A failed or staged publication cannot keep an earlier planning
         // proof alive. Successful stationary loader finalization may reseed.
-        self.loader_plan_cache = None;
+        self.publish.loader_plan_cache = None;
         self.record_publication_skips();
         self.merge_and_project_capture_facts()
     }
@@ -306,8 +306,8 @@ impl Engine {
             &self.manifests,
             &self.manifest_ordinals,
             &self.counters,
-            &self.prearm,
-            &self.learned_notes,
+            &self.prearm_watch.prearm,
+            &self.learn.learned_notes,
         );
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
@@ -320,7 +320,7 @@ impl Engine {
             return Ok(());
         }
         self.project_capture_facts();
-        self.published_facts_revision = self.facts_revision;
+        self.publish.published_facts_revision = self.publish.facts_revision;
         Ok(())
     }
 
@@ -336,12 +336,12 @@ impl Engine {
         // Every batch owner ends here, outside any tick: the loader-record
         // scan's closed skips are requested now (`getter/skipped_exports.rs`).
         self.request_batch_tail_skips();
-        if self.facts_revision != self.published_facts_revision
+        if self.publish.facts_revision != self.publish.published_facts_revision
             || self.capture_facts.staged.is_some()
         {
             match self.publish_current_capture_facts() {
                 Ok(()) => {
-                    self.tail_publishes = self.tail_publishes.saturating_add(1);
+                    self.publish.tail_publishes = self.publish.tail_publishes.saturating_add(1);
                 }
                 Err(error) => {
                     // Pass containment (P1-5): a tail merge failing drops
@@ -353,12 +353,12 @@ impl Engine {
                 }
             }
         } else {
-            self.tail_skips = self.tail_skips.saturating_add(1);
+            self.publish.tail_skips = self.publish.tail_skips.saturating_add(1);
         }
         Ok(())
     }
     pub(in crate::discovery::engine) fn project_capture_facts(&mut self) {
-        self.loader_plan_cache = None;
+        self.publish.loader_plan_cache = None;
         let project_start = crate::attach::monotonic_ns();
         self.capture_facts.apply_to_plan(&mut self.plan);
         // Borrow the budget's exclusion records before the mutable plan borrow

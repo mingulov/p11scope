@@ -42,7 +42,7 @@ impl Engine {
         self.note_facts_mutated();
         // The latch mutates plan state outside commits; the committed plan
         // is no longer rebuild output, so stability must not survive it.
-        self.plan_rebuild_stable = false;
+        self.publish.plan_rebuild_stable = false;
         self.discovery.module_ambiguous = self.plan.module_ambiguous as u64;
         true
     }

@@ -69,13 +69,20 @@ fn clean_proof(
 
 fn plant(engine: &mut Engine, object: PinnedObjectId, proof: WitnessProof) {
     engine
+        .prearm_watch
         .prearm_witness
         .get_or_insert_with(BTreeMap::new)
         .insert(object, proof);
 }
 
 fn watched_object(engine: &Engine) -> PinnedObjectId {
-    *engine.prearm.watches().keys().next().expect("one watch")
+    *engine
+        .prearm_watch
+        .prearm
+        .watches()
+        .keys()
+        .next()
+        .expect("one watch")
 }
 
 fn record_for_object(engine: &Engine, object: PinnedObjectId) -> &crate::render::DiscoveredModule {
@@ -172,6 +179,7 @@ fn witness_clean_verdict_on_never_mapped_module_is_some_empty() {
         "bare pre-arm must plan its proved exports"
     );
     let scope_start = engine
+        .prearm_watch
         .prearm
         .scope_start_ns()
         .expect("discover stamps the scope start");
@@ -213,6 +221,7 @@ fn witness_every_keep_reason_stays_absent_when_never_mapped() {
         let provider = fixture.provider_path().to_path_buf();
         let mut engine = discover_prearm_never_mapped(&fixture, &[provider], false);
         let scope_start = engine
+            .prearm_watch
             .prearm
             .scope_start_ns()
             .expect("discover stamps the scope start");
@@ -306,13 +315,13 @@ fn witness_no_verdict_keeps_window() {
     // No verdict at all: today's exact window (the baseline every Keep
     // case above must equal).
     let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
-    assert!(engine.prearm_witness.is_none());
+    assert!(engine.prearm_watch.prearm_witness.is_none());
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
     assert_eq!(record.unobserved_windows, Some(pre_attach_window_50_900()));
     // A verdict map that names no entry for this object either.
     let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
-    engine.prearm_witness = Some(BTreeMap::new());
+    engine.prearm_watch.prearm_witness = Some(BTreeMap::new());
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
     assert_eq!(record.unobserved_windows, Some(pre_attach_window_50_900()));
@@ -331,13 +340,20 @@ fn witness_two_files_found_only_dirties_its_own() {
         &[fixture.provider_path().to_path_buf(), second],
         false,
     );
-    let objects: Vec<PinnedObjectId> = engine.prearm.watches().keys().copied().collect();
+    let objects: Vec<PinnedObjectId> = engine
+        .prearm_watch
+        .prearm
+        .watches()
+        .keys()
+        .copied()
+        .collect();
     assert_eq!(objects.len(), 2, "two pre-armed files, two watches");
     assert!(
         !engine.plan.slots.is_empty(),
         "bare pre-arm must plan its proved exports"
     );
     let scope_start = engine
+        .prearm_watch
         .prearm
         .scope_start_ns()
         .expect("discover stamps the scope start");
@@ -368,6 +384,7 @@ fn witness_proof_keeps_mapped_unattached_window() {
     // fresh index and an undeclared offset.
     let object = watched_object(&engine);
     let declared_offsets: BTreeSet<u64> = engine
+        .prearm_watch
         .prearm
         .watches()
         .get(&object)
@@ -438,6 +455,7 @@ fn witness_metrics_policy_capture_with_stamps_clears() {
         "metrics pre-arm must plan its proved exports"
     );
     let scope_start = engine
+        .prearm_watch
         .prearm
         .scope_start_ns()
         .expect("discover stamps the scope start");
@@ -485,8 +503,11 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
             },
         ],
     };
-    let map =
-        Engine::map_verdict_slots_to_objects(engine.prearm.watches(), &engine.pinned, &verdict);
+    let map = Engine::map_verdict_slots_to_objects(
+        engine.prearm_watch.prearm.watches(),
+        &engine.pinned,
+        &verdict,
+    );
     assert_eq!(map.len(), 1);
     let proof = map.get(&object).expect("slot keys to its object");
     assert_eq!(proof.verdict, FileVerdict::Clear);
@@ -525,8 +546,11 @@ fn witness_slot_with_stale_open_pin_keys_to_no_object() {
             pin: stale,
         }],
     };
-    let map =
-        Engine::map_verdict_slots_to_objects(engine.prearm.watches(), &engine.pinned, &verdict);
+    let map = Engine::map_verdict_slots_to_objects(
+        engine.prearm_watch.prearm.watches(),
+        &engine.pinned,
+        &verdict,
+    );
     assert!(map.is_empty(), "a stale open pin keys nowhere");
 }
 
@@ -608,8 +632,11 @@ fn witness_slot_with_ctime_only_stale_open_pin_keys_to_no_object() {
             pin: stale,
         }],
     };
-    let map =
-        Engine::map_verdict_slots_to_objects(engine.prearm.watches(), &engine.pinned, &verdict);
+    let map = Engine::map_verdict_slots_to_objects(
+        engine.prearm_watch.prearm.watches(),
+        &engine.pinned,
+        &verdict,
+    );
     assert!(map.is_empty(), "a ctime-only stale open pin keys nowhere");
 }
 
@@ -623,7 +650,7 @@ fn witness_discover_plants_no_verdicts() {
     let engine = discover_prearm_never_mapped(&fixture, &[provider], false);
     assert!(engine.has_prearm_watches());
     assert!(
-        engine.prearm_witness.is_none(),
+        engine.prearm_watch.prearm_witness.is_none(),
         "discover never plants verdicts"
     );
 }
@@ -636,11 +663,11 @@ fn witness_finalize_without_live_witness_is_noop() {
         prearm_mapped_engine_with_declared_stamps(900);
     // Hermetic on any host: drop whatever discover started (privileged
     // runs may hold a live witness) and prove the empty arm is a no-op.
-    engine.prearm_witness_live = None;
+    engine.prearm_watch.prearm_witness_live = None;
     engine.finalize_prearm_witness(false);
-    assert!(engine.prearm_witness.is_none());
+    assert!(engine.prearm_watch.prearm_witness.is_none());
     engine.finalize_prearm_witness(true);
-    assert!(engine.prearm_witness.is_none());
+    assert!(engine.prearm_watch.prearm_witness.is_none());
 }
 
 /// Redirects process stderr to `path` until dropped (restores even on
@@ -691,6 +718,7 @@ fn witness_sentinel_values_reach_no_render_or_stderr() {
     let provider = fixture.provider_path().to_path_buf();
     let mut engine = discover_prearm_never_mapped(&fixture, &[provider], false);
     let scope_start = engine
+        .prearm_watch
         .prearm
         .scope_start_ns()
         .expect("discover stamps the scope start");
@@ -762,6 +790,7 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
     let provider = fixture.provider_path().to_path_buf();
     let mut engine = discover_prearm_never_mapped(&fixture, &[provider], false);
     let scope_start = engine
+        .prearm_watch
         .prearm
         .scope_start_ns()
         .expect("discover stamps the scope start");

@@ -287,7 +287,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
     // delta below) and replace with identical content, and the view must
     // arm (it owns a provider, so the ownership gate passes).
     engine.request_refresh(provider_pid, None);
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
 
     let mut sleep_a_seen = false;
     let mut sleep_b_seen = false;
@@ -302,7 +302,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
         sleep_b_seen |= kept.contains(&sleep_b);
     }
     assert!(
-        engine.deep_scans > scans_before,
+        engine.turnover.deep_scans > scans_before,
         "the refresh rescan actually ran"
     );
     assert!(
@@ -313,7 +313,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
         "the refreshed provider view armed its loader context"
     );
     assert!(
-        engine.loader_arms >= 1,
+        engine.loader.loader_arms >= 1,
         "arming was attempted for the owned view"
     );
     assert_eq!(
@@ -339,7 +339,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
         "the owned view ID is stable"
     );
     assert!(
-        engine.exploratory_evictions >= 1,
+        engine.turnover.exploratory_evictions >= 1,
         "the sleeps cycled while the provider held its slot"
     );
     assert!(
@@ -385,7 +385,7 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
         .unwrap()
         .id();
     assert!(
-        engine.exploratory_dirty.contains(&provider_view),
+        engine.turnover.exploratory_dirty.contains(&provider_view),
         "a real scan marks the provider view dirty"
     );
     assert!(
@@ -399,7 +399,7 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
 
     // Simulate a view that once held runtime evidence and has since gone
     // empty: dirty history alone must block its rotation.
-    engine.exploratory_dirty.insert(sleep_view);
+    engine.turnover.exploratory_dirty.insert(sleep_view);
     assert!(
         !engine.exploratory_evictable(sleep_view),
         "dirty history alone blocks eviction"
@@ -421,7 +421,7 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
         );
     }
     assert_eq!(
-        engine.exploratory_evictions, 0,
+        engine.turnover.exploratory_evictions, 0,
         "no evictable view means no eviction"
     );
     assert!(
@@ -565,11 +565,11 @@ fn refresh_tick_deep_scan_quantum_defers_with_evidence() {
     e06_write_listing(scope_dir.path(), &[kept_pid, more[0], more[1]]);
     engine.request_refresh(kept_pid, None);
     engine.scheduler.set_tick_quantum_ns_for_test(0);
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.deep_scans, scans_before,
+        engine.turnover.deep_scans, scans_before,
         "an expired quantum scans nothing"
     );
     assert_eq!(engine.views.len(), 1, "no admission runs past the quantum");
@@ -629,8 +629,8 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     e06_write_listing(scope_dir.path(), &pids);
     engine.request_refresh(newcomer, None);
     let original_request = engine.refresh_queue[&newcomer].clone();
-    let next_view_id = engine.next_view_id;
-    let dirty_before = engine.exploratory_dirty.clone();
+    let next_view_id = engine.view_ids.next_view_id;
+    let dirty_before = engine.turnover.exploratory_dirty.clone();
     engine.budget.set_deadline(Some(0));
 
     // Ordinary frames cannot reach the newcomer (no free slots); the queued
@@ -680,13 +680,13 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "p11scope: discovery: process-view: discovery skipped process view - the process generation could not be retained: {SCAN_DEADLINE_REASON}"
     )), "the scrubbed bounded diagnostic preserves the actual deadline: {noise:?}");
     assert_eq!(engine.refresh_queue.get(&newcomer), Some(&original_request));
-    assert_eq!(engine.exploratory_dirty, dirty_before);
-    assert!(engine.loader_contexts.is_empty());
-    assert_eq!(engine.next_view_id, next_view_id, "refusal burns no ID");
-    let released: BTreeSet<_> = engine.retired_view_ids.iter().copied().collect();
+    assert_eq!(engine.turnover.exploratory_dirty, dirty_before);
+    assert!(engine.getter.loader_contexts.is_empty());
+    assert_eq!(engine.view_ids.next_view_id, next_view_id, "refusal burns no ID");
+    let released: BTreeSet<_> = engine.view_ids.retired_view_ids.iter().copied().collect();
     assert_eq!(
         released.len(),
-        engine.retired_view_ids.len(),
+        engine.view_ids.retired_view_ids.len(),
         "no double release"
     );
     assert_eq!(released.len(), 1, "the unadmitted reservation returns once");
@@ -723,8 +723,8 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         !engine.refresh_queue.contains_key(&newcomer),
         "the original request completes"
     );
-    assert_eq!(engine.next_view_id, next_view_id);
-    assert!(!engine.retired_view_ids.contains(&newcomer_view.0));
+    assert_eq!(engine.view_ids.next_view_id, next_view_id);
+    assert!(!engine.view_ids.retired_view_ids.contains(&newcomer_view.0));
     assert!(
         engine
             .modules
@@ -734,7 +734,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "the polling rescan recovers the provider after cancellation"
     );
     assert!(
-        engine.exploratory_dirty.contains(&newcomer_view),
+        engine.turnover.exploratory_dirty.contains(&newcomer_view),
         "the verifying scan marks the view dirty"
     );
     assert!(
@@ -772,8 +772,8 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
 
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     // Discovery scans but never arms: arming needs the session/refresh path.
-    assert_eq!(engine.deep_scans, 2, "both initial views were deep-scanned");
-    assert_eq!(engine.loader_arms, 0, "discovery alone arms nothing");
+    assert_eq!(engine.turnover.deep_scans, 2, "both initial views were deep-scanned");
+    assert_eq!(engine.loader.loader_arms, 0, "discovery alone arms nothing");
     // The oracle counts scans, arms and maps reads, not wall time: lift the
     // wall-clock deep-scan and reconcile quanta, which under parallel-test
     // load deferred scans to the next tick and shifted the exact counts.
@@ -792,13 +792,13 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
     // frames move.
     let quiet_frame = |engine: &mut Engine, frame: u32| {
         let (scans, arms, bytes) = (
-            engine.deep_scans,
-            engine.loader_arms,
+            engine.turnover.deep_scans,
+            engine.loader.loader_arms,
             engine.budget.attempted_io_bytes(),
         );
         refresh_inventory_once(engine);
         assert_eq!(
-            (engine.deep_scans - scans, engine.loader_arms - arms),
+            (engine.turnover.deep_scans - scans, engine.loader.loader_arms - arms),
             (0, 0),
             "ordinary full frame {frame} scans and arms nothing"
         );
@@ -810,20 +810,20 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
     };
     quiet_frame(&mut engine, 1);
     let (scans, arms, bytes) = (
-        engine.deep_scans,
-        engine.loader_arms,
+        engine.turnover.deep_scans,
+        engine.loader.loader_arms,
         engine.budget.attempted_io_bytes(),
     );
     refresh_inventory_once(&mut engine);
     // The newcomer admission scans once; the survivor's polling rescan runs
     // the standard pre- plus post-retirement pair.
     assert_eq!(
-        engine.deep_scans - scans,
+        engine.turnover.deep_scans - scans,
         3,
         "the reconcile tick scans the newcomer plus the survivor's polling rescan pair"
     );
     assert_eq!(
-        engine.loader_arms - arms,
+        engine.loader.loader_arms - arms,
         1,
         "only the provider newcomer is armed; the gate skips the survivor"
     );
@@ -841,18 +841,18 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
     );
     quiet_frame(&mut engine, 3);
     let (scans, arms, bytes) = (
-        engine.deep_scans,
-        engine.loader_arms,
+        engine.turnover.deep_scans,
+        engine.loader.loader_arms,
         engine.budget.attempted_io_bytes(),
     );
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.deep_scans - scans,
+        engine.turnover.deep_scans - scans,
         2,
         "the next reconcile runs only the survivor's polling rescan pair"
     );
     assert_eq!(
-        engine.loader_arms - arms,
+        engine.loader.loader_arms - arms,
         0,
         "nothing newly armable appears"
     );

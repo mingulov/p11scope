@@ -50,7 +50,7 @@ fn async_global_pending_retirement_with_planned_reattach_files_for_every_attache
         "premise: the retire pends on the async worker"
     );
     assert!(
-        case.engine.pending_global_retirement.is_some(),
+        case.engine.retire.pending_global_retirement.is_some(),
         "premise: the ticket parks the retirement"
     );
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -212,7 +212,7 @@ fn system_zero_mapper_exit() -> (
         "premise: the replay retired the provider's live slot"
     );
     assert!(
-        engine.pending_retirements.is_empty(),
+        engine.retire.pending_retirements.is_empty(),
         "premise: the conservative replay consumed the retirement"
     );
     (engine, session, modules, retired)
@@ -229,7 +229,7 @@ fn remap_provider(
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let view = ProcessView::open(ProcessViewId(5), child.pid()).unwrap();
     let modules = child_provider_modules(&view);
-    engine.next_view_id = engine.next_view_id.max(6);
+    engine.view_ids.next_view_id = engine.view_ids.next_view_id.max(6);
     engine.views.push(view);
     let mut pins = engine.pinned.clone();
     let view = engine
@@ -382,7 +382,7 @@ fn parked_retire_promotes_only_for_a_live_mapper() {
         file_offset: engine.plan.slots[0].file_offset,
     };
     engine
-        .coverage_retire
+        .retire.coverage_retire
         .park(&[module].into_iter().collect(), endpoint, 1);
     let view = engine.views.remove(0);
     assert!(
@@ -421,9 +421,9 @@ fn system_replay_without_a_proven_exit_keeps_the_lossy_window() {
         session.scripted_stamps.insert(slot, 1);
         let view = engine.views[0].id();
         if recorded_proof {
-            engine.exit_proven_views.insert(view);
+            engine.retire.exit_proven_views.insert(view);
         }
-        engine.pending_retirements.insert(view);
+        engine.retire.pending_retirements.insert(view);
         engine.replay_pending_conservative(
             &mut session,
             &mut true,
@@ -454,7 +454,7 @@ fn system_removed_view_without_exit_proof_keeps_the_lossy_window() {
     session.scripted_stamps.insert(slot, 1);
     child.close();
     let view = engine.views.remove(0).id();
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     engine.replay_pending_conservative(&mut session, &mut true, &mut PendingViewRetirements::new());
     assert!(!engine.plan.is_active(slot), "premise: the slot retired");
     assert_eq!(engine.coverage_retire_windows().len(), 1);
@@ -467,14 +467,14 @@ fn system_removed_view_without_exit_proof_keeps_the_lossy_window() {
     session.scripted_stamps.insert(slot, 1);
     child.close();
     let view = engine.views.remove(0).id();
-    engine.exit_proven_views.insert(view);
-    engine.pending_retirements.insert(view);
+    engine.retire.exit_proven_views.insert(view);
+    engine.retire.pending_retirements.insert(view);
     engine.replay_pending_conservative(&mut session, &mut true, &mut PendingViewRetirements::new());
     assert!(!engine.plan.is_active(slot));
     assert!(engine.coverage_retire_windows().is_empty());
     assert!(!retire_skip_filed(&engine));
     assert!(
-        engine.exit_proven_views.is_empty(),
+        engine.retire.exit_proven_views.is_empty(),
         "the settled replay drops its proof"
     );
 }
@@ -491,9 +491,9 @@ fn system_replay_with_rejected_keys_keeps_the_lossy_window() {
     session.scripted_stamps.insert(slot, 1);
     child.close();
     let view = engine.views.remove(0).id();
-    engine.exit_proven_views.insert(view);
-    engine.pending_retirements.insert(view);
-    engine.pending_rejected_keys.insert(ObjectKey {
+    engine.retire.exit_proven_views.insert(view);
+    engine.retire.pending_retirements.insert(view);
+    engine.retire.pending_rejected_keys.insert(ObjectKey {
         device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
         inode: 1,
     });
@@ -612,7 +612,7 @@ fn repeated_retire_cycles_stay_bounded_with_an_exact_slot_count() {
     let windows = engine.coverage_retire_windows();
     assert_eq!(windows.len(), MAX_COVERAGE_RETIRE_WINDOWS_PER_MODULE);
     assert_eq!(
-        engine.coverage_retire.folded_for(module),
+        engine.retire.coverage_retire.folded_for(module),
         (cycles - MAX_COVERAGE_RETIRE_WINDOWS_PER_MODULE) as u64
     );
     assert!(windows.iter().all(|window| window.end_ns.is_some()));
@@ -649,8 +649,8 @@ fn system_pending_zero_mapper_retire_parks_without_a_window() {
     case.child.inner_mut().kill().unwrap();
     case.child.inner_mut().wait().unwrap();
     let view = case.engine.views.remove(0).id();
-    case.engine.exit_proven_views.insert(view);
-    case.engine.pending_retirements.insert(view);
+    case.engine.retire.exit_proven_views.insert(view);
+    case.engine.retire.pending_retirements.insert(view);
     let outcome = case.engine.replay_pending_conservative(
         &mut case.session,
         &mut true,
@@ -661,7 +661,7 @@ fn system_pending_zero_mapper_retire_parks_without_a_window() {
         ApplyDisposition::Deferred,
         "premise: the retire pends on the async worker"
     );
-    assert!(case.engine.pending_global_retirement.is_some());
+    assert!(case.engine.retire.pending_global_retirement.is_some());
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(
         case.engine.coverage_retire_windows().is_empty(),
@@ -679,7 +679,7 @@ fn system_pending_zero_mapper_retire_parks_without_a_window() {
     } = case;
     wait_for(|| {
         engine.service_backlog_quantum(session).unwrap();
-        engine.pending_global_retirement.is_none()
+        engine.retire.pending_global_retirement.is_none()
     });
     assert!(engine.coverage_retire_windows().is_empty());
     assert!(!retire_skip_filed(engine));
@@ -696,7 +696,7 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
     let second = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let view = ProcessView::open(ProcessViewId(5), second.pid()).unwrap();
     let modules2 = child_provider_modules(&view);
-    engine.next_view_id = engine.next_view_id.max(6);
+    engine.view_ids.next_view_id = engine.view_ids.next_view_id.max(6);
     engine.views.push(view);
     let mut pins = engine.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(&engine.views[1], &modules2[..1]));
@@ -721,9 +721,9 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
     child.close();
     let first = engine.views.remove(0).id();
     let other = engine.views[0].id();
-    engine.exit_proven_views.insert(first);
-    engine.pending_retirements.insert(first);
-    engine.pending_retirements.insert(other);
+    engine.retire.exit_proven_views.insert(first);
+    engine.retire.pending_retirements.insert(first);
+    engine.retire.pending_retirements.insert(other);
     engine.replay_pending_conservative(&mut session, &mut true, &mut PendingViewRetirements::new());
     assert!(
         live.iter().all(|index| !engine.plan.is_active(*index)),
@@ -743,15 +743,15 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
 #[test]
 fn reallocated_view_id_drops_its_exit_proof() {
     let mut engine = Engine::empty();
-    engine.next_view_id = 8;
-    engine.retired_view_ids.push(3);
-    engine.exit_proven_views.insert(ProcessViewId(3));
-    engine.exit_proven_views.insert(ProcessViewId(4));
+    engine.view_ids.next_view_id = 8;
+    engine.view_ids.retired_view_ids.push(3);
+    engine.retire.exit_proven_views.insert(ProcessViewId(3));
+    engine.retire.exit_proven_views.insert(ProcessViewId(4));
     let id = engine.allocate_view_id().unwrap();
     assert_eq!(id, ProcessViewId(3), "premise: the free id is reused");
-    assert!(!engine.exit_proven_views.contains(&id));
+    assert!(!engine.retire.exit_proven_views.contains(&id));
     assert!(
-        engine.exit_proven_views.contains(&ProcessViewId(4)),
+        engine.retire.exit_proven_views.contains(&ProcessViewId(4)),
         "other proofs stay"
     );
 }
@@ -814,7 +814,7 @@ fn system_zero_mapper_exit_keeps_metrics_completeness_complete() {
     session.scripted_stamps.insert(slot, 1);
     child.close();
     let view = engine.views.remove(0).id();
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     engine.replay_pending_conservative(&mut session, &mut true, &mut PendingViewRetirements::new());
     assert!(!engine.plan.is_active(slot), "premise: the slot retired");
     let evidence = metrics_evidence(&engine);
@@ -845,7 +845,7 @@ fn cgroup_refresh_retire(
     let dir = tempfile::tempdir().expect("a scope directory");
     std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).expect("a cgroup.procs");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let slot = engine.plan.slots[0].index;
     let retired: std::collections::BTreeSet<crate::plan::ModuleId> =

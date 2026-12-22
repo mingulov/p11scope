@@ -215,9 +215,9 @@ fn handle_table_owner_scan_holds_len_within_cap() {
     engine.budget.finish_scan(checkpoint).unwrap();
     engine.budget.finish_window(window).unwrap();
     assert!(
-        engine.handle_table.len() <= CAP,
+        engine.handles.handle_table.len() <= CAP,
         "the owner scan holds the cap: {} rows over cap {CAP}",
-        engine.handle_table.len()
+        engine.handles.handle_table.len()
     );
     let ScanReceipt::AdditionsOnly(facts) = receipt else {
         panic!("a deferred owner scan stays partial, never complete");
@@ -233,7 +233,7 @@ fn handle_table_owner_scan_holds_len_within_cap() {
         "exactly the headroom pins before the stop"
     );
     assert_eq!(
-        engine.handle_table.stats().admits,
+        engine.handles.handle_table.stats().admits,
         (PREFILL + CAP - PREFILL) as u64,
         "prefill plus headroom admit, nothing more"
     );

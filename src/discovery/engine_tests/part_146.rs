@@ -13,7 +13,7 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine.plan = plan::build_from_reconciled_modules(&bound);
     engine.pinned = pins;
     engine.modules = bound;
@@ -29,7 +29,7 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     let view_r = ProcessViewId(MO_VIEW_R);
     let object_r = parts.object_r;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.newcomer_first_seen.insert(555001, None);
+    engine.newcomer.newcomer_first_seen.insert(555001, None);
     let carried = engine
         .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -115,7 +115,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
         engine.scope = Scope::System;
-        engine.next_view_id = 100;
+        engine.view_ids.next_view_id = 100;
         engine.plan = plan::build_from_reconciled_modules(&bound);
         engine.pinned = pins;
         engine.modules = bound;
@@ -143,7 +143,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         let view_r = ProcessViewId(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
-            engine.newcomer_first_seen.insert(777001, None);
+            engine.newcomer.newcomer_first_seen.insert(777001, None);
         }
         // Phase 1: the exit tick carries R's row under the reserved owner.
         let exited = engine
@@ -202,8 +202,8 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         engine.plan = next.plan;
         engine.pinned = next.pinned;
         engine.modules = next.modules;
-        engine.plan_rebuild_stable = true;
-        engine.fail_full_candidate_rebuild_for_test = true;
+        engine.publish.plan_rebuild_stable = true;
+        engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         engine.set_disable_empty_tick_fast_path_for_test(true);
         assert!(
             engine
@@ -261,7 +261,7 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer_first_seen.insert(424243, None);
+    engine.newcomer.newcomer_first_seen.insert(424243, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -278,18 +278,18 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     );
     // Fill every view slot with rowless views: timing marks drain, but an
     // unscanned member may still map the file outside the admitted set.
-    engine.max_scan_pids = 4;
-    engine.newcomer_first_seen.remove(&424243);
-    while engine.views.len() < engine.max_scan_pids {
+    engine.turnover.max_scan_pids = 4;
+    engine.newcomer.newcomer_first_seen.remove(&424243);
+    while engine.views.len() < engine.turnover.max_scan_pids {
         let id = engine.allocate_view_id_for_newcomer(me).unwrap();
         engine.views.push(ProcessView::open(id, me).unwrap());
     }
     assert_eq!(engine.views.len(), 4, "views sit at capacity");
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no timing mark remains"
     );
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let held = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -317,7 +317,7 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     engine.set_disable_empty_tick_fast_path_for_test(false);
     let dropped_id = engine.views.pop().expect("one view drains").id();
     engine.release_view_id(dropped_id);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let freed = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -343,7 +343,7 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
         engine.scope = Scope::System;
-        engine.next_view_id = 100;
+        engine.view_ids.next_view_id = 100;
         engine.plan = plan::build_from_reconciled_modules(&bound);
         engine.pinned = pins;
         engine.modules = bound;
@@ -363,7 +363,7 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         let view_r = ProcessViewId(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
-            engine.newcomer_first_seen.insert(777002, None);
+            engine.newcomer.newcomer_first_seen.insert(777002, None);
         }
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
@@ -416,8 +416,8 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
         engine.scope = Scope::System;
-        engine.max_scan_pids = 2;
-        engine.next_view_id = 100;
+        engine.turnover.max_scan_pids = 2;
+        engine.view_ids.next_view_id = 100;
         engine.plan = plan::build_from_reconciled_modules(&bound);
         engine.pinned = pins;
         engine.modules = bound;
@@ -534,7 +534,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -542,7 +542,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     // file cap, and the 65th defers (no file operation yet).
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "one stride fills staging to its cap"
     );
@@ -554,7 +554,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     // Second apply regenerates the deferred proof and finishes it.
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "staging stays capped"
     );
@@ -566,7 +566,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     // Third apply is a no-op: every identity is staged or settled.
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "no duplicate staging on repeat applies"
     );
@@ -651,7 +651,7 @@ fn carried_fix1_quiet_tick_retires_proven_unmapped_carrier() {
     let id_p = engine.allocate_view_id_for_newcomer(p1).unwrap();
     engine.views.push(ProcessView::open(id_p, p1).unwrap());
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomer waits: the carrier is proven unmapped"
     );
     let changed = refresh_inventory_once_changed(&mut engine);
@@ -696,7 +696,7 @@ fn carried_fix1_exited_prover_stages_unknown_loader_as_transient() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -710,11 +710,11 @@ fn carried_fix1_exited_prover_stages_unknown_loader_as_transient() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the exited prover's file stages"
     );
-    let staged = &engine.pending_learned[0];
+    let staged = &engine.learn.pending_learned[0];
     assert!(
         staged.loader_exe.is_none(),
         "no pidfd survives to name the loader"
@@ -779,31 +779,31 @@ fn carried_fix1_owned_learn_never_restats_learned_carriers() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 3,
+        engine.learn.owned_learn_stage_attempts_for_test, 3,
         "the first apply attempts every proof"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 3,
+        engine.learn.owned_learn_file_probes_for_test, 3,
         "the first apply stats every new file once"
     );
-    assert_eq!(engine.pending_learned.len(), 3, "all three stage");
+    assert_eq!(engine.learn.pending_learned.len(), 3, "all three stage");
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 3,
+        engine.learn.owned_learn_stage_attempts_for_test, 3,
         "the repeat apply attempts nothing more"
     );
     assert_eq!(
-        engine.owned_learn_file_probes_for_test, 3,
+        engine.learn.owned_learn_file_probes_for_test, 3,
         "the repeat apply stats nothing more"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         3,
         "no duplicate staging on repeat applies"
     );

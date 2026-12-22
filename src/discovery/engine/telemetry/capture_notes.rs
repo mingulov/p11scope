@@ -29,17 +29,17 @@ impl Engine {
         static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *DISABLED
             .get_or_init(|| std::env::var_os("P11SCOPE_DISABLE_EMPTY_TICK_FAST_PATH").is_some())
-            || self.disable_empty_tick_fast_path_for_test
+            || self.tick.disable_empty_tick_fast_path_for_test
     }
 
     #[cfg(test)]
     pub(crate) fn set_disable_empty_tick_fast_path_for_test(&mut self, disabled: bool) {
-        self.disable_empty_tick_fast_path_for_test = disabled;
+        self.tick.disable_empty_tick_fast_path_for_test = disabled;
     }
 
     #[cfg(test)]
     pub(crate) fn set_latch_pinned_changed_between_builds_for_test(&mut self, enabled: bool) {
-        self.latch_pinned_changed_between_builds_for_test = enabled;
+        self.tick.latch_pinned_changed_between_builds_for_test = enabled;
     }
 
     #[cfg(test)]
@@ -48,7 +48,8 @@ impl Engine {
         subject: &str,
         reason: skip_dedup::DeferralReason,
     ) {
-        self.restage_deferral_between_builds_for_test = Some((subject.to_string(), reason));
+        self.apply_knobs.restage_deferral_between_builds_for_test =
+            Some((subject.to_string(), reason));
     }
 
     /// Records object skips into the capture counters, once per
@@ -77,16 +78,16 @@ impl Engine {
         modules: &[ScannedModule],
     ) {
         // A rescan may have found a newly mapped getter object.
-        self.getter_sites_settled.remove(&view);
+        self.getter.getter_sites_settled.remove(&view);
         if !modules.is_empty() {
-            self.exploratory_dirty.insert(view);
+            self.turnover.exploratory_dirty.insert(view);
         }
         if modules.iter().any(|module| module.view == view) {
             // Current, unmerged discovery association for this allocation.
             // The token holds no descriptor and confers no executable proof.
-            self.trace_provider_views.insert(view, admission);
+            self.trace.trace_provider_views.insert(view, admission);
         } else {
-            self.trace_provider_views.remove(&view);
+            self.trace.trace_provider_views.remove(&view);
         }
     }
 
@@ -97,7 +98,8 @@ impl Engine {
     /// unaffected, delay unmeasured). Re-deferral restamps: the delay
     /// always measures the latest deferral.
     pub(in crate::discovery::engine) fn note_handles_deferred(&mut self, pid: u32) {
-        self.handles_deferred
+        self.handles
+            .handles_deferred
             .insert(pid, crate::attach::monotonic_ns());
     }
 
@@ -106,9 +108,12 @@ impl Engine {
     /// (no batch locals outstanding) it is exact; the run loop uses it to
     /// size staging quanta and readiness against the shared allowance.
     pub(crate) fn discovery_held_len(&self) -> usize {
-        self.pending_discovery_records
-            .len()
-            .saturating_add(self.terminal_batch.as_ref().map_or(0, TerminalBatch::len))
+        self.pending_discovery_records.len().saturating_add(
+            self.terminal
+                .terminal_batch
+                .as_ref()
+                .map_or(0, TerminalBatch::len),
+        )
     }
 
     /// A0 lens (R6): every `CaptureHistory` per-ever set of the visible
@@ -253,10 +258,10 @@ impl Engine {
     /// that stopped at the shared allowance. Schedules backlog service
     /// instead of a full sleep.
     pub(crate) fn discovery_backlog_pending(&self, staged_len: usize) -> bool {
-        self.pending_global_retirement.is_some()
-            || self.global_retirement_frame_owed
-            || self.frame_fresh_blocked
-            || self.pressure_rotation_pending
+        self.retire.pending_global_retirement.is_some()
+            || self.retire.global_retirement_frame_owed
+            || self.frame.frame_fresh_blocked
+            || self.pressure.pressure_rotation_pending
             || !self.pending_discovery_records.is_empty()
             || staged_len > 0
     }
@@ -369,6 +374,6 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) fn discovery_held_high_water_for_test(&self) -> usize {
-        self.discovery_held_high_water
+        self.frame.discovery_held_high_water
     }
 }

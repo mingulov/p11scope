@@ -163,7 +163,7 @@ pub(super) fn pin_module_only(
                             .into(),
                     };
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.base_counters.object_skips.push(skipped);
                 } else {
                     return Err(anyhow!(
                         "named process view was not retained from scope resolution"
@@ -173,8 +173,11 @@ pub(super) fn pin_module_only(
         }
     }
     let trusted_reserved = count_trusted_reservation_rows(&a.manifests, &a.module_only)
-        .min(discovered.handle_table.cap());
-    discovered.handle_table.reserve_rows(trusted_reserved);
+        .min(discovered.handles.handle_table.cap());
+    discovered
+        .handles
+        .handle_table
+        .reserve_rows(trusted_reserved);
     let named_pid = match scope {
         Scope::Pid(pid) => Some(*pid),
         Scope::Cgroup { .. } | Scope::System => None,
@@ -186,7 +189,10 @@ pub(super) fn pin_module_only(
         0,
         0,
         &mut discovered.budget,
-        Filing::Acquire(&mut discovered.handle_table, DeferredReason::Trusted),
+        Filing::Acquire(
+            &mut discovered.handles.handle_table,
+            DeferredReason::Trusted,
+        ),
     )
     .map_err(|error| {
         for problem in error.problems() {
@@ -215,12 +221,15 @@ pub(super) fn pin_module_only(
         );
         attribution::note(skip);
     }
-    discovered.base_counters.object_skips.extend(skipped);
+    discovered.cgroup.base_counters.object_skips.extend(skipped);
     discovered.prearm_input = Some(PrearmInput {
         pins: pinning.pins,
         inputs: pinning.inputs,
     });
-    discovered.handle_table.release_rows(trusted_reserved);
+    discovered
+        .handles
+        .handle_table
+        .release_rows(trusted_reserved);
     Ok(())
 }
 
@@ -233,6 +242,7 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     // Recorded once here (not in the rebuild: stale-view re-runs must not
     // re-mark the set).
     discovered
+        .prearm_watch
         .prearm
         .record_initial_modules(discovered.plan.modules.iter().map(|module| module.object));
     discovered.counters.report_notes();
@@ -376,7 +386,7 @@ mod tests {
         assert_eq!(pulls.get(), 0, "no nested pull ran");
         assert!(no_live_loss(&engine), "no handler ran");
         assert_eq!(
-            engine.discovery_held_high_water, 0,
+            engine.frame.discovery_held_high_water, 0,
             "the record pass never entered dispatch accounting"
         );
     }
@@ -390,9 +400,12 @@ mod tests {
         engine.scope = crate::scope::cgroup(dir.path()).unwrap();
         engine.owned_run_pid = Some(424_242);
         engine.owned_tree_watch(Some(1_000_000_000));
-        assert_eq!(engine.owned_watch_last_ns, None, "watch never ran");
-        assert!(engine.owned_watch_unproven.is_empty());
-        assert!(engine.owned_watch_seen.is_empty());
+        assert_eq!(
+            engine.owned_watch.owned_watch_last_ns, None,
+            "watch never ran"
+        );
+        assert!(engine.owned_watch.owned_watch_unproven.is_empty());
+        assert!(engine.owned_watch.owned_watch_seen.is_empty());
     }
 
     /// The between-frames backlog quantum never pulls or consumes
@@ -440,7 +453,7 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(!armed);
-        assert_eq!(engine.loader_arms, 0, "arm never attempted");
+        assert_eq!(engine.loader.loader_arms, 0, "arm never attempted");
         assert!(
             engine
                 .loader_registry
@@ -455,9 +468,12 @@ mod tests {
         let mut engine = module_only_engine();
         let dir = tempfile::tempdir().unwrap();
         engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-        engine.last_scope_walk_complete = false;
+        engine.carried.last_scope_walk_complete = false;
         engine.freshen_newcomer_marks();
-        assert!(!engine.last_scope_walk_complete, "no scope walk ran");
+        assert!(
+            !engine.carried.last_scope_walk_complete,
+            "no scope walk ran"
+        );
         assert!(engine.counters.object_skips.is_empty());
     }
 
@@ -532,10 +548,13 @@ mod tests {
             assert!(outcome.required_complete());
             assert_eq!(taps(&mut engine), vec![(424_242, 777)], "kind {kind}");
             assert!(
-                engine.all_leader_exit_events.is_empty(),
+                engine.leader_exit.all_leader_exit_events.is_empty(),
                 "kind {kind}: scan-only order ledger stays empty in module-only"
             );
-            assert_eq!(engine.pid_descendant_gaps, 0, "kind {kind}: no gap filing");
+            assert_eq!(
+                engine.cgroup.pid_descendant_gaps, 0,
+                "kind {kind}: no gap filing"
+            );
             assert!(no_live_loss(&engine), "kind {kind}");
             assert_eq!(engine.counters.scan_ms, 0);
         }
@@ -602,10 +621,13 @@ mod tests {
         engine.record_all_leader_exit(600_001, 10_000);
         assert_eq!(taps(&mut engine).len(), fed as usize, "every tap survives");
         assert!(
-            engine.all_leader_exit_events.is_empty(),
+            engine.leader_exit.all_leader_exit_events.is_empty(),
             "no module-only feed reaches the scan-only ledger"
         );
-        assert!(!engine.exit_order_overflow, "no overflow filing");
+        assert!(
+            !engine.leader_exit.exit_order_overflow,
+            "no overflow filing"
+        );
         assert!(
             engine
                 .counters
@@ -651,7 +673,7 @@ mod tests {
         assert!(records.is_empty());
         assert!(closure.required_complete());
         assert_eq!(taps(&mut engine), vec![(222, 20), (444, 40)]);
-        assert_eq!(engine.pid_descendant_gaps, 0);
+        assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
         assert!(no_live_loss(&engine));
         assert_eq!(engine.counters.scan_ms, 0);
     }
@@ -677,10 +699,10 @@ mod tests {
             .unwrap();
         assert!(!changed);
         assert_eq!(taps(&mut engine), vec![(555, 50), (666, 60)]);
-        assert_eq!(engine.pid_descendant_gaps, 0);
+        assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
         assert!(no_live_loss(&engine));
         assert_eq!(engine.counters.scan_ms, 0);
-        assert_eq!(engine.inventory_passes, 0);
+        assert_eq!(engine.newcomer.inventory_passes, 0);
     }
 
     /// The backlog quantum stays a no-op in module-only mode: a pending
@@ -879,7 +901,7 @@ mod tests {
                 &mut mismatches,
             )
             .unwrap();
-        assert!(engine.all_leader_exit_events.is_empty());
+        assert!(engine.leader_exit.all_leader_exit_events.is_empty());
         let engine_taps = engine.take_exit_taps(usize::MAX);
         assert_eq!(engine_taps.len(), 1, "exactly one tap");
         tracker.note_exit_taps(engine_taps, 1000);
@@ -961,6 +983,7 @@ mod tests {
         let file = std::fs::File::open("/dev/null").unwrap();
         let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
         engine
+            .learn
             .pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file,
@@ -974,7 +997,7 @@ mod tests {
                 proving_retained: false,
             });
         engine.service_learned_files_inner(8);
-        assert_eq!(engine.pending_learned.len(), 1, "candidate untouched");
-        assert_eq!(engine.learned_staged_files, 0, "nothing staged");
+        assert_eq!(engine.learn.pending_learned.len(), 1, "candidate untouched");
+        assert_eq!(engine.learn.learned_staged_files, 0, "nothing staged");
     }
 }

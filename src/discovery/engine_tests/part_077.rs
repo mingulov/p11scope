@@ -10,7 +10,7 @@ fn mixed_live_owner_with_proving_exit_still_admits() {
     engine.views.push(dead);
     engine.views.push(live);
     let victim = FAKE_PID_FLOOR;
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(
         pid,
         Some(4_000_000),
@@ -44,7 +44,7 @@ fn mixed_viewless_unordered_still_admits() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
     assert_eq!(
@@ -69,7 +69,7 @@ fn mixed_viewless_unordered_defers_without_victim() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
     assert_eq!(
@@ -96,7 +96,7 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
         let pid = live.pid();
         engine.views.push(dead);
         engine.views.push(live);
-        engine.all_leader_exit_events.insert((pid, 6_000));
+        engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
         let accepted = engine.request_refresh_consumed_for_matched(
             pid,
             Some(4_000_000),
@@ -156,7 +156,7 @@ fn mixed_weak_owned_zombie_with_exit_files_loss() {
         "fixture precondition: the weak pin still matches the zombie"
     );
     let victim = FAKE_PID_FLOOR;
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -192,7 +192,7 @@ fn mixed_weak_owned_zombie_without_victim_files_loss() {
         .kill()
         .expect("kill the owner without reaping it");
     wait_sleep_child_zombie(pid);
-    engine.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -336,7 +336,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     let view = ProcessViewId(6_001);
     engine.views.push(ProcessView::open(view, pid).unwrap());
     let exit_hook = engine.views[0].admitted_ns();
-    engine.admitted_cgroup_views.insert(
+    engine.cgroup.admitted_cgroup_views.insert(
         view,
         CgroupAdmission {
             pid,
@@ -355,19 +355,19 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     );
     assert_eq!(
         engine
-            .admitted_cgroup_views
+            .cgroup.admitted_cgroup_views
             .get(&view)
             .and_then(|admission| admission.closed_ns),
         Some(exit_hook),
         "fixture precondition: the exit matched and closed the admission"
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, exit_hook)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, exit_hook)),
         "fixture precondition: the matched exit lands in the order ledger"
     );
     assert!(
         !engine
-            .unmatched_leader_exit_events
+            .leader_exit.unmatched_leader_exit_events
             .contains(&(pid, exit_hook)),
         "fixture precondition: the matched exit stays out of the unmatched ledger"
     );
@@ -424,7 +424,7 @@ fn matched_exit_orders_selection_reuse_loss() {
     let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
     let hook = exit_hook.saturating_sub(1_000);
     assert!(hook < exit_hook, "the record predates the exit");
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         7,
         SelectionBindingFact {
             id: 7,
@@ -478,7 +478,7 @@ fn matched_exit_orders_loader_reuse_loss() {
     let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
     let hook = exit_hook.saturating_sub(1_000);
     assert!(hook < exit_hook, "the record predates the exit");
-    engine.counter_snapshot.loader_hits = 1;
+    engine.publish.counter_snapshot.loader_hits = 1;
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LOADER;
     record.pid_tgid = u64::from(pid) << 32;
@@ -595,7 +595,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
     let view = ProcessViewId(6_002);
     engine.views.push(ProcessView::open(view, pid).unwrap());
     let hook = engine.views[0].admitted_ns();
-    engine.admitted_cgroup_views.insert(
+    engine.cgroup.admitted_cgroup_views.insert(
         view,
         CgroupAdmission {
             pid,
@@ -614,11 +614,11 @@ fn matched_exit_lands_only_in_the_order_ledger() {
     );
     child.close();
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, hook)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, hook)),
         "a matched exit lands in the order ledger"
     );
     assert!(
-        engine.unmatched_leader_exit_events.is_empty(),
+        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
         "a matched exit stays out of gap attribution"
     );
 }
@@ -640,11 +640,11 @@ fn unmatched_exit_lands_in_both_ledgers() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
         "an unmatched exit lands in the order ledger"
     );
     assert!(
-        engine.unmatched_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 6_000)),
         "an unmatched exit lands in gap attribution"
     );
 }
@@ -657,7 +657,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
-    engine.admitted_cgroup_views.insert(
+    engine.cgroup.admitted_cgroup_views.insert(
         ProcessViewId(6_003),
         CgroupAdmission {
             pid,
@@ -675,11 +675,11 @@ fn covered_exit_lands_only_in_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
         "a covered exit lands in the order ledger"
     );
     assert!(
-        engine.unmatched_leader_exit_events.is_empty(),
+        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
         "a covered exit stays out of gap attribution"
     );
 }
@@ -691,7 +691,7 @@ fn kthread_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
-    engine.known_kernel_threads.insert(pid, 0);
+    engine.newcomer.known_kernel_threads.insert(pid, 0);
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
@@ -702,11 +702,11 @@ fn kthread_exit_lands_only_in_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
         "a kthread exit lands in the order ledger"
     );
     assert!(
-        engine.unmatched_leader_exit_events.is_empty(),
+        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
         "a kthread exit stays out of gap attribution"
     );
 }
@@ -729,8 +729,8 @@ fn redelivered_exit_records_once_in_the_order_ledger() {
             &mut PendingViewRetirements::new(),
         );
     }
-    assert_eq!(engine.all_leader_exit_events.len(), 1);
-    assert!(engine.all_leader_exit_events.contains(&(pid, 6_000)));
+    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), 1);
+    assert!(engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)));
 }
 
 /// A hook-unknown exit proves no ordering and stays out of the order
@@ -750,7 +750,7 @@ fn hook_unknown_exit_stays_out_of_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.all_leader_exit_events.is_empty(),
+        engine.leader_exit.all_leader_exit_events.is_empty(),
         "a hook-unknown exit records nothing"
     );
 }
@@ -764,7 +764,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     for offset in 0..MAX_SCAN_PIDS as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
     }
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), MAX_SCAN_PIDS);
     assert!(
         !engine
             .counters
@@ -775,7 +775,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     );
     engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
     engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), MAX_SCAN_PIDS);
     let overflows: Vec<_> = engine
         .counters
         .object_skips
@@ -789,7 +789,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     );
     assert!(
         engine
-            .all_leader_exit_events
+            .leader_exit.all_leader_exit_events
             .contains(&(FAKE_PID_FLOOR, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
@@ -837,17 +837,17 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
     assert_eq!(engine.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
-    assert_eq!(engine.polled_pids.len(), 2, "both views poll");
+    assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
 
     // The first view's rescan fails — the scan path publishes that failure
     // — while the second view's rescan is still outstanding.
     engine.settle_polling_rescans(&[], &BTreeSet::from([pids[0]]), &BTreeSet::new());
     assert!(
-        !engine.polled_pids.contains(&pids[0]),
+        !engine.turnover.polled_pids.contains(&pids[0]),
         "a failed poll is forgotten, never published twice"
     );
     assert!(
-        engine.polled_pids.contains(&pids[1]),
+        engine.turnover.polled_pids.contains(&pids[1]),
         "the outstanding poll stays pending for its retry"
     );
     assert!(
@@ -874,9 +874,9 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
         &BTreeSet::new(),
     );
     assert!(
-        engine.polled_pids.is_empty(),
+        engine.turnover.polled_pids.is_empty(),
         "settled polls leave nothing pending: {:?}",
-        engine.polled_pids
+        engine.turnover.polled_pids
     );
     assert!(
         engine

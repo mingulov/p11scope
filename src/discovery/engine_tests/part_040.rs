@@ -6,14 +6,14 @@ fn rt_add_deferral_next_tick_falls_back_once_without_record_replay() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
 }
 
 /// Mutation caught: keying pending work by event occurrence instead of the
@@ -25,13 +25,13 @@ fn rt_add_deferral_duplicate_adds_coalesce_and_settle_once() {
 
     apply_ordinary_batch(&mut engine, &mut session, vec![record, record]).unwrap();
 
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_memory_scan_attempts, 0);
-    assert_eq!(engine.loader_records_accepted, 2);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 2);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
-    assert_eq!(engine.loader_records_accepted, 2);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
+    assert_eq!(engine.loader.loader_records_accepted, 2);
 }
 
 /// Live regression (GT-1): `run --pause auto` of a short-lived child lost the
@@ -44,7 +44,7 @@ fn rt_add_deferral_fallback_after_target_exit_is_bounded_loss_not_fatal() {
     let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     let truncated_before = engine.discovery_truncated;
 
     fixture.child.kill().unwrap();
@@ -54,8 +54,8 @@ fn rt_add_deferral_fallback_after_target_exit_is_bounded_loss_not_fatal() {
 
     let outcome = outcome.expect("an exited target's deferred scan must not abort the capture");
     assert!(!outcome.required_complete);
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
     assert!(engine.discovery_truncated > truncated_before);
 }
 
@@ -188,7 +188,7 @@ int main(int argc, char **argv) {
     let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(fixture.child.id());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.module_hints = vec![library.clone()];
     engine.views.push(view);
     let mut session = ScriptedSession::default();
@@ -229,7 +229,7 @@ int main(int argc, char **argv) {
         &engine.module_hints,
         &engine.hooks,
         &mut engine.budget,
-        engine.broad_admit,
+        engine.selection.broad_admit,
         &mut engine.stage_timings,
         &mut TeardownDeferralBudget::new(),
         None,
@@ -275,8 +275,8 @@ fn exit_loader_balanced_benign_transaction_needs_no_terminal_truncation() {
     let (mut fixture, mut engine, record, mut session) = exit_loader_subject(false);
     session.counters.loader_hits = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     finish_exit_loader_subject(&mut fixture);
     let mut consistent = record;
     consistent.announced_count = 0;
@@ -294,8 +294,8 @@ fn exit_loader_same_metadata_private_sparse_provider_stays_unknown() {
     let (mut fixture, mut engine, record, mut session) = exit_loader_subject(true);
     session.counters.loader_hits = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.loader_records_accepted, 1);
     finish_exit_loader_subject(&mut fixture);
     let mut consistent = record;
     consistent.announced_count = 0;
@@ -315,8 +315,8 @@ fn exit_loader_live_balanced_benign_transaction_runs_ordinary_scan() {
     consistent.announced_count = 0;
     consistent.hook_ts_ns += 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record, consistent]).unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
     assert_eq!(engine.discovery_truncated, 0);
 }
 
@@ -389,14 +389,14 @@ fn a_deferred_scan_ended_by_its_process_exit_keeps_the_measured_attach_gap() {
     engine.timings.complete(&measured, 3_000_000);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     let truncated_before = engine.discovery_truncated;
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(
         engine.discovery_truncated > truncated_before,
         "the unresolved scan stays counted"
@@ -471,7 +471,7 @@ fn named_target_exit_during_loader_arming_ends_the_capture_not_fails_it() {
     let view_id = view.id();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     let mut session = ScriptedSession::default();
     session.lose_generation_at_dynamic_loader_attach(pid);
@@ -508,7 +508,7 @@ fn named_target_exit_during_inventory_preflight_ends_the_capture_not_fails_it() 
         let pid = _pid_guard.pid();
         let mut engine = Engine::empty();
         engine.scope = Scope::Pid(pid);
-        engine.next_view_id = 1;
+        engine.view_ids.next_view_id = 1;
         engine
             .views
             .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
@@ -555,7 +555,7 @@ fn rt_add_deferral_expected_exit_settles_pending_as_loss() {
         &mut pending_views,
     );
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
@@ -577,7 +577,7 @@ fn rt_add_deferral_context_retirement_settles_pending_as_loss() {
         &mut pending_views,
     );
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("loader context retirement")
@@ -597,8 +597,8 @@ fn rt_add_deferral_budget_exhaustion_retries_pending_next_interval() {
 
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
-    assert!(engine.pending_loader_scans.is_empty());
-    assert_eq!(engine.loader_memory_scan_attempts, 1);
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
     assert_eq!(
         engine.budget.pass_owner_ref().interval_exhaustions(),
         1,
@@ -658,7 +658,7 @@ fn rt_add_deferral_cancellation_or_shutdown_settles_pending_as_loss() {
 
     engine.settle_terminal_drain();
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.plan.skipped.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("capture cancellation or shutdown")
@@ -683,7 +683,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_expected_removal() {
         &mut pending_views,
     );
 
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 1);
     assert!(engine.counters.object_skips.iter().any(|skip| {
@@ -702,14 +702,14 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
     let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     assert!(engine.original_exited(ProcessViewId(0)));
 
     let before = engine.capture_facts().discovery_losses()[3];
-    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
+    let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
     engine
@@ -721,8 +721,8 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
         )
         .unwrap();
 
-    assert!(engine.pending_loader_scans.is_empty());
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
     assert!(
         engine
             .views
@@ -747,11 +747,11 @@ fn loader_fallback_internal_failure_stays_typed_fatal() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    engine.fail_next_live_candidate_for_test = true;
-    engine.fail_next_live_candidate_reason_for_test =
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    engine.publish.fail_next_live_candidate_for_test = true;
+    engine.publish.fail_next_live_candidate_reason_for_test =
         Some("admission policy changed during capture");
-    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
+    let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
     let error = engine

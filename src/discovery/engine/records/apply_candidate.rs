@@ -105,7 +105,7 @@ impl Engine {
         // equality with the last published revision proves the inputs
         // below are still what that merge folded. Snapshotted at entry:
         // this commit's own dirty must not satisfy its own gate.
-        let revision_before_commit = self.facts_revision;
+        let revision_before_commit = self.publish.facts_revision;
         let selection_pending = candidate.selection_admission.take();
         outcome.stale_views = stale_process_views(&self.views, extra_views, &candidate.views);
         let retired = !outcome.stale_views.is_empty();
@@ -459,8 +459,8 @@ impl Engine {
                 candidate.modules == self.modules,
                 candidate.corroboration == self.counters.corroboration,
                 candidate.manifest_fallbacks == self.counters.manifest_fallbacks,
-                candidate.selection_claims == self.selection_claims,
-                candidate.selection_tables == self.selection_tables,
+                candidate.selection_claims == self.selection.selection_claims,
+                candidate.selection_tables == self.selection.selection_tables,
             )
         } else {
             (false, false, false, false, false)
@@ -516,8 +516,8 @@ impl Engine {
         if modules_unchanged {
             #[cfg(test)]
             {
-                self.held_refresh_skipped_for_test =
-                    self.held_refresh_skipped_for_test.saturating_add(1);
+                self.publish.held_refresh_skipped_for_test =
+                    self.publish.held_refresh_skipped_for_test.saturating_add(1);
             }
         } else {
             self.refresh_held_view_ids();
@@ -535,7 +535,7 @@ impl Engine {
         // be recorded.
         self.capture_facts
             .observe_pin_rejoins(&self.plan, &self.pinned);
-        for binding in self.selection_bindings.values_mut() {
+        for binding in self.selection.selection_bindings.values_mut() {
             if let Some(module) = self
                 .plan
                 .modules
@@ -547,9 +547,9 @@ impl Engine {
         }
         self.counters.corroboration = candidate.corroboration;
         self.counters.manifest_fallbacks = candidate.manifest_fallbacks;
-        self.selection_claims = candidate.selection_claims;
-        self.selection_tables = candidate.selection_tables;
-        self.plan_rebuild_stable = stabilizes;
+        self.selection.selection_claims = candidate.selection_claims;
+        self.selection.selection_tables = candidate.selection_tables;
+        self.publish.plan_rebuild_stable = stabilizes;
         // Publication deferral: a proved loader transaction whose commit
         // reproduces every merge input it installs (leg 2 above), with
         // nothing else dirtied since the last merge (leg 1: the revision
@@ -567,7 +567,7 @@ impl Engine {
         #[cfg(test)]
         let deferral_disabled = self.publish_deferral_disabled();
         let defer_publication = commit_reproduced
-            && revision_before_commit == self.published_facts_revision
+            && revision_before_commit == self.publish.published_facts_revision
             && self.capture_facts.staged.is_none()
             && outcome.stale_views.is_empty()
             && outcome.unpublished_views.is_empty()
@@ -586,14 +586,14 @@ impl Engine {
             && !deferral_disabled;
         // A failed or staged publication cannot keep an earlier planning
         // proof alive. Successful stationary loader finalization may reseed.
-        self.loader_plan_cache = None;
+        self.publish.loader_plan_cache = None;
         let publication = if defer_publication {
             // Tripwire: the only revision bump between the leg-1 snapshot
             // and this gate is the commit's own install, so a future bump
             // inserted in between fails loudly instead of deferring over
             // dirtied inputs.
-            debug_assert_eq!(self.facts_revision, revision_before_commit + 1);
-            self.published_facts_revision = self.facts_revision;
+            debug_assert_eq!(self.publish.facts_revision, revision_before_commit + 1);
+            self.publish.published_facts_revision = self.publish.facts_revision;
             Ok(())
         } else {
             self.merge_and_project_capture_facts()
@@ -608,7 +608,7 @@ impl Engine {
         // unattached provider stays covered per file by the hold's
         // `provider_object_attached` and the watchdog-loss row.
         if outcome.disposition == ApplyDisposition::Accepted && attach_ran {
-            self.learned_unapplied = false;
+            self.learn.learned_unapplied = false;
         }
         if publication.is_err() {
             // The preflight proved this for the whole candidate, so only the
@@ -624,17 +624,17 @@ impl Engine {
             && new_targets_attached
             && extra_views.is_empty()
             && self.capture_facts.staged.is_none()
-            && self.facts_revision == self.published_facts_revision
-            && self.facts_revision == proof.revision.saturating_add(1)
+            && self.publish.facts_revision == self.publish.published_facts_revision
+            && self.publish.facts_revision == proof.revision.saturating_add(1)
             && self.plan == proof.published_plan
             && self.discovery == proof.discovery
         {
             // Publication invalidates first. Only this proved unchanged
             // accepted transaction can carry the exact raw plan forward.
-            self.loader_plan_cache = Some(LoaderPlanCache {
-                revision: self.published_facts_revision,
-                broad_admit: self.broad_admit,
-                counter_hint: self.counter_hint,
+            self.publish.loader_plan_cache = Some(LoaderPlanCache {
+                revision: self.publish.published_facts_revision,
+                broad_admit: self.selection.broad_admit,
+                counter_hint: self.selection.counter_hint,
                 plan,
             });
         }
@@ -654,7 +654,7 @@ impl Engine {
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         self.note_publication_availability(subject, record, table.version, header_available);
         self.note_unowned_publication(subject, &table);
-        if self.collected_finish_actions.is_some() {
+        if self.graph.collected_finish_actions.is_some() {
             self.mark_partial(
                 "live export discovery",
                 "a publication lowered after the terminal stop was not admitted; its objects were not pinned",

@@ -27,13 +27,13 @@ fn learned_staging_invalidates_a_stable_plan() {
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     assert!(engine.discovery_shallow_idle());
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(
-        !engine.plan_rebuild_stable,
+        !engine.publish.plan_rebuild_stable,
         "staging must invalidate the unchanged-candidate fast path"
     );
     assert!(
@@ -126,7 +126,7 @@ fn learned_replaced_file_at_same_path_stages_fresh() {
         2,
         "same spelling, new identity: both stage"
     );
-    assert_eq!(engine.learned_notes.len(), 2);
+    assert_eq!(engine.learn.learned_notes.len(), 2);
 }
 
 /// A held provider file unlinked before staging is refused, not
@@ -189,7 +189,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
         "a deleted held file must not stage"
     );
     assert!(
-        engine.learned_notes.is_empty(),
+        engine.learn.learned_notes.is_empty(),
         "a refused deleted file keeps no loader note"
     );
     let public: Vec<_> = engine
@@ -261,7 +261,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
     engine.scope = Scope::System;
     // The unlink lands inside staging, past the entry check and
     // before the pin: exactly the window the entry check cannot see.
-    engine.learned_unlink_before_pin_for_test = Some(so.clone());
+    engine.learn.learned_unlink_before_pin_for_test = Some(so.clone());
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert!(!so.exists(), "the in-staging unlink really fired");
@@ -271,7 +271,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
         "a file deleted between check and pin must not stage"
     );
     assert!(
-        engine.learned_notes.is_empty(),
+        engine.learn.learned_notes.is_empty(),
         "a refused deleted file keeps no loader note"
     );
     let public: Vec<_> = engine
@@ -359,7 +359,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
         "a file replaced over its opened pathname must not stage"
     );
     assert!(
-        engine.learned_notes.is_empty(),
+        engine.learn.learned_notes.is_empty(),
         "a refused replaced file keeps no loader note"
     );
     let public: Vec<_> = engine
@@ -415,7 +415,7 @@ fn learned_unavailable_files_a_named_gap() {
     let mut pid_engine = Engine::empty();
     pid_engine.scope = Scope::Pid(1);
     pid_engine.start_file_learning();
-    assert!(pid_engine.file_learner.is_none());
+    assert!(pid_engine.learn.file_learner.is_none());
     assert!(pid_engine.counters.object_skips.is_empty());
 }
 
@@ -435,11 +435,11 @@ fn start_file_learning_is_noop_for_owned_run_tree() {
     engine.owned_run_pid = Some(std::process::id());
     engine.start_file_learning();
     assert!(
-        engine.file_learner.is_none(),
+        engine.learn.file_learner.is_none(),
         "an owned run never arms the fanotify drain"
     );
     assert!(
-        engine.learned_rx.is_none(),
+        engine.learn.learned_rx.is_none(),
         "an owned run never opens the learn channel"
     );
     assert!(
@@ -455,8 +455,8 @@ fn start_file_learning_is_noop_for_owned_run_tree() {
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
     cgroup_engine.start_file_learning();
-    assert!(cgroup_engine.file_learner.is_none());
-    assert!(cgroup_engine.learned_rx.is_none());
+    assert!(cgroup_engine.learn.file_learner.is_none());
+    assert!(cgroup_engine.learn.learned_rx.is_none());
 }
 
 /// Loader exhaustion names once and never blocks run-tree learning: with
@@ -527,7 +527,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
         .views
         .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
     let mut session = ScriptedSession::default();
-    let arms_before = engine.loader_arms;
+    let arms_before = engine.loader.loader_arms;
     for _ in 0..2 {
         engine
             .arm_loader_or_partial(
@@ -539,7 +539,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
             .expect("a refused arm is ordinary, never fatal");
     }
     assert_eq!(
-        engine.loader_arms,
+        engine.loader.loader_arms,
         arms_before + 2,
         "both arms ran through the arming path"
     );
@@ -607,7 +607,7 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
     };
     let me = std::process::id();
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -697,7 +697,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     };
     let me = std::process::id();
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 3;
+    engine.view_ids.next_view_id = 3;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -872,7 +872,7 @@ fn system_kworker_exit_counts_no_descendant_gap() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = system_generation_engine();
     engine.proc_root = dir.path().to_path_buf();
-    engine.known_kernel_threads.insert(4242, 0);
+    engine.newcomer.known_kernel_threads.insert(4242, 0);
     drain_newcomer_exit(&mut engine, 4242, 200);
     assert_eq!(
         engine.pid_descendant_gaps(),

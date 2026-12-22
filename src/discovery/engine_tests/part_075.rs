@@ -172,7 +172,7 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
         "the first reconcile upgrades it: frame {upgraded}"
     );
     assert!(
-        engine.exploratory_dirty.contains(&loader_view),
+        engine.turnover.exploratory_dirty.contains(&loader_view),
         "the verifying rescan marks the view dirty"
     );
     assert!(
@@ -219,9 +219,9 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
         engine.counters.object_skips
     );
     assert!(
-        engine.polled_pids.is_empty(),
+        engine.turnover.polled_pids.is_empty(),
         "settled polls leave no pending pid behind: {:?}",
-        engine.polled_pids
+        engine.turnover.polled_pids
     );
 }
 
@@ -243,7 +243,7 @@ fn a_polling_rescan_of_provider_free_processes_is_not_a_loss() {
     }
 
     assert_eq!(engine.views.len(), 2);
-    assert!(engine.polling_rescans_queued > 0, "the rounds did poll");
+    assert!(engine.turnover.polling_rescans_queued > 0, "the rounds did poll");
     assert!(
         engine
             .counters
@@ -263,9 +263,9 @@ fn a_polling_rescan_of_provider_free_processes_is_not_a_loss() {
         engine.counters.object_skips
     );
     assert!(
-        engine.polled_pids.is_empty(),
+        engine.turnover.polled_pids.is_empty(),
         "fruitless polls settle completely: {:?}",
-        engine.polled_pids
+        engine.turnover.polled_pids
     );
 }
 
@@ -284,11 +284,11 @@ fn optional_polling_defers_at_a_full_refresh_queue_without_record_loss() {
         requested,
         "EXEC work stays queued"
     );
-    assert!(engine.polled_pids.is_empty(), "no poll was admitted");
-    assert_eq!(engine.polling_rescans_queued, 0);
+    assert!(engine.turnover.polled_pids.is_empty(), "no poll was admitted");
+    assert_eq!(engine.turnover.polling_rescans_queued, 0);
     assert_eq!(engine.discovery_truncated, 0, "optional work was deferred");
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 0);
-    assert_eq!(engine.frame_deferrals, 1, "the delay stays explicit");
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
+    assert_eq!(engine.frame.frame_deferrals, 1, "the delay stays explicit");
     assert!(
         engine
             .counters
@@ -318,11 +318,11 @@ fn optional_polling_stops_when_the_last_refresh_entry_is_taken() {
             .get(pid)
             .is_some_and(|now| now == queued)
     }));
-    assert_eq!(engine.polled_pids, BTreeSet::from([pids[0]]));
-    assert_eq!(engine.polling_rescans_queued, 1);
+    assert_eq!(engine.turnover.polled_pids, BTreeSet::from([pids[0]]));
+    assert_eq!(engine.turnover.polling_rescans_queued, 1);
     assert_eq!(engine.discovery_truncated, 0, "the tail waits, never drops");
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 0);
-    assert_eq!(engine.frame_deferrals, 1, "the waiting tail stays explicit");
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
+    assert_eq!(engine.frame.frame_deferrals, 1, "the waiting tail stays explicit");
 }
 
 /// Saturated rounds cannot consume the cursor's next candidate. As one
@@ -337,7 +337,7 @@ fn optional_polling_resumes_fairly_after_refresh_capacity_reopens() {
 
     for (index, pid) in pids.iter().copied().enumerate() {
         engine.queue_polling_rescans(&pids);
-        assert_eq!(engine.polled_pids, BTreeSet::from([pid]));
+        assert_eq!(engine.turnover.polled_pids, BTreeSet::from([pid]));
         assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
 
         // A saturated round must leave the next eligible view in place.
@@ -359,10 +359,10 @@ fn optional_polling_resumes_fairly_after_refresh_capacity_reopens() {
         engine.refresh_queue.remove_for_test(&pid);
     }
 
-    assert_eq!(engine.polling_rescans_queued, 3);
-    assert!(engine.polled_pids.is_empty());
+    assert_eq!(engine.turnover.polling_rescans_queued, 3);
+    assert!(engine.turnover.polled_pids.is_empty());
     assert_eq!(engine.discovery_truncated, 0);
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 0);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
 }
 
 /// Optional-poll backpressure must not excuse genuine lifecycle overflow.
@@ -400,7 +400,7 @@ fn genuine_exec_overflow_of_a_gone_member_files_refresh_queue_loss() {
 
     assert_eq!(engine.refresh_queue.snapshot_map_for_test(), requested);
     assert_eq!(engine.discovery_truncated, 1);
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     assert!(
         engine
             .counters
@@ -452,9 +452,9 @@ fn r2_refusal(engine: &Engine, accepted: bool) -> R2Refusal {
     R2Refusal {
         accepted,
         truncated: engine.discovery_truncated,
-        dropped: engine.newcomer_ages.dropped,
-        dropped_unknown: engine.newcomer_ages.dropped_unknown,
-        max_dropped_age_ms: engine.newcomer_ages.max_dropped_age_ms,
+        dropped: engine.newcomer.newcomer_ages.dropped,
+        dropped_unknown: engine.newcomer.newcomer_ages.dropped_unknown,
+        max_dropped_age_ms: engine.newcomer.newcomer_ages.max_dropped_age_ms,
         refresh_rows: engine
             .counters
             .object_skips
@@ -478,7 +478,7 @@ fn refresh_queue_full_consumed_exec_files_live_loss_and_truncation() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let gone = FAKE_PID_FLOOR + 10_000;
     // Diff-first arrival 3 ms before the refusal: the dropped age is known.
-    engine.newcomer_first_seen.insert(gone, Some(1_000_000));
+    engine.newcomer.newcomer_first_seen.insert(gone, Some(1_000_000));
     let accepted = engine.request_refresh_consumed(gone, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -787,7 +787,7 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
     engine.views.push(weak);
-    engine.next_view_id = 6_032;
+    engine.view_ids.next_view_id = 6_032;
     child
         .inner_mut()
         .kill()
@@ -839,7 +839,7 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
     engine.views.push(weak);
-    engine.next_view_id = 6_034;
+    engine.view_ids.next_view_id = 6_034;
     child
         .inner_mut()
         .kill()

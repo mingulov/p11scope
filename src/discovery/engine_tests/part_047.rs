@@ -14,14 +14,14 @@ fn terminal_predispatch_counter_failure_uses_one_retry_before_cleanup() {
 
     engine.retry_terminal_predispatch_failure(&mut additions_allowed, &mut closure);
 
-    assert!(engine.terminal_journal.as_ref().unwrap().retry_used);
+    assert!(engine.terminal.terminal_journal.as_ref().unwrap().retry_used);
     assert!(engine.loader_registry.is_tombstoned(context));
-    assert!(engine.terminal_batch.is_some());
+    assert!(engine.terminal.terminal_batch.is_some());
 
     engine.retry_terminal_predispatch_failure(&mut additions_allowed, &mut closure);
 
-    assert!(engine.terminal_journal.is_none());
-    assert!(engine.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
     assert!(engine.loader_registry.context(context).is_none());
     assert!(!additions_allowed);
     assert!(!closure.required_complete());
@@ -65,7 +65,7 @@ fn closed_terminal_selection(
         cookie: 2,
         abi: HookAbi::Interface,
     };
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         identity.cookie,
         SelectionBindingFact {
             id: identity.cookie,
@@ -156,12 +156,12 @@ fn ordinary_selection_records_survive_honest_exit_through_exact_terminal_handoff
     assert!(engine.capture_facts.history.losses.values().any(|loss| {
         loss.reason == "a terminal selection result had no stable live table assessment"
     }));
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
     assert_eq!(session.detached, [binding.context]);
     assert!(engine.views.is_empty());
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(
         engine.budget.charge(0),
         "the terminal handoff must not charge the three records again"
@@ -189,7 +189,7 @@ fn ordinary_selection_record_refuses_pid_reuse_without_terminal_handoff() {
         "the fixture independently retains a different /proc start time"
     );
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .coverage = SelectionCoverageState::OwnedOpen(NonZeroU64::new(41).unwrap());
@@ -209,10 +209,10 @@ fn ordinary_selection_record_refuses_pid_reuse_without_terminal_handoff() {
     .unwrap();
 
     assert!(engine.capture_facts.history.selections.is_empty());
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
     assert!(engine.counters.object_skips.iter().any(|skip| {
@@ -250,8 +250,8 @@ fn exited_selection_handoff_refuses_mismatched_detached_identity() {
 
         assert!(engine.capture_facts.history.selections.is_empty(), "{case}");
         assert_eq!(session.detached, [binding.context], "{case}");
-        assert!(engine.terminal_batch.is_none(), "{case}");
-        assert!(engine.terminal_journal.is_none(), "{case}");
+        assert!(engine.terminal.terminal_batch.is_none(), "{case}");
+        assert!(engine.terminal.terminal_journal.is_none(), "{case}");
         assert!(
             engine.counters.object_skips.iter().any(|skip| {
                 skip.reason
@@ -282,14 +282,14 @@ fn exited_selection_handoff_requires_every_ordinary_attribution_guard() {
             "unknown binding" => record.binding_id = binding.id + 1000,
             "unattached binding" => {
                 engine
-                    .selection_bindings
+                    .selection.selection_bindings
                     .get_mut(&binding.id)
                     .unwrap()
                     .attached = false;
             }
             "retired binding" => {
                 engine
-                    .selection_bindings
+                    .selection.selection_bindings
                     .get_mut(&binding.id)
                     .unwrap()
                     .retired = true;
@@ -300,12 +300,12 @@ fn exited_selection_handoff_requires_every_ordinary_attribution_guard() {
             "context view disagreement" => {
                 let other = ProcessView::open(ProcessViewId(77), pid).unwrap();
                 engine.views.push(other);
-                engine.selection_bindings.get_mut(&binding.id).unwrap().view = ProcessViewId(77);
+                engine.selection.selection_bindings.get_mut(&binding.id).unwrap().view = ProcessViewId(77);
             }
             "missing retained view" => engine.views.clear(),
             "wrong record pid" => record.pid_tgid = u64::from(std::process::id()) << 32,
             "hook abi mismatch" => {
-                engine.selection_bindings.get_mut(&binding.id).unwrap().abi = HookAbi::FunctionList;
+                engine.selection.selection_bindings.get_mut(&binding.id).unwrap().abi = HookAbi::FunctionList;
             }
             _ => unreachable!(),
         }
@@ -376,7 +376,7 @@ fn exited_selection_handoff_survives_predispatch_retry_without_recharge() {
     let (mut fixture, mut engine, mut session, binding) = attached_selection_route();
     let generation = NonZeroU64::new(43).unwrap();
     engine
-        .selection_bindings
+        .selection.selection_bindings
         .get_mut(&binding.id)
         .unwrap()
         .coverage = SelectionCoverageState::OwnedOpen(generation);
@@ -406,11 +406,11 @@ fn exited_selection_handoff_survives_predispatch_retry_without_recharge() {
         skip.reason
             == "the post-detach producer snapshot could not be read; the exact terminal batch remains queued"
     }));
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(binding.context).is_none());
     assert_eq!(
-        engine.selection_bindings[&binding.id].coverage,
+        engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
     assert!(
@@ -468,7 +468,7 @@ fn start_failed_terminal_drain(
     apply_ordinary_batch(engine, session, Vec::new())
         .expect("a failed terminal drain is loss, never a batch error");
     assert_eq!(
-        engine.terminal_journal.map(|journal| journal.owner),
+        engine.terminal.terminal_journal.map(|journal| journal.owner),
         Some(owner)
     );
     assert!(engine.loader_registry.is_tombstoned(owner));
@@ -480,7 +480,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
     let mut engine = Engine::empty();
     engine.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         1,
         SelectionBindingFact {
             id: 1,
@@ -497,9 +497,9 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
-    engine.pending_leader_exit_views.insert(ProcessViewId(29));
+    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId(29));
     let owner = LoaderContextId::from_case_id(1);
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: false,
         retry_used: false,
@@ -507,8 +507,8 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(
         engine
             .views
@@ -516,7 +516,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
             .any(|candidate| candidate.id() == ProcessViewId(29))
     );
     assert_eq!(
-        engine.selection_bindings[&1].coverage,
+        engine.selection.selection_bindings[&1].coverage,
         SelectionCoverageState::OwnedClosed(generation)
     );
     assert_eq!(engine.terminal_owner(), Some(owner));
@@ -549,26 +549,26 @@ fn rejected_terminal_cleanup_leaves_both_batch_owners_unchanged() {
         match case {
             "missing journal" => {}
             "mismatched journal owner" => {
-                engine.terminal_journal = Some(TerminalJournal {
+                engine.terminal.terminal_journal = Some(TerminalJournal {
                     owner: other,
                     dispatch_started: false,
                     retry_used: true,
                 });
             }
             "dispatch started" => {
-                engine.terminal_journal = Some(TerminalJournal {
+                engine.terminal.terminal_journal = Some(TerminalJournal {
                     owner,
                     dispatch_started: true,
                     retry_used: true,
                 });
             }
             "competing engine batch" => {
-                engine.terminal_journal = Some(TerminalJournal {
+                engine.terminal.terminal_journal = Some(TerminalJournal {
                     owner,
                     dispatch_started: false,
                     retry_used: true,
                 });
-                engine.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+                engine.terminal.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
                     owner: other,
                     exports: Vec::new(),
                 }));
@@ -588,7 +588,7 @@ fn rejected_terminal_cleanup_leaves_both_batch_owners_unchanged() {
             })
         };
         let journal = engine.terminal_journal_for_test();
-        let engine_batch = batch_state(engine.terminal_batch.as_ref());
+        let engine_batch = batch_state(engine.terminal.terminal_batch.as_ref());
         let registry = engine.loader_context_state_for_test(owner);
         let skips = engine.counters.object_skips.clone();
         let plan = engine.plan.clone();
@@ -620,7 +620,7 @@ fn rejected_terminal_cleanup_leaves_both_batch_owners_unchanged() {
         );
         assert_eq!(engine.terminal_journal_for_test(), journal, "{case}");
         assert_eq!(
-            batch_state(engine.terminal_batch.as_ref()),
+            batch_state(engine.terminal.terminal_batch.as_ref()),
             engine_batch,
             "{case}"
         );
@@ -658,7 +658,7 @@ fn terminal_cleanup_consumes_once_then_retries_only_registry_removal() {
     ]);
     returned.complete = true;
     let mut returned = Some(returned);
-    engine.terminal_journal = Some(TerminalJournal {
+    engine.terminal.terminal_journal = Some(TerminalJournal {
         owner,
         dispatch_started: false,
         retry_used: true,
@@ -675,7 +675,7 @@ fn terminal_cleanup_consumes_once_then_retries_only_registry_removal() {
     assert!(error.to_string().contains("not tombstoned"), "{error:#}");
     assert!(returned.is_none(), "the coordinator batch was consumed");
     assert_eq!(
-        engine.selection_bindings[&selection_export.cookie].coverage,
+        engine.selection.selection_bindings[&selection_export.cookie].coverage,
         SelectionCoverageState::Uncovered
     );
     assert!(engine.terminal_batch_for_test().is_none());
@@ -725,7 +725,7 @@ fn generic_apply_and_replay_never_consume_the_retained_terminal_authority() {
     start_failed_terminal_drain(&mut engine, &mut session, owner);
 
     // No retirement is due, so an ordinary batch cannot reach the authority.
-    engine.retirement_intents.remove(&view);
+    engine.retire.retirement_intents.remove(&view);
     apply_ordinary_batch(
         &mut engine,
         &mut session,
@@ -733,8 +733,8 @@ fn generic_apply_and_replay_never_consume_the_retained_terminal_authority() {
     )
     .unwrap();
 
-    assert_eq!(engine.loader_records_accepted, 1);
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    assert_eq!(engine.loader.loader_records_accepted, 1);
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(
         batch.record_count(),
         0,
@@ -742,13 +742,13 @@ fn generic_apply_and_replay_never_consume_the_retained_terminal_authority() {
     );
     assert!(!batch.complete());
     assert_eq!(batch.authority.exports, [terminal_export()]);
-    assert!(!engine.terminal_journal.unwrap().dispatch_started);
+    assert!(!engine.terminal.terminal_journal.unwrap().dispatch_started);
 
     // The coordinator now owns the exact batch; a retirement replay may
     // neither reconstruct nor dispatch it behind the coordinator's back.
     let carried = engine.take_terminal_batch_for_deferred().unwrap();
     engine
-        .retirement_intents
+        .retire.retirement_intents
         .insert(view, RetirementCause::ExecRefresh);
     apply_ordinary_batch(
         &mut engine,
@@ -758,13 +758,13 @@ fn generic_apply_and_replay_never_consume_the_retained_terminal_authority() {
     .unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 2,
+        engine.loader.loader_records_accepted, 2,
         "only the two generic records were dispatched"
     );
-    assert!(engine.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
     assert_eq!(
         engine
-            .terminal_journal
+            .terminal.terminal_journal
             .map(|journal| (journal.owner, journal.dispatch_started)),
         Some((owner, false))
     );
@@ -814,7 +814,7 @@ fn a_terminal_drain_the_capture_retried_is_not_a_published_loss() {
         .map(|record| Ok(Some(crate::events::DiscoveryItem::Record(record)))),
     );
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.terminal_journal.is_none(), "the retry landed");
+    assert!(engine.terminal.terminal_journal.is_none(), "the retry landed");
 
     engine.settle_terminal_drain();
     assert!(
@@ -848,20 +848,20 @@ fn an_incomplete_terminal_drain_is_continued_and_dispatched_exactly_once() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 3,
+        engine.loader.loader_records_accepted, 3,
         "the continued batch dispatched every collected record once"
     );
-    assert!(engine.terminal_batch.is_none());
-    assert!(engine.terminal_journal.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
 
     engine
-        .retirement_intents
+        .retire.retirement_intents
         .insert(engine.views[0].id(), RetirementCause::ExecRefresh);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(
-        engine.loader_records_accepted, 3,
+        engine.loader.loader_records_accepted, 3,
         "a consumed terminal batch is never collected or dispatched again"
     );
 }

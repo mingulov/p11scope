@@ -52,6 +52,7 @@ impl Engine {
         }
 
         let mut providers: Vec<_> = self
+            .selection
             .selection_bindings
             .values()
             .map(|binding| binding.provider)
@@ -176,6 +177,7 @@ impl Engine {
         provider: plan::ModuleId,
     ) -> Option<SelectionCoverageVerdict> {
         let bindings: Vec<_> = self
+            .selection
             .selection_bindings
             .values()
             .filter(|binding| binding.provider == provider)
@@ -196,7 +198,7 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn open_owned_selection(&mut self, id: u64) {
-        if let Some(binding) = self.selection_bindings.get_mut(&id)
+        if let Some(binding) = self.selection.selection_bindings.get_mut(&id)
             && binding.attached
             && !binding.retired
         {
@@ -206,7 +208,7 @@ impl Engine {
 
     #[cfg(test)]
     pub(in crate::discovery::engine) fn close_owned_selection(&mut self, id: u64) {
-        if let Some(binding) = self.selection_bindings.get_mut(&id) {
+        if let Some(binding) = self.selection.selection_bindings.get_mut(&id) {
             binding.coverage.close_naturally();
         }
     }
@@ -216,6 +218,7 @@ impl Engine {
         view: ProcessViewId,
     ) {
         for binding in self
+            .selection
             .selection_bindings
             .values_mut()
             .filter(|binding| binding.view == view)
@@ -225,19 +228,19 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn invalidate_silent_selection_coverage(&mut self) {
-        for binding in self.selection_bindings.values_mut() {
+        for binding in self.selection.selection_bindings.values_mut() {
             binding.coverage.invalidate();
         }
     }
 
     pub(in crate::discovery::engine) fn observe_selection(&mut self, id: u64) {
-        if let Some(binding) = self.selection_bindings.get_mut(&id) {
+        if let Some(binding) = self.selection.selection_bindings.get_mut(&id) {
             binding.observed = true;
         }
     }
 
     pub(in crate::discovery::engine) fn invalidate_selection_coverage(&mut self, id: u64) {
-        if let Some(binding) = self.selection_bindings.get_mut(&id) {
+        if let Some(binding) = self.selection.selection_bindings.get_mut(&id) {
             binding.coverage.invalidate();
         }
     }
@@ -260,6 +263,7 @@ impl Engine {
         provider: plan::ModuleId,
     ) {
         for binding in self
+            .selection
             .selection_bindings
             .values_mut()
             .filter(|binding| binding.provider == provider)
@@ -273,6 +277,7 @@ impl Engine {
         key: &SelectionTableKey,
     ) {
         let ids: Vec<_> = self
+            .selection
             .selection_bindings
             .values()
             .filter(|binding| {
@@ -308,10 +313,11 @@ impl Engine {
     /// one-stride bounded and conservative. See the T4 report.)
     pub(in crate::discovery::engine) fn names_view_bounded(&self, view: ProcessViewId) -> bool {
         #[cfg(test)]
-        self.names_inspected.set(0);
+        self.retire.names_inspected.set(0);
         if self.pinned.view_claims(view).is_some()
             || self.scan_inputs.contains_key(&view)
             || self
+                .retire
                 .ended_pid_retirement
                 .as_ref()
                 .is_some_and(|ended| ended.owner.id() == view)
@@ -319,9 +325,9 @@ impl Engine {
             return true;
         }
         if self.modules.len()
-            + self.selection_claims.len()
-            + self.selection_bindings.len()
-            + self.selection_tables.len()
+            + self.selection.selection_claims.len()
+            + self.selection.selection_bindings.len()
+            + self.selection.selection_tables.len()
             > GRAPH_STRIDE
         {
             return true;
@@ -330,18 +336,18 @@ impl Engine {
         let found = self.modules.iter().any(|module| {
             inspected += 1;
             module.scanned.view == view
-        }) || self.selection_claims.keys().any(|key| {
+        }) || self.selection.selection_claims.keys().any(|key| {
             inspected += 1;
             key.view == view
-        }) || self.selection_bindings.values().any(|binding| {
+        }) || self.selection.selection_bindings.values().any(|binding| {
             inspected += 1;
             binding.view == view && !binding.retired
-        }) || self.selection_tables.keys().any(|key| {
+        }) || self.selection.selection_tables.keys().any(|key| {
             inspected += 1;
             key.view == view
         });
         #[cfg(test)]
-        self.names_inspected.set(inspected);
+        self.retire.names_inspected.set(inspected);
         #[cfg(not(test))]
         let _ = inspected;
         found

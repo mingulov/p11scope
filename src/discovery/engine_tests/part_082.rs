@@ -6,7 +6,7 @@
         io.cookie.set(Some(11));
         service(&mut engine, &mut io);
         empty(&io);
-        let id = *engine.trace_seeds.keys().next().unwrap();
+        let id = *engine.trace.trace_seeds.keys().next().unwrap();
         assert!(io.proof.test_health_interval().is_some());
         let epoch = io.proof.test_epoch();
         io.loss.set(Ok(changed));
@@ -49,7 +49,7 @@
             service(&mut engine, &mut io);
         }
         assert_eq!(
-            engine.trace_seeds.len(),
+            engine.trace.trace_seeds.len(),
             1,
             "a fresh post-loss sample may be admitted"
         );
@@ -96,7 +96,7 @@
     fn detailed_proof_fix_expired_trace_frame_cannot_false_complete_pause_batch() {
         let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
         let (_, mut io) = fixture();
-        engine.frame_work_budget_ns = 0;
+        engine.frame.frame_work_budget_ns = 0;
         engine
             .with_trace_frame(&mut io, |engine, _io, _work| {
                 engine.set_pause_owned_batch(true);
@@ -113,13 +113,13 @@
                 Ok(())
             })
             .unwrap();
-        assert_eq!(engine.frame_deadline_ns, None);
+        assert_eq!(engine.frame.frame_deadline_ns, None);
     }
     #[test]
     fn detailed_proof_fix_pause_applies_accepted_record_after_trace_expiry() {
         let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
         let (_, mut io) = fixture();
-        engine.frame_work_budget_ns = 0;
+        engine.frame.frame_work_budget_ns = 0;
         engine
             .with_trace_frame(&mut io, |engine, _io, _work| {
                 let outcome = trace_batch(engine, false);
@@ -128,7 +128,7 @@
                     engine.pending_discovery_records.is_empty(),
                     "accepted required work is dispatched inside the valid pause deadline"
                 );
-                assert!(!engine.frame_deferred);
+                assert!(!engine.frame.frame_deferred);
                 Ok(())
             })
             .unwrap();
@@ -137,12 +137,12 @@
     fn detailed_proof_fix_live_batch_inherits_expired_trace_deadline_and_restores_pause() {
         let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
         let (_, mut io) = fixture();
-        engine.frame_work_budget_ns = 0;
+        engine.frame.frame_work_budget_ns = 0;
         engine.with_trace_frame(&mut io, |engine, io, work| {
             let deadline = Some(work.state.as_ref().unwrap().lock().unwrap().deadline);
             engine.with_trace_frame(io, |engine, _io, _nested| {
                 engine.with_live_frame(|engine| {
-                    assert_eq!(engine.frame_deadline_ns, deadline);
+                    assert_eq!(engine.frame.frame_deadline_ns, deadline);
                     assert!(trace_batch(engine, true).required_complete);
                     assert_eq!(engine.pending_discovery_records.len(), 1);
                     Err::<(), _>(anyhow::anyhow!("scope restoration fixture"))
@@ -153,8 +153,8 @@
                 Ok(())
             })
         }).unwrap();
-        assert_eq!(engine.frame_deadline_ns, None);
-        assert!(!engine.frame_deferred);
+        assert_eq!(engine.frame.frame_deadline_ns, None);
+        assert!(!engine.frame.frame_deferred);
     }
     fn add_child_view(engine: &mut Engine, id: u32) -> Children {
         // Custody before readiness: the guard owns the child
@@ -177,13 +177,13 @@
             service(&mut engine, &mut io);
             assert_eq!(
                 io.proof.usage().1,
-                engine.trace_seeds.len() * 14,
+                engine.trace.trace_seeds.len() * 14,
                 "every partial sample frees its entire charged scratch"
             );
-            assert!(!engine.trace_by_view.contains_key(&ProcessViewId(0)));
+            assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
         }
         assert!(
-            engine.trace_by_view.contains_key(&ProcessViewId(1)),
+            engine.trace.trace_by_view.contains_key(&ProcessViewId(1)),
             "persistent mid-read deferral cannot pin the first sampling slot"
         );
         calls_pid(&io, good_pid, io.proof.test_time() + 1, 11, 0);
@@ -202,13 +202,13 @@
             "arming, later health and settlement remain fair"
         );
         assert_eq!(accepted[0].key().pid, good_pid);
-        assert!(!engine.trace_by_view.contains_key(&ProcessViewId(0)));
+        assert!(!engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
         io.slow_sample.set(None);
         for _ in 0..16 {
             service(&mut engine, &mut io);
         }
         assert!(
-            engine.trace_by_view.contains_key(&ProcessViewId(0)),
+            engine.trace.trace_by_view.contains_key(&ProcessViewId(0)),
             "a deferred view gets a later complete retry"
         );
         assert!(io.proof.usage().0 <= 16384 && io.proof.usage().1 <= 8 * 1024 * 1024);
@@ -221,7 +221,7 @@
         for _ in 0..4 {
             service(&mut engine, &mut io);
         }
-        assert_eq!(engine.trace_seeds.len(), 2);
+        assert_eq!(engine.trace.trace_seeds.len(), 2);
         calls(&io, io.proof.test_time() + 1, 11, 0);
         calls_pid(&io, good_pid, io.proof.test_time() + 1, 11, 0);
         io.cookie.set(Some(11));
@@ -240,7 +240,7 @@
             "an original-pin cookie read that always overruns cannot starve a healthy candidate"
         );
         assert_eq!(accepted[0].key().pid, good_pid);
-        assert!(engine.trace_by_view.contains_key(&ProcessViewId(0)));
+        assert!(engine.trace.trace_by_view.contains_key(&ProcessViewId(0)));
         io.slow_cookie_pid.set(None);
         for _ in 0..16 {
             empty(&io);
@@ -278,7 +278,7 @@
             assert!(service(&mut engine, &mut io).is_empty());
         }
         assert_eq!(io.samples.get(), 1);
-        let id = *engine.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
         assert!(
             io.proof
                 .test_cgroup_snapshot(id)
@@ -397,7 +397,7 @@
             "parked failure retains only its cooldown entry"
         );
         let deadline = io.proof.test_pending_times(std::process::id()).unwrap().2;
-        let id = *engine.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
         let state = io.proof.test_cgroup_snapshot(id).unwrap();
         assert_eq!(state.starts, 2);
         assert!(state.parked && state.completed.is_none());
@@ -420,7 +420,7 @@
         io.cookie.set(Some(11));
         io.slow_sample.set(Some(ProcessViewId(0)));
         service(&mut engine, &mut io);
-        let id = *engine.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
         let first = io.proof.test_cgroup_snapshot(id).unwrap().first_start;
         let deadline = io.proof.test_pending_times(std::process::id()).unwrap().2;
         assert_eq!(io.proof.usage(), (1, 0));
@@ -558,8 +558,8 @@
     #[test]
     fn cgroup_trace_bracket_accepted_interest_authenticates_admission_and_session_rewire() {
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
-        let id = *engine.trace_by_view.get(&ProcessViewId(0)).unwrap();
-        let TraceCandidateBody::Accepted(interest) = &engine.trace_seeds[&id].body else {
+        let id = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let TraceCandidateBody::Accepted(interest) = &engine.trace.trace_seeds[&id].body else {
             panic!("real accepted interest");
         };
         assert_eq!(
@@ -588,7 +588,7 @@
             "foreign session cannot operate the original receipt or interest"
         );
         assert_eq!(io.proof.usage(), (0, 0));
-        let TraceCandidateBody::Accepted(interest) = &engine.trace_seeds[&id].body else {
+        let TraceCandidateBody::Accepted(interest) = &engine.trace.trace_seeds[&id].body else {
             panic!("original alias survives foreign service");
         };
         assert_eq!(
@@ -675,7 +675,7 @@
         for _ in 0..3 {
             service(&mut engine, &mut io);
         }
-        assert_eq!(engine.trace_seeds.len(), 10);
+        assert_eq!(engine.trace.trace_seeds.len(), 10);
         for view in &engine.views {
             let cookie = u64::from(view.pid()) + 11;
             io.cookie_by_pid.borrow_mut().insert(view.pid(), cookie);
@@ -688,7 +688,7 @@
                     let progress =
                         engine.service_trace_images(io, work, |_| panic!("no upper CALL yet"));
                     assert!(progress.visited <= 32);
-                    assert!(engine.trace_phase_visits <= 8);
+                    assert!(engine.trace.trace_phase_visits <= 8);
                     let state = work.state.as_ref().unwrap().lock().unwrap();
                     assert!(state.reads <= 32 && state.visits <= 32);
                     assert!(state.deadline - state.last_clock.min(state.deadline) <= 5_000_000);
@@ -697,7 +697,7 @@
                 .unwrap();
         }
         let complete = engine
-            .trace_seeds
+            .trace.trace_seeds
             .values()
             .filter(|candidate| {
                 io.proof
@@ -709,7 +709,7 @@
             complete >= 2,
             "an always slow early view cannot starve the later views"
         );
-        for candidate in engine.trace_seeds.values() {
+        for candidate in engine.trace.trace_seeds.values() {
             if let Some(state) = io.proof.test_cgroup_snapshot(candidate.body.id()) {
                 assert!(state.starts <= 2);
             }
@@ -794,7 +794,7 @@
         io.expire_health.set(true);
         service(&mut engine, &mut io);
         assert!(io.proof.test_cgroup_snapshot(id).unwrap().arm.is_some());
-        assert!(engine.trace_needs_health);
+        assert!(engine.trace.trace_needs_health);
         let reads = io.health_reads.get();
         exec(&io, upper, 19);
         io.expire_health.set(false);
@@ -822,7 +822,7 @@
         for _ in 0..3 {
             assert!(service(&mut engine, &mut io).is_empty());
         }
-        assert!(!engine.trace_seeds.contains_key(&id));
+        assert!(!engine.trace.trace_seeds.contains_key(&id));
         assert_eq!(
             io.cookie_reads.get(),
             reads,
@@ -833,14 +833,14 @@
     #[test]
     fn cgroup_trace_bracket_redundant_key_preserves_original_receipt_and_interest() {
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
-        let original = *engine.trace_by_view.get(&ProcessViewId(0)).unwrap();
+        let original = *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap();
         calls(&io, io.proof.test_time() + 1, 11, 1);
         io.proof.test_tick();
         for _ in 0..3 {
             service(&mut engine, &mut io);
         }
         assert_ne!(
-            *engine.trace_by_view.get(&ProcessViewId(0)).unwrap(),
+            *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap(),
             original
         );
         calls(&io, io.proof.test_time() + 1, 11, 0);
@@ -848,12 +848,12 @@
             service(&mut engine, &mut io);
         }
         assert_eq!(
-            *engine.trace_by_view.get(&ProcessViewId(0)).unwrap(),
+            *engine.trace.trace_by_view.get(&ProcessViewId(0)).unwrap(),
             original
         );
         assert_eq!(io.samples.get(), 1);
         assert_eq!(io.proof.usage(), (1, 14));
-        let TraceCandidateBody::Accepted(interest) = &engine.trace_seeds[&original].body else {
+        let TraceCandidateBody::Accepted(interest) = &engine.trace.trace_seeds[&original].body else {
             panic!("redirected accepted alias");
         };
         assert_eq!(

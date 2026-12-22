@@ -99,7 +99,7 @@ fn loader_pin_reuse_keeps_generation_checks_at_apply() {
         );
         assert!(outcome.stale_views.contains(&fixture.loader.view));
         assert!(!additions_allowed);
-        assert!(engine.loader_plan_cache.is_none());
+        assert!(engine.publish.loader_plan_cache.is_none());
         assert!(engine.pinned.summary(loader).is_none());
         assert_eq!(engine.plan.slots, old_plan.slots);
         assert_eq!(engine.plan.active_slot_count(), 6);
@@ -411,14 +411,14 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
     };
     let mut pending_views = PendingViewRetirements::new();
     engine.queue_apply_outcome(&outcome, &mut pending_views);
-    assert_eq!(engine.pending_rejected_keys, rejected_keys);
+    assert_eq!(engine.retire.pending_rejected_keys, rejected_keys);
     drop(candidate);
     engine.loader_registry.cancel_prepared(prepared).unwrap();
     engine.loader_registry.remove(prepared).unwrap();
     engine.loader_registry.tombstone(attached).unwrap();
     engine.loader_registry.remove(attached).unwrap();
     engine.loader_registry.remove(tombstoned).unwrap();
-    let keys = engine.pending_rejected_keys.clone();
+    let keys = engine.retire.pending_rejected_keys.clone();
     let replay = engine
         .conservative_candidate(&BTreeSet::new(), &keys)
         .unwrap();
@@ -470,7 +470,7 @@ fn live_candidate_captures_rejected_keys_before_fallible_plan_extension() {
     );
 
     assert_eq!(
-        engine.pending_rejected_keys,
+        engine.retire.pending_rejected_keys,
         [rejected].into_iter().collect(),
         "later plan construction cannot erase the already-proved rejection"
     );
@@ -487,11 +487,11 @@ fn conservative_intent_survives_refusal_until_current_candidate_commits() {
     engine.plan = plan::build_from_reconciled_modules(&modules);
     engine.pinned = pins;
     engine.modules = modules;
-    engine.pending_retirements.insert(retired);
-    engine.pending_rejected_keys.insert(rejected);
+    engine.retire.pending_retirements.insert(retired);
+    engine.retire.pending_rejected_keys.insert(rejected);
 
-    let retirements = engine.pending_retirements.clone();
-    let rejected_keys = engine.pending_rejected_keys.clone();
+    let retirements = engine.retire.pending_retirements.clone();
+    let rejected_keys = engine.retire.pending_rejected_keys.clone();
     let candidate = engine
         .conservative_candidate(&retirements, &rejected_keys)
         .unwrap();
@@ -512,8 +512,8 @@ fn conservative_intent_survives_refusal_until_current_candidate_commits() {
         &rejected_keys,
         &mut pending_views,
     ));
-    assert_eq!(engine.pending_retirements, retirements);
-    assert_eq!(engine.pending_rejected_keys, rejected_keys);
+    assert_eq!(engine.retire.pending_retirements, retirements);
+    assert_eq!(engine.retire.pending_rejected_keys, rejected_keys);
 
     let committed = ApplyOutcome {
         disposition: ApplyDisposition::Accepted,
@@ -527,8 +527,8 @@ fn conservative_intent_survives_refusal_until_current_candidate_commits() {
         &rejected_keys,
         &mut pending_views,
     ));
-    assert!(engine.pending_retirements.is_empty());
-    assert!(engine.pending_rejected_keys.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert!(engine.retire.pending_rejected_keys.is_empty());
 }
 
 #[test]

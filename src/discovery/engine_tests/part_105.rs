@@ -188,7 +188,7 @@ fn graph_case_with_exit(release: bool) -> CollectedFinishGraphCase {
         &collected_finish_leader_exit(case.child.pid()),
         &mut PendingViewRetirements::new(),
     );
-    assert!(case.engine.pending_leader_exit_views.contains(&case.view));
+    assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&case.view));
     if release {
         case.release();
     }
@@ -221,7 +221,7 @@ fn drive_graph_until(
             "the graph did not settle within 30 s ({credits} credits)"
         );
         let worker_settling = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativePoll || graph.native_cancel_owed);
         if worker_settling {
@@ -284,20 +284,20 @@ fn collected_graph_revalidate_mismatch_retains_native_debt() {
     // Drive to the first NativePoll credit; the blocked closer parks there.
     if !case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .is_some_and(|graph| graph.phase == GraphPhase::NativePoll)
     {
         drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
             engine
-                .collected_graph
+                .graph.collected_graph
                 .as_ref()
                 .is_some_and(|graph| graph.phase == GraphPhase::NativePoll)
         });
     }
     let graph = case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("a graph must reach NativePoll");
     assert_eq!(graph.phase, GraphPhase::NativePoll);
@@ -324,12 +324,12 @@ fn collected_graph_revalidate_mismatch_retains_native_debt() {
     case.engine.settle_frame_deferrals_at_capture_end();
     let revision = case.engine.pinned.revision();
     let slots = case.engine.plan.slots.clone();
-    let charged = case.engine.collected_test_pool.snapshot().charged_bytes;
+    let charged = case.engine.graph.collected_test_pool.snapshot().charged_bytes;
     let outcome = case.service(1);
     assert!(outcome.pending);
     let graph = case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("refused graph stays boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
@@ -341,7 +341,7 @@ fn collected_graph_revalidate_mismatch_retains_native_debt() {
     assert_eq!(case.engine.pinned.revision(), revision);
     assert_eq!(case.engine.plan.slots, slots);
     assert_eq!(
-        case.engine.collected_test_pool.snapshot().charged_bytes,
+        case.engine.graph.collected_test_pool.snapshot().charged_bytes,
         charged,
         "leases kept"
     );
@@ -379,7 +379,7 @@ fn collected_graph_install_refuses_a_stale_epoch() {
     while std::time::Instant::now() < deadline {
         if case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Install && graph.install_step == 0)
         {
@@ -394,7 +394,7 @@ fn collected_graph_install_refuses_a_stale_epoch() {
     let slots = case.engine.plan.slots.clone();
     case.engine.note_graph_inputs_mutated();
     assert!(case.service(1).pending);
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(
         graph.verdict,
         Some(Verdict::RefusedRetained),
@@ -416,7 +416,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
             .unwrap()
             .borrow()
             .blocking();
-        let held = engine.collected_graph.as_ref().is_some_and(|graph| {
+        let held = engine.graph.collected_graph.as_ref().is_some_and(|graph| {
             graph.phase == GraphPhase::NativePrepare && graph.removed.is_some()
         });
         blocking && held
@@ -426,7 +426,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     assert!(outcome.pending);
     let graph = case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("refused graph stays boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedUntouched));
@@ -461,7 +461,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     // cancel returns the input.
     let mut case = graph_case_with_exit(true);
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
-        engine.collected_graph.as_ref().is_some_and(|graph| {
+        engine.graph.collected_graph.as_ref().is_some_and(|graph| {
             graph.phase == GraphPhase::NativePrepare
                 && graph.removed.is_none()
                 && graph.ticket.is_some()
@@ -474,7 +474,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, outcome| {
         assert!(outcome.pending);
         verdict = engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict);
         verdict.is_some()
@@ -486,7 +486,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     );
     let graph = case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .expect("refused graph stays boxed");
     assert!(
@@ -522,13 +522,13 @@ fn collected_graph_begin_error_before_mutation_returns_input() {
     let mut case = graph_case_with_exit(true);
     if !case
         .engine
-        .collected_graph
+        .graph.collected_graph
         .as_ref()
         .is_some_and(|graph| graph.phase == GraphPhase::NativeBegin && !graph.mutated)
     {
         drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
             engine
-                .collected_graph
+                .graph.collected_graph
                 .as_ref()
                 .is_some_and(|graph| graph.phase == GraphPhase::NativeBegin && !graph.mutated)
         });
@@ -552,7 +552,7 @@ fn collected_graph_begin_error_before_mutation_returns_input() {
         // cancel is owed instead of spinning against it.
         if case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.native_cancel_owed)
         {
@@ -560,7 +560,7 @@ fn collected_graph_begin_error_before_mutation_returns_input() {
         }
         verdict = case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict);
     }
@@ -570,7 +570,7 @@ fn collected_graph_begin_error_before_mutation_returns_input() {
         credits <= 4096,
         "the owed cancel settles within bounded credits ({credits})"
     );
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert!(graph.removed.is_some(), "the owed cancel returns the input");
     assert!(
         !case
@@ -634,7 +634,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
         &collected_finish_leader_exit(child.pid()),
         &mut PendingViewRetirements::new(),
     );
-    assert!(engine.pending_leader_exit_views.contains(&view));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
     let service = |engine: &mut Engine, session: &mut ScriptedSession| {
         engine
             .service_collected_finish_records(session, Vec::new(), 0, 1)
@@ -642,7 +642,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     };
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativePoll)
     });
@@ -663,7 +663,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     let start = std::time::Instant::now();
     for parked in 1..=4u32 {
         assert!(
-            engine.collected_graph.as_ref().is_some_and(|graph| {
+            engine.graph.collected_graph.as_ref().is_some_and(|graph| {
                 graph.phase == GraphPhase::NativePoll && graph.verdict.is_none()
             }),
             "still polling with no verdict at parked poll {parked}"
@@ -703,7 +703,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
         elapsed >= std::time::Duration::from_secs(30),
         "the trip waits out the deadline, tripped after {elapsed:?}"
     );
-    let graph = engine.collected_graph.as_ref().expect("boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert_eq!(
         engine.collected_graph_refused(),
@@ -765,7 +765,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
         let outcome = service(&mut engine, &mut session);
         assert!(outcome.pending && !outcome.progressed);
     }
-    let graph = engine.collected_graph.as_ref().expect("boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert_eq!(
         engine.collected_graph_refused(),
@@ -796,7 +796,7 @@ fn collected_graph_slow_native_poll_closes_without_disclosure() {
     let mut case = graph_case_with_exit(false);
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativePoll)
     });
@@ -805,7 +805,7 @@ fn collected_graph_slow_native_poll_closes_without_disclosure() {
         .expect("the live worker enters the blocked closer");
     for parked in 1..=64u64 {
         assert!(
-            case.engine.collected_graph.as_ref().is_some_and(|graph| {
+            case.engine.graph.collected_graph.as_ref().is_some_and(|graph| {
                 graph.phase == GraphPhase::NativePoll && graph.verdict.is_none()
             }),
             "still polling with no verdict at parked poll {parked}"
@@ -836,7 +836,7 @@ fn collected_graph_slow_native_poll_closes_without_disclosure() {
         "a slow worker closes with no disclosure"
     );
     assert!(
-        !case.engine.pending_retirements.contains(&case.view),
+        !case.engine.retire.pending_retirements.contains(&case.view),
         "the retired view is consumed"
     );
 }

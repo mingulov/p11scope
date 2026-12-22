@@ -170,7 +170,8 @@ impl Engine {
                 graph.auth_set.insert(self.views[position].id());
                 #[cfg(test)]
                 {
-                    self.graph_authority_visits = self.graph_authority_visits.saturating_add(1);
+                    self.graph.graph_authority_visits =
+                        self.graph.graph_authority_visits.saturating_add(1);
                 }
             }
             graph.auth_index = until;
@@ -201,7 +202,8 @@ impl Engine {
                 graph.auth_set.remove(&next);
                 #[cfg(test)]
                 {
-                    self.graph_authority_visits = self.graph_authority_visits.saturating_add(1);
+                    self.graph.graph_authority_visits =
+                        self.graph.graph_authority_visits.saturating_add(1);
                 }
                 leaves += 1;
             }

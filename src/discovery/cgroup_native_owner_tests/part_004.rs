@@ -462,7 +462,7 @@ fn cgroup_native_owner_migration_refusal_publishes_engine_revisions() {
         "the final receipt publishes the revisions dirtied by refused work"
     );
     assert_eq!(
-        scene.coordinator.engine.published_facts_revision, scene.coordinator.engine.facts_revision,
+        scene.coordinator.engine.publish.published_facts_revision, scene.coordinator.engine.publish.facts_revision,
         "no refusal revision is left unpublished"
     );
 }
@@ -507,7 +507,7 @@ fn cgroup_native_owner_death_refusal_publishes_engine_revisions() {
         "the final receipt publishes the revisions dirtied by refused work"
     );
     assert_eq!(
-        scene.coordinator.engine.published_facts_revision, scene.coordinator.engine.facts_revision,
+        scene.coordinator.engine.publish.published_facts_revision, scene.coordinator.engine.publish.facts_revision,
         "no refusal revision is left unpublished"
     );
 }

@@ -510,7 +510,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     assert!(slots > 0, "a late load must plan slots");
     let indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
     let planned_slots = e07_active_slots(&engine);
-    let attempts = engine.loader_memory_scan_attempts;
+    let attempts = engine.loader.loader_memory_scan_attempts;
     assert_eq!(attempts, 1, "the attach runs the loader seam once");
 
     // Call conservation: a known CALL script through the real
@@ -531,7 +531,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
         );
         assert!(!outcome.changed(), "stable rescan {round} changes nothing");
         assert_eq!(
-            engine.loader_memory_scan_attempts,
+            engine.loader.loader_memory_scan_attempts,
             attempts + 1 + round,
             "rescan {round} runs the loader seam"
         );
@@ -707,7 +707,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
 
     let mut engine = Engine::empty();
     engine.views.push(view);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.modules = vec![ReconciledModule {
         exports: Default::default(),
         getter_present: false,

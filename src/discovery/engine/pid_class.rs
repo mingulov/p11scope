@@ -50,7 +50,7 @@ impl Engine {
                     .ok()
                     .map(|mtime| (metadata.ino(), mtime))
             });
-            let cached_class = match (&guard, self.pid_class_cache.get(pid)) {
+            let cached_class = match (&guard, self.pid_class.pid_class_cache.get(pid)) {
                 (Some((ino, mtime)), Some(entry))
                     if entry.dir_ino == *ino && entry.dir_mtime == *mtime =>
                 {
@@ -59,14 +59,14 @@ impl Engine {
                 _ => None,
             };
             if let Some(is_user) = cached_class {
-                self.pid_cache_hits = self.pid_cache_hits.saturating_add(1);
+                self.pid_class.pid_cache_hits = self.pid_class.pid_cache_hits.saturating_add(1);
                 if is_user {
                     out.push(*pid);
                 }
                 dir.pop();
                 continue;
             }
-            self.pid_cache_misses = self.pid_cache_misses.saturating_add(1);
+            self.pid_class.pid_cache_misses = self.pid_class.pid_cache_misses.saturating_add(1);
             // Miss or unreadable guard: one stat read classifies and
             // refreshes the cache, exactly like `user_process_pids`.
             // Always the fresh class: a changed guard pair is reuse
@@ -87,7 +87,7 @@ impl Engine {
                     if let Some((ino, mtime)) = guard
                         && flags.is_some()
                     {
-                        self.pid_class_cache.insert(
+                        self.pid_class.pid_class_cache.insert(
                             *pid,
                             PidClassCacheEntry {
                                 dir_ino: ino,
@@ -110,14 +110,19 @@ impl Engine {
             dir.pop();
         }
         let live: BTreeSet<u32> = pids.iter().copied().collect();
-        self.pid_class_cache.retain(|pid, _| live.contains(pid));
+        self.pid_class
+            .pid_class_cache
+            .retain(|pid, _| live.contains(pid));
         out
     }
 
     /// Guard hits and misses, for tests.
     #[cfg(test)]
     pub(crate) fn pid_cache_stats_for_test(&self) -> (u64, u64) {
-        (self.pid_cache_hits, self.pid_cache_misses)
+        (
+            self.pid_class.pid_cache_hits,
+            self.pid_class.pid_cache_misses,
+        )
     }
 
     /// `p11scope: timing: pidcache: ...` stderr line. Emitted only when
@@ -125,9 +130,22 @@ impl Engine {
     pub(crate) fn pid_cache_stats_line(&self) -> String {
         format!(
             "p11scope: timing: pidcache: {} hits, {} misses, {} cached",
-            self.pid_cache_hits,
-            self.pid_cache_misses,
-            self.pid_class_cache.len(),
+            self.pid_class.pid_cache_hits,
+            self.pid_class.pid_cache_misses,
+            self.pid_class.pid_class_cache.len(),
         )
     }
+}
+
+pub(super) struct PidClassCache {
+    /// Cached per-pid kernel-thread classifications (§8.2): refreshes
+    /// re-stat one directory mtime per pid instead of re-reading and
+    /// re-parsing every stat file. Guarded by the directory mtime,
+    /// re-classifying from the fresh stat on any guard change, and
+    /// pruned to the live scope each pass.
+    pub(super) pid_class_cache: BTreeMap<u32, PidClassCacheEntry>,
+    /// Cache guard hits (reused without a stat read) and misses (one
+    /// stat read each). Read by the env-gated diagnostics line only.
+    pub(super) pid_cache_hits: u64,
+    pub(super) pid_cache_misses: u64,
 }

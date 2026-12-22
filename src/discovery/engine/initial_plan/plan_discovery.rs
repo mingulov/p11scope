@@ -16,8 +16,8 @@ pub(in crate::discovery::engine) fn discover_plan(
     if a.metrics {
         discovered.budget.exit_rescans_mut().switch_off();
     }
-    discovered.broad_admit = broad_admit_from_env();
-    discovered.counter_hint = a.metrics && a.counter_mode.is_none();
+    discovered.selection.broad_admit = broad_admit_from_env();
+    discovered.selection.counter_hint = a.metrics && a.counter_mode.is_none();
     discovered.scope = scope.clone();
     discovered.hooks = a.hooks.clone();
     discovered.module_hints = a.modules.clone();
@@ -59,14 +59,15 @@ pub(in crate::discovery::engine) fn discover_plan(
     // every unobserved window. (The `run` path overrides with its pre-spawn
     // instant once it knows it.)
     discovered
+        .prearm_watch
         .prearm
         .set_scope_start_ns(crate::attach::monotonic_ns());
     // The witness records the stamp it precedes (condition 3).
     if let Some(witness) = prearm_witness_live.as_mut() {
-        witness.scope_start_ns = discovered.prearm.scope_start_ns();
+        witness.scope_start_ns = discovered.prearm_watch.prearm.scope_start_ns();
     }
-    discovered.prearm_witness_live = prearm_witness_live;
-    discovered.max_scan_pids = a
+    discovered.prearm_watch.prearm_witness_live = prearm_witness_live;
+    discovered.turnover.max_scan_pids = a
         .max_scan_pids
         .filter(|cap| *cap > 0)
         .unwrap_or(MAX_SCAN_PIDS);
@@ -79,7 +80,7 @@ pub(in crate::discovery::engine) fn discover_plan(
     let (pids, unlisted) = scope_pids(scope);
     attribution::note_all(&unlisted);
     for skip in unlisted {
-        skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skip);
+        skip_dedup::object_skips_upsert(&mut discovered.cgroup.base_counters.object_skips, skip);
     }
     // A confined observer reads almost nothing past here: sample once, warn
     // once, and record the named gap first so the startup line names the
@@ -91,7 +92,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             reason: crate::process_access::gap_reason(&block, None),
         };
         attribution::note(&skipped);
-        discovered.base_counters.object_skips.push(skipped);
+        discovered.cgroup.base_counters.object_skips.push(skipped);
     }
     // The first tick's newcomer baseline: everything enumerated here was
     // observed at discovery, so only truly later arrivals read as newcomers.
@@ -105,7 +106,7 @@ pub(in crate::discovery::engine) fn discover_plan(
     // The pid the operator named is the capture; a cgroup's processes are many,
     // however few happen to be in it right now.
     let named = matches!(scope, Scope::Pid(_));
-    let max_scan_pids = discovered.max_scan_pids;
+    let max_scan_pids = discovered.turnover.max_scan_pids;
     // The cap counts user processes only: kernel threads can never call a
     // provider, so counting them toward the cap collapses selection on a
     // busy host. The newcomer baseline above keeps the full set, so live
@@ -129,47 +130,48 @@ pub(in crate::discovery::engine) fn discover_plan(
         .pass_owner_ref()
         .cursor()
         .tiers_for_selection(|pid| crate::process::process_start_time(pid).ok());
-    let (selected, over_cap_sweep): (Vec<u32>, Option<(SweepSnapshots, BTreeSet<u32>)>) = if pids
-        .len()
-        > max_scan_pids
-    {
-        let sweep_start = crate::attach::monotonic_ns();
-        let (sweep, sweep_unavailable, unavailable) =
-            sweep_process_maps(&pids, &mut discovered.budget).into_selection_with_unavailable();
-        discovered.stage_timings.span(
-            crate::timing::StageKind::Scan,
-            "sweep_process_maps",
-            sweep_start,
-            crate::attach::monotonic_ns(),
-        );
-        if let Some(skipped) = unavailable {
-            attribution::note(&skipped);
-            skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skipped);
-        }
-        let select_start = crate::attach::monotonic_ns();
-        let selected = select_excluding_kernel_threads(
-            &sweep,
-            &sweep_unavailable,
-            Path::new("/proc"),
-            max_scan_pids,
-            &mut discovered.budget,
-            &tiers,
-        );
-        discovered.stage_timings.span(
-            crate::timing::StageKind::Scan,
-            "select_deep_scan_candidates",
-            select_start,
-            crate::attach::monotonic_ns(),
-        );
-        // Recomputed for counts only (no double budget note): the
-        // selection above already counted these on the budget.
-        let excluded = kernel_thread_exclusions(&sweep, &sweep_unavailable, Path::new("/proc"));
-        let context = Some((sweep, excluded));
-        (selected, context)
-    } else {
-        discovered.budget.charge(tiers.identity_checks);
-        (tiers.order_under_cap(&pids), None)
-    };
+    let (selected, over_cap_sweep): (Vec<u32>, Option<(SweepSnapshots, BTreeSet<u32>)>) =
+        if pids.len() > max_scan_pids {
+            let sweep_start = crate::attach::monotonic_ns();
+            let (sweep, sweep_unavailable, unavailable) =
+                sweep_process_maps(&pids, &mut discovered.budget).into_selection_with_unavailable();
+            discovered.stage_timings.span(
+                crate::timing::StageKind::Scan,
+                "sweep_process_maps",
+                sweep_start,
+                crate::attach::monotonic_ns(),
+            );
+            if let Some(skipped) = unavailable {
+                attribution::note(&skipped);
+                skip_dedup::object_skips_upsert(
+                    &mut discovered.cgroup.base_counters.object_skips,
+                    skipped,
+                );
+            }
+            let select_start = crate::attach::monotonic_ns();
+            let selected = select_excluding_kernel_threads(
+                &sweep,
+                &sweep_unavailable,
+                Path::new("/proc"),
+                max_scan_pids,
+                &mut discovered.budget,
+                &tiers,
+            );
+            discovered.stage_timings.span(
+                crate::timing::StageKind::Scan,
+                "select_deep_scan_candidates",
+                select_start,
+                crate::attach::monotonic_ns(),
+            );
+            // Recomputed for counts only (no double budget note): the
+            // selection above already counted these on the budget.
+            let excluded = kernel_thread_exclusions(&sweep, &sweep_unavailable, Path::new("/proc"));
+            let context = Some((sweep, excluded));
+            (selected, context)
+        } else {
+            discovered.budget.charge(tiers.identity_checks);
+            (tiers.order_under_cap(&pids), None)
+        };
     if let Some((sweep, excluded)) = &over_cap_sweep {
         // User processes only: kernel threads never consume slots and
         // never call providers, so a kthread-only overage (total past
@@ -182,7 +184,10 @@ pub(in crate::discovery::engine) fn discover_plan(
             let skipped = scan_cap_deferral(eligible, selected.len(), max_scan_pids, false)
                 .skipped(&scope_label(scope));
             attribution::note(&skipped);
-            skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skipped);
+            skip_dedup::object_skips_upsert(
+                &mut discovered.cgroup.base_counters.object_skips,
+                skipped,
+            );
         }
     }
     // View-collapse fix1c, hardened by fix4: credited shapes of
@@ -204,7 +209,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             reason: crate::fd_budget::UNREADABLE_REASON.into(),
         };
         attribution::note(&skipped);
-        discovered.base_counters.object_skips.push(skipped);
+        discovered.cgroup.base_counters.object_skips.push(skipped);
     }
     // Trusted reservation: before the scan loop, count every trusted
     // object (manifests parsed without views, pre-arm paths counted —
@@ -212,15 +217,18 @@ pub(in crate::discovery::engine) fn discover_plan(
     // `cap - R` and trusted pinning in today's position fits up to the
     // cap. Released after the C1/C2 loop below.
     let trusted_reserved = count_trusted_reservation_rows(&a.manifests, &a.prearm_modules)
-        .min(discovered.handle_table.cap());
-    discovered.handle_table.reserve_rows(trusted_reserved);
+        .min(discovered.handles.handle_table.cap());
+    discovered
+        .handles
+        .handle_table
+        .reserve_rows(trusted_reserved);
     // Library-handle cap, read live from the capture-owned table: at
     // most 1000 distinct library files held at once. One prune per pass
     // keeps the O(1) `len()` pre-check below honest; the in-loop
     // `acquire()` is exact, so a stale count only ever defers a pass
     // that the next pass admits.
     let library_cap = discovered.library_handle_cap();
-    discovered.handle_table.prune(usize::MAX);
+    discovered.handles.handle_table.prune(usize::MAX);
     // One shared teardown-deferral budget for this pass: at most 1 s of
     // teardown waiting in total, however many processes tear down at once.
     discovered.teardown_deferral = TeardownDeferralBudget::new();
@@ -241,7 +249,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                     .into(),
             };
             attribution::note(&skipped);
-            discovered.base_counters.object_skips.push(skipped);
+            discovered.cgroup.base_counters.object_skips.push(skipped);
             // Fix8 F3: a named capture's original generation pends for
             // a retry tick instead of terminating startup.
             retain_named_view_pending(&mut discovered, &mut named_view);
@@ -251,7 +259,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         // counted named gap, never dropped; a later pass with freed
         // handles serves them instead of losing the work.
         if crate::fd_budget::library_handle_budget_exhausted(
-            discovered.handle_table.len(),
+            discovered.handles.handle_table.len(),
             library_cap,
         ) {
             // Fix7: this pid and the unprocessed rest owe
@@ -264,7 +272,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into(),
             };
             attribution::note(&skipped);
-            discovered.base_counters.object_skips.push(skipped);
+            discovered.cgroup.base_counters.object_skips.push(skipped);
             // Fix8 F3: a named capture's original generation pends for
             // a retry tick instead of terminating startup.
             retain_named_view_pending(&mut discovered, &mut named_view);
@@ -286,7 +294,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                         ),
                     };
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.base_counters.object_skips.push(skipped);
                     break;
                 }
             };
@@ -310,10 +318,10 @@ pub(in crate::discovery::engine) fn discover_plan(
                         *pid,
                         true,
                         &format!("the named process exited before discovery: {error}"),
-                        &mut discovered.base_counters.noise,
+                        &mut discovered.cgroup.base_counters.noise,
                     ) {
                         attribution::note(&skipped);
-                        discovered.base_counters.object_skips.push(skipped);
+                        discovered.cgroup.base_counters.object_skips.push(skipped);
                     }
                     continue;
                 }
@@ -327,10 +335,10 @@ pub(in crate::discovery::engine) fn discover_plan(
                     *pid,
                     gone,
                     &format!("the process generation could not be pinned: {error}"),
-                    &mut discovered.base_counters.noise,
+                    &mut discovered.cgroup.base_counters.noise,
                 ) {
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.base_counters.object_skips.push(skipped);
                 }
                 continue;
             }
@@ -349,11 +357,11 @@ pub(in crate::discovery::engine) fn discover_plan(
                 ),
             };
             attribution::note(&skipped);
-            discovered.base_counters.object_skips.push(skipped);
+            discovered.cgroup.base_counters.object_skips.push(skipped);
             break;
         }
         let mut counters = DiscoveryCounters::default();
-        let broad_admit = discovered.broad_admit;
+        let broad_admit = discovered.selection.broad_admit;
         // View-collapse fix4: the shape proof comes from the scan
         // itself (its own initial maps plus its examined evidence),
         // never from a caller-side maps pre-read outside the scan's
@@ -361,7 +369,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         // only already-computed values are surfaced. The pin loop files
         // through the single `acquire()`, so one scan can no longer
         // retain past the cap; shares file no new row.
-        let admits_before = discovered.handle_table.stats().admits;
+        let admits_before = discovered.handles.handle_table.stats().admits;
         let stop_before = discovered.budget.stopped_reason();
         // The scan takes this mark on entry: a held view's empty decode
         // proves no absence (pre-relocation bytes under the freeze).
@@ -385,12 +393,15 @@ pub(in crate::discovery::engine) fn discover_plan(
             // Fix7 F1: the pass's reserve budgets the pin loop itself
             // and takes the scan's mount-table park debit.
             reserve_tick.as_mut(),
-            Filing::Acquire(&mut discovered.handle_table, DeferredReason::Initial),
+            Filing::Acquire(
+                &mut discovered.handles.handle_table,
+                DeferredReason::Initial,
+            ),
         );
         // 6.14 Option B: the scan observed this generation alive; learn
         // its executable path whether or not the scan completed.
         elf_needed::learn_view_exe(&mut discovered.extensive, &view);
-        discovered.deep_scans = discovered.deep_scans.saturating_add(1);
+        discovered.turnover.deep_scans = discovered.turnover.deep_scans.saturating_add(1);
         match scan_result {
             Ok((found, pins, complete, scan_examined, scan_shape)) => {
                 // Fix6 A3: handle exhaustion waits, never
@@ -435,19 +446,22 @@ pub(in crate::discovery::engine) fn discover_plan(
                     for deferred_pid in &selected[index..] {
                         discovered.note_handles_deferred(*deferred_pid);
                     }
-                    discovered.base_counters.scan_unavailable = discovered
+                    discovered.cgroup.base_counters.scan_unavailable = discovered
+                        .cgroup
                         .base_counters
                         .scan_unavailable
                         .or(counters.scan_unavailable);
-                    discovered.base_counters.scan_ms = discovered
+                    discovered.cgroup.base_counters.scan_ms = discovered
+                        .cgroup
                         .base_counters
                         .scan_ms
                         .saturating_add(counters.scan_ms);
                     discovered
+                        .cgroup
                         .base_counters
                         .object_skips
                         .extend(counters.object_skips);
-                    discovered.base_counters.noise.merge(&counters.noise);
+                    discovered.cgroup.base_counters.noise.merge(&counters.noise);
                     // N1: the typed wait causes name the tail; the
                     // text classifiers below stay for scans that
                     // recorded no typed causes.
@@ -483,7 +497,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                         reason,
                     };
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.base_counters.object_skips.push(skipped);
                     break;
                 }
                 // Report this view's scan to the pass cursor: a scan
@@ -522,7 +536,9 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // or a small hard `RLIMIT_NOFILE` reaches `EMFILE`
                 // mid-pass. Shares filed no row and hold no new fd.
                 if let Some(tick) = reserve_tick.as_mut() {
-                    tick.note_opened_n(discovered.handle_table.stats().admits - admits_before);
+                    tick.note_opened_n(
+                        discovered.handles.handle_table.stats().admits - admits_before,
+                    );
                 }
                 discovered.note_scan_observed(view.id(), view.view_admission(), &found);
                 discovered.scan_inputs.insert(
@@ -542,19 +558,22 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // Allocated but never admitted: the failed scan drops
                 // this view, so its ID returns to the pool.
                 discovered.release_view_id(view.id());
-                discovered.base_counters.scan_unavailable = discovered
+                discovered.cgroup.base_counters.scan_unavailable = discovered
+                    .cgroup
                     .base_counters
                     .scan_unavailable
                     .or(counters.scan_unavailable);
-                discovered.base_counters.scan_ms = discovered
+                discovered.cgroup.base_counters.scan_ms = discovered
+                    .cgroup
                     .base_counters
                     .scan_ms
                     .saturating_add(counters.scan_ms);
                 discovered
+                    .cgroup
                     .base_counters
                     .object_skips
                     .extend(counters.object_skips);
-                discovered.base_counters.noise.merge(&counters.noise);
+                discovered.cgroup.base_counters.noise.merge(&counters.noise);
                 // A zombie is an exited generation even when the pin fell
                 // back to /proc identity: silent like a reaped exit
                 // instead of an unreadable-member skip.
@@ -563,10 +582,10 @@ pub(in crate::discovery::engine) fn discover_plan(
                     *pid,
                     gone,
                     &format!("the process could not be scanned: {error:#}"),
-                    &mut discovered.base_counters.noise,
+                    &mut discovered.cgroup.base_counters.noise,
                 ) {
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.base_counters.object_skips.push(skipped);
                 }
                 // A failed scan of a live view stays fresh for a retry
                 // without accruing; an exited view reports nothing (it
@@ -599,7 +618,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             .cursor_mut()
             .prune_to_live(&live_pids);
         for (pid, _) in newly_demoted {
-            discovered.base_counters.object_skips.push(Skipped {
+            discovered.cgroup.base_counters.object_skips.push(Skipped {
                 subject: crate::discovery::scan_pass::demotion_gap_subject(),
                 reason: format!(
                     "pid {pid} had its scan stopped by a capture budget stop on \
@@ -626,7 +645,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             let deep_scanned = discovered.views.len();
             let shape_covered =
                 deep_scan_shape_covered(&sweep, &views_pids, &excluded, &examined_shapes);
-            discovered.deep_scan_selection = Some(render::DeepScanSelection {
+            discovered.turnover.deep_scan_selection = Some(render::DeepScanSelection {
                 processes: eligible as u64,
                 deep_scanned: deep_scanned as u64,
                 shape_covered: shape_covered as u64,
@@ -637,14 +656,17 @@ pub(in crate::discovery::engine) fn discover_plan(
 
     discovered.seed_initial_cgroup_views();
     for path in &a.manifests {
-        let manifest =
-            read_manifest_file(path).inspect_err(|_| discovered.base_counters.report_notes())?;
+        let manifest = read_manifest_file(path)
+            .inspect_err(|_| discovered.cgroup.base_counters.report_notes())?;
         let pin_start = crate::attach::monotonic_ns();
         let pinning_result = pin_manifest_objects_deferred_in_views_with_budget_and_filing(
             &manifest,
             &discovered.views,
             &mut discovered.budget,
-            Filing::Acquire(&mut discovered.handle_table, DeferredReason::Trusted),
+            Filing::Acquire(
+                &mut discovered.handles.handle_table,
+                DeferredReason::Trusted,
+            ),
         );
         discovered.stage_timings.span(
             crate::timing::StageKind::Pin,
@@ -653,7 +675,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             crate::attach::monotonic_ns(),
         );
         let pinning = pinning_result.map_err(|error| {
-            discovered.base_counters.report_notes();
+            discovered.cgroup.base_counters.report_notes();
             for problem in error.problems() {
                 eprintln!("p11scope: {problem}");
             }
@@ -673,6 +695,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             attribution::note(skip);
         }
         discovered
+            .cgroup
             .base_counters
             .object_skips
             .extend(pinning.skipped.clone());
@@ -710,7 +733,10 @@ pub(in crate::discovery::engine) fn discover_plan(
             prior_objects,
             prior_bytes,
             &mut discovered.budget,
-            Filing::Acquire(&mut discovered.handle_table, DeferredReason::Trusted),
+            Filing::Acquire(
+                &mut discovered.handles.handle_table,
+                DeferredReason::Trusted,
+            ),
         )
         .map_err(|error| {
             for problem in error.problems() {
@@ -729,6 +755,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             attribution::note(skip);
         }
         discovered
+            .cgroup
             .base_counters
             .object_skips
             .extend(pinning.skipped.clone());
@@ -741,7 +768,10 @@ pub(in crate::discovery::engine) fn discover_plan(
             inputs: pinning.inputs,
         });
     }
-    discovered.handle_table.release_rows(trusted_reserved);
+    discovered
+        .handles
+        .handle_table
+        .release_rows(trusted_reserved);
 
     super::module_only::finish_discovered_plan(&mut discovered)?;
     Ok(discovered)

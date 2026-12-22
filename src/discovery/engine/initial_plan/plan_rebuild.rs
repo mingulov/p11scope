@@ -64,9 +64,9 @@ pub(in crate::discovery::engine) fn build_current_plan(
 }
 
 pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
-    discovered.loader_plan_cache = None;
+    discovered.publish.loader_plan_cache = None;
     let aggregate_start = crate::attach::monotonic_ns();
-    let mut counters = discovered.base_counters.clone();
+    let mut counters = discovered.cgroup.base_counters.clone();
     let mut scan_modules = Vec::new();
     for input in discovered.scan_inputs.values() {
         counters.scan_unavailable = counters
@@ -477,8 +477,8 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     );
     let plan_start = crate::attach::monotonic_ns();
     let manifest_fallbacks = counters.manifest_fallbacks.len();
-    let broad_admit = discovered.broad_admit;
-    let counter_hint = discovered.counter_hint;
+    let broad_admit = discovered.selection.broad_admit;
+    let counter_hint = discovered.selection.counter_hint;
     let admission_scope = discovered.admission_scope();
     // Host-sized Detailed ceiling, once per capture: the first rebuild
     // computes it and later rebuilds reuse it, so the plan, the loaded
@@ -573,6 +573,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // operator-declared keys. Existing watches are never reset.
     let declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
     discovered
+        .prearm_watch
         .prearm
         .create_watches(&plan.modules, &declared, &pinned);
     discovered.stage_timings.span(
@@ -587,7 +588,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         &plan,
         &pinned,
         &counters,
-        &discovered.prearm,
+        &discovered.prearm_watch.prearm,
         &BTreeMap::new(),
     );
     for gap in pin_gaps {
@@ -623,7 +624,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     discovered.identity_mismatches = identity_mismatches;
     // Initial discovery bypasses the rebuild: the first tick's full build
     // re-establishes stability when it commits.
-    discovered.plan_rebuild_stable = false;
+    discovered.publish.plan_rebuild_stable = false;
     Ok(())
 }
 

@@ -8,7 +8,7 @@ impl Engine {
     /// Takes the frame's fresh-blocked flag for the scheduler: a set flag
     /// schedules backlog service instead of a full sleep, then clears.
     pub(crate) fn take_frame_fresh_blocked(&mut self) -> bool {
-        std::mem::replace(&mut self.frame_fresh_blocked, false)
+        std::mem::replace(&mut self.frame.frame_fresh_blocked, false)
     }
 
     /// Notes the current held occupancy (pending plus terminal plus the
@@ -18,7 +18,7 @@ impl Engine {
         in_flight: usize,
     ) {
         let held = self.discovery_held_len().saturating_add(in_flight);
-        self.discovery_held_high_water = self.discovery_held_high_water.max(held);
+        self.frame.discovery_held_high_water = self.frame.discovery_held_high_water.max(held);
     }
 
     pub(crate) fn service_backlog_quantum(
@@ -47,7 +47,9 @@ impl Engine {
         // dispatch scans loader views, so a quantum after a spent tick files
         // false loud gaps without this reset.
         self.begin_teardown_pass();
-        if self.pending_global_retirement.is_some() || self.global_retirement_frame_owed {
+        if self.retire.pending_global_retirement.is_some()
+            || self.retire.global_retirement_frame_owed
+        {
             // Deferring mutation does not defer absolute producer-loss reads.
             self.update_counter_snapshot(session)?;
             let outcome = self
@@ -61,7 +63,7 @@ impl Engine {
             self.publish_batch_tail(false)?;
             return Ok(outcome);
         }
-        let passes_before = self.pressure_service_passes;
+        let passes_before = self.pressure.pressure_service_passes;
         let staged_before = session.staged_discovery_len();
         let retained_before = self
             .pending_discovery_records
@@ -76,7 +78,7 @@ impl Engine {
         // Retained FIFO first: pending records, then staged transfers
         // plus fresh room. Nothing to do is a quiet outcome, not work.
         if !fresh_was_blocked
-            && !self.pressure_rotation_pending
+            && !self.pressure.pressure_rotation_pending
             && self.pending_discovery_records.is_empty()
             && staged_before == 0
         {
@@ -141,7 +143,7 @@ impl Engine {
         self.charge_discovery_drain(fresh_records, malformed);
         // A backlog pass is never pause-owned: nothing here was handed to
         // a pause stop, and no stale pause-held set survives into it.
-        self.held_records = BTreeSet::new();
+        self.frame.held_records = BTreeSet::new();
         self.record_malformed_discovery(malformed);
         let rest_len = self.pending_discovery_records.len();
         let mut queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session))
@@ -184,7 +186,7 @@ impl Engine {
         let mut additions_allowed = true;
         let mut closure = PauseClosure::new(malformed == 0);
         let mut pending_views = PendingViewRetirements::new();
-        let leader_exit_assessments = self.pending_leader_exit_views.clone();
+        let leader_exit_assessments = self.leader_exit.pending_leader_exit_views.clone();
         self.settle_leader_exit_assessments(
             &leader_exit_assessments,
             &mut pending_views,
@@ -204,11 +206,11 @@ impl Engine {
         // below: the diverted stash stays adjacent to its parked prefix
         // (episode atomicity, as in frames) with the rest after it.
         let mut front_inserted = 0usize;
-        if self.pressure_service_passes != passes_before {
+        if self.pressure.pressure_service_passes != passes_before {
             // One selected transaction per opportunity: the deferred tail
             // waits for the next one instead of running a second pass.
             queued.extend(deferred_exits);
-            if self.pressure_rotation_pending || self.frame_deferred {
+            if self.pressure.pressure_rotation_pending || self.frame.frame_deferred {
                 self.pending_discovery_records.extend(queued);
             } else {
                 front_inserted = queued.len();
@@ -231,9 +233,9 @@ impl Engine {
         }
         // A re-park or a frame deferral appended behind the rest of the
         // queue; restore FIFO order with the held prefix first.
-        if self.pressure_rotation_pending
-            || self.frame_deferred
-            || self.pending_global_retirement.is_some()
+        if self.pressure.pressure_rotation_pending
+            || self.frame.frame_deferred
+            || self.retire.pending_global_retirement.is_some()
         {
             let mut held = self
                 .pending_discovery_records
@@ -256,7 +258,7 @@ impl Engine {
             .len()
             .saturating_add(session.staged_discovery_len());
         let progressed = changed
-            || self.pressure_service_passes != passes_before
+            || self.pressure.pressure_service_passes != passes_before
             || fresh_records != 0
             || malformed != 0
             || retained_after < retained_before;

@@ -14,21 +14,21 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
     let polled = engine.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     let assessment = settle_leader_exit_view(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
         ProcessViewId(62),
         polled,
     );
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
     engine.settle_terminal_drain();
     assert_eq!(
-        engine.task_uprobe_link_losses, 1,
+        engine.leader_exit.task_uprobe_link_losses, 1,
         "a group still live at capture end keeps its counted loss"
     );
     assert!(
         engine
-            .counted_leader_exit_views
+            .leader_exit.counted_leader_exit_views
             .contains(&ProcessViewId(62)),
         "a surviving group keeps its counted view"
     );
@@ -40,7 +40,7 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
 fn wide_system_engine() -> Engine {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    engine.static_probes_process_wide = Some(true);
+    engine.leader_exit.static_probes_process_wide = Some(true);
     engine
 }
 
@@ -74,15 +74,15 @@ fn counted_leader_exit_loss(id: u32) -> (Engine, ParkedSleep, u64) {
     assert_eq!(polled, Ok(false));
     assert_eq!(
         settle_leader_exit_view(
-            &mut engine.pending_leader_exit_views,
-            &mut engine.counted_leader_exit_views,
-            &mut engine.task_uprobe_link_losses,
+            &mut engine.leader_exit.pending_leader_exit_views,
+            &mut engine.leader_exit.counted_leader_exit_views,
+            &mut engine.leader_exit.task_uprobe_link_losses,
             ProcessViewId(id),
             polled,
         ),
         LeaderExitAssessment::LinkLoss
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     (engine, child, exit_ns)
 }
 
@@ -109,12 +109,12 @@ fn terminal_drain_keeps_a_loss_whose_group_was_observed_after_the_leader_exit() 
     assert_eq!(engine.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
     assert_eq!(
-        engine.task_uprobe_link_losses, 1,
+        engine.leader_exit.task_uprobe_link_losses, 1,
         "a member observed after the leader exit keeps the loss"
     );
     assert!(
         engine
-            .counted_leader_exit_views
+            .leader_exit.counted_leader_exit_views
             .contains(&ProcessViewId(63))
     );
 }
@@ -138,8 +138,8 @@ fn terminal_drain_withdraws_a_loss_whose_group_was_only_observed_before_the_exit
         .unwrap();
     child.close();
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 0);
-    assert!(engine.counted_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
+    assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn terminal_drain_keeps_a_pending_assessment_observed_after_the_exit() {
     engine.note_group_record(&group_record_at(DISCOVERY_KIND_EXEC, pid, exit_ns + 5));
     child.close();
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -172,15 +172,15 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
     engine.queue_leader_exit_assessment(ProcessViewId(66), None);
     let polled = engine.views[0].original_exited();
     settle_leader_exit_view(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
         ProcessViewId(66),
         polled,
     );
     child.close();
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 /// Drops `view` the way every engine removal site does: settle at
@@ -201,8 +201,8 @@ fn terminal_drain_withdraws_a_loss_whose_exited_view_was_removed() {
     remove_view_like_retirement(&mut engine, ProcessViewId(67));
     assert!(engine.views.is_empty());
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 0);
-    assert!(engine.counted_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
+    assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
 }
 
 #[test]
@@ -220,9 +220,9 @@ fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
     // Each batch prunes stamps to retained pids; the pid of a removed
     // view awaiting judgment must survive that prune.
     engine.prune_group_last_records(&BTreeSet::new());
-    assert!(engine.group_last_record_ns.contains_key(&pid));
+    assert!(engine.leader_exit.group_last_record_ns.contains_key(&pid));
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn terminal_drain_keeps_a_loss_whose_view_was_removed_while_live() {
     remove_view_like_retirement(&mut engine, ProcessViewId(69));
     child.close();
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 /// A second `sleep` opened under `id` after the first process's id was
@@ -267,16 +267,16 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
     let polled = engine.views[0].original_exited();
     assert_eq!(polled, Ok(true));
     settle_leader_exit_view(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
         ProcessViewId(71),
         polled,
     );
     remove_view_like_retirement(&mut engine, ProcessViewId(71));
     engine.settle_terminal_drain();
     assert_eq!(
-        engine.task_uprobe_link_losses, 1,
+        engine.leader_exit.task_uprobe_link_losses, 1,
         "the first process's real loss stays"
     );
 }
@@ -289,24 +289,24 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
     let (mut engine, first, exit_ns) = counted_leader_exit_loss(72);
     first.close();
     remove_view_like_retirement(&mut engine, ProcessViewId(72));
-    assert_eq!(engine.released_leader_exit_proofs.len(), 1);
-    assert!(engine.counted_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.released_leader_exit_proofs.len(), 1);
+    assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
 
     let second = reuse_id_for_new_process(&mut engine, 72, exit_ns + 100);
     let polled = engine.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     settle_leader_exit_view(
-        &mut engine.pending_leader_exit_views,
-        &mut engine.counted_leader_exit_views,
-        &mut engine.task_uprobe_link_losses,
+        &mut engine.leader_exit.pending_leader_exit_views,
+        &mut engine.leader_exit.counted_leader_exit_views,
+        &mut engine.leader_exit.task_uprobe_link_losses,
         ProcessViewId(72),
         polled,
     );
-    assert_eq!(engine.task_uprobe_link_losses, 2);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 2);
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     second.close();
 }
 
@@ -370,9 +370,9 @@ fn a_pending_assessment_is_written_off_when_its_id_is_released() {
     let mut engine = wide_system_engine();
     engine.queue_leader_exit_assessment(ProcessViewId(73), Some(10));
     engine.release_view_id(ProcessViewId(73));
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.counted_leader_exit_views.is_empty());
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn pid_scope_never_withdraws_a_leader_exit_loss() {
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -395,12 +395,12 @@ fn a_pid_bound_session_under_system_scope_never_withdraws() {
     let (mut engine, child, _) = counted_leader_exit_loss(75);
     engine.note_session_probe_scope(&ScriptedSession::default());
     engine.note_session_probe_scope(&wide_session());
-    assert_eq!(engine.static_probes_process_wide, Some(false));
+    assert_eq!(engine.leader_exit.static_probes_process_wide, Some(false));
     child.close();
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn lost_discovery_records_never_let_a_leader_exit_loss_be_withdrawn() {
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -435,17 +435,17 @@ fn a_system_batch_record_after_removal_keeps_the_removed_loss() {
             0,
         )
         .unwrap();
-    assert!(engine.group_last_record_ns.contains_key(&pid));
+    assert!(engine.leader_exit.group_last_record_ns.contains_key(&pid));
     // A later batch prunes stamps to retained pids; the released proof's
     // pid must keep its stamp through it.
     engine
         .apply_discovery_batch(&mut wide_session(), Vec::new(), 0)
         .unwrap();
-    assert!(engine.group_last_record_ns.contains_key(&pid));
+    assert!(engine.leader_exit.group_last_record_ns.contains_key(&pid));
 
     engine.settle_terminal_drain();
 
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 
 #[test]
@@ -455,15 +455,15 @@ fn dropped_function_list_records_never_let_a_leader_exit_loss_be_withdrawn() {
     for drop in 0..3u32 {
         let (mut engine, child, _) = counted_leader_exit_loss(78 + drop);
         match drop {
-            0 => engine.counter_snapshot.export_state_failures = 1,
-            1 => engine.counter_snapshot.export_bounded_read_failures = 1,
-            _ => engine.counter_snapshot.abi_refusals = 1,
+            0 => engine.publish.counter_snapshot.export_state_failures = 1,
+            1 => engine.publish.counter_snapshot.export_bounded_read_failures = 1,
+            _ => engine.publish.counter_snapshot.abi_refusals = 1,
         }
         child.close();
 
         engine.settle_terminal_drain();
 
-        assert_eq!(engine.task_uprobe_link_losses, 1, "drop kind {drop}");
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1, "drop kind {drop}");
     }
 }
 
@@ -477,10 +477,10 @@ fn leader_exit_records_never_count_as_group_observations() {
         7,
         100,
     ));
-    assert!(engine.group_last_record_ns.is_empty());
+    assert!(engine.leader_exit.group_last_record_ns.is_empty());
     engine.note_group_record(&group_record_at(DISCOVERY_KIND_LOADER, 7, 0));
     assert_eq!(
-        engine.group_last_record_ns.get(&7),
+        engine.leader_exit.group_last_record_ns.get(&7),
         Some(&u64::MAX),
         "an unstamped record has unknown order and counts as latest"
     );
@@ -516,7 +516,7 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
     assert!(pending.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(
-        engine.admitted_cgroup_views[&ProcessViewId(35)]
+        engine.cgroup.admitted_cgroup_views[&ProcessViewId(35)]
             .closed_ns
             .is_some(),
         "a stale reused generation cannot reopen historical admission"
@@ -543,13 +543,13 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
 
     assert!(
         !engine
-            .admitted_cgroup_views
+            .cgroup.admitted_cgroup_views
             .contains_key(&ProcessViewId(36))
     );
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(
         engine
-            .base_counters
+            .cgroup.base_counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "cgroup admission removal")
@@ -589,7 +589,7 @@ fn preattach_stale_removal_closes_admission_before_view_deletion() {
 
     remove_stale_views(&mut engine, &[ProcessViewId(37)]).unwrap();
 
-    let closed = engine.admitted_cgroup_views[&ProcessViewId(37)]
+    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId(37)]
         .closed_ns
         .unwrap();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -619,7 +619,7 @@ fn outer_batch_coalesces_pre_admission_exit_into_the_admission_gap() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unmatched_leader_exit_events.contains(&(pid, 0)));
+    assert!(engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 0)));
 }
 
 #[test]
@@ -640,7 +640,7 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
         .expect("a vanished candidate leaves its deferred exit processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unmatched_leader_exit_events.contains(&(pid, 1)));
+    assert!(engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 1)));
 }
 
 /// Mutation caught: treating coalescing-ledger overflow as a novel unseen
@@ -649,7 +649,7 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
 fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
     let pid = std::process::id();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
-    engine.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
+    engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
         .map(|index| (index as u32 + 1, index as u64 + 1))
         .collect();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -662,7 +662,7 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
         .expect("the accepted admission coalesces despite a full replay ledger");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.cgroup_ingress_overflow);
+    assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
             .counters

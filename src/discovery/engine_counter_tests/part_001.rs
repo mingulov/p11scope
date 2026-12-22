@@ -192,10 +192,10 @@ fn counter_pool_covers_terminal_keepalive_and_read() {
         "pool covers worst-case capture needs at P={cpus}"
     );
     // The counter pool never shares the collected graph pool's budget.
-    let graph_before = engine.collected_graph_pool.snapshot().charged_bytes;
+    let graph_before = engine.graph.collected_graph_pool.snapshot().charged_bytes;
     let _hold = engine.counter_reserver().reserve(1024 * 1024).unwrap();
     assert_eq!(
-        engine.collected_graph_pool.snapshot().charged_bytes,
+        engine.graph.collected_graph_pool.snapshot().charged_bytes,
         graph_before
     );
     let counter_before = engine.counter_pool.snapshot().charged_bytes;

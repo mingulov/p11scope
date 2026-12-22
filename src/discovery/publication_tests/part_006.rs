@@ -224,7 +224,7 @@ fn f_e15_forged_exact_name_stays_count_only() {
     // ... and no selection claim authorizes the heap table either: the
     // same-object authority guard holds against the forged class.
     assert!(
-        gi_engine.selection_claims.is_empty(),
+        gi_engine.selection.selection_claims.is_empty(),
         "no selection claim from a forged name class"
     );
     let tuples = &gi_engine.capture_facts.visible_history().selections;

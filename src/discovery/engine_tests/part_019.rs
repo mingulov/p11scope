@@ -312,7 +312,7 @@ fn engine_with_exec_refreshed_loader_for(
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.views.push(view);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -335,7 +335,7 @@ fn engine_with_exec_refreshed_loader_for(
         .mark_attached(context)
         .expect("an attached loader context");
     engine
-        .retirement_intents
+        .retire.retirement_intents
         .insert(view_id, RetirementCause::ExecRefresh);
     (engine, context, view_id)
 }
@@ -401,7 +401,7 @@ fn a_loader_hit_remapped_by_a_same_batch_exec_is_not_a_discovery_loss() {
     armed.end -= 0x1000_0000;
 
     let (mut engine, context, _) = engine_with_exec_refreshed_loader_for(pid, armed);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.refresh_queue.clear_for_test();
     let mut loader = loader_record_for(context, pid);
     loader.table_ptr = observed.start + 0x10;
@@ -446,7 +446,7 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
 
     engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
     assert_eq!(
@@ -665,14 +665,14 @@ fn live_tick_desires_user_processes_only() {
         .expect("a kthread stat");
     }
     let (mut engine, _scope) = engine_over_cgroup_naming(&listing);
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.proc_root = proc.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            !engine.newcomer_first_seen.contains_key(&pid),
+            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -693,7 +693,7 @@ fn live_tick_desires_user_processes_only() {
         .counters
         .object_skips
         .iter()
-        .chain(engine.base_counters.object_skips.iter())
+        .chain(engine.cgroup.base_counters.object_skips.iter())
         .filter(|skip| skip.subject == "live discovery tick")
         .collect();
     assert!(
@@ -740,18 +740,18 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
         std::fs::write(dir.join("maps"), "").expect("empty kthread maps");
     }
     let (mut engine, _scope) = engine_over_cgroup_naming(&listing);
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.proc_root = proc.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            engine.known_kernel_threads.contains_key(&pid),
+            engine.newcomer.known_kernel_threads.contains_key(&pid),
             "the scope walk still proves listed kthread {pid}"
         );
         assert!(
-            !engine.newcomer_first_seen.contains_key(&pid),
+            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -763,7 +763,7 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
         .counters
         .object_skips
         .iter()
-        .chain(engine.base_counters.object_skips.iter())
+        .chain(engine.cgroup.base_counters.object_skips.iter())
         .filter(|skip| skip.subject == "live discovery tick")
         .collect();
     assert!(
@@ -790,7 +790,7 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            !engine.newcomer_first_seen.contains_key(&pid),
+            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
             "kthread {pid} still unmarked after its exit"
         );
     }
@@ -823,7 +823,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     // Selected arm: the queued request served as a pressure-selected
     // transaction still admits no kernel thread.
     let (mut selected, _selected_scope) = engine_over_cgroup_naming(&[KTHREAD_PID]);
-    selected.max_scan_pids = 1024;
+    selected.turnover.max_scan_pids = 1024;
     selected.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     selected.proc_root = proc.path().to_path_buf();
     assert!(
@@ -835,13 +835,13 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
         .get(&KTHREAD_PID)
         .expect("the queued request")
         .serial;
-    selected.pressure_selected = Some(PressureSelection {
+    selected.pressure.pressure_selected = Some(PressureSelection {
         pid: KTHREAD_PID,
         serial,
     });
     refresh_inventory_once(&mut selected);
     assert!(
-        !selected.newcomer_first_seen.contains_key(&KTHREAD_PID),
+        !selected.newcomer.newcomer_first_seen.contains_key(&KTHREAD_PID),
         "a PF_KTHREAD-listed pid must not mark as a newcomer; pressure_selected=true"
     );
     assert!(
@@ -850,7 +850,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     );
     // Ordinary arm: no selection; the live-tick filter already holds.
     let (mut ordinary, _ordinary_scope) = engine_over_cgroup_naming(&[KTHREAD_PID]);
-    ordinary.max_scan_pids = 1024;
+    ordinary.turnover.max_scan_pids = 1024;
     ordinary.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     ordinary.proc_root = proc.path().to_path_buf();
     assert!(
@@ -859,7 +859,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     );
     refresh_inventory_once(&mut ordinary);
     assert!(
-        !ordinary.newcomer_first_seen.contains_key(&KTHREAD_PID),
+        !ordinary.newcomer.newcomer_first_seen.contains_key(&KTHREAD_PID),
         "ordinary tick: a PF_KTHREAD-listed pid must not mark as a newcomer"
     );
 }

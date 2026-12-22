@@ -212,7 +212,7 @@ impl Io {
             self.boundary(kind, "no pending target sample");
             return;
         };
-        let status = engine.trace_seeds.get(&id).and_then(|candidate| {
+        let status = engine.trace.trace_seeds.get(&id).and_then(|candidate| {
             let TraceCandidateBody::PidSystem(seed) = &candidate.body else {
                 return None;
             };
@@ -420,7 +420,7 @@ impl Capture {
         } else {
             Scope::Pid(target)
         };
-        engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+        engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
         engine.views = views;
         if let Some(provider) = &provider {
             engine.module_hints = vec![provider.library.clone()];
@@ -523,7 +523,7 @@ impl Capture {
                     })
                     .visited;
                 io.pending(engine, "after discovery drain");
-                assert!(visits <= 32 && engine.trace_phase_visits <= 8);
+                assert!(visits <= 32 && engine.trace.trace_phase_visits <= 8);
                 let state = work.state.as_ref().unwrap().lock().unwrap();
                 assert!(state.reads <= 32 && state.visits <= 32);
                 assert!(state.deadline - state.last_clock.min(state.deadline) <= 5_000_000);
@@ -693,7 +693,7 @@ fn fresh_system_trace_names_provider_found_after_initial_scan() {
             .values()
             .all(|input| input.modules.is_empty())
     );
-    assert!(capture.engine.trace_provider_views.is_empty());
+    assert!(capture.engine.trace.trace_provider_views.is_empty());
 
     // Naming service has started while the original caller remains at its
     // pre-dlopen gate. Releasing stdin changes mappings, never the process or
@@ -719,7 +719,7 @@ fn fresh_system_trace_names_provider_found_after_initial_scan() {
     assert_eq!(late_scans[0].0, id);
     assert!(!late_scans[0].1.is_empty());
     assert!(late_scans[0].1.iter().all(|module| module.view == id));
-    assert!(capture.engine.trace_provider_views.contains_key(&id));
+    assert!(capture.engine.trace.trace_provider_views.contains_key(&id));
     capture.io.boundary(
         "late mapped provider scan association",
         (
@@ -845,7 +845,7 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
         };
         let id = capture.engine.views.last().unwrap().id();
         assert_eq!(
-            capture.engine.trace_provider_views.contains_key(&id),
+            capture.engine.trace.trace_provider_views.contains_key(&id),
             association != "missing"
         );
         match association {
@@ -864,7 +864,7 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                 assert!(failed.is_empty() && deferred.is_empty());
                 assert_eq!(scans.len(), 1);
                 assert!(scans[0].1.is_empty());
-                assert!(!capture.engine.trace_provider_views.contains_key(&id));
+                assert!(!capture.engine.trace.trace_provider_views.contains_key(&id));
             }
             "foreign" => {
                 // Supply actual discovery data from a different held caller;
@@ -898,11 +898,11 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                 assert!(modules.iter().all(|module| module.view == foreign.id()));
                 let admission = capture.engine.views.last().unwrap().view_admission();
                 capture.engine.note_scan_observed(id, admission, &modules);
-                assert!(!capture.engine.trace_provider_views.contains_key(&id));
+                assert!(!capture.engine.trace.trace_provider_views.contains_key(&id));
             }
             "reused" => {
                 capture.engine.release_view_id(id);
-                assert!(!capture.engine.trace_provider_views.contains_key(&id));
+                assert!(!capture.engine.trace.trace_provider_views.contains_key(&id));
                 let position = capture.engine.views.len() - 1;
                 let unrelated_pid = capture.engine.views[0].pid();
                 capture.engine.views[position] = ProcessView::open(id, unrelated_pid).unwrap();
@@ -919,7 +919,7 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                         .engine
                         .trace_provider_associated(&capture.engine.views[position])
                 );
-                assert!(capture.engine.trace_provider_views.contains_key(&id));
+                assert!(capture.engine.trace.trace_provider_views.contains_key(&id));
             }
             "current" => {}
             _ => unreachable!(),
@@ -938,7 +938,7 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
             );
         }
         assert_eq!(
-            capture.engine.trace_provider_views.contains_key(&id),
+            capture.engine.trace.trace_provider_views.contains_key(&id),
             association == "current"
         );
     }

@@ -87,11 +87,11 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
         "the live member is retained"
     );
     assert!(
-        !engine.base_counters.object_skips.iter().any(|skip| {
+        !engine.cgroup.base_counters.object_skips.iter().any(|skip| {
             skip.subject == UNREADABLE_MEMBER_SUBJECT && skip.reason == UNREADABLE_MEMBER_REASON
         }),
         "a zombie member earns silence, not an unreadable-member skip: {:?}",
-        engine.base_counters.object_skips
+        engine.cgroup.base_counters.object_skips
     );
 }
 
@@ -191,19 +191,19 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
     // Pin the wall tick quantum: the rotation/count pins below measure
     // selection arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.max_scan_pids, 2);
+    assert_eq!(engine.turnover.max_scan_pids, 2);
     assert!(
         (1..=2).contains(&engine.views.len()),
         "the initial scan covers at most the capped count (identical members share one representative): {}",
         engine.views.len()
     );
     assert!(
-        engine.base_counters.object_skips.iter().any(|skip| {
+        engine.cgroup.base_counters.object_skips.iter().any(|skip| {
             skip.reason.contains("; discovery selected")
                 && skip.reason.contains("for deep scanning by provider rarity")
         }),
         "the initial skip names the actual selected set: {:?}",
-        engine.base_counters.object_skips
+        engine.cgroup.base_counters.object_skips
     );
     let initial: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
     assert_eq!(
@@ -334,11 +334,11 @@ fn some_zero_max_scan_pids_clamps_to_default_like_none() {
     let unset = Engine::discover(&args_with(None), &scope, None)
         .expect("an uncapped cgroup still captures");
     assert_eq!(
-        zero.max_scan_pids, unset.max_scan_pids,
+        zero.turnover.max_scan_pids, unset.turnover.max_scan_pids,
         "`Some(0)` behaves identically to `None`"
     );
     assert_eq!(
-        zero.max_scan_pids, MAX_SCAN_PIDS,
+        zero.turnover.max_scan_pids, MAX_SCAN_PIDS,
         "`Some(0)` clamps to the default"
     );
     assert!(
@@ -418,7 +418,7 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
     let before: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
 
-    engine.max_scan_pids = 0;
+    engine.turnover.max_scan_pids = 0;
     let budget_before = engine.budget.attempted_io_bytes();
     refresh_inventory_once(&mut engine);
     let budget_after = engine.budget.attempted_io_bytes();
@@ -520,7 +520,7 @@ fn ordinary_over_cap_refresh_performs_no_maps_sweep() {
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(engine.views.len(), 5, "all five members are retained");
-    engine.max_scan_pids = 2;
+    engine.turnover.max_scan_pids = 2;
 
     let budget_before = engine.budget.attempted_io_bytes();
     refresh_inventory_once(&mut engine);
@@ -594,7 +594,7 @@ fn refresh_request_queue_is_bounded_with_explicit_overflow() {
     // unfinished row.
     assert_eq!(engine.discovery_truncated, 44);
     assert_eq!(
-        engine.newcomer_ages.dropped + engine.newcomer_ages.dropped_unknown,
+        engine.newcomer.newcomer_ages.dropped + engine.newcomer.newcomer_ages.dropped_unknown,
         44
     );
     let rows: Vec<&str> = engine
@@ -634,7 +634,7 @@ fn loader_deferral_bound_drops_with_explicit_loss() {
         );
     }
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS
     );
     assert_eq!(engine.discovery_truncated, 1);
@@ -671,7 +671,7 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
         );
     }
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS
     );
     engine.defer_loader_memory_scan(
@@ -683,20 +683,20 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
         1,
     );
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS,
         "eviction keeps the ledger bounded"
     );
     assert!(
         !engine
-            .pending_loader_scans
+            .loader.pending_loader_scans
             .keys()
             .any(|key| key.view == ProcessViewId(0)),
         "the stalest entry leaves for the fresher arrival"
     );
     assert!(
         engine
-            .pending_loader_scans
+            .loader.pending_loader_scans
             .keys()
             .any(|key| key.view == ProcessViewId(1000)),
         "the fresher arrival is admitted"
@@ -716,11 +716,11 @@ fn loader_service_orders_freshest_first() {
         view: ProcessViewId(view),
         context,
     };
-    engine.pending_loader_scans.insert(key(1), (10, 1));
-    engine.pending_loader_scans.insert(key(2), (30, 1));
-    engine.pending_loader_scans.insert(key(3), (20, 1));
-    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
-    let order = Engine::order_loader_scans_freshest_first(&engine.pending_loader_scans, &due);
+    engine.loader.pending_loader_scans.insert(key(1), (10, 1));
+    engine.loader.pending_loader_scans.insert(key(2), (30, 1));
+    engine.loader.pending_loader_scans.insert(key(3), (20, 1));
+    let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
+    let order = Engine::order_loader_scans_freshest_first(&engine.loader.pending_loader_scans, &due);
     assert_eq!(order, vec![key(2), key(3), key(1)]);
 }
 
@@ -734,11 +734,11 @@ fn loader_service_orders_equal_timestamps_by_key() {
         view: ProcessViewId(view),
         context,
     };
-    engine.pending_loader_scans.insert(key(3), (10, 1));
-    engine.pending_loader_scans.insert(key(1), (10, 1));
-    engine.pending_loader_scans.insert(key(2), (10, 1));
-    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
-    let order = Engine::order_loader_scans_freshest_first(&engine.pending_loader_scans, &due);
+    engine.loader.pending_loader_scans.insert(key(3), (10, 1));
+    engine.loader.pending_loader_scans.insert(key(1), (10, 1));
+    engine.loader.pending_loader_scans.insert(key(2), (10, 1));
+    let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
+    let order = Engine::order_loader_scans_freshest_first(&engine.loader.pending_loader_scans, &due);
     assert_eq!(order, vec![key(1), key(2), key(3)]);
 }
 
@@ -752,11 +752,11 @@ fn loader_service_sinks_stale_due_keys_last() {
         view: ProcessViewId(view),
         context,
     };
-    engine.pending_loader_scans.insert(key(1), (10, 1));
-    engine.pending_loader_scans.insert(key(2), (30, 1));
+    engine.loader.pending_loader_scans.insert(key(1), (10, 1));
+    engine.loader.pending_loader_scans.insert(key(2), (30, 1));
     let stale = key(9);
     let due: BTreeSet<PendingLoaderScanKey> = [key(1), key(2), stale].into_iter().collect();
-    let order = Engine::order_loader_scans_freshest_first(&engine.pending_loader_scans, &due);
+    let order = Engine::order_loader_scans_freshest_first(&engine.loader.pending_loader_scans, &due);
     assert_eq!(order, vec![key(2), key(1), stale]);
 }
 
@@ -778,7 +778,7 @@ fn loader_ledger_full_drops_older_arrival_unchanged() {
         );
     }
     let held: BTreeSet<PendingLoaderScanKey> =
-        engine.pending_loader_scans.keys().copied().collect();
+        engine.loader.pending_loader_scans.keys().copied().collect();
     engine.defer_loader_memory_scan(
         PendingLoaderScanKey {
             view: ProcessViewId(1000),
@@ -789,7 +789,7 @@ fn loader_ledger_full_drops_older_arrival_unchanged() {
     );
     assert_eq!(
         engine
-            .pending_loader_scans
+            .loader.pending_loader_scans
             .keys()
             .copied()
             .collect::<BTreeSet<_>>(),

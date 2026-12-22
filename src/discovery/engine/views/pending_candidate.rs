@@ -21,14 +21,15 @@ impl Engine {
         // (before any work, so a forced failure files nothing), covering
         // the events, selection, and test-shorthand entries alike.
         #[cfg(test)]
-        if std::mem::take(&mut self.fail_next_live_candidate_for_test) {
+        if std::mem::take(&mut self.publish.fail_next_live_candidate_for_test) {
             let reason = self
+                .publish
                 .fail_next_live_candidate_reason_for_test
                 .take()
                 .unwrap_or("test-forced live candidate failure");
             bail!("{reason}");
         }
-        self.loader_plan_cache = None;
+        self.publish.loader_plan_cache = None;
         // Carrier objects with rows at rebuild entry, before the
         // row-loss arms below (rejection, binding) run. Assemblies
         // union this with their pre-normalize set (which predates
@@ -44,9 +45,11 @@ impl Engine {
                 .filter_map(|module| pinned.id_for_scanned(module, module.key, &module.path)),
         );
         let merge_head_start = crate::attach::monotonic_ns();
-        self.pending_rejected_keys
+        self.retire
+            .pending_rejected_keys
             .extend(pinned.newly_rejected_keys(&self.pinned));
-        self.pending_superseded_keys
+        self.retire
+            .pending_superseded_keys
             .extend(pinned.newly_superseded_keys(&self.pinned));
         let (_, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
         skipped.extend(overlay_skips);
@@ -65,7 +68,7 @@ impl Engine {
         // and the plan inputs would grow without bound.
         raw_modules.retain(|module| module.view != Self::RUN_LEARNED_VIEW_ID);
         let raw_before_learned = raw_modules.len();
-        raw_modules.extend(self.run_learned_modules.iter().cloned());
+        raw_modules.extend(self.learn.run_learned_modules.iter().cloned());
         let raw_with_learned = raw_modules.len();
         // Ridden views for the post-bind scrub, taken before the reject
         // filter: a rejected module never binds, but its view's stale
@@ -182,8 +185,8 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
         let plan_start = crate::attach::monotonic_ns();
-        let broad_admit = self.broad_admit;
-        let counter_hint = self.counter_hint;
+        let broad_admit = self.selection.broad_admit;
+        let counter_hint = self.selection.counter_hint;
         // The live twin of the initial-build pre-arm join: a target mapping
         // its provider after startup files a maps-keyed scan pin beside the
         // fd-keyed pre-arm pin on pre-6.8 overlayfs. Re-file the split alias
@@ -206,7 +209,8 @@ impl Engine {
         // Live rebuilds keep pre-armed modules (and only create watches for
         // newly appeared ones — live interval state is never reset).
         let declared = plan::operator_target_keys(&self.manifests, &prearm_pieces, &pinned);
-        self.prearm
+        self.prearm_watch
+            .prearm
             .create_watches(&rebuilt.modules, &declared, &pinned);
         let binding_losses = self.capture_facts.bind_plan_module_ids(
             &mut rebuilt,
@@ -305,7 +309,7 @@ impl Engine {
                 "a late identity collision invalidated prior exact fallback or corroboration evidence",
             );
         }
-        let mut selection_claims = self.selection_claims.clone();
+        let mut selection_claims = self.selection.selection_claims.clone();
         let active_keys: BTreeSet<_> = self
             .plan
             .slots
@@ -317,7 +321,7 @@ impl Engine {
             })
             .collect();
         selection_claims.retain(|key, claim| {
-            let Some(binding) = self.selection_bindings.get(&key.binding_id) else {
+            let Some(binding) = self.selection.selection_bindings.get(&key.binding_id) else {
                 return false;
             };
             // A declined view is retained but known-stale: its claims
@@ -348,7 +352,7 @@ impl Engine {
                 "conflicting selection claims shared one semantic table key",
             );
         }
-        let mut selection_tables = self.selection_tables.clone();
+        let mut selection_tables = self.selection.selection_tables.clone();
         selection_tables.retain(|key, _| {
             self.views.iter().any(|view| {
                 view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())

@@ -38,7 +38,8 @@ impl Engine {
         // under metrics the key stays absent instead of reading an
         // all-`unknown` split. `gap_exit_mappings` reads `None`
         // unless armed.
-        self.exit_map
+        self.leader_exit
+            .exit_map
             .set_enabled(gap && policy.wants_instance_hooks());
         if gap || pid {
             self.extensive.snapshot_watched(&self.pinned);
@@ -62,7 +63,7 @@ impl Engine {
         let mut changed = false;
         let mut complete = true;
         for key in due {
-            if !self.pending_loader_arm_scans.contains(&key) {
+            if !self.loader.pending_loader_arm_scans.contains(&key) {
                 continue;
             }
             if !*additions_allowed
@@ -72,15 +73,15 @@ impl Engine {
                 || self.budget.stopped_now().is_some()
                 || records_pending
                 || self.discovery_backlog_pending(session.staged_discovery_len())
-                || self.pressure_service_active
-                || self.pressure_rotation_pending
-                || self.pressure_episode.is_some()
-                || self.pressure_protection.block_all
-                || !self.pressure_protection.pids.is_empty()
-                || self.terminal_journal.is_some()
-                || self.terminal_batch.is_some()
+                || self.pressure.pressure_service_active
+                || self.pressure.pressure_rotation_pending
+                || self.pressure.pressure_episode.is_some()
+                || self.pressure.pressure_protection.block_all
+                || !self.pressure.pressure_protection.pids.is_empty()
+                || self.terminal.terminal_journal.is_some()
+                || self.terminal.terminal_batch.is_some()
                 || !pending_views.is_empty()
-                || !self.pending_retirements.is_empty()
+                || !self.retire.pending_retirements.is_empty()
             {
                 complete = false;
                 break;
@@ -88,13 +89,13 @@ impl Engine {
             let position = self.views.iter().position(|view| view.id() == key.view);
             let Some(position) = position else {
                 // The view retired: the retirement path owns the evidence.
-                self.pending_loader_arm_scans.remove(&key);
+                self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             };
             let pid = self.views[position].pid();
             if self.refresh_queue.contains_key(&pid) {
                 // Superseded: the owed refresh rescans this view whole.
-                self.pending_loader_arm_scans.remove(&key);
+                self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             }
             if !self.views[position].still_the_same() {
@@ -106,7 +107,7 @@ impl Engine {
                         "the one-shot loader-arm catch-up scan was skipped: the retained view was unreadable",
                     );
                 }
-                self.pending_loader_arm_scans.remove(&key);
+                self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             }
             // The proof settles before any deferral check: a failed proof is
@@ -123,7 +124,7 @@ impl Engine {
                             "p11scope: loader catch-up authority mismatch ({proof:?}); scan skipped"
                         );
                     }
-                    self.pending_loader_arm_scans.remove(&key);
+                    self.loader.pending_loader_arm_scans.remove(&key);
                     continue;
                 }
                 // Re-proof failed (notably a transient interpreter open that
@@ -138,7 +139,7 @@ impl Engine {
                                 "p11scope: loader catch-up authority failed after proven exit; scan skipped"
                             );
                         }
-                        self.pending_loader_arm_scans.remove(&key);
+                        self.loader.pending_loader_arm_scans.remove(&key);
                         continue;
                     }
                     self.mark_partial(
@@ -148,7 +149,7 @@ impl Engine {
                             gap.detail()
                         ),
                     );
-                    self.pending_loader_arm_scans.remove(&key);
+                    self.loader.pending_loader_arm_scans.remove(&key);
                     continue;
                 }
                 AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
@@ -165,8 +166,8 @@ impl Engine {
                 complete = false;
                 break;
             }
-            self.pending_loader_arm_scans.remove(&key);
-            self.unpaused_loader_views.insert(key.view);
+            self.loader.pending_loader_arm_scans.remove(&key);
+            self.loader.unpaused_loader_views.insert(key.view);
             let outcome = match self.process_validated_loader_scan(
                 position,
                 key.context,
@@ -219,7 +220,7 @@ impl Engine {
             if matches!(outcome, DiscoveryRecordOutcome::LoaderScanDeferred) {
                 // The table is full for every remaining key too: re-park
                 // this context, file one gap and end the service.
-                self.pending_loader_arm_scans.insert(key);
+                self.loader.pending_loader_arm_scans.insert(key);
                 self.file_handles_wait_gap();
                 complete = false;
                 break;

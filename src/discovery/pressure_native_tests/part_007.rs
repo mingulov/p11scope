@@ -509,13 +509,13 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     engine
         .views
         .push(ProcessView::open(view_b, foreign_pid).expect("foreign view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     // Fill to capacity on filler views over the owned pid (254 more
     // views, one context each): later rearms must recycle, never take
     // fresh ids.
     for _ in 0..(MAX_LOADER_CONTEXTS - 2) {
-        let view = ProcessViewId(engine.next_view_id);
-        engine.next_view_id += 1;
+        let view = ProcessViewId(engine.view_ids.next_view_id);
+        engine.view_ids.next_view_id += 1;
         engine
             .views
             .push(ProcessView::open(view, owned_pid).expect("filler view"));
@@ -706,7 +706,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
             .views
             .push(ProcessView::open(view, owned_pid).expect("owned view"));
     }
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     // Fill to capacity without views (registry mechanics only): later
     // prepares must recycle, never take fresh ids.
     for ordinal in 0..(MAX_LOADER_CONTEXTS - 2) {
@@ -877,7 +877,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     let mut session = ScriptedSession::default();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    let arms_before = engine.loader_arms;
+    let arms_before = engine.loader.loader_arms;
     let trace_before = engine.arm_outcomes().len();
     let armed = engine
         .arm_loader_or_partial(
@@ -888,7 +888,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         )
         .expect("an already-armed view arms without invariant failure");
     assert!(!armed, "{WHAT}: the armed view needs no new arm");
-    assert_eq!(engine.loader_arms, arms_before + 1);
+    assert_eq!(engine.loader.loader_arms, arms_before + 1);
     let trace = &engine.arm_outcomes()[trace_before..];
     assert_eq!(trace.len(), 1, "{WHAT}: one trace entry per attempt");
     assert_eq!(trace[0].view, view_a);

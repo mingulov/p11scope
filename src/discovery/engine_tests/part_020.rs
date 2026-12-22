@@ -16,7 +16,7 @@ fn selected_user_process_still_admits() {
     )
     .expect("a user stat");
     let (mut engine, _scope) = engine_over_cgroup_naming(&[self_pid]);
-    engine.max_scan_pids = 1024;
+    engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.proc_root = proc.path().to_path_buf();
     assert!(
@@ -28,7 +28,7 @@ fn selected_user_process_still_admits() {
         .get(&self_pid)
         .expect("the queued request")
         .serial;
-    engine.pressure_selected = Some(PressureSelection {
+    engine.pressure.pressure_selected = Some(PressureSelection {
         pid: self_pid,
         serial,
     });
@@ -636,7 +636,7 @@ fn a_loader_hit_whose_armed_image_is_gone_is_not_a_discovery_loss() {
     let (mut engine, context, _) = engine_with_exec_refreshed_loader_for(pid, armed);
     // Neither channel knows about the exec yet: the record is still behind
     // this hit in the ring.
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.refresh_queue.clear_for_test();
     let mut record = loader_record_for(context, pid);
     record.table_ptr = 0x1000;
@@ -674,7 +674,7 @@ fn a_sticky_refresh_request_does_not_excuse_a_live_armed_mapping() {
         .clone();
 
     let (mut engine, context, _) = engine_with_exec_refreshed_loader_for(pid, armed);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.request_refresh(pid, None);
     let mut record = loader_record_for(context, pid);
     record.table_ptr = 0x1000;
@@ -715,7 +715,7 @@ fn the_identity_branch_still_requires_a_queued_exec_refresh() {
     let (mut engine, context, _) = engine_with_exec_refreshed_loader_for(pid, armed);
     // No exec queued and no request outstanding: the mapping moved for a
     // reason this capture cannot name.
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.refresh_queue.clear_for_test();
     let mut record = loader_record_for(context, pid);
     record.table_ptr = observed.start + 0x10;
@@ -841,6 +841,6 @@ fn discover_wires_metrics_without_counter_mode_to_the_remedy_hint() {
         };
         let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
         let engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
-        assert_eq!(engine.counter_hint, expected, "case {case}");
+        assert_eq!(engine.selection.counter_hint, expected, "case {case}");
     }
 }

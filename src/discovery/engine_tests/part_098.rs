@@ -10,7 +10,7 @@ fn automatic_exec_pid_continuity_direct_health_clock_stop_fail_closed() {
             .unwrap()
             .borrow()
             .identities();
-        assert_eq!(engine.counter_snapshot.ring_loss, 0);
+        assert_eq!(engine.publish.counter_snapshot.ring_loss, 0);
         let record = observed_candidate_exec(&engine, &mut session);
         {
             let mut state = session.pid_continuity.as_mut().unwrap().borrow_mut();

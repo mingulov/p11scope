@@ -120,7 +120,7 @@ fn tick_quantum_expires_mid_path_in_newcomer_admission() {
     ];
     let mut script = script.into_iter();
     let mut tick_now = || script.next().flatten();
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![live_pid, dead_pid, deferred_pid],
         &AdmissionLedger::Free {
@@ -132,7 +132,7 @@ fn tick_quantum_expires_mid_path_in_newcomer_admission() {
     // Mid-path, not pre-first: exactly one scan ran — the live pid's. The
     // dead pid's open failed before any scan, and the deferred pid's scan
     // never started.
-    assert_eq!(engine.deep_scans, 1);
+    assert_eq!(engine.turnover.deep_scans, 1);
     // ... and the loop stopped before the end: the last pid deferred with
     // its request retained and explicit evidence, unstaged like the dead
     // one, while the live pid was attempted exactly once.
@@ -192,7 +192,7 @@ fn admitted_inventory_views_carry_the_mount_park_grant() {
             .set_tick_quantum_ns_for_test(3_600_000_000_000);
         engine.scheduler.begin_deep_scan_tick(Some(1_000_000));
         let mut tick_now = || Some(1_000_000u64);
-        let max_scan_pids = engine.max_scan_pids;
+        let max_scan_pids = engine.turnover.max_scan_pids;
         let (new_views, failed, _) = engine.admit_inventory_new_views(
             vec![live_pid],
             &AdmissionLedger::Free {
@@ -401,7 +401,7 @@ fn library_handle_budget_defers_newcomer_past_cap() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![live_pid],
         &AdmissionLedger::Free {
@@ -455,7 +455,7 @@ fn library_handle_headroom_admits_newcomer() {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
         vec![live_pid],
         &AdmissionLedger::Free {

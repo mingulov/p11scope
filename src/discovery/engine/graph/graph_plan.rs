@@ -21,8 +21,12 @@ impl Engine {
         };
         let facts = &self.capture_facts;
         let mut stable_id = |object: PinnedObjectId| facts.module_id_for_object(pins, object).ok();
-        let sources =
-            plan::ConservativePlanSources::new(modules, &self.manifests, pins, self.broad_admit);
+        let sources = plan::ConservativePlanSources::new(
+            modules,
+            &self.manifests,
+            pins,
+            self.selection.broad_admit,
+        );
         match self.plan.poll_conservative_rebuild(
             sources,
             &mut stable_id,

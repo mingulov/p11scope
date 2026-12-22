@@ -81,7 +81,7 @@ impl Engine {
         // queued for the next apply.
         let mut attempted_this_apply: usize = 0;
         while attempted_this_apply < GRAPH_STRIDE {
-            let Some(front) = self.owned_learn_deferred.front() else {
+            let Some(front) = self.learn.owned_learn_deferred.front() else {
                 break;
             };
             // Direct-child proofs from a retained prover need no
@@ -101,7 +101,7 @@ impl Engine {
             // stashed files, so an uncharged skip arm closes fds
             // outside INV-2. Entries past the stride stay queued.
             if front.is_direct_child && front.proving_retained {
-                self.owned_learn_deferred.pop_front();
+                self.learn.owned_learn_deferred.pop_front();
                 attempted_this_apply = attempted_this_apply.saturating_add(1);
                 continue;
             }
@@ -109,9 +109,9 @@ impl Engine {
             // does not refuses loudly instead of staging a foreign
             // file or vanishing silently.
             if front.scan_pins.file_for(front.proof.object).is_none() {
-                self.owned_learn_deferred.pop_front();
+                self.learn.owned_learn_deferred.pop_front();
                 attempted_this_apply = attempted_this_apply.saturating_add(1);
-                self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     "a deferred owned-learn proof named no proving file; it was refused",
@@ -121,21 +121,31 @@ impl Engine {
             let key = owned_learn_key(&front.scan_pins, &front.proof);
             if key
                 .as_ref()
-                .is_some_and(|key| self.owned_learned_staged.contains(key))
+                .is_some_and(|key| self.learn.owned_learned_staged.contains(key))
             {
-                let front = self.owned_learn_deferred.pop_front().expect("peeked above");
+                let front = self
+                    .learn
+                    .owned_learn_deferred
+                    .pop_front()
+                    .expect("peeked above");
                 attempted_this_apply = attempted_this_apply.saturating_add(1);
                 if let Some(module) = self.harvest_prepare(&front.scan_pins, pins, &front.proof) {
                     self.harvest_commit(pins, module, Some(&front.scan_pins));
                 }
                 continue;
             }
-            let deferred = self.owned_learn_deferred.pop_front().expect("peeked above");
+            let deferred = self
+                .learn
+                .owned_learn_deferred
+                .pop_front()
+                .expect("peeked above");
             attempted_this_apply = attempted_this_apply.saturating_add(1);
             #[cfg(test)]
             {
-                self.owned_learn_stage_attempts_for_test =
-                    self.owned_learn_stage_attempts_for_test.saturating_add(1);
+                self.learn.owned_learn_stage_attempts_for_test = self
+                    .learn
+                    .owned_learn_stage_attempts_for_test
+                    .saturating_add(1);
             }
             let (loader_exe, loader_unknown_reason) = self.name_owned_learn_proof(
                 &deferred.proof,
@@ -161,7 +171,7 @@ impl Engine {
         let start = if total == 0 {
             0
         } else {
-            (self.owned_learn_cursor as usize) % total
+            (self.learn.owned_learn_cursor as usize) % total
         };
         let mut new_attempted: usize = 0;
         for proof in proofs.iter().cycle().skip(start).take(total) {
@@ -176,7 +186,7 @@ impl Engine {
             let key = owned_learn_key(pins, proof);
             if key
                 .as_ref()
-                .is_some_and(|key| self.owned_learned_staged.contains(key))
+                .is_some_and(|key| self.learn.owned_learned_staged.contains(key))
             {
                 // Exact identity learned before: the tables still
                 // harvest (aliases exist, the union converges), but no
@@ -207,7 +217,7 @@ impl Engine {
                 {
                     self.defer_owned_learn_proof(proof, view, pins);
                 } else {
-                    self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                    self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
                         "an owned run learning proof paced out after its proving view is gone; it was refused",
@@ -219,8 +229,10 @@ impl Engine {
             new_attempted = new_attempted.saturating_add(1);
             #[cfg(test)]
             {
-                self.owned_learn_stage_attempts_for_test =
-                    self.owned_learn_stage_attempts_for_test.saturating_add(1);
+                self.learn.owned_learn_stage_attempts_for_test = self
+                    .learn
+                    .owned_learn_stage_attempts_for_test
+                    .saturating_add(1);
             }
             let (loader_exe, loader_unknown_reason) =
                 self.name_owned_learn_proof(proof, extra_views, watch_view, None);
@@ -237,7 +249,10 @@ impl Engine {
                 proving_retained,
             );
         }
-        self.owned_learn_cursor = self.owned_learn_cursor.wrapping_add(new_attempted as u64);
+        self.learn.owned_learn_cursor = self
+            .learn
+            .owned_learn_cursor
+            .wrapping_add(new_attempted as u64);
     }
 
     /// Names one owned-learn proof under its proving pidfd (INV-2: the
@@ -260,7 +275,8 @@ impl Engine {
         }
         #[cfg(test)]
         {
-            self.owned_learn_naming_for_test = self.owned_learn_naming_for_test.saturating_add(1);
+            self.learn.owned_learn_naming_for_test =
+                self.learn.owned_learn_naming_for_test.saturating_add(1);
         }
         if let Some(pin) = stashed_pin {
             return match pin.pidfd() {
@@ -297,8 +313,8 @@ impl Engine {
         view: &ProcessView,
         source_pins: &PinnedObjects,
     ) {
-        if self.owned_learn_deferred.len() >= OWNED_LEARN_DEFERRED_CAP {
-            self.learned_cap_skipped = self.learned_cap_skipped.saturating_add(1);
+        if self.learn.owned_learn_deferred.len() >= OWNED_LEARN_DEFERRED_CAP {
+            self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 "owned run learning deferred backlog is full; one proof refused",
@@ -306,7 +322,7 @@ impl Engine {
             return;
         }
         let Some(stash) = source_pins.extract_proof_pins(proof.object, &proof.module) else {
-            self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+            self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 "an owned run learning proof named no proving file; it was refused",
@@ -319,13 +335,15 @@ impl Engine {
         // generation, never the id's current holder.
         let proving_retained = self.views.iter().any(|known| known.id() == view.id());
         let is_direct_child = self.owned_run_pid.is_some_and(|owned| view.pid() == owned);
-        self.owned_learn_deferred.push_back(DeferredOwnedLearn {
-            proof: proof.clone(),
-            pin: view.retained_pin_arc().clone(),
-            scan_pins: std::rc::Rc::new(stash),
-            is_direct_child,
-            proving_retained,
-        });
+        self.learn
+            .owned_learn_deferred
+            .push_back(DeferredOwnedLearn {
+                proof: proof.clone(),
+                pin: view.retained_pin_arc().clone(),
+                scan_pins: std::rc::Rc::new(stash),
+                is_direct_child,
+                proving_retained,
+            });
     }
 
     /// Stages one attempted fresh owned-learn proof: harvests its
@@ -349,8 +367,10 @@ impl Engine {
         };
         #[cfg(test)]
         {
-            self.owned_learn_file_probes_for_test =
-                self.owned_learn_file_probes_for_test.saturating_add(1);
+            self.learn.owned_learn_file_probes_for_test = self
+                .learn
+                .owned_learn_file_probes_for_test
+                .saturating_add(1);
         }
         // Fresh proofs regenerate next apply, so a duplicate/stat
         // failure here is a silent retry, never loss.
@@ -384,7 +404,7 @@ impl Engine {
             // before their attempt): hand-built states still settle
             // loudly, never silently, after whatever tables prepared
             // above.
-            self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+            self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
                 "a deferred owned-learn proof named no proving file; it was refused",
@@ -393,8 +413,10 @@ impl Engine {
         };
         #[cfg(test)]
         {
-            self.owned_learn_file_probes_for_test =
-                self.owned_learn_file_probes_for_test.saturating_add(1);
+            self.learn.owned_learn_file_probes_for_test = self
+                .learn
+                .owned_learn_file_probes_for_test
+                .saturating_add(1);
         }
         // A popped proof cannot regenerate: a duplicate/stat
         // failure refuses loudly with counted loss and a named gap
@@ -411,14 +433,14 @@ impl Engine {
         ) {
             LearnedStageOutcome::Terminal => {}
             LearnedStageOutcome::CloneFailed => {
-                self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     "a deferred owned-learn proof's file could not be duplicated; it was refused",
                 );
             }
             LearnedStageOutcome::StatFailed => {
-                self.learned_event_loss = self.learned_event_loss.saturating_add(1);
+                self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     "a deferred owned-learn proof's file metadata could not be read; it was refused",
@@ -446,22 +468,23 @@ impl Engine {
     ) -> LearnedStageOutcome {
         use std::os::unix::fs::MetadataExt as _;
         #[cfg(test)]
-        if self.fail_learned_stage_clone_for_test {
+        if self.learn.fail_learned_stage_clone_for_test {
             return LearnedStageOutcome::CloneFailed;
         }
         let Ok(held) = file.try_clone() else {
             return LearnedStageOutcome::CloneFailed;
         };
         #[cfg(test)]
-        if self.fail_learned_stage_stat_for_test {
+        if self.learn.fail_learned_stage_stat_for_test {
             return LearnedStageOutcome::StatFailed;
         }
         let Ok(meta) = held.metadata() else {
             return LearnedStageOutcome::StatFailed;
         };
         let identity = (meta.dev(), meta.ino());
-        if self.learned_settled.contains(&identity)
+        if self.learn.learned_settled.contains(&identity)
             || self
+                .learn
                 .pending_learned
                 .iter()
                 .any(|queued| (queued.dev, queued.ino) == identity)
@@ -489,10 +512,10 @@ impl Engine {
             run_learned: true,
             proving_retained,
         };
-        if self.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+        if self.learn.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
             self.refuse_learned_candidate(learned);
         } else {
-            self.pending_learned.push(learned);
+            self.learn.pending_learned.push(learned);
         }
         // Terminal either way (refusal settles the identity):
         // later applies skip before the duplicate/stat.

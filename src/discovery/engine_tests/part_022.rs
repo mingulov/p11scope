@@ -18,7 +18,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&pids);
     let mut engine = Engine::empty();
     engine.scope = cgroup_engine.scope;
-    engine.next_view_id = 3;
+    engine.view_ids.next_view_id = 3;
     engine.module_hints = vec![library.clone(), library.clone(), library];
     engine.views.push(view);
     engine.views.push(peer_view1);
@@ -122,12 +122,12 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         .unwrap()
         .admitted_ns();
     record.announced_count = 1;
-    let pending_before = engine.pending_loader_scans.len();
+    let pending_before = engine.loader.pending_loader_scans.len();
     let losses_before = engine.capture_facts().discovery_losses()[3];
     let exit_before = engine.capture_facts().exit_ended_truncations();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         pending_before + 1,
         "the exiting worker files one deferred scan"
     );
@@ -135,7 +135,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     fixture.peers[1].wait().unwrap();
     assert!(engine.original_exited(view3));
     let due: BTreeSet<PendingLoaderScanKey> = engine
-        .pending_loader_scans
+        .loader.pending_loader_scans
         .keys()
         .filter(|key| key.view == view3)
         .copied()
@@ -153,7 +153,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         .unwrap();
     assert!(
         !engine
-            .pending_loader_scans
+            .loader.pending_loader_scans
             .keys()
             .any(|key| key.view == view3),
         "the dead worker's scan settles instead of retrying"
@@ -407,7 +407,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     // and cursor pins below are unchanged, only their passes move.
     // Pass 2 reconciles: the slice re-reads every enumerated maps file,
     // rarity selection runs over the slice, and the cursor parks at the end.
-    let polls_before_pass2 = engine.polling_rescans_queued;
+    let polls_before_pass2 = engine.turnover.polling_rescans_queued;
     let before = engine.budget.attempted_io_bytes();
     refresh_inventory_once(&mut engine);
     let pass4 = engine.budget.attempted_io_bytes() - before;
@@ -459,7 +459,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     // Queuing a poll is internal evidence, not a published loss (F1): the
     // fruitless rescan publishes no skip of its own.
     assert_eq!(
-        engine.polling_rescans_queued - polls_before_pass2,
+        engine.turnover.polling_rescans_queued - polls_before_pass2,
         1,
         "the surviving retained view polls"
     );
@@ -613,7 +613,7 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
         "a slice over retained pids only evicts nothing"
     );
     assert_eq!(
-        engine.polling_rescans_queued, 2,
+        engine.turnover.polling_rescans_queued, 2,
         "covered retained exploratory views poll"
     );
     // Both polls are fruitless (provider-free sleeps), so neither publishes:

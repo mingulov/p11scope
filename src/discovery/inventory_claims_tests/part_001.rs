@@ -308,8 +308,8 @@ fn inventory_generic_refresh_is_not_exec_authority() {
     ] {
         engine.request_inventory_refresh(owner, cause).unwrap();
     }
-    assert!(engine.retirement_intents.is_empty());
-    assert!(engine.pending_retirements.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
     assert!(
         engine.refresh_queue.is_empty(),
         "never enters legacy exec refresh queue"
@@ -462,7 +462,7 @@ fn inventory_unavailable_image_cannot_retire_committed_claims() {
     assert_eq!(engine.plan, plan);
     assert_eq!(engine.pinned.view_claims(owner), Some(&claims));
     assert_eq!(engine.modules.len(), 2);
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
 }
 
 #[test]
@@ -528,8 +528,8 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
     let modules = mapped_providers(&subject, &engine.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     engine.publish_current_capture_facts().unwrap();
-    engine.exploratory_dirty.insert(owner);
-    engine.loader_contexts.insert(
+    engine.turnover.exploratory_dirty.insert(owner);
+    engine.getter.loader_contexts.insert(
         (owner, LoaderAggregateKey::Unbound, false),
         LoaderContextClass {
             bound: false,
@@ -539,7 +539,7 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
     let plan = engine.plan.clone();
     let claims = engine.pinned.view_claims(owner).unwrap().clone();
     let facts = format!("{:?}", engine.capture_facts);
-    let contexts = engine.loader_contexts.clone();
+    let contexts = engine.getter.loader_contexts.clone();
     let lease = engine.acquire_inventory_scan(owner).unwrap();
     engine.release_inventory_scan(&lease).unwrap();
     // Even a legacy cancellation call cannot retire a retained Inventory owner.
@@ -547,12 +547,12 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
     assert_eq!(engine.plan, plan);
     assert_eq!(engine.pinned.view_claims(owner), Some(&claims));
     assert_eq!(format!("{:?}", engine.capture_facts), facts);
-    assert_eq!(engine.loader_contexts, contexts);
-    assert!(engine.exploratory_dirty.contains(&owner));
-    assert!(engine.retired_view_ids.is_empty());
+    assert_eq!(engine.getter.loader_contexts, contexts);
+    assert!(engine.turnover.exploratory_dirty.contains(&owner));
+    assert!(engine.view_ids.retired_view_ids.is_empty());
     assert_eq!(engine.views.len(), 1);
     assert_eq!(engine.modules.len(), 2);
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
 }
 
 #[test]

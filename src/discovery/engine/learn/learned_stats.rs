@@ -11,23 +11,23 @@ impl Engine {
     /// Provider files the fanotify drain staged for attachment
     /// (informational: the first-run gap row carries the verdict).
     pub(crate) fn learned_staged_files(&self) -> u64 {
-        self.learned_staged_files
+        self.learn.learned_staged_files
     }
 
     /// Learning loss: queue overflows, lost tails, drain deaths.
     pub(crate) fn learned_event_loss(&self) -> u64 {
-        self.learned_event_loss
+        self.learn.learned_event_loss
     }
 
     /// Learned candidates refused by the per-capture file cap.
     pub(crate) fn learned_cap_skipped(&self) -> u64 {
-        self.learned_cap_skipped
+        self.learn.learned_cap_skipped
     }
 
     /// Settled proofs that stayed unproven (informational: the
     /// fixed-name gap row carries the verdict, never this count).
     pub(crate) fn learned_proof_gaps(&self) -> u64 {
-        self.learned_proof_gaps
+        self.learn.learned_proof_gaps
     }
 
     /// Reserved-owner aliases refused past the 32-entry alias budget.
@@ -35,13 +35,13 @@ impl Engine {
     /// channel in product.
     #[cfg(test)]
     pub(crate) fn run_learned_alias_refused(&self) -> u64 {
-        self.run_learned_alias_refused
+        self.learn.run_learned_alias_refused
     }
 
     /// Consume the learned-staging (or owned incomplete-rescan)
     /// expedited-frame hint (scheduling only, never admission authority).
     pub(crate) fn take_learned_frame(&mut self) -> bool {
-        std::mem::take(&mut self.learned_frame_owed)
+        std::mem::take(&mut self.learn.learned_frame_owed)
     }
 
     /// Remembers one owned-run proof's exact key as staged, settled,
@@ -58,10 +58,10 @@ impl Engine {
         let Some(key) = key else {
             return;
         };
-        if self.owned_learned_staged.len() < OWNED_LEARNED_KEYS_CAP
-            || self.owned_learned_staged.contains(&key)
+        if self.learn.owned_learned_staged.len() < OWNED_LEARNED_KEYS_CAP
+            || self.learn.owned_learned_staged.contains(&key)
         {
-            self.owned_learned_staged.insert(key);
+            self.learn.owned_learned_staged.insert(key);
         }
     }
 }

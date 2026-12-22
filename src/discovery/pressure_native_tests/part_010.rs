@@ -26,7 +26,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
     let mut engine =
         Engine::discover(&system_args(hints), &Scope::System, None).expect("system discovery");
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: discovery alone arms nothing"
     );
     assert!(
@@ -102,7 +102,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
             minted_ids(&engine)
         );
     }
-    assert_eq!(engine.loader_arms, 2, "{WHAT}: 2 real arm attempts");
+    assert_eq!(engine.loader.loader_arms, 2, "{WHAT}: 2 real arm attempts");
     assert_eq!(
         minted_ids(&engine),
         [1, 2].into_iter().collect::<BTreeSet<_>>(),
@@ -174,7 +174,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
         }
     }
     assert_eq!(
-        engine.loader_arms, 2,
+        engine.loader.loader_arms, 2,
         "{WHAT}: the head adds no arm attempt"
     );
     assert_eq!(
@@ -247,7 +247,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
     let mut engine =
         Engine::discover(&system_args(hints), &Scope::System, None).expect("system discovery");
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{WHAT}: discovery alone arms nothing"
     );
     assert!(
@@ -312,7 +312,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
             "{WHAT}: owned pid {pid} must arm exactly one context"
         );
     }
-    assert_eq!(engine.loader_arms, 2, "{WHAT}: 2 real arm attempts");
+    assert_eq!(engine.loader.loader_arms, 2, "{WHAT}: 2 real arm attempts");
     assert_eq!(
         minted_ids(&engine),
         [1, 2].into_iter().collect::<BTreeSet<_>>(),
@@ -512,7 +512,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
         assert!(!head_armed, "{WHAT}: the gated head must not arm");
     }
     assert_eq!(
-        engine.loader_arms, 2,
+        engine.loader.loader_arms, 2,
         "{WHAT}: the head adds no arm attempt"
     );
     assert_eq!(
@@ -715,7 +715,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
         1,
         "{WHAT}: the refused view aggregates as unbound"
     );
-    assert_eq!(engine.loader_arms, 2, "{WHAT}: 2 real arm attempts");
+    assert_eq!(engine.loader.loader_arms, 2, "{WHAT}: 2 real arm attempts");
     assert_no_ambient_arms(&engine, &owned, WHAT);
     group.release_and_wait_ledgers(WHAT);
     for child in &group.children {
@@ -867,7 +867,7 @@ fn start_live_system_capture(hints: Vec<PathBuf>, what: &str) -> (Engine, crate:
         .unwrap_or_else(|error| panic!("{what}: start_session failed: {error:#}"));
     println!("t8: {what}: capture live after {:?}", started.elapsed());
     assert_eq!(
-        engine.loader_arms, 0,
+        engine.loader.loader_arms, 0,
         "{what}: capture startup arms nothing"
     );
     (engine, session)

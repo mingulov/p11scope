@@ -119,7 +119,7 @@ impl Engine {
             units += cost;
             #[cfg(test)]
             {
-                self.stamp_units_spent_for_test += cost as u64;
+                self.getter.stamp_units_spent_for_test += cost as u64;
             }
             if self.loader_registry.has_context_for_view(view_id) {
                 continue;
@@ -188,7 +188,7 @@ impl Engine {
         &mut self,
         view: ProcessViewId,
     ) -> Result<GetterOwner, GetterNoOwner> {
-        if let Some(context) = self.view_getter_contexts.get(&view) {
+        if let Some(context) = self.getter.view_getter_contexts.get(&view) {
             return Ok(GetterOwner::Context(*context));
         }
         let contexts: Vec<_> = self
@@ -228,7 +228,7 @@ impl Engine {
             // next scan, which then owns the getter hooks. A refused
             // request stays owed (`request_refresh`).
             Ok(Some(_)) if self.loader_arming_gated(view) => {
-                self.getter_loader_views.insert(view);
+                self.getter.getter_loader_views.insert(view);
                 let pid = self.views[position].pid();
                 self.request_refresh(pid, crate::attach::monotonic_ns());
                 return Ok(GetterOwner::AwaitLoader);
@@ -240,14 +240,15 @@ impl Engine {
                 return Err(GetterNoOwner::LoaderUnidentifiable);
             }
         }
-        let Some(context) = LoaderContextId::view_owned(self.next_view_getter_context) else {
+        let Some(context) = LoaderContextId::view_owned(self.getter.next_view_getter_context)
+        else {
             return Err(GetterNoOwner::IdsExhausted);
         };
-        let Some(next) = self.next_view_getter_context.checked_add(1) else {
+        let Some(next) = self.getter.next_view_getter_context.checked_add(1) else {
             return Err(GetterNoOwner::IdsExhausted);
         };
-        self.next_view_getter_context = next;
-        self.view_getter_contexts.insert(view, context);
+        self.getter.next_view_getter_context = next;
+        self.getter.view_getter_contexts.insert(view, context);
         Ok(GetterOwner::Context(context))
     }
 
@@ -274,13 +275,13 @@ impl Engine {
         let orphans_detached = self.detach_orphaned_getter_contexts(session, additions_allowed);
         // Settled since its last scan: every mapped getter is hooked (or
         // none is mapped). Only a rescan changes that, so no maps read.
-        if self.getter_sites_settled.contains(&view) {
+        if self.getter.getter_sites_settled.contains(&view) {
             return (false, orphans_detached, false, false);
         }
         let mut outcome = self.attach_manifest_getters_unsettled(view, session, additions_allowed);
         outcome.1 &= orphans_detached;
         if outcome.1 && !outcome.2 {
-            self.getter_sites_settled.insert(view);
+            self.getter.getter_sites_settled.insert(view);
         }
         outcome
     }
@@ -290,7 +291,7 @@ impl Engine {
         &self,
         view: ProcessViewId,
     ) -> Option<LoaderContextId> {
-        self.view_getter_contexts.get(&view).copied()
+        self.getter.view_getter_contexts.get(&view).copied()
     }
 
     /// Detaches the getter owners of views released without retirement;
@@ -303,7 +304,7 @@ impl Engine {
         additions_allowed: &mut bool,
     ) -> bool {
         let mut detached = true;
-        for context in std::mem::take(&mut self.orphaned_getter_contexts) {
+        for context in std::mem::take(&mut self.getter.orphaned_getter_contexts) {
             let (_, detach_failed) = session.detach_dynamic_context(context);
             if detach_failed {
                 detached = false;
@@ -438,8 +439,8 @@ impl Engine {
         }
         let (retire, attached_complete, skipped, attached) =
             self.attach_export_work(view, &collected.dynamic, session, additions_allowed);
-        if attached && self.startup_views.contains(&view) {
-            self.getter_unreturned.insert(view);
+        if attached && self.getter.startup_views.contains(&view) {
+            self.getter.getter_unreturned.insert(view);
         }
         (
             retire,
@@ -460,14 +461,14 @@ impl Engine {
         closure: &mut PauseClosure,
         export_incomplete: &mut BTreeSet<ProcessViewId>,
     ) {
-        let owed = std::mem::take(&mut self.getter_pass_owed);
+        let owed = std::mem::take(&mut self.getter.getter_pass_owed);
         for view in owed {
             if !self.views.iter().any(|candidate| candidate.id() == view) {
                 continue;
             }
             if self.frame_work_exhausted() {
                 self.note_frame_deferral();
-                self.getter_pass_owed.insert(view);
+                self.getter.getter_pass_owed.insert(view);
                 continue;
             }
             let outcome = self.attach_manifest_getters(view, session, additions_allowed);
@@ -567,9 +568,9 @@ impl Engine {
         additions_allowed: &mut bool,
         closure: &mut PauseClosure,
     ) {
-        self.getter_sites_settled.remove(&view);
+        self.getter.getter_sites_settled.remove(&view);
         self.note_getter_unreturned(view);
-        let Some(context) = self.view_getter_contexts.remove(&view) else {
+        let Some(context) = self.getter.view_getter_contexts.remove(&view) else {
             return;
         };
         let (_, detach_failed) = session.detach_dynamic_context(context);
@@ -587,11 +588,11 @@ impl Engine {
     /// A getter (or export) return for `pid`: its startup views fetched a
     /// table the observer reads from now on.
     pub(in crate::discovery::engine) fn note_getter_return(&mut self, pid: u32) {
-        if self.getter_unreturned.is_empty() {
+        if self.getter.getter_unreturned.is_empty() {
             return;
         }
         for view in self.views.iter().filter(|view| view.pid() == pid) {
-            self.getter_unreturned.remove(&view.id());
+            self.getter.getter_unreturned.remove(&view.id());
         }
     }
 }

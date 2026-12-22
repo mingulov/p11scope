@@ -145,7 +145,7 @@ fn unchanged_rebuild_after_module_removal_keeps_retired_history_without_aborting
     engine.plan = retired.plan;
     engine.pinned = retired.pinned;
     engine.modules = retired.modules;
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let result = engine.inventory_candidate(&empty, &[], &[], Vec::new(), &empty);
     assert!(
         result.is_ok(),
@@ -293,7 +293,7 @@ fn generational_removal_carry_stays_claimless_across_unrelated_refresh() {
     // Empty preserve set: System scope with no newcomers waiting (pinned
     // so the purge below cannot pass vacuously behind a preserve).
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomers wait, so the refresh preserves nothing"
     );
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];
@@ -335,7 +335,7 @@ fn generational_removal_carry_stays_claimless_across_unrelated_refresh() {
     engine.pinned = next.pinned;
     engine.modules = next.modules;
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomers wait, so the second refresh preserves nothing"
     );
     let refreshed_again = vec![(view_b, Vec::new(), PinnedObjects::empty())];
@@ -443,7 +443,7 @@ fn owned_run_conservative_replay_keeps_carried_pins_claimless() {
     // Production replays freshen newcomer marks first, which walks the
     // scope and stashes the walk verdict; the fixture's empty cgroup
     // walks complete with no newcomers, so the replays prove absence.
-    engine.last_scope_walk_complete = true;
+    engine.carried.last_scope_walk_complete = true;
     engine
         .capture_facts
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
@@ -777,7 +777,7 @@ fn generational_fast_path_carries_pins_for_active_slots_across_view_removal() {
         // takes the fast path that skips the plan rebuild.
         let view = engine.modules[0].scanned.view;
         engine.modules.clear();
-        engine.plan_rebuild_stable = true;
+        engine.publish.plan_rebuild_stable = true;
         let removed: BTreeSet<ProcessViewId> = BTreeSet::from([view]);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         let carried = engine

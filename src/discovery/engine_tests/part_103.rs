@@ -32,7 +32,7 @@ fn engine_with_accepted_providers(count: usize) -> (Vec<SystemScopeChildGuard>, 
         assert!(outcome.accepted(), "provider {index} is accepted whole");
         guards.push(guard);
     }
-    engine.next_view_id = engine.next_view_id.max(3 + count as u32);
+    engine.view_ids.next_view_id = engine.view_ids.next_view_id.max(3 + count as u32);
     engine.scope = Scope::System;
     assert_eq!(engine.views.len(), count);
     (guards, engine)
@@ -54,22 +54,22 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(view, RetirementCause::ExpectedRemoval)
             .is_none()
     );
-    assert!(engine.ready_expected_removals.insert(view));
+    assert!(engine.retire.ready_expected_removals.insert(view));
     // Credit 1: the named intent requests the graph.
     let first = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(first.pending);
-    assert!(engine.collected_graph_requested);
-    assert_eq!(engine.collected_graphs_created, 0);
+    assert!(engine.graph.collected_graph_requested);
+    assert_eq!(engine.graph.collected_graphs_created, 0);
     // Drive until the graph reaches Pins.
     for _ in 0..8 {
         if engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Pins)
         {
@@ -81,12 +81,12 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     }
     assert!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Pins),
         "the graph must reach Pins"
     );
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     // Two unnamed views: W's exit is already a pending assessment, U's exit
     // arrives as a record while the graph lives.
     // Custody before readiness: each spawn is constructed inside its
@@ -121,7 +121,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
             )
             .is_none()
     );
-    assert!(engine.pending_leader_exit_views.contains(&w_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
     w_guard.reap().unwrap();
     u_guard.reap().unwrap();
     // The record queues behind the live graph instead of dispatching.
@@ -134,46 +134,46 @@ fn collected_graph_barrier_fences_records_and_assessments() {
         )
         .unwrap();
     assert_eq!(engine.pending_discovery_records.len(), 1);
-    assert!(engine.pending_leader_exit_views.contains(&w_id));
-    assert!(!engine.pending_leader_exit_views.contains(&u_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
+    assert!(!engine.leader_exit.pending_leader_exit_views.contains(&u_id));
     // Neither advances until Done. The drive waits on the async worker
     // close instead of racing it with a fixed count (256 flaked once in
     // a 39-test battery, solo green); every assertion is unchanged.
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
-        if engine.collected_graph.is_none() {
+        if engine.graph.collected_graph.is_none() {
             return true;
         }
         assert_eq!(engine.pending_discovery_records.len(), 1);
-        assert!(engine.pending_leader_exit_views.contains(&w_id));
-        assert!(!engine.pending_leader_exit_views.contains(&u_id));
-        assert_eq!(engine.collected_graphs_created, 1);
+        assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
+        assert!(!engine.leader_exit.pending_leader_exit_views.contains(&u_id));
+        assert_eq!(engine.graph.collected_graphs_created, 1);
         false
     });
     assert_eq!(engine.pending_discovery_records.len(), 1);
-    assert!(engine.pending_leader_exit_views.contains(&w_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
     // After Done the record dispatches first, queueing U's assessment behind W's.
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(engine.pending_discovery_records.is_empty());
-    assert!(engine.pending_leader_exit_views.contains(&w_id));
-    assert!(engine.pending_leader_exit_views.contains(&u_id));
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&u_id));
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     // Then the assessments settle in original order: W before U.
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert_eq!(engine.collected_finish_assessment_after, Some(w_id));
-    assert!(!engine.pending_leader_exit_views.contains(&w_id));
-    assert!(engine.pending_leader_exit_views.contains(&u_id));
-    assert!(engine.retirement_intents.contains_key(&w_id));
+    assert_eq!(engine.graph.collected_finish_assessment_after, Some(w_id));
+    assert!(!engine.leader_exit.pending_leader_exit_views.contains(&w_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&u_id));
+    assert!(engine.retire.retirement_intents.contains_key(&w_id));
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(!engine.pending_leader_exit_views.contains(&u_id));
-    assert!(engine.retirement_intents.contains_key(&u_id));
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert!(!engine.leader_exit.pending_leader_exit_views.contains(&u_id));
+    assert!(engine.retire.retirement_intents.contains_key(&u_id));
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.graph.collected_graphs_created, 1);
 
     // Second half: a requested-but-uncreated graph lets a queued record
     // dispatch first and is created on the first credit with an empty queue,
@@ -221,7 +221,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
             terminal_owner: None,
             terminal_exports: Vec::new(),
         });
-    second.collected_graph_requested = true;
+    second.graph.collected_graph_requested = true;
     for guard in &mut guards {
         guard.reap().unwrap();
     }
@@ -230,31 +230,31 @@ fn collected_graph_barrier_fences_records_and_assessments() {
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(second.pending_discovery_records.is_empty());
-    assert_eq!(second.pending_leader_exit_views.len(), 2);
-    assert_eq!(second.collected_graphs_created, 0);
+    assert_eq!(second.leader_exit.pending_leader_exit_views.len(), 2);
+    assert_eq!(second.graph.collected_graphs_created, 0);
     // Credits 2-3: the assessments settle; intents do not block creation,
     // but pending assessments do.
     second
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert_eq!(second.pending_leader_exit_views.len(), 1);
-    assert_eq!(second.collected_graphs_created, 0);
+    assert_eq!(second.leader_exit.pending_leader_exit_views.len(), 1);
+    assert_eq!(second.graph.collected_graphs_created, 0);
     second
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(second.pending_leader_exit_views.is_empty());
-    assert!(!second.retirement_intents.is_empty());
-    assert_eq!(second.collected_graphs_created, 0);
+    assert!(second.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(!second.retire.retirement_intents.is_empty());
+    assert_eq!(second.graph.collected_graphs_created, 0);
     // Credit 4: the first all-clear credit creates the graph.
-    assert!(second.terminal_journal.is_none());
-    assert!(second.terminal_batch.is_none());
+    assert!(second.terminal.terminal_journal.is_none());
+    assert!(second.terminal.terminal_batch.is_none());
     second
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert_eq!(second.collected_graphs_created, 1);
+    assert_eq!(second.graph.collected_graphs_created, 1);
     assert!(
         second
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Intake)
     );
@@ -265,31 +265,31 @@ fn collected_graph_intake_selects_ready_intent_only() {
     let mut case = CollectedFinishGraphCase::new(false);
     assert!(
         case.engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(case.view, RetirementCause::ExpectedRemoval)
             .is_none()
     );
-    assert!(case.engine.ready_expected_removals.insert(case.view));
+    assert!(case.engine.retire.ready_expected_removals.insert(case.view));
     let first = case.service(1);
     assert!(first.pending);
-    assert!(case.engine.collected_graph_requested);
-    assert_eq!(case.engine.collected_graphs_created, 0);
+    assert!(case.engine.graph.collected_graph_requested);
+    assert_eq!(case.engine.graph.collected_graphs_created, 0);
     let second = case.service(1);
     assert!(second.pending);
-    assert_eq!(case.engine.collected_graphs_created, 1);
+    assert_eq!(case.engine.graph.collected_graphs_created, 1);
     assert!(
         case.engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Intake)
     );
-    assert!(case.engine.pending_retirements.contains(&case.view));
-    assert!(case.engine.retirement_intents.contains_key(&case.view));
+    assert!(case.engine.retire.pending_retirements.contains(&case.view));
+    assert!(case.engine.retire.retirement_intents.contains_key(&case.view));
     case.assert_original_pending();
     let third = case.service(1);
     assert!(third.pending);
-    assert!(case.engine.pending_retirements.contains(&case.view));
-    assert!(case.engine.retirement_intents.contains_key(&case.view));
+    assert!(case.engine.retire.pending_retirements.contains(&case.view));
+    assert!(case.engine.retire.retirement_intents.contains_key(&case.view));
     case.assert_original_pending();
 }
 
@@ -300,7 +300,7 @@ fn collected_graph_native_error_is_contained() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
     let storage = engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reserve(
             std::mem::size_of::<CollectedGraph>()
                 + crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING,
@@ -308,13 +308,13 @@ fn collected_graph_native_error_is_contained() {
         .unwrap();
     let input = RetainedRetirementInput::from_reserved_removed(
         Vec::new(),
-        engine.collected_test_pool.reserve(64).unwrap(),
+        engine.graph.collected_test_pool.reserve(64).unwrap(),
     )
     .unwrap();
     let mut graph = CollectedGraph::new(storage);
     graph.phase = GraphPhase::NativePrepare;
     graph.removed = Some(input);
-    engine.collected_graph = Some(Box::new(graph));
+    engine.graph.collected_graph = Some(Box::new(graph));
     let mut session = ScriptedSession::default();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
@@ -322,7 +322,7 @@ fn collected_graph_native_error_is_contained() {
     assert!(outcome.pending);
     assert_eq!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("refused graph stays boxed")
             .verdict,
@@ -365,7 +365,7 @@ fn collected_graph_native_error_is_contained() {
             Ok(())
         }),
     );
-    let reserve = engine.collected_test_pool.reserver();
+    let reserve = engine.graph.collected_test_pool.reserver();
     // A working preparation, not a measure test: real slots carry links and
     // backing the static measure undercounts, so pay headroom.
     let mut input = Some(
@@ -390,7 +390,7 @@ fn collected_graph_native_error_is_contained() {
     let ticket = ticket.expect("fixture preparation must reach Prepared");
     drop(fixture);
     let storage = engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reserve(
             std::mem::size_of::<CollectedGraph>()
                 + crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING,
@@ -400,7 +400,7 @@ fn collected_graph_native_error_is_contained() {
     graph.phase = GraphPhase::NativePoll;
     graph.ticket = Some(ticket);
     graph.mutated = true;
-    engine.collected_graph = Some(Box::new(graph));
+    engine.graph.collected_graph = Some(Box::new(graph));
     let mut session = ScriptedSession::default();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
@@ -408,7 +408,7 @@ fn collected_graph_native_error_is_contained() {
     assert!(outcome.pending);
     assert_eq!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("refused graph stays boxed")
             .verdict,
@@ -447,7 +447,7 @@ fn collected_graph_exec_refresh_is_disposed_once() {
     let mut session = ScriptedSession::default();
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(view, RetirementCause::ExecRefresh)
             .is_none()
     );
@@ -456,14 +456,14 @@ fn collected_graph_exec_refresh_is_disposed_once() {
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(first.pending);
-    assert!(engine.collected_graph_requested);
+    assert!(engine.graph.collected_graph_requested);
     let second = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(second.pending);
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert!(engine.views.iter().any(|owner| owner.id() == view));
-    assert!(!engine.pending_retirements.contains(&view));
+    assert!(!engine.retire.pending_retirements.contains(&view));
     assert!(engine.refresh_queue.is_empty());
     assert!(engine.counters.object_skips.iter().any(|skip| {
         skip.subject == "live discovery lifecycle"
@@ -506,7 +506,7 @@ fn exec_refresh_outside_finish_still_requests_refresh() {
         Some(view)
     );
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
     assert!(engine.refresh_queue.contains_key(&pid));
@@ -519,7 +519,7 @@ fn collected_graph_rejection_only_requests_graph() {
     engine.scope = Scope::System;
     let object = engine.plan.slots[0].object;
     let key = engine.pinned.summary(object).unwrap().key;
-    assert!(engine.pending_rejected_keys.insert(key));
+    assert!(engine.retire.pending_rejected_keys.insert(key));
     let mut session = ScriptedSession::default();
     // First credit: only rejected keys set the request and report progress.
     let first = engine
@@ -527,21 +527,21 @@ fn collected_graph_rejection_only_requests_graph() {
         .unwrap();
     assert!(first.pending);
     assert!(first.progressed);
-    assert!(engine.collected_graph_requested);
-    assert_eq!(engine.collected_graphs_created, 0);
+    assert!(engine.graph.collected_graph_requested);
+    assert_eq!(engine.graph.collected_graphs_created, 0);
     // Next credit: the barrier creates the graph.
     let second = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(second.pending);
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Freeze)
     );
-    assert!(engine.pending_rejected_keys.contains(&key));
+    assert!(engine.retire.pending_rejected_keys.contains(&key));
 }
 
 #[test]
@@ -556,20 +556,20 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     let mut session = ScriptedSession::default();
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(view, RetirementCause::ExpectedRemoval)
             .is_none()
     );
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(engine.collected_graph_requested);
+    assert!(engine.graph.collected_graph_requested);
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(!engine.retirement_intents.contains_key(&view));
+    assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert!(engine.views.iter().any(|owner| owner.id() == view));
-    assert!(!engine.pending_retirements.contains(&view));
+    assert!(!engine.retire.pending_retirements.contains(&view));
     let mut saw_skip = false;
     let mut drained = false;
     for _ in 0..64 {
@@ -612,12 +612,12 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     engine.views.push(probe);
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(probe_id, RetirementCause::ExpectedRemoval)
             .is_none()
     );
     let storage = engine
-        .collected_test_pool
+        .graph.collected_test_pool
         .reserve(
             std::mem::size_of::<CollectedGraph>()
                 + crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING,
@@ -625,17 +625,17 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
         .unwrap();
     let mut graph = CollectedGraph::new(storage);
     graph.phase = GraphPhase::Intake;
-    engine.collected_graph = Some(Box::new(graph));
-    let mut graph = engine.collected_graph.take().expect("staged graph");
+    engine.graph.collected_graph = Some(Box::new(graph));
+    let mut graph = engine.graph.collected_graph.take().expect("staged graph");
     engine.settle_intake_ready(
         &mut graph,
         probe_id,
         Err("injected pin failure".to_string()),
     );
-    engine.collected_graph = Some(graph);
-    assert!(!engine.retirement_intents.contains_key(&probe_id));
+    engine.graph.collected_graph = Some(graph);
+    assert!(!engine.retire.retirement_intents.contains_key(&probe_id));
     assert!(engine.views.iter().any(|owner| owner.id() == probe_id));
-    assert!(!engine.pending_retirements.contains(&probe_id));
+    assert!(!engine.retire.pending_retirements.contains(&probe_id));
     assert!(
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery lifecycle"
@@ -683,15 +683,15 @@ fn collected_graph_empty_selection_finishes_without_copy() {
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
     engine.scope = Scope::System;
     let revision = engine.pinned.revision();
-    let publishes = engine.tail_publishes;
-    engine.collected_graph_requested = true;
+    let publishes = engine.publish.tail_publishes;
+    engine.graph.collected_graph_requested = true;
     let mut session = ScriptedSession::default();
     let mut done_changed = None;
     for _ in 0..32 {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
-        if engine.collected_graph.is_none() && engine.collected_graphs_created == 1 {
+        if engine.graph.collected_graph.is_none() && engine.graph.collected_graphs_created == 1 {
             done_changed = Some(outcome.changed);
             break;
         }
@@ -701,9 +701,9 @@ fn collected_graph_empty_selection_finishes_without_copy() {
         Some(false),
         "Done reports changed only after Install"
     );
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert_eq!(engine.pinned.revision(), revision);
-    assert_eq!(engine.tail_publishes, publishes);
+    assert_eq!(engine.publish.tail_publishes, publishes);
 }
 
 #[test]
@@ -745,7 +745,7 @@ fn collected_graph_one_graph_for_many_exit_records() {
                 .is_none()
         );
     }
-    assert_eq!(engine.pending_leader_exit_views.len(), 64);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 64);
     for guard in &mut guards {
         guard.reap().unwrap();
     }
@@ -754,14 +754,14 @@ fn collected_graph_one_graph_for_many_exit_records() {
     drive_graph_until(&mut engine, &mut session, |_, _, outcome| !outcome.pending);
     eprintln!(
         "g23 interim: drained=true graphs={} intake={} views={} intents={}",
-        engine.collected_graphs_created,
-        engine.collected_intake_intents,
+        engine.graph.collected_graphs_created,
+        engine.graph.collected_intake_intents,
         engine.views.len(),
-        engine.retirement_intents.len()
+        engine.retire.retirement_intents.len()
     );
-    assert_eq!(engine.collected_graphs_created, 1);
+    assert_eq!(engine.graph.collected_graphs_created, 1);
     assert!(engine.views.is_empty());
-    assert_eq!(engine.collected_intake_intents, 64);
+    assert_eq!(engine.graph.collected_intake_intents, 64);
 }
 
 #[test]
@@ -788,7 +788,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
                 .is_none()
         );
     }
-    assert_eq!(engine.pending_leader_exit_views.len(), 2);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
     let retained = std::mem::take(&mut engine.views);
     // Pass 1: both views stay pending without loss.
     for _ in 0..2 {
@@ -797,44 +797,44 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
             .unwrap();
         assert!(outcome.pending);
         assert!(outcome.progressed);
-        assert_eq!(engine.pending_leader_exit_views.len(), 2);
-        assert_eq!(engine.task_uprobe_link_losses, 0);
+        assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     }
     // First clean pass completes: still pending, still no loss.
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(outcome.pending);
-    assert_eq!(engine.collected_assessment_lap.clean, 1);
-    assert_eq!(engine.pending_leader_exit_views.len(), 2);
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.graph.collected_assessment_lap.clean, 1);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     // Second pass in progress: still no write-off.
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(outcome.pending);
-    assert_eq!(engine.pending_leader_exit_views.len(), 2);
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     // Second clean pass completes: one view per credit is written off.
     let first = views[0];
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(outcome.pending);
-    assert_eq!(engine.collected_assessment_lap.clean, 2);
-    assert!(!engine.pending_leader_exit_views.contains(&first));
-    assert!(!engine.pending_leader_exit_order.contains_key(&first));
-    assert!(!engine.retirement_intents.contains_key(&first));
-    assert!(engine.counted_leader_exit_views.contains(&first));
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.graph.collected_assessment_lap.clean, 2);
+    assert!(!engine.leader_exit.pending_leader_exit_views.contains(&first));
+    assert!(!engine.leader_exit.pending_leader_exit_order.contains_key(&first));
+    assert!(!engine.retire.retirement_intents.contains_key(&first));
+    assert!(engine.leader_exit.counted_leader_exit_views.contains(&first));
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(!outcome.pending);
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.pending_leader_exit_order.is_empty());
-    assert!(engine.retirement_intents.is_empty());
-    assert_eq!(engine.task_uprobe_link_losses, 2);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 2);
     // The write-off never touches the views themselves.
     engine.views = retained;
     assert_eq!(engine.views.len(), 2);
@@ -856,18 +856,18 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
             .is_none()
     );
     let _hidden = std::mem::take(&mut engine.views);
-    engine.collected_test_transport_pending = true;
+    engine.graph.collected_test_transport_pending = true;
     for _ in 0..8 {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         assert!(outcome.pending);
     }
-    assert_eq!(engine.collected_assessment_lap.clean, 0);
-    assert_eq!(engine.pending_leader_exit_views.len(), 1);
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.graph.collected_assessment_lap.clean, 0);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert!(
-        engine.collected_finish_assessment_after.is_some(),
+        engine.graph.collected_finish_assessment_after.is_some(),
         "laps ran but never cleaned"
     );
 }

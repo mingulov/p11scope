@@ -81,7 +81,10 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
     let (_fixture, mut engine, record, mut session, view, pid) = closed_loader_record_route();
     let dynamic_before = session.dynamic_attach_calls.len();
     let outcome = apply_closed_batch(&mut engine, &mut session, vec![record]);
-    assert_eq!(engine.loader_records_accepted, 1, "the record dispatched");
+    assert_eq!(
+        engine.loader.loader_records_accepted, 1,
+        "the record dispatched"
+    );
     assert!(
         engine
             .modules
@@ -105,7 +108,7 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
         "the batch tail requests the skipped view"
     );
     assert_eq!(
-        engine.closed_skip_debt,
+        engine.attach_debt.closed_skip_debt,
         BTreeMap::from([(view, false)]),
         "owed until attempted; the request is spent"
     );
@@ -115,7 +118,10 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
         "the next open tick re-attaches the skipped export hooks: {:?}",
         session.dynamic_attach_calls
     );
-    assert!(engine.closed_skip_debt.is_empty(), "the attempt pays it");
+    assert!(
+        engine.attach_debt.closed_skip_debt.is_empty(),
+        "the attempt pays it"
+    );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(
         unretried_skip_rows(&engine),
@@ -133,14 +139,14 @@ fn closed_batch_loader_record_skip_unretried_is_named_at_capture_end() {
     for ending in [false, true] {
         let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
         let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
-        assert_eq!(engine.loader_records_accepted, 1, "ending={ending}");
+        assert_eq!(engine.loader.loader_records_accepted, 1, "ending={ending}");
         assert_eq!(unretried_skip_rows(&engine), 0, "nothing named mid-capture");
         assert!(
-            engine.closed_skip_debt.contains_key(&view),
+            engine.attach_debt.closed_skip_debt.contains_key(&view),
             "ending={ending}"
         );
         if ending {
-            engine.final_exit_views_for_test.insert(view);
+            engine.retire.final_exit_views_for_test.insert(view);
         }
         engine.settle_frame_deferrals_at_capture_end();
         assert_eq!(
@@ -150,7 +156,7 @@ fn closed_batch_loader_record_skip_unretried_is_named_at_capture_end() {
             engine.counters.object_skips
         );
         assert!(
-            engine.closed_skip_debt.is_empty(),
+            engine.attach_debt.closed_skip_debt.is_empty(),
             "capture end settles all"
         );
     }
@@ -171,7 +177,7 @@ fn closed_loader_record_export_only_skip_is_owed() {
         "the open attach failed"
     );
     assert!(
-        engine.closed_skip_debt.is_empty(),
+        engine.attach_debt.closed_skip_debt.is_empty(),
         "an open failure owes nothing"
     );
     engine.refresh_queue.clear_for_test();
@@ -204,7 +210,7 @@ fn closed_loader_record_static_only_skip_is_owed() {
     let attached = session.dynamic_attach_calls.len();
     assert!(attached > 0, "the open batch attached the export hook");
     assert!(
-        engine.closed_skip_debt.is_empty(),
+        engine.attach_debt.closed_skip_debt.is_empty(),
         "an open failure owes nothing"
     );
     engine.refresh_queue.clear_for_test();
@@ -230,7 +236,7 @@ fn open_loader_record_batch_owes_no_skip() {
     let (_fixture, mut engine, record, mut session, _view, _pid) = closed_loader_record_route();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert!(!session.dynamic_attach_calls.is_empty(), "it attached");
-    assert!(engine.closed_skip_debt.is_empty());
+    assert!(engine.attach_debt.closed_skip_debt.is_empty());
     assert!(
         !skipped_export_requests().contains(&(engine.views[0].id(), SkipOrigin::BatchTailClosed))
     );
@@ -258,7 +264,7 @@ fn batch_tail_requests_only_owed_live_views() {
     ] {
         engine.views.push(ProcessView::open(view, pid).unwrap());
     }
-    engine.next_view_id = 3;
+    engine.view_ids.next_view_id = 3;
     ended.kill().unwrap();
     ended.wait().unwrap();
     engine.owe_skipped_exports(live_view, true);
@@ -268,14 +274,14 @@ fn batch_tail_requests_only_owed_live_views() {
     engine.owe_skipped_exports(live_view, false);
     let _ = skipped_export_requests();
 
-    engine.collected_finish_actions = Some(1);
+    engine.graph.collected_finish_actions = Some(1);
     engine.request_batch_tail_skips();
     assert!(
         engine.refresh_queue.is_empty(),
         "collected finish requests nothing"
     );
     assert!(skipped_export_requests().is_empty());
-    engine.collected_finish_actions = None;
+    engine.graph.collected_finish_actions = None;
 
     engine.request_batch_tail_skips();
     assert_eq!(
@@ -287,7 +293,7 @@ fn batch_tail_requests_only_owed_live_views() {
         vec![live.pid()]
     );
     assert_eq!(
-        engine.closed_skip_debt,
+        engine.attach_debt.closed_skip_debt,
         BTreeMap::from([(live_view, false), (ended_view, true), (owner_view, false)])
     );
     // Requested once: a second tail requests nothing more.
@@ -304,7 +310,7 @@ fn batch_tail_requests_only_owed_live_views() {
         0,
         "an ended process is silent"
     );
-    assert!(engine.closed_skip_debt.is_empty());
+    assert!(engine.attach_debt.closed_skip_debt.is_empty());
     engine.owe_skipped_exports(ended_view, true);
     engine.owe_skipped_exports(owner_view, false);
     engine.settle_frame_deferrals_at_capture_end();
@@ -326,10 +332,10 @@ fn released_view_drops_its_skip_debt() {
     engine
         .views
         .push(ProcessView::open(view, child.pid()).unwrap());
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.owe_skipped_exports(view, true);
     engine.release_view_id(view);
-    assert!(engine.closed_skip_debt.is_empty());
+    assert!(engine.attach_debt.closed_skip_debt.is_empty());
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(unretried_skip_rows(&engine), 0);
 }
@@ -369,7 +375,7 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
             .loader_registry
             .mark_attached(context)
             .expect("mark attached");
-        engine.startup_arms_attempted.insert(id);
+        engine.getter.startup_arms_attempted.insert(id);
         REFUSE_GETTER_MAPS_READ_FOR_TEST.with(|flag| flag.set(true));
         let _ = skipped_export_requests();
 
@@ -382,14 +388,14 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
             &mut PauseClosure::new(true),
         );
         assert!(!REFUSE_GETTER_MAPS_READ_FOR_TEST.with(std::cell::Cell::get));
-        assert!(!engine.getter_sites_settled.contains(&id));
+        assert!(!engine.getter.getter_sites_settled.contains(&id));
         let want = if additions_open {
             BTreeMap::new()
         } else {
             BTreeMap::from([(id, false)])
         };
         assert_eq!(
-            engine.closed_skip_debt, want,
+            engine.attach_debt.closed_skip_debt, want,
             "additions_open={additions_open}"
         );
         engine.settle_frame_deferrals_at_capture_end();
@@ -398,7 +404,7 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
             usize::from(!additions_open),
             "additions_open={additions_open}"
         );
-        assert!(engine.closed_skip_debt.is_empty());
+        assert!(engine.attach_debt.closed_skip_debt.is_empty());
     }
 }
 
@@ -409,19 +415,20 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
 fn proven_exit_skip_debt_is_silent_at_capture_end() {
     let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
-    assert!(engine.closed_skip_debt.contains_key(&view));
+    assert!(engine.attach_debt.closed_skip_debt.contains_key(&view));
     assert!(!engine.original_ending(view), "the process is still live");
     engine
+        .loader
         .pin_probe_script
         .borrow_mut()
         .push_back(PinProbeAnswer::Exited(Ok(true)));
     engine.name_unpaid_skip_debt_at_capture_end();
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the capture-end check consumed the exit proof"
     );
     assert_eq!(unretried_skip_rows(&engine), 0);
-    assert!(engine.closed_skip_debt.is_empty());
+    assert!(engine.attach_debt.closed_skip_debt.is_empty());
 }
 
 /// Only an attach that runs pays the debt: a refreshed attach that
@@ -431,13 +438,16 @@ fn proven_exit_skip_debt_is_silent_at_capture_end() {
 fn refreshed_attach_skipped_again_keeps_the_debt() {
     let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
-    assert!(engine.closed_skip_debt.contains_key(&view));
+    assert!(engine.attach_debt.closed_skip_debt.contains_key(&view));
     let attached = session.dynamic_attach_calls.len();
     let mut additions = false;
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut additions);
     assert!(outcome.2, "the closed refreshed attach skipped again");
     assert_eq!(session.dynamic_attach_calls.len(), attached);
-    assert!(engine.closed_skip_debt.contains_key(&view), "still owed");
+    assert!(
+        engine.attach_debt.closed_skip_debt.contains_key(&view),
+        "still owed"
+    );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(unretried_skip_rows(&engine), 1);
 }

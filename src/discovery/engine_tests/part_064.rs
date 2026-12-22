@@ -644,7 +644,7 @@ fn module_only_discover_pins_without_scanning() {
     let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
     assert!(engine.module_only_active());
     assert_eq!(engine.counters.scan_ms, 0);
-    assert_eq!(engine.base_counters.scan_ms, 0);
+    assert_eq!(engine.cgroup.base_counters.scan_ms, 0);
     assert!(engine.views.is_empty(), "no process view is retained");
     assert!(engine.prearm_input.is_some(), "the listed file is pinned");
     assert!(
@@ -673,7 +673,7 @@ fn module_only_discover_gaps_bad_pin_naming_module_only() {
     assert_eq!(engine.counters.scan_ms, 0);
     assert!(engine.plan.modules.is_empty());
     let skip = engine
-        .base_counters
+        .cgroup.base_counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "relative-v081.so")
@@ -723,7 +723,7 @@ fn module_only_refresh_inventory_never_walks_scope() {
         &mut tick_now,
     );
     assert!(!outcome.unwrap());
-    assert_eq!(engine.inventory_passes, 0, "no scope walk ran");
+    assert_eq!(engine.newcomer.inventory_passes, 0, "no scope walk ran");
     assert!(engine.views.is_empty());
 }
 /// The batch gate drains and drops discovery records in module-only
@@ -738,18 +738,18 @@ fn module_only_batch_drops_records_and_loader_work() {
         view: ProcessViewId(7),
         context,
     };
-    engine.pending_loader_scans.insert(key, (10, 1));
-    engine.pending_loader_arm_scans.insert(key);
+    engine.loader.pending_loader_scans.insert(key, (10, 1));
+    engine.loader.pending_loader_arm_scans.insert(key);
     let mut session = ScriptedSession::with_records([], 0);
     let changed = engine
         .apply_discovery_batch(&mut session, Vec::new(), 0)
         .unwrap();
     assert!(!changed);
-    assert!(engine.pending_loader_scans.is_empty());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert!(engine.views.is_empty());
     assert_eq!(engine.counters.scan_ms, 0);
-    assert_eq!(engine.inventory_passes, 0);
+    assert_eq!(engine.newcomer.inventory_passes, 0);
     let mut collect = Engine::collect_discovery_records;
     let outcome = engine
         .apply_discovery_batch_with(&mut session, Vec::new(), 0, true, false, &mut collect, None)
@@ -780,7 +780,7 @@ fn module_only_arm_initial_views_never_arms() {
     child.close();
     assert_eq!(counts.attempted, 0);
     assert_eq!(counts.gated, counts.views, "every view reports gated");
-    assert_eq!(engine.loader_arms, 0);
+    assert_eq!(engine.loader.loader_arms, 0);
 }
 /// File learning never arms in module-only mode, and stays silent:
 /// no learner and no learned-skip gap (staging is off by design).
@@ -790,7 +790,7 @@ fn module_only_start_file_learning_never_arms() {
     engine.module_only = vec![PathBuf::from("/opt/p.so")];
     engine.scope = Scope::System;
     engine.start_file_learning();
-    assert!(engine.file_learner.is_none());
+    assert!(engine.learn.file_learner.is_none());
     assert!(
         engine
             .counters

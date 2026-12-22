@@ -75,7 +75,7 @@ fn settle_cold_leader_exit(engine: &mut Engine) {
     let mut additions = true;
     let mut closure = PauseClosure::new(true);
     engine.settle_leader_exit_assessments(
-        &engine.pending_leader_exit_views.clone(),
+        &engine.leader_exit.pending_leader_exit_views.clone(),
         &mut PendingViewRetirements::new(),
         &mut additions,
         &mut closure,
@@ -104,7 +104,7 @@ fn automatic_exec_cold_leader_exit_unknown_equal_later_order_refuses() {
             engine.queue_leader_exit_assessment(view, None);
         }
         engine.queue_leader_exit_assessment(view, extra);
-        let order = engine.pending_leader_exit_order[&view];
+        let order = engine.leader_exit.pending_leader_exit_order[&view];
         assert!(!engine.pid_exec_after_leader_exit(view, pid, order));
         let before = session
             .pid_continuity
@@ -117,8 +117,8 @@ fn automatic_exec_cold_leader_exit_unknown_equal_later_order_refuses() {
             !engine.refresh_queue.contains_key(&pid),
             "ordering case {condition}"
         );
-        assert_eq!(engine.task_uprobe_link_losses, 1);
-        assert!(engine.pending_leader_exit_order.is_empty());
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+        assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
         assert_eq!(
             session
                 .pid_continuity
@@ -179,7 +179,7 @@ fn automatic_exec_cold_leader_exit_changed_request_refuses() {
         assert!(!engine.pid_exec_after_leader_exit(
             view,
             pid,
-            engine.pending_leader_exit_order[&view]
+            engine.leader_exit.pending_leader_exit_order[&view]
         ));
         let native_before = session
             .pid_continuity
@@ -208,8 +208,8 @@ fn automatic_exec_cold_leader_exit_changed_request_refuses() {
                 .map(|s| s.borrow().native_attach_calls),
             native_before
         );
-        assert_eq!(engine.task_uprobe_link_losses, 1);
-        assert!(engine.pending_leader_exit_order.is_empty());
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+        assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     }
 }
 
@@ -219,12 +219,12 @@ fn automatic_exec_cold_leader_exit_all_older_exits_recover_once() {
     let pid = engine.views[0].pid();
     let view = engine.views[0].id();
     let original = engine.refresh_queue[&pid].clone();
-    let first_exit = engine.pending_leader_exit_order[&view].unwrap();
+    let first_exit = engine.leader_exit.pending_leader_exit_order[&view].unwrap();
     assert!(first_exit < exec.hook_ts_ns - 1);
     engine.queue_leader_exit_assessment(view, Some(exec.hook_ts_ns - 1));
     engine.queue_leader_exit_assessment(view, Some(first_exit));
     assert_eq!(
-        engine.pending_leader_exit_order[&view],
+        engine.leader_exit.pending_leader_exit_order[&view],
         Some(exec.hook_ts_ns - 1)
     );
     settle_cold_leader_exit(&mut engine);
@@ -253,7 +253,7 @@ fn automatic_exec_cold_leader_exit_all_older_exits_recover_once() {
         detaches
     );
     assert_eq!(
-        engine.task_uprobe_link_losses, 1,
+        engine.leader_exit.task_uprobe_link_losses, 1,
         "the same view's loss is counted once"
     );
 }
@@ -360,9 +360,9 @@ fn automatic_exec_cold_leader_exit_ended_original_prunes_order() {
     assert!(engine.views.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(!engine.exec_rearm_views.contains_key(&view));
-    assert!(engine.pending_leader_exit_order.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert_eq!(
-        engine.task_uprobe_link_losses, 0,
+        engine.leader_exit.task_uprobe_link_losses, 0,
         "proven whole-group exit stays expected"
     );
     assert_eq!(
@@ -382,21 +382,21 @@ fn automatic_exec_cold_leader_exit_unavailable_view_defers_and_terminal_prunes()
     let pid = engine.views[0].pid();
     let view = engine.views[0].id();
     let request = engine.refresh_queue[&pid].clone();
-    let order = engine.pending_leader_exit_order[&view];
+    let order = engine.leader_exit.pending_leader_exit_order[&view];
     let retained = std::mem::take(&mut engine.views);
     settle_cold_leader_exit(&mut engine);
     assert_eq!(engine.refresh_queue[&pid], request);
-    assert!(engine.pending_leader_exit_views.contains(&view));
-    assert_eq!(engine.pending_leader_exit_order[&view], order);
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
+    assert_eq!(engine.leader_exit.pending_leader_exit_order[&view], order);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     engine.views = retained;
     assert!(engine.views[0].still_the_same());
     engine.settle_terminal_drain();
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.pending_leader_exit_order.is_empty());
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     engine.settle_terminal_drain();
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     assert!(!session.detached_slot_indices.iter().any(|s| !s.is_empty()));
 }
 
@@ -411,11 +411,11 @@ fn automatic_exec_cold_leader_exit_system_cgroup_keep_prior_policy() {
         assert!(!engine.pid_exec_after_leader_exit(
             view,
             pid,
-            engine.pending_leader_exit_order[&view]
+            engine.leader_exit.pending_leader_exit_order[&view]
         ));
         settle_cold_leader_exit(&mut engine);
         assert!(!engine.refresh_queue.contains_key(&pid));
-        assert_eq!(engine.task_uprobe_link_losses, 1);
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
         assert!(!session.detached_slot_indices.iter().any(|s| !s.is_empty()));
     }
 }
@@ -523,11 +523,11 @@ fn automatic_exec_provider_mapped_before_loader_rearm_is_caught_without_loader_h
     assert!(engine.views[0].still_the_same());
     assert_eq!(engine.capture_facts().attach_gap_ms, None);
     assert_eq!(engine.counters.object_skips.iter().filter(|skip| skip.reason == "a provider was first observed after loader rearm; calls across the unarmed window and before attachment are unknown").count(), 1);
-    let scans = engine.loader_memory_scan_attempts;
+    let scans = engine.loader.loader_memory_scan_attempts;
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
         .unwrap();
-    assert_eq!(engine.loader_memory_scan_attempts, scans);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, scans);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
 }
 
@@ -543,8 +543,8 @@ fn loader_arm_catchup_route() -> (
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, vec![exec]))
         .unwrap();
-    assert_eq!(engine.pending_loader_arm_scans.len(), 1);
-    let key = *engine.pending_loader_arm_scans.iter().next().unwrap();
+    assert_eq!(engine.loader.pending_loader_arm_scans.len(), 1);
+    let key = *engine.loader.pending_loader_arm_scans.iter().next().unwrap();
     (fixture, engine, session, key)
 }
 
@@ -558,7 +558,7 @@ fn service_arm_catchup_only(
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     session,
                     &mut { additions },
                     &mut PendingViewRetirements::new(),
@@ -582,11 +582,11 @@ fn automatic_exec_loader_arm_catchup_empty_scan_preserves_timing_and_never_churn
         .native_attach_calls;
     let dynamic_calls = session.dynamic_attach_calls.clone();
     let retired = session.detached.clone();
-    let before = engine.loader_memory_scan_attempts;
+    let before = engine.loader.loader_memory_scan_attempts;
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(outcome.required_complete());
-    assert_eq!(engine.loader_memory_scan_attempts, before + 1);
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.timings, timing);
     assert_eq!(engine.capture_facts().attach_gap_ms, gap);
     assert_eq!(
@@ -602,7 +602,7 @@ fn automatic_exec_loader_arm_catchup_empty_scan_preserves_timing_and_never_churn
     assert_eq!(session.detached, retired);
     assert_eq!(engine.loader_registry.ids_for_view(key.view), [key.context]);
     service_arm_catchup_only(&mut engine, &mut session, true, false);
-    assert_eq!(engine.loader_memory_scan_attempts, before + 1);
+    assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
 }
 
@@ -622,10 +622,10 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         .pid();
     // Kill lands after revalidation (which sees the live target) and
     // before the re-pin (which meets the reaped pid).
-    engine.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
+    engine.loader.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
     // The completed scan's evidence seals at the re-pin failure (kept
     // evidence); only the catch-up gap stays silent on proven exit.
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+    engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 9,
         object_skips: vec![Skipped {
             subject: "live loader memory discovery".into(),
@@ -638,7 +638,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -649,7 +649,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         .expect("a re-pin race against a proven exit stays silent, never fatal");
     let _ = fixture.child.wait();
     assert!(outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -707,7 +707,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         view: ProcessViewId(1),
         context: peer_context,
     };
-    engine.pending_loader_arm_scans.insert(peer_key);
+    engine.loader.pending_loader_arm_scans.insert(peer_key);
     let gaps_before = engine
         .counters
         .object_skips
@@ -718,7 +718,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -727,7 +727,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
                 .map_err(anyhow::Error::from)
         })
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -755,12 +755,12 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
         .find(|view| view.id() == key.view)
         .expect("key view")
         .pid();
-    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(pid);
     let outcome = engine
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -771,7 +771,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
         .expect("a catch-up scan kill never fails the capture");
     let _ = fixture.child.wait();
     assert!(outcome.required_complete());
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters
@@ -811,7 +811,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
         view: ProcessViewId(1),
         context: peer_context,
     };
-    engine.pending_loader_arm_scans.insert(peer_key);
+    engine.loader.pending_loader_arm_scans.insert(peer_key);
     let gaps_before = engine
         .counters
         .object_skips
@@ -822,7 +822,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
         .with_live_frame(|engine| {
             engine
                 .service_loader_arm_scans(
-                    engine.pending_loader_arm_scans.clone(),
+                    engine.loader.pending_loader_arm_scans.clone(),
                     &mut session,
                     &mut true,
                     &mut PendingViewRetirements::new(),
@@ -831,7 +831,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
                 .map_err(anyhow::Error::from)
         })
         .unwrap();
-    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
             .counters

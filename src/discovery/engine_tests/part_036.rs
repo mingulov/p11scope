@@ -271,7 +271,7 @@ fn automatic_exec_cold_nonleader_bootstraps_before_image_receipt() {
 
     // Cold: no successor evidence of any kind exists yet.
     assert_eq!(
-        engine.loader_records_accepted, 0,
+        engine.loader.loader_records_accepted, 0,
         "no loader receipt before the successor acts"
     );
     assert!(
@@ -279,7 +279,7 @@ fn automatic_exec_cold_nonleader_bootstraps_before_image_receipt() {
         "no current calls before the successor acts"
     );
     assert!(
-        engine.selection_claims.is_empty(),
+        engine.selection.selection_claims.is_empty(),
         "no continuity claim before the successor acts"
     );
 
@@ -340,7 +340,7 @@ fn automatic_exec_cold_nonleader_bootstraps_before_image_receipt() {
     // Actual successor evidence through the rearmed endpoints: a live call
     // against the freshly admitted successor binding is served.
     let successor = engine
-        .selection_bindings
+        .selection.selection_bindings
         .values()
         .find(|binding| binding.context == rearmed && binding.attached && !binding.retired)
         .copied()
@@ -354,7 +354,7 @@ fn automatic_exec_cold_nonleader_bootstraps_before_image_receipt() {
         "the actual receipt supports nonempty current calls"
     );
     assert!(
-        engine.selection_bindings[&successor.id].observed,
+        engine.selection.selection_bindings[&successor.id].observed,
         "the successor call is observed on its own binding"
     );
     assert!(
@@ -530,9 +530,9 @@ fn selection_bindings_reuse_existing_physical_attachments() {
             .len(),
         2
     );
-    assert_eq!(engine.selection_bindings.len(), 1);
-    assert!(engine.selection_bindings[&1].attached);
-    let context_case_id = (engine.selection_bindings[&1].context.get() - 1) as u8;
+    assert_eq!(engine.selection.selection_bindings.len(), 1);
+    assert!(engine.selection.selection_bindings[&1].attached);
+    let context_case_id = (engine.selection.selection_bindings[&1].context.get() - 1) as u8;
     assert_eq!(
         session
             .dynamic_attach_calls
@@ -541,7 +541,7 @@ fn selection_bindings_reuse_existing_physical_attachments() {
             .unwrap()
             .cookie,
         export_attach_cookie(
-            engine.selection_bindings[&1].object.0,
+            engine.selection.selection_bindings[&1].object.0,
             context_case_id,
             engine.hooks.id("C_GetFunctionList").unwrap(),
         )
@@ -555,7 +555,7 @@ fn selection_bindings_reuse_existing_physical_attachments() {
             .unwrap()
             .cookie,
         export_attach_cookie(
-            engine.selection_bindings[&1].object.0,
+            engine.selection.selection_bindings[&1].object.0,
             context_case_id,
             engine.hooks.id("C_GetInterfaceList").unwrap(),
         )
@@ -568,7 +568,7 @@ fn selection_bindings_reuse_existing_physical_attachments() {
             .find(|export| export.abi == HookAbi::Interface)
             .unwrap()
             .cookie,
-        engine.selection_bindings[&1].id
+        engine.selection.selection_bindings[&1].id
     );
     assert!(additions_allowed && pending.is_empty() && closure.required_complete());
 
@@ -579,7 +579,7 @@ fn selection_bindings_reuse_existing_physical_attachments() {
         &mut closure,
     );
     assert_eq!(session.dynamic_attach_calls.len(), 3);
-    assert_eq!(engine.selection_bindings.len(), 1);
+    assert_eq!(engine.selection.selection_bindings.len(), 1);
 }
 
 #[test]
@@ -667,7 +667,7 @@ fn two_view_selection_claims_retire_independently() {
             .absorb(pin_test_module(&second_view, &second_module))
             .is_empty()
     );
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     let raw_modules = engine
         .modules
         .iter()
@@ -696,7 +696,7 @@ fn two_view_selection_claims_retire_independently() {
         engine.attach_refreshed_exports(second_view_id, &mut session, &mut true);
     assert!(!retire && complete && !skipped);
     let second_binding = *engine
-        .selection_bindings
+        .selection.selection_bindings
         .values()
         .find(|binding| binding.view == second_view_id)
         .unwrap();
@@ -750,7 +750,7 @@ fn two_view_selection_claims_retire_independently() {
         .find(|slot| slot.file_offset == 0x100)
         .map(|slot| slot.index)
         .unwrap();
-    assert_eq!(engine.selection_claims.len(), 2);
+    assert_eq!(engine.selection.selection_claims.len(), 2);
     assert_eq!(
         engine
             .plan
@@ -775,13 +775,13 @@ fn two_view_selection_claims_retire_independently() {
 
     assert!(!first_outcome.accepted());
     assert!(
-        engine.selection_bindings[&first_binding.id].retired,
+        engine.selection.selection_bindings[&first_binding.id].retired,
         "retiring the first view must retire its binding ID"
     );
-    assert!(!engine.selection_bindings[&second_binding.id].retired);
-    assert_eq!(engine.selection_claims.len(), 1);
+    assert!(!engine.selection.selection_bindings[&second_binding.id].retired);
+    assert_eq!(engine.selection.selection_claims.len(), 1);
     assert_eq!(
-        engine.selection_claims.keys().next().unwrap().binding_id,
+        engine.selection.selection_claims.keys().next().unwrap().binding_id,
         second_binding.id
     );
     assert!(engine.plan.is_active(selection_slot));
@@ -837,9 +837,9 @@ fn two_view_selection_claims_retire_independently() {
     assert!(!second_outcome.accepted());
     assert_eq!(second_retirement.detached_slots.iter().sum::<usize>(), 1);
     assert!(!engine.plan.is_active(selection_slot));
-    assert!(engine.selection_bindings[&second_binding.id].retired);
-    assert!(engine.selection_claims.is_empty());
-    assert!(engine.selection_tables.is_empty());
+    assert!(engine.selection.selection_bindings[&second_binding.id].retired);
+    assert!(engine.selection.selection_claims.is_empty());
+    assert!(engine.selection.selection_tables.is_empty());
 }
 
 #[test]
@@ -860,8 +860,8 @@ fn aggregate_policy_creates_no_selection_bindings() {
     );
 
     assert!(session.dynamic_attach_calls.is_empty());
-    assert!(engine.selection_bindings.is_empty());
-    assert_eq!(engine.next_selection_binding_id, Some(1));
+    assert!(engine.selection.selection_bindings.is_empty());
+    assert_eq!(engine.selection.next_selection_binding_id, Some(1));
     assert!(closure.required_complete());
     assert!(
         !engine.counters.object_skips.iter().any(|skip| {

@@ -465,7 +465,7 @@ fn exec_rearm_pid_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
     let pid = view.pid();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.module_hints = vec![library];
     engine.views.push(view);
     let mut session = ScriptedSession::default();
@@ -523,12 +523,12 @@ fn exec_rearm_global_twin_route(
     engine.scope = if system {
         // Only the two retained, explicitly requested views are rescanned;
         // the system enumeration cannot admit unrelated host processes.
-        engine.max_scan_pids = 0;
+        engine.turnover.max_scan_pids = 0;
         Scope::System
     } else {
         cgroup_engine.scope
     };
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.module_hints = vec![library0, library1];
     engine.views.push(view);
     engine.views.push(peer_view);
@@ -576,7 +576,7 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
     engine.scope = cgroup_engine.scope;
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.module_hints = vec![library0, library1];
     engine.views.push(view);
     engine.views.push(peer_view);
@@ -678,7 +678,7 @@ fn automatic_exec_global_links_survive_caller_exec() {
                 Some("live")
             );
             let bindings: Vec<_> = engine
-                .selection_bindings
+                .selection.selection_bindings
                 .values()
                 .filter(|binding| {
                     binding.context == sibling_context && binding.attached && !binding.retired
@@ -698,10 +698,10 @@ fn automatic_exec_global_links_survive_caller_exec() {
             }
             assert!(!engine.exec_rearm_views.contains_key(&view));
             assert!(!engine.refresh_queue.contains_key(&pid));
-            let scans = engine.deep_scans;
+            let scans = engine.turnover.deep_scans;
             apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
             assert_eq!(
-                engine.deep_scans, scans,
+                engine.turnover.deep_scans, scans,
                 "settled global markers never rescan"
             );
             assert!(session.detached_slot_indices.iter().all(Vec::is_empty));
@@ -839,9 +839,9 @@ fn automatic_exec_global_aborted_refresh_retries_and_settles() {
         assert_ne!(engine.loader_registry.ids_for_view(view), refreshed);
         assert!(!engine.exec_rearm_views.contains_key(&view));
         assert!(!engine.refresh_queue.contains_key(&pid));
-        let scans = engine.deep_scans;
+        let scans = engine.turnover.deep_scans;
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-        assert_eq!(engine.deep_scans, scans);
+        assert_eq!(engine.turnover.deep_scans, scans);
         assert!(session.detached_slot_indices.iter().all(Vec::is_empty));
         assert!(session.replaced_slot_indices.iter().all(Vec::is_empty));
         assert_eq!(engine.plan.slots, slots);

@@ -15,11 +15,11 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
     let mut module_b = engine.modules[0].clone();
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     for pid in [child.pid(), me_pid] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
-    engine.stamp_stride_for_test = Some(1);
+    engine.getter.stamp_stride_for_test = Some(1);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
@@ -40,7 +40,7 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
         "deferral carries no mark"
     );
     assert_eq!(
-        engine.stamp_units_spent_for_test, 1,
+        engine.getter.stamp_units_spent_for_test, 1,
         "only the stamped view is examined"
     );
     assert!(
@@ -70,7 +70,7 @@ fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
     let mut module_b = engine.modules[0].clone();
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     let candidates: Vec<(ProcessViewId, u32, bool)> = [view_a, view_b]
         .iter()
         .map(|id| {
@@ -95,7 +95,7 @@ fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
         engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
     assert!(deferred.is_empty(), "nothing defers under the stride");
     assert_eq!(
-        engine.stamp_units_spent_for_test, 16,
+        engine.getter.stamp_units_spent_for_test, 16,
         "pin price plus five per unqueued pid: 6 pidfd plus 10 fallback"
     );
     assert_eq!(
@@ -129,7 +129,7 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let template = engine.modules[0].clone();
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut additions = true;
@@ -137,7 +137,7 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
         engine.arm_initial_views(&mut session, &mut additions, &mut pending, &|| false);
     assert!(fatal.is_none());
     assert!(
-        engine.startup_arms_attempted.contains(&view),
+        engine.getter.startup_arms_attempted.contains(&view),
         "premise: the failed arm was presented"
     );
     // The generation exits with no committed rows naming it, then the
@@ -146,7 +146,7 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
     engine.modules.retain(|module| module.scanned.view != view);
     engine.release_view_id(view);
     assert!(
-        !engine.startup_arms_attempted.contains(&view),
+        !engine.getter.startup_arms_attempted.contains(&view),
         "release clears attempt state for the recycled ID"
     );
     // Newcomer under the reused ID, never presented.
@@ -216,7 +216,7 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
         "unqueueable views are not deferred silently"
     );
     assert_eq!(
-        engine.stamp_units_spent_for_test,
+        engine.getter.stamp_units_spent_for_test,
         if pinfd { 6 } else { 10 },
         "the pin price plus five for the missing queue entry"
     );
@@ -253,7 +253,7 @@ fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
         "no entry, no silent deferral: {deferred:?}"
     );
     assert_eq!(
-        engine.stamp_units_spent_for_test, 0,
+        engine.getter.stamp_units_spent_for_test, 0,
         "nothing examined, nothing charged"
     );
     assert!(
@@ -797,7 +797,7 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
     // A lost loader record trusts no listing either.
     let mut lossy = Engine::empty();
     let (pid, _) = exit_cut_live_shape(ProcessViewId(9303), &mut lossy);
-    lossy.counter_snapshot.ring_loss = 1;
+    lossy.publish.counter_snapshot.ring_loss = 1;
     lossy.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
     assert_eq!(lossy.exit_rescan_evidence().processes, 1);
 }

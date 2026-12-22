@@ -107,7 +107,7 @@ impl Engine {
             let cause = if stale.contains(view) {
                 RetirementCause::GenerationLost
             } else if departed.contains(view) {
-                self.ready_expected_removals.insert(*view);
+                self.retire.ready_expected_removals.insert(*view);
                 RetirementCause::ExpectedRemoval
             } else {
                 RetirementCause::ExecRefresh
@@ -165,7 +165,8 @@ impl Engine {
     ) {
         #[cfg(test)]
         {
-            self.last_retirement_caller_line_for_test = Some(std::panic::Location::caller().line());
+            self.retire.last_retirement_caller_line_for_test =
+                Some(std::panic::Location::caller().line());
         }
         // One exit observation per call: a positive proof below must
         // survive a later observation failure instead of becoming fatal
@@ -205,7 +206,7 @@ impl Engine {
             self.owned_initial_exec = None;
         }
         let incoming = cause;
-        let previous = self.retirement_intents.get(&view).copied();
+        let previous = self.retire.retirement_intents.get(&view).copied();
         let cause = if cause == RetirementCause::GenerationLost && proven_exited {
             RetirementCause::ExpectedRemoval
         } else {
@@ -214,11 +215,12 @@ impl Engine {
         let cause = previous.map_or(cause, |current| current.merge(cause));
         if cause != RetirementCause::ExpectedRemoval
             && self
+                .retire
                 .ended_pid_retirement
                 .as_ref()
                 .is_some_and(|ended| ended.owner.id() == view)
         {
-            self.ended_pid_retirement = None;
+            self.retire.ended_pid_retirement = None;
         }
         let pending_reason = match cause {
             RetirementCause::ExpectedRemoval => {
@@ -234,9 +236,9 @@ impl Engine {
             cause == RetirementCause::ExpectedRemoval,
         );
         if cause != RetirementCause::ExpectedRemoval {
-            self.ready_expected_removals.remove(&view);
+            self.retire.ready_expected_removals.remove(&view);
         }
-        self.retirement_intents.insert(view, cause);
+        self.retire.retirement_intents.insert(view, cause);
         pending_views
             .entry(view)
             .and_modify(|current| *current = current.merge(cause))
@@ -254,7 +256,7 @@ impl Engine {
                     // The view is leaving, so its pending poll dies with it:
                     // no rescan will settle it, and the removal evidence is
                     // its publication (F1).
-                    self.polled_pids.remove(&pid);
+                    self.turnover.polled_pids.remove(&pid);
                 }
                 RetirementCause::ExecRefresh | RetirementCause::GenerationLost => {
                     self.request_refresh(pid, crate::attach::monotonic_ns());
@@ -318,7 +320,7 @@ impl Engine {
         // The test override still charges the shared budget, so a test can
         // show a batch running out of it.
         #[cfg(test)]
-        if self.final_exit_views_for_test.contains(&view) {
+        if self.retire.final_exit_views_for_test.contains(&view) {
             return work.spend(1);
         }
         self.views
@@ -329,7 +331,7 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) fn set_final_exit_for_test(&mut self, view: ProcessViewId) {
-        self.final_exit_views_for_test.insert(view);
+        self.retire.final_exit_views_for_test.insert(view);
     }
 
     /// Whether a tick stopped by queued retirements postpones only the
@@ -364,8 +366,8 @@ impl Engine {
     ) -> bool {
         no_new_views
             && no_refreshed_views
-            && self.pending_rejected_keys.is_empty()
-            && self.pending_retirements.iter().all(|view| {
+            && self.retire.pending_rejected_keys.is_empty()
+            && self.retire.pending_retirements.iter().all(|view| {
                 !self.views.iter().any(|retained| retained.id() == *view)
                     || self.original_ending_within(*view, work)
             })
@@ -411,10 +413,12 @@ impl Engine {
         // Both an accepted candidate and a conservative cleanup consumed the
         // retry intent they were built from. Refusal and worker deferral retain it.
         if outcome.retains_intent() {
-            self.pending_rejected_keys
+            self.retire
+                .pending_rejected_keys
                 .extend(outcome.newly_rejected_keys.iter().copied());
         } else {
-            self.pending_rejected_keys
+            self.retire
+                .pending_rejected_keys
                 .retain(|key| !outcome.newly_rejected_keys.contains(key));
         }
         for context_id in &outcome.missing_contexts {

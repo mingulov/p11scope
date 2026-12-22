@@ -140,14 +140,14 @@ impl Engine {
         hook_ts_ns: u64,
         announced: u32,
     ) {
-        if let Some(pending) = self.pending_loader_scans.get_mut(&key) {
+        if let Some(pending) = self.loader.pending_loader_scans.get_mut(&key) {
             // One transaction at a time per key: the loader lock serializes
             // a process's map changes, so a second deferral only moves the
             // timestamp. Keep the first announcement.
             pending.0 = pending.0.min(hook_ts_ns);
             return;
         }
-        if self.pending_loader_scans.len() == crate::discovery::loader::MAX_LOADER_CONTEXTS {
+        if self.loader.pending_loader_scans.len() == crate::discovery::loader::MAX_LOADER_CONTEXTS {
             // Ledger full under churn: the ledger holds the stalest
             // deferrals — likeliest for processes that already exited —
             // while this arrival is fresh. Evict the stalest entry for
@@ -158,17 +158,20 @@ impl Engine {
             // arrival would have; only the victim changes. An arrival no
             // newer than everything held drops as before.
             let stalest = self
+                .loader
                 .pending_loader_scans
                 .iter()
                 .min_by_key(|(key, (hook_ts, _))| (*hook_ts, **key))
                 .map(|(key, _)| *key);
             if let Some(victim) = stalest.filter(|victim| {
-                self.pending_loader_scans
+                self.loader
+                    .pending_loader_scans
                     .get(victim)
                     .is_some_and(|(victim_ts, _)| *victim_ts < hook_ts_ns)
             }) {
-                self.pending_loader_scans.remove(&victim);
-                self.pending_loader_scans
+                self.loader.pending_loader_scans.remove(&victim);
+                self.loader
+                    .pending_loader_scans
                     .insert(key, (hook_ts_ns, announced));
                 // Same bounded-ledger truncation as the dropped arrival
                 // below, but its own reason: churn-eviction growth and
@@ -184,7 +187,8 @@ impl Engine {
             }
             return;
         }
-        self.pending_loader_scans
+        self.loader
+            .pending_loader_scans
             .insert(key, (hook_ts_ns, announced));
     }
 
@@ -279,10 +283,10 @@ impl Engine {
         if !found_complete {
             return;
         }
-        let protected = self.paused_loader_views.contains(&view_id)
-            && !self.unpaused_loader_views.contains(&view_id);
+        let protected = self.loader.paused_loader_views.contains(&view_id)
+            && !self.loader.unpaused_loader_views.contains(&view_id);
         if protected {
-            self.loader_benign_hits = self.loader_benign_hits.saturating_add(1);
+            self.loader.loader_benign_hits = self.loader.loader_benign_hits.saturating_add(1);
             return;
         }
         // A same-file second load (notably a `dlmopen` private-namespace
@@ -335,7 +339,7 @@ impl Engine {
             },
         };
         if benign {
-            self.loader_benign_hits = self.loader_benign_hits.saturating_add(1);
+            self.loader.loader_benign_hits = self.loader.loader_benign_hits.saturating_add(1);
         }
     }
 
@@ -380,11 +384,12 @@ impl Engine {
         Result<(Vec<ScannedModule>, PinnedObjects, bool)>,
         DiscoveryCounters,
     ) {
-        if let Some(counters) = self.inject_loader_scan_counters_for_test.take() {
+        if let Some(counters) = self.loader.inject_loader_scan_counters_for_test.take() {
             scan_counters = counters;
         }
-        if std::mem::take(&mut self.fail_loader_scan_result_for_test) {
+        if std::mem::take(&mut self.loader.fail_loader_scan_result_for_test) {
             let reason = self
+                .loader
                 .fail_loader_scan_result_reason_for_test
                 .take()
                 .unwrap_or("test-forced loader scan-result failure");

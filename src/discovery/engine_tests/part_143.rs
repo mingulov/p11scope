@@ -498,10 +498,10 @@ fn merge_ownership_e6_learned_staging_shared_pin_stays_claimless() {
 fn module_only_apply_learned_staging_never_applies() {
     let (mut engine, _object) = mo_shared_engine();
     engine.module_only = vec![PathBuf::from("/opt/p.so")];
-    engine.learned_unapplied = true;
+    engine.learn.learned_unapplied = true;
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
-    assert!(engine.learned_unapplied, "latch untouched in module-only");
+    assert!(engine.learn.learned_unapplied, "latch untouched in module-only");
     assert_eq!(mo_generation_markers(&engine), 0, "no apply attempted");
 }
 
@@ -511,7 +511,7 @@ fn merge_ownership_e6_learned_staging_refuses_with_r_riding() {
     // candidate (generation_stale): the latch stays set and nothing
     // commits — Step 2 must preserve this while centralizing filing.
     let (mut engine, _object) = mo_shared_engine();
-    engine.learned_unapplied = true;
+    engine.learn.learned_unapplied = true;
     let modules_before = engine.modules.len();
     let slots_before = engine.plan.slots.len();
     assert_eq!(
@@ -522,7 +522,7 @@ fn merge_ownership_e6_learned_staging_refuses_with_r_riding() {
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
     assert!(
-        engine.learned_unapplied,
+        engine.learn.learned_unapplied,
         "the refused apply leaves the latch set for the ordinary refresh"
     );
     assert_eq!(

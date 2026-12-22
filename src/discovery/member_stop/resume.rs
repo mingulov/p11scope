@@ -224,6 +224,7 @@ impl Engine {
         let attached_now = !hard_refused
             && held.providers.iter().all(|identity| {
                 !self
+                    .learn
                     .pending_learned
                     .iter()
                     .any(|queued| (queued.dev, queued.ino) == *identity)
@@ -260,7 +261,7 @@ impl Engine {
             .staged_keys
             .get(&identity)
             .is_some_and(|key| {
-                self.pinned.rejects(*key) || self.pending_rejected_keys.contains(key)
+                self.pinned.rejects(*key) || self.retire.pending_rejected_keys.contains(key)
             })
     }
 
@@ -278,7 +279,7 @@ impl Engine {
             .staged_keys
             .get(&identity)
             .is_some_and(|key| {
-                self.pinned.supersedes(*key) || self.pending_superseded_keys.contains(key)
+                self.pinned.supersedes(*key) || self.retire.pending_superseded_keys.contains(key)
             })
     }
 
@@ -397,9 +398,10 @@ impl Engine {
     pub(super) fn stop_staged_unattached(&self, session: &dyn EngineSession) -> bool {
         let staged = &self.member_stops.stop_staged;
         !staged.is_empty()
-            && (self.learned_unapplied
+            && (self.learn.learned_unapplied
                 || staged.iter().any(|identity| {
-                    self.pending_learned
+                    self.learn
+                        .pending_learned
                         .iter()
                         .any(|queued| (queued.dev, queued.ino) == *identity)
                         || !self.provider_object_attached(*identity, session)

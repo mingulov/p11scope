@@ -7,7 +7,7 @@ use super::*;
 impl Engine {
     /// Loader-arm attempts driven by inventory.
     pub fn loader_arms(&self) -> u64 {
-        self.loader_arms
+        self.loader.loader_arms
     }
 
     /// A bounded snapshot of committed hooks backed by this Session's exact
@@ -29,7 +29,7 @@ impl Engine {
             let Some(position) = self.views.iter().position(|view| view.id() == spec.view) else {
                 continue;
             };
-            if self.retirement_intents.contains_key(&spec.view)
+            if self.retire.retirement_intents.contains_key(&spec.view)
                 || !self.views[position].still_the_same()
                 || !self
                     .pinned

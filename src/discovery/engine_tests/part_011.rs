@@ -74,22 +74,22 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
     assert!(pending_views.is_empty(), "dispatch does not retire yet");
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(26)),
         "the matched event is assessed at the next settlement point"
     );
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert_eq!(
         settle_leader_exit_view(
-            &mut engine.pending_leader_exit_views,
-            &mut engine.counted_leader_exit_views,
-            &mut engine.task_uprobe_link_losses,
+            &mut engine.leader_exit.pending_leader_exit_views,
+            &mut engine.leader_exit.counted_leader_exit_views,
+            &mut engine.leader_exit.task_uprobe_link_losses,
             ProcessViewId(26),
             engine.views[0].original_exited(),
         ),
         LeaderExitAssessment::LinkLoss
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
 }
 fn exit_record_for(pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -668,7 +668,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7001), pid).expect("track the sleeper");
     engine.views.push(view);
-    engine.next_view_id = 7002;
+    engine.view_ids.next_view_id = 7002;
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -679,7 +679,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     engine.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer_first_seen.contains_key(&pid),
+        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
         "lingering zombie re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -703,7 +703,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7003), pid).expect("track the sleeper");
     engine.views.push(view);
-    engine.next_view_id = 7004;
+    engine.view_ids.next_view_id = 7004;
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -714,7 +714,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     engine.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer_first_seen.contains_key(&pid),
+        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
         "unreadable tracked pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -746,7 +746,7 @@ fn tick_still_marks_running_newcomer_without_view() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the running newcomer is processed, never skipped.
-    let marked = engine.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
     let admitted = engine.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -767,7 +767,7 @@ fn tick_still_marks_unreadable_pid_without_view() {
     engine.proc_root = test_empty_proc_root();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.newcomer_first_seen.contains_key(&pid),
+        engine.newcomer.newcomer_first_seen.contains_key(&pid),
         "unreadable untracked pid must still mark (fail-closed)"
     );
 }
@@ -783,7 +783,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7007), pid).expect("track the sleeper");
     engine.views.push(view);
-    engine.next_view_id = 7008;
+    engine.view_ids.next_view_id = 7008;
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);
@@ -796,7 +796,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     engine.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer_first_seen.contains_key(&pid),
+        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
         "unreadable settled pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -848,7 +848,7 @@ fn initial_kthread_seed_honours_engine_proc_root() {
     engine.proc_root = test_empty_proc_root();
     engine.seed_initial_kernel_threads(&[4242]);
     assert!(
-        !engine.known_kernel_threads.contains_key(&4242),
+        !engine.newcomer.known_kernel_threads.contains_key(&4242),
         "empty proc_root must not seed any kthread"
     );
     let procdir = tempfile::tempdir().expect("fixture proc root");
@@ -857,7 +857,7 @@ fn initial_kthread_seed_honours_engine_proc_root() {
     engine.proc_root = procdir.path().to_path_buf();
     engine.seed_initial_kernel_threads(&[4242]);
     assert_eq!(
-        engine.known_kernel_threads.get(&4242),
+        engine.newcomer.known_kernel_threads.get(&4242),
         Some(&0),
         "non-default proc_root must seed the kthread at origin 0"
     );

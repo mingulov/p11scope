@@ -562,7 +562,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
                 .unwrap_or_else(|error| panic!("{what}: apply failed: {error:#}"));
             let settled = owned.iter().all(|pid| {
                 engine
-                    .unmatched_leader_exit_events
+                    .leader_exit.unmatched_leader_exit_events
                     .iter()
                     .any(|(exit_pid, _)| exit_pid == pid)
             });
@@ -572,7 +572,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "{what}: owned exits unsettled after 90s: ledger has {:?}",
-                engine.unmatched_leader_exit_events
+                engine.leader_exit.unmatched_leader_exit_events
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -756,7 +756,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &further, &mut pending);
     assert_eq!(after_overflow, MAX_SCAN_PIDS as u64 + 1);
     assert_eq!(engine.pid_descendant_gaps(), after_overflow);
-    assert!(engine.cgroup_ingress_overflow);
+    assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
             .counters
@@ -774,7 +774,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
     let mut engine = Engine::empty();
     engine.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
-    engine.selection_bindings.insert(
+    engine.selection.selection_bindings.insert(
         1,
         SelectionBindingFact {
             id: 1,
@@ -791,19 +791,19 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
-    engine.pending_leader_exit_views.insert(ProcessViewId(25));
+    engine.leader_exit.pending_leader_exit_views.insert(ProcessViewId(25));
     engine.request_refresh(std::process::id(), None);
     let mut pending_views = PendingViewRetirements::new();
     let mut additions_allowed = true;
     let mut closure = PauseClosure::new(true);
-    let assessments = engine.pending_leader_exit_views.clone();
+    let assessments = engine.leader_exit.pending_leader_exit_views.clone();
     engine.settle_leader_exit_assessments(
         &assessments,
         &mut pending_views,
         &mut additions_allowed,
         &mut closure,
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     assert!(!additions_allowed);
     assert!(!closure.required_complete());
     assert!(
@@ -818,7 +818,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
         "the live ProcessView remains available for later whole-group exit evidence"
     );
     assert_eq!(
-        engine.selection_bindings[&1].coverage,
+        engine.selection.selection_bindings[&1].coverage,
         SelectionCoverageState::OwnedClosed(generation)
     );
     assert!(
@@ -840,10 +840,10 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
 
     let first = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert!(first.required_complete, "batch N has no settled loss yet");
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert!(
         engine
-            .pending_leader_exit_views
+            .leader_exit.pending_leader_exit_views
             .contains(&ProcessViewId(27))
     );
 
@@ -852,8 +852,8 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
         !second.required_complete,
         "batch N+1 publishes the link loss"
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(
         engine
             .views

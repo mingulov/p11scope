@@ -47,9 +47,9 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     // pin false) files the typed loss gap; a later live process succeeds.
     let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(2);
     record.announced_count = 1;
-    engine.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
     let before = engine.capture_facts().discovery_losses()[3];
@@ -58,7 +58,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
         .expect("a failed announced scan degrades to a loss gap, never fatal");
     let _ = fixture.child.wait();
     assert!(!outcome.required_complete);
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(
         engine.capture_facts().exit_ended_truncations(),
@@ -74,7 +74,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
         "the typed loss gap record (exact equality)"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the settle consumed its scripted exit probe"
     );
     // Later live process still attached and counted.
@@ -108,10 +108,10 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     let losses_before = engine.capture_facts().discovery_losses()[3];
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(
         engine.capture_facts().discovery_losses()[3],
         losses_before,
@@ -147,7 +147,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
             RetirementCause::ExecRefresh,
             &mut pending_views,
         );
-        assert!(engine.pending_loader_scans.is_empty());
+        assert!(engine.loader.pending_loader_scans.is_empty());
         assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
         assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
     }
@@ -160,8 +160,8 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
         assert!(!engine.budget.charge(u64::MAX));
         let before = engine.capture_facts().discovery_losses()[3];
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-        assert!(engine.pending_loader_scans.is_empty());
-        assert_eq!(engine.loader_memory_scan_attempts, 1);
+        assert!(engine.loader.pending_loader_scans.is_empty());
+        assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
         assert_eq!(engine.capture_facts().discovery_losses()[3], before);
         assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
     }
@@ -172,7 +172,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
         let before = engine.capture_facts().discovery_losses()[3];
         engine.settle_terminal_drain();
-        assert!(engine.pending_loader_scans.is_empty());
+        assert!(engine.loader.pending_loader_scans.is_empty());
         assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
         assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
     }
@@ -180,7 +180,7 @@ fn loader_scan_loss_routes_do_not_count_exit_only() {
     {
         let mut engine = Engine::empty();
         for case in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS {
-            engine.pending_loader_scans.insert(
+            engine.loader.pending_loader_scans.insert(
                 PendingLoaderScanKey {
                     view: ProcessViewId(0),
                     context: LoaderContextId::from_case_id(case as u8),
@@ -212,7 +212,7 @@ fn missing_mapping_reject_counts_exit_only_when_proven_exited() {
     record.table_ptr = 0;
     record.announced_count = 0;
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(true))]);
 
@@ -244,9 +244,9 @@ fn missing_mapping_reject_counts_exit_only_when_proven_exited() {
             && skip.reason.contains("no longer resolved to a mapping")
     }));
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the reject consumed its scripted exit probe: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -258,7 +258,7 @@ fn missing_mapping_reject_stays_loss_without_exit_proof() {
     record.table_ptr = 0;
     record.announced_count = 0;
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
 
@@ -286,9 +286,9 @@ fn missing_mapping_reject_stays_loss_without_exit_proof() {
         "the typed reject gap record (exact subject, reason, and cardinality)"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the reject consumed its scripted exit probe: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -306,8 +306,8 @@ fn no_retained_view_reject_counts_exit_only_for_ended_origin() {
     engine.note_ended_loader_origin(&view);
     // Settled removal: the empty view set is the expected end, so the
     // batch processes the late record instead of bailing.
-    engine.expected_target_exit_pending = Some(view.id());
-    assert_eq!(engine.ended_loader_origins.len(), 1);
+    engine.expected_exit.expected_target_exit_pending = Some(view.id());
+    assert_eq!(engine.retire.ended_loader_origins.len(), 1);
 
     let mut late = loader_record_for(context, pid);
     late.hook_ts_ns = admitted_ns;
@@ -350,9 +350,9 @@ fn no_retained_view_reject_stays_loss_without_recorded_origin() {
     let admitted_ns = engine.views[0].admitted_ns();
     let view = engine.views.remove(0);
     engine.note_ended_loader_origin(&view);
-    engine.expected_target_exit_pending = Some(view.id());
+    engine.expected_exit.expected_target_exit_pending = Some(view.id());
     assert!(
-        engine.ended_loader_origins.is_empty(),
+        engine.retire.ended_loader_origins.is_empty(),
         "a live view records no ended origin"
     );
 
@@ -379,8 +379,8 @@ fn no_retained_view_reject_stays_loss_when_hook_predates_admission() {
     fixture.child.wait().unwrap();
     let view = engine.views.remove(0);
     engine.note_ended_loader_origin(&view);
-    engine.expected_target_exit_pending = Some(view.id());
-    assert_eq!(engine.ended_loader_origins.len(), 1);
+    engine.expected_exit.expected_target_exit_pending = Some(view.id());
+    assert_eq!(engine.retire.ended_loader_origins.len(), 1);
 
     let mut stale = loader_record_for(context, pid);
     stale.hook_ts_ns = admitted_ns.saturating_sub(1);
@@ -406,7 +406,7 @@ fn ended_loader_origins_record_only_in_pid_scope() {
     let view = engine.views.remove(0);
     engine.note_ended_loader_origin(&view);
     assert!(
-        engine.ended_loader_origins.is_empty(),
+        engine.retire.ended_loader_origins.is_empty(),
         "system scope records no ended origin"
     );
     assert!(
@@ -441,8 +441,8 @@ fn no_retained_view_reject_stays_loss_for_unknown_pid() {
     fixture.child.wait().unwrap();
     let view = engine.views.remove(0);
     engine.note_ended_loader_origin(&view);
-    engine.expected_target_exit_pending = Some(view.id());
-    assert_eq!(engine.ended_loader_origins.len(), 1);
+    engine.expected_exit.expected_target_exit_pending = Some(view.id());
+    assert_eq!(engine.retire.ended_loader_origins.len(), 1);
 
     let foreign_pid = view.pid().wrapping_add(1);
     let mut late = loader_record_for(context, foreign_pid);
@@ -511,15 +511,15 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
     let mut resolving = record;
     resolving.announced_count = 0;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
 
-    engine.fail_next_loader_memory_scan = true;
+    engine.loader.fail_next_loader_memory_scan = true;
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
     let before = engine.capture_facts().discovery_losses()[3];
-    let scans_before = engine.loader_memory_scan_attempts;
+    let scans_before = engine.loader.loader_memory_scan_attempts;
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![resolving])
         .expect("the batch absorbs the record failure into its outcome");
     assert!(
@@ -527,11 +527,11 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
         "the failing resolving scan stays unresolved"
     );
     assert_eq!(
-        engine.loader_memory_scan_attempts,
+        engine.loader.loader_memory_scan_attempts,
         scans_before + 1,
         "the resolving record attempted its memory scan"
     );
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
     assert_eq!(
@@ -553,9 +553,9 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
         "the zero-state loss keeps its live loss"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the zero-state branch consumed its scripted exit probe: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -609,10 +609,10 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(3);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
-    engine.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
+    engine.loader.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
     engine
-        .pin_probe_script
+        .loader.pin_probe_script
         .borrow_mut()
         .extend([PinProbeAnswer::Exited(Ok(false))]);
     let mut resolving = record;
@@ -623,7 +623,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
         .expect("a failed resolving scan degrades to a loss gap, never fatal");
     let _ = fixture.child.wait();
     assert!(!outcome.required_complete);
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(
         engine.capture_facts().exit_ended_truncations(),
@@ -639,7 +639,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
         "the typed loss gap record (exact equality)"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "the zero-state branch consumed its scripted exit probe"
     );
     // Later live process still attached and counted.
@@ -673,10 +673,10 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     let losses_before = engine.capture_facts().discovery_losses()[3];
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(
         engine.capture_facts().discovery_losses()[3],
         losses_before,
@@ -797,7 +797,7 @@ fn mixed_exit_only_and_real_rejects_leave_comparable_growth() {
     live.table_ptr = 0;
     live.announced_count = 0;
     live.hook_ts_ns += 1;
-    engine.pin_probe_script.borrow_mut().extend([
+    engine.loader.pin_probe_script.borrow_mut().extend([
         PinProbeAnswer::Exited(Ok(true)),
         PinProbeAnswer::Exited(Ok(false)),
     ]);
@@ -820,9 +820,9 @@ fn mixed_exit_only_and_real_rejects_leave_comparable_growth() {
         "one real loss still voids"
     );
     assert!(
-        engine.pin_probe_script.borrow().is_empty(),
+        engine.loader.pin_probe_script.borrow().is_empty(),
         "both rejects consumed their probes: {:?}",
-        engine.pin_probe_script.borrow()
+        engine.loader.pin_probe_script.borrow()
     );
 }
 
@@ -844,7 +844,7 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
     assert_eq!(engine.plan.entries_seen, 0);
     assert!(engine.plan.surfaces.is_empty());
     let binding = engine
-        .selection_bindings
+        .selection.selection_bindings
         .values()
         .next()
         .expect("the newly loader-discovered provider has a selection binding");

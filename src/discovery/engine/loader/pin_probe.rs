@@ -18,7 +18,7 @@ impl Engine {
     /// Pops the next scripted exit answer, if the test armed one. A queued
     /// answer of the other kind is a script/code desync and panics loudly.
     pub(crate) fn pop_pin_probe_exited(&self) -> Option<Result<bool, String>> {
-        let mut script = self.pin_probe_script.borrow_mut();
+        let mut script = self.loader.pin_probe_script.borrow_mut();
         match script.front() {
             None => None,
             Some(PinProbeAnswer::Exited(_)) => {
@@ -39,7 +39,7 @@ impl Engine {
     pub(crate) fn pop_pin_probe_state(
         &self,
     ) -> Option<Option<Result<OriginalGenerationState, String>>> {
-        let mut script = self.pin_probe_script.borrow_mut();
+        let mut script = self.loader.pin_probe_script.borrow_mut();
         match script.front() {
             None => None,
             Some(PinProbeAnswer::State(_)) => {

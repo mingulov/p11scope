@@ -12,17 +12,17 @@ impl Engine {
     /// the number of distinct files a storm opens.
     pub(in crate::discovery::engine) fn note_learned_settled(&mut self, identity: (u64, u64)) {
         const LEARNED_SETTLED_CAP: usize = 8192;
-        if self.learned_settled.len() < LEARNED_SETTLED_CAP
-            || self.learned_settled.contains(&identity)
+        if self.learn.learned_settled.len() < LEARNED_SETTLED_CAP
+            || self.learn.learned_settled.contains(&identity)
         {
-            self.learned_settled.insert(identity);
+            self.learn.learned_settled.insert(identity);
         }
         // A settled wait is over: the retry pre-check below must not
         // treat a later staging of this identity as a deferral retry.
-        self.learned_waited.remove(&identity);
+        self.learn.learned_waited.remove(&identity);
         // A settled pin retry is over too: its count must not leak
         // into a later candidate for a recycled identity.
-        self.learned_pin_retries.remove(&identity);
+        self.learn.learned_pin_retries.remove(&identity);
     }
 
     /// Re-queues one candidate into `pending_learned` under the staging
@@ -34,12 +34,12 @@ impl Engine {
         &mut self,
         candidate: crate::fanotify::LearnedCandidate,
     ) {
-        if self.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+        if self.learn.pending_learned.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
             // Pending is bounded like staging: a provider storm refuses
             // loudly instead of holding fds without bound.
             self.refuse_learned_candidate(candidate);
         } else {
-            self.pending_learned.push(candidate);
+            self.learn.pending_learned.push(candidate);
         }
     }
 
@@ -53,9 +53,10 @@ impl Engine {
         self.note_learned_settled((candidate.dev, candidate.ino));
         self.member_stops
             .note_refused((candidate.dev, candidate.ino));
-        self.learned_load_tally
+        self.learn
+            .learned_load_tally
             .remove(&(candidate.dev, candidate.ino));
-        self.learned_cap_skipped = self.learned_cap_skipped.saturating_add(1);
+        self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_CAP_REASON,
@@ -118,7 +119,7 @@ impl Engine {
     ) {
         self.note_learned_settled(identity);
         self.member_stops.note_refused(identity);
-        self.learned_load_tally.remove(&identity);
+        self.learn.learned_load_tally.remove(&identity);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_REPLACED_DELETED_REASON,
@@ -146,7 +147,7 @@ impl Engine {
             return;
         }
         #[cfg(test)]
-        if let Some(path) = self.learned_unlink_before_pin_for_test.take() {
+        if let Some(path) = self.learn.learned_unlink_before_pin_for_test.take() {
             let _ = std::fs::remove_file(path);
         }
         // Retry pre-check before paying to re-prove: a candidate the
@@ -159,8 +160,8 @@ impl Engine {
         // room the wait lifts and the candidate proves below. First
         // stagings always prove: the wait row comes from the prove
         // path, and a shareable file stages at once.
-        if let Some(maps) = self.learned_waited.get(&identity).copied()
-            && self.handle_table.learned_retry_waits(&maps)
+        if let Some(maps) = self.learn.learned_waited.get(&identity).copied()
+            && self.handles.handle_table.learned_retry_waits(&maps)
         {
             self.requeue_learned_candidate(candidate);
             return;
@@ -215,7 +216,7 @@ impl Engine {
         // identify batch allowance, with each retry recorded on the
         // operator channel. First attempts keep the capture budget
         // (normal accounting).
-        let retrying = self.learned_pin_retries.contains_key(&identity);
+        let retrying = self.learn.learned_pin_retries.contains_key(&identity);
         let mut retry_budget;
         let budget = if retrying {
             retry_budget = CaptureWorkBudget::new(ScanLimits {
@@ -233,7 +234,7 @@ impl Engine {
             prior_objects,
             prior_bytes,
             budget,
-            Filing::Acquire(&mut self.handle_table, DeferredReason::Learned),
+            Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Learned),
         ) {
             Ok(pinning) => pinning,
             Err(error) => {
@@ -260,7 +261,7 @@ impl Engine {
                 self.counters.object_skips.push(skip);
                 self.note_learned_settled(identity);
                 self.member_stops.note_refused(identity);
-                self.learned_load_tally.remove(&identity);
+                self.learn.learned_load_tally.remove(&identity);
                 return;
             }
         };
@@ -299,7 +300,7 @@ impl Engine {
                     candidate.ino,
                     &mut self.budget,
                 );
-                self.learned_waited.insert(identity, maps);
+                self.learn.learned_waited.insert(identity, maps);
                 self.requeue_learned_candidate(candidate);
                 return;
             }
@@ -331,17 +332,18 @@ impl Engine {
                 .iter()
                 .any(|skip| skip.reason.contains(LEARNED_PIN_RETRY_REASON));
             let retries = self
+                .learn
                 .learned_pin_retries
                 .get(&identity)
                 .copied()
                 .unwrap_or(0);
             let retry = transient
-                && !self.learned_finalize
+                && !self.learn.learned_finalize
                 && retries < LEARNED_PIN_RETRIES
-                && (self.learned_pin_retries.contains_key(&identity)
-                    || self.learned_pin_retries.len() < LEARNED_PIN_RETRY_CAP);
+                && (self.learn.learned_pin_retries.contains_key(&identity)
+                    || self.learn.learned_pin_retries.len() < LEARNED_PIN_RETRY_CAP);
             if retry {
-                self.learned_pin_retries.insert(identity, retries + 1);
+                self.learn.learned_pin_retries.insert(identity, retries + 1);
                 // The transient race, requeued unfiled: name it so a
                 // host cell that recovers still shows the race fired
                 // (a silent staging leaves no other trace of it).
@@ -360,7 +362,7 @@ impl Engine {
                 self.requeue_learned_candidate(candidate);
                 return;
             }
-            self.learned_pin_retries.remove(&identity);
+            self.learn.learned_pin_retries.remove(&identity);
             // Name each filed prearm refusal like the whole-budget arm
             // above; rows from other families keep their own channels.
             for skip in &pinning.skipped {
@@ -375,11 +377,12 @@ impl Engine {
             self.note_object_skips(std::mem::take(&mut pinning.skipped));
             self.note_learned_settled(identity);
             self.member_stops.note_refused(identity);
-            self.learned_load_tally.remove(&identity);
+            self.learn.learned_load_tally.remove(&identity);
             return;
         }
         self.note_object_skips(std::mem::take(&mut pinning.skipped));
         let loads = self
+            .learn
             .learned_load_tally
             .remove(&identity)
             .map(|tally| tally.len() as u64)
@@ -436,7 +439,8 @@ impl Engine {
                     // (same key; same spelling for fanotify, any spelling
                     // for run-learned): keep their input, and only add the
                     // loader note the drain observed.
-                    self.learned_notes
+                    self.learn
+                        .learned_notes
                         .entry(input.key)
                         .or_insert_with(|| note.clone());
                     if crate::run::capture_diagnostics_on() {
@@ -464,7 +468,7 @@ impl Engine {
                     continue;
                 }
                 staged.inputs.push(input.clone());
-                self.learned_notes.insert(input.key, note.clone());
+                self.learn.learned_notes.insert(input.key, note.clone());
                 fresh += 1;
                 // A run-learned proof from a still-retained prover over a
                 // scan-covered key stages silently: ordinary discovery
@@ -502,10 +506,11 @@ impl Engine {
                 crate::render::LEARNED_FIRST_RUN_REASON,
             );
         }
-        self.learned_staged_files = self.learned_staged_files.saturating_add(fresh as u64);
-        self.plan_rebuild_stable = false;
-        self.learned_unapplied = true;
-        self.learned_frame_owed = true;
+        self.learn.learned_staged_files =
+            self.learn.learned_staged_files.saturating_add(fresh as u64);
+        self.publish.plan_rebuild_stable = false;
+        self.learn.learned_unapplied = true;
+        self.learn.learned_frame_owed = true;
         // A fresh staging proves a provider mapped in-tree right now:
         // members sitting out a rescan backoff and retained views
         // scanned before the load get a prompt table-proving scan,
@@ -516,7 +521,7 @@ impl Engine {
         // named): every unproven member rescans, every retained
         // view refreshes.
         if self.owned_run_pid.is_some() && matches!(self.scope, Scope::Cgroup { .. }) {
-            for entry in self.owned_watch_unproven.values_mut() {
+            for entry in self.owned_watch.owned_watch_unproven.values_mut() {
                 entry.unproductive = 0;
                 entry.next_eligible_ns = 0;
             }
@@ -539,7 +544,7 @@ impl Engine {
                     "p11scope: learned provider {} stages {} files; {} watch members and {} views owe a prompt rescan",
                     candidate.display_path,
                     fresh,
-                    self.owned_watch_unproven.len(),
+                    self.owned_watch.owned_watch_unproven.len(),
                     pids.len(),
                 );
             }
@@ -568,9 +573,9 @@ impl Engine {
     /// retirement in flight, a pause-owned batch) keep the ordinary
     /// refresh path; a failure likewise leaves the latch set for it.
     pub(crate) fn apply_learned_staging(&mut self, session: &mut dyn EngineSession) {
-        if !self.learned_unapplied
+        if !self.learn.learned_unapplied
             || self.module_only_active()
-            || self.pending_global_retirement.is_some()
+            || self.retire.pending_global_retirement.is_some()
             || self.pause_owned_batch
             || self.continuity_deferred
         {

@@ -183,7 +183,7 @@ fn initial_export_route_from_seed(
     ];
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.views.push(view);
     let candidate = engine
         .live_candidate(pins, vec![module], Vec::new())
@@ -264,7 +264,7 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     assert_eq!(
         engine.plan.provisional_objects().count(),
         1,
@@ -273,10 +273,10 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
     let mut consistent = record;
     consistent.announced_count = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "the drain retires the deferred scan"
     );
     assert_eq!(
@@ -363,7 +363,7 @@ fn e1_owned_pending_seed_mapped_without_typed_table() {
         "the setup seeds exactly one object"
     );
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "no loader scan may mask the seed exit"
     );
     assert!(
@@ -396,7 +396,7 @@ fn e2_owned_pending_static_slots_without_live_return() {
         "static slots carry no live return"
     );
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "no loader scan may mask the seed exit"
     );
     assert!(engine.owned_publication_pending(pid));
@@ -415,7 +415,7 @@ fn e3_owned_pending_cleared_by_typed_live_return() {
         "the seed is still placed: the live return clears it, not absorption"
     );
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "no loader scan may mask the seed exit"
     );
     assert!(!engine.owned_publication_pending(pid));
@@ -602,7 +602,7 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
             &mut Vec::new(),
         )
         .unwrap();
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     assert_eq!(
         engine.plan.provisional_objects().count(),
         1,
@@ -620,7 +620,7 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
         0,
         "retirement closes the seed exit"
     );
-    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     assert!(
         engine.owned_publication_pending(pid),
         "the scan alone holds pending"
@@ -648,17 +648,17 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
     let mut consistent = add;
     consistent.announced_count = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(
-        engine.pending_loader_scans.len(),
+        engine.loader.pending_loader_scans.len(),
         1,
         "an empty budget leaves the scan pending"
     );
     assert!(engine.owned_publication_pending(pid));
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
-    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(
         engine.plan.provisional_objects().count(),
         1,
@@ -690,7 +690,7 @@ fn e10_owned_pending_seed_object_only_in_foreign_view() {
         "the seed stays in the plan while its object leaves the owned views"
     );
     assert!(
-        engine.pending_loader_scans.is_empty(),
+        engine.loader.pending_loader_scans.is_empty(),
         "no loader scan may mask the mapped-views exit"
     );
     assert!(
@@ -711,22 +711,22 @@ fn assert_publishing_kind_marks_unpaused(
     kind_name: &str,
     view_id: ProcessViewId,
 ) {
-    engine.unpaused_loader_views.clear();
+    engine.loader.unpaused_loader_views.clear();
     let other = ProcessView::open(view_id, std::process::id()).unwrap();
     let other_pid = other.pid();
     engine.views.push(other);
-    assert!(!engine.unpaused_loader_views.contains(&view_id));
-    assert!(!engine.paused_loader_views.contains(&view_id));
+    assert!(!engine.loader.unpaused_loader_views.contains(&view_id));
+    assert!(!engine.loader.paused_loader_views.contains(&view_id));
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = kind;
     record.pid_tgid = u64::from(other_pid) << 32;
     mark(engine, &record);
     assert!(
-        engine.unpaused_loader_views.contains(&view_id),
+        engine.loader.unpaused_loader_views.contains(&view_id),
         "an unheld {kind_name} marks its views unpaused"
     );
     assert!(
-        !engine.paused_loader_views.contains(&view_id),
+        !engine.loader.paused_loader_views.contains(&view_id),
         "a {kind_name} never marks paused"
     );
 }

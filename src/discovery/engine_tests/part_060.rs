@@ -287,7 +287,7 @@ fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
     let _lost_guard = spawn_execed_sleep();
     let lost = _lost_guard.pid();
     let lost_view = ProcessView::open(ProcessViewId(4), lost).unwrap();
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     let lost_module = child_provider_modules(&lost_view)[1].clone();
     let lost_pins = pin_test_modules(&lost_view, std::slice::from_ref(&lost_module));
     engine.views.push(lost_view);
@@ -349,7 +349,7 @@ fn u07_replay(
     session: &mut ScriptedSession,
     retired: ProcessViewId,
 ) -> (ApplyOutcome, bool) {
-    engine.pending_retirements.insert(retired);
+    engine.retire.pending_retirements.insert(retired);
     let mut additions = true;
     let outcome = engine.replay_pending_conservative(
         session,
@@ -374,7 +374,7 @@ fn a_refused_conservative_replay_closes_the_tick() {
     assert!(outcome.refused(), "the preflight refused the replay");
     assert!(!additions, "a refused replay closes the tick");
     assert_eq!(
-        engine.pending_retirements,
+        engine.retire.pending_retirements,
         [retired].into_iter().collect(),
         "the refused retirement stays queued"
     );
@@ -442,7 +442,7 @@ fn a_conservative_replay_that_cannot_be_rebuilt_closes_the_tick() {
     assert!(outcome.refused(), "nothing was applied");
     assert!(!additions, "an unrebuildable replay closes the tick");
     assert_eq!(
-        engine.pending_retirements,
+        engine.retire.pending_retirements,
         [retired].into_iter().collect(),
         "the retirement stays queued"
     );
@@ -477,7 +477,7 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
     assert!(outcome.refused(), "nothing was applied");
     assert!(!additions, "an inapplicable replay closes the tick");
     assert_eq!(
-        engine.pending_retirements,
+        engine.retire.pending_retirements,
         [retired].into_iter().collect(),
         "the retirement stays queued"
     );
@@ -499,10 +499,10 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
 #[test]
 fn view_id_ceiling_follows_max_scan_pids() {
     let mut engine = Engine::empty();
-    engine.max_scan_pids = 300;
-    engine.next_view_id = 256;
+    engine.turnover.max_scan_pids = 300;
+    engine.view_ids.next_view_id = 256;
     assert!(engine.allocate_view_id().is_ok());
-    engine.max_scan_pids = 256;
+    engine.turnover.max_scan_pids = 256;
     assert!(engine.allocate_view_id().is_err());
 }
 
@@ -512,9 +512,9 @@ fn view_id_ceiling_follows_max_scan_pids() {
 #[test]
 fn retain_view_id_advances_the_floor_and_names_the_ceiling() {
     let mut engine = Engine::empty();
-    engine.max_scan_pids = 2;
+    engine.turnover.max_scan_pids = 2;
     engine.retain_view_id(ProcessViewId(1)).unwrap();
-    assert_eq!(engine.next_view_id, 2);
+    assert_eq!(engine.view_ids.next_view_id, 2);
     assert!(engine.allocate_view_id().is_err());
     let error = engine.retain_view_id(ProcessViewId(2)).unwrap_err();
     assert_eq!(

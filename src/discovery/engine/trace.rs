@@ -15,27 +15,29 @@ impl Engine {
             return run(self, session, &mut TraceWorkTicket::default());
         };
         if self
+            .trace
             .trace_owner
             .as_ref()
             .is_some_and(|owner| !owner.same_allocation(&proof))
         {
             return run(self, session, &mut TraceWorkTicket::default());
         }
-        if let Some(active) = &self.trace_active {
+        if let Some(active) = &self.trace.trace_active {
             return run(self, session, &mut active.clone());
         }
-        self.trace_owner = Some(proof.clone());
-        let prior_deadline = self.trace_frame_deadline_ns;
+        self.trace.trace_owner = Some(proof.clone());
+        let prior_deadline = self.trace.trace_frame_deadline_ns;
         let mut work = TraceWorkTicket::default();
         if let Some(start) = proof.now()
-            && let Some(frame) = start.checked_add(self.frame_work_budget_ns)
+            && let Some(frame) = start.checked_add(self.frame.frame_work_budget_ns)
             && let Some(proof_end) = start.checked_add(5_000_000)
         {
             let frame = prior_deadline.map_or(frame, |prior| prior.min(frame));
             let frame = self
+                .frame
                 .frame_deadline_ns
                 .map_or(frame, |prior| prior.min(frame));
-            self.trace_frame_deadline_ns = Some(frame);
+            self.trace.trace_frame_deadline_ns = Some(frame);
             work = TraceWorkTicket::new(
                 proof.clone(),
                 start,
@@ -46,18 +48,18 @@ impl Engine {
         } else {
             proof.invalidate_cgroup_work();
         }
-        self.trace_active = Some(work.clone());
+        self.trace.trace_active = Some(work.clone());
         let result = run(self, session, &mut work);
         work.close();
-        self.trace_active = None;
-        self.trace_frame_deadline_ns = prior_deadline;
+        self.trace.trace_active = None;
+        self.trace.trace_frame_deadline_ns = prior_deadline;
         result
     }
 
     pub(super) fn drop_trace_seed(&mut self, id: SeedId) {
-        if let Some(candidate) = self.trace_seeds.remove(&id) {
-            if self.trace_by_view.get(&candidate.body.view_id()) == Some(&id) {
-                self.trace_by_view.remove(&candidate.body.view_id());
+        if let Some(candidate) = self.trace.trace_seeds.remove(&id) {
+            if self.trace.trace_by_view.get(&candidate.body.view_id()) == Some(&id) {
+                self.trace.trace_by_view.remove(&candidate.body.view_id());
             }
             // No ledger guard is held while dropping the sole reservation.
             drop(candidate);
@@ -68,16 +70,18 @@ impl Engine {
         use std::ops::Bound::{Excluded, Unbounded};
         match cursor {
             Some(id) => self
+                .trace
                 .trace_seeds
                 .range((Excluded(id), Unbounded))
                 .next()
                 .map(|(id, _)| *id),
-            None => self.trace_seeds.keys().next().copied(),
+            None => self.trace.trace_seeds.keys().next().copied(),
         }
     }
 
     pub(super) fn trace_provider_associated(&self, view: &ProcessView) -> bool {
-        self.trace_provider_views
+        self.trace
+            .trace_provider_views
             .get(&view.id())
             .is_some_and(|admission| admission.same_allocation(&view.view_admission()))
     }
@@ -95,22 +99,27 @@ impl Engine {
             return Ok(None);
         }
         if !matches!(self.scope, Scope::System) || proof.is_cgroup() {
-            return Ok(Some((self.trace_view_cursor % self.views.len(), false)));
+            return Ok(Some((
+                self.trace.trace_view_cursor % self.views.len(),
+                false,
+            )));
         }
-        if self.trace_provider_turn {
-            let mut cursor = self.trace_provider_cursor;
-            let mut remaining = self.trace_provider_views.len();
+        if self.trace.trace_provider_turn {
+            let mut cursor = self.trace.trace_provider_cursor;
+            let mut remaining = self.trace.trace_provider_views.len();
             while remaining != 0 {
                 work.check(proof)?;
                 let next = cursor
                     .and_then(|id| {
-                        self.trace_provider_views
+                        self.trace
+                            .trace_provider_views
                             .range((Excluded(id), Unbounded))
                             .next()
                             .map(|(id, _)| *id)
                     })
                     .or_else(|| {
-                        self.trace_provider_views
+                        self.trace
+                            .trace_provider_views
                             .first_key_value()
                             .map(|(id, _)| *id)
                     });
@@ -123,23 +132,26 @@ impl Engine {
                 }
                 // A stale/reused ID or vanished association is only a discarded
                 // hint. Pruning progresses even if this ticket later expires.
-                self.trace_provider_views.remove(&id);
+                self.trace.trace_provider_views.remove(&id);
                 cursor = Some(id);
                 remaining -= 1;
             }
         }
         work.check(proof)?;
-        Ok(Some((self.trace_view_cursor % self.views.len(), false)))
+        Ok(Some((
+            self.trace.trace_view_cursor % self.views.len(),
+            false,
+        )))
     }
 
     pub(super) fn advance_trace_phase(&mut self) {
-        self.trace_phase = match self.trace_phase {
+        self.trace.trace_phase = match self.trace.trace_phase {
             TracePhase::Arming => TracePhase::Health,
             TracePhase::Health => TracePhase::Settlement,
             TracePhase::Settlement => TracePhase::Seeding,
             TracePhase::Seeding => TracePhase::Arming,
         };
-        self.trace_phase_visits = 0;
+        self.trace.trace_phase_visits = 0;
     }
 
     pub(crate) fn service_trace_images(
@@ -155,10 +167,12 @@ impl Engine {
             return progress;
         };
         let owned = self
+            .trace
             .trace_active
             .as_ref()
             .is_some_and(|active| active.same_allocation(work))
             || self
+                .trace
                 .trace_terminal
                 .as_ref()
                 .is_some_and(|terminal| terminal.same_allocation(work));
@@ -181,14 +195,14 @@ impl Engine {
                 progress.deferred += 1;
                 break;
             }
-            match self.trace_phase {
+            match self.trace.trace_phase {
                 TracePhase::Arming => {
-                    if self.trace_phase_visits >= 8 {
+                    if self.trace.trace_phase_visits >= 8 {
                         self.advance_trace_phase();
                         continue;
                     }
-                    let Some(id) = self.next_trace_seed(self.trace_arm_cursor) else {
-                        self.trace_arm_cursor = None;
+                    let Some(id) = self.next_trace_seed(self.trace.trace_arm_cursor) else {
+                        self.trace.trace_arm_cursor = None;
                         self.advance_trace_phase();
                         continue;
                     };
@@ -199,9 +213,13 @@ impl Engine {
                     progress.visited += 1;
                     // An attempted confirmation consumes its fair phase turn,
                     // including when the original-pin read later defers.
-                    self.trace_arm_cursor = Some(id);
-                    self.trace_phase_visits += 1;
-                    let candidate = self.trace_seeds.get_mut(&id).expect("visited candidate");
+                    self.trace.trace_arm_cursor = Some(id);
+                    self.trace.trace_phase_visits += 1;
+                    let candidate = self
+                        .trace
+                        .trace_seeds
+                        .get_mut(&id)
+                        .expect("visited candidate");
                     let result = match &mut candidate.body {
                         TraceCandidateBody::Cgroup(registration) => self
                             .views
@@ -209,9 +227,9 @@ impl Engine {
                             .ok_or(TraceWorkError::Unknown(TraceProofUnknown::TargetGone))
                             .and_then(|view| {
                                 let status = proof.cgroup_status(registration, view, work)?;
-                                self.trace_needs_health |= status.needs_health;
+                                self.trace.trace_needs_health |= status.needs_health;
                                 if status.needs_health {
-                                    self.trace_health_seed = Some(id);
+                                    self.trace.trace_health_seed = Some(id);
                                 }
                                 match status.action {
                                     CgroupAction::Sample => {
@@ -253,7 +271,7 @@ impl Engine {
                                         })
                                 }
                                 Ok((false, needs_health)) => {
-                                    self.trace_needs_health |= needs_health;
+                                    self.trace.trace_needs_health |= needs_health;
                                     Ok(())
                                 }
                                 Err(reason) => Err(reason.into()),
@@ -266,7 +284,7 @@ impl Engine {
                             break;
                         }
                         Err(TraceWorkError::Unknown(reason)) => {
-                            let redirect = self.trace_seeds.get(&id).and_then(|candidate| {
+                            let redirect = self.trace.trace_seeds.get(&id).and_then(|candidate| {
                                 if let TraceCandidateBody::Cgroup(registration) = &candidate.body {
                                     self.views.get(candidate.position).and_then(|view| {
                                         proof
@@ -284,12 +302,13 @@ impl Engine {
                                 // Drop an old handle before installing the replacement:
                                 // its detach cannot erase a newly installed alias.
                                 self.drop_trace_seed(target);
-                                self.trace_by_view.insert(body.view_id(), target);
-                                self.trace_seeds
+                                self.trace.trace_by_view.insert(body.view_id(), target);
+                                self.trace
+                                    .trace_seeds
                                     .insert(target, TraceCandidate { body, position });
                                 continue;
                             }
-                            if let Some(candidate) = self.trace_seeds.get_mut(&id)
+                            if let Some(candidate) = self.trace.trace_seeds.get_mut(&id)
                                 && let TraceCandidateBody::Cgroup(registration) =
                                     &mut candidate.body
                                 && !matches!(
@@ -305,22 +324,22 @@ impl Engine {
                             }
                         }
                         Ok(()) => {
-                            if let Some(candidate) = self.trace_seeds.get(&id)
+                            if let Some(candidate) = self.trace.trace_seeds.get(&id)
                                 && let Some(view) = self.views.get(candidate.position)
                             {
                                 match &candidate.body {
                                     TraceCandidateBody::PidSystem(seed) => {
                                         if let Ok((_, needs)) = proof.seed_status(seed, view) {
-                                            self.trace_needs_health |= needs;
+                                            self.trace.trace_needs_health |= needs;
                                         }
                                     }
                                     TraceCandidateBody::Cgroup(registration) => {
                                         if let Ok(status) =
                                             proof.cgroup_status(registration, view, work)
                                         {
-                                            self.trace_needs_health |= status.needs_health;
+                                            self.trace.trace_needs_health |= status.needs_health;
                                             if status.needs_health {
-                                                self.trace_health_seed = Some(id);
+                                                self.trace.trace_health_seed = Some(id);
                                             }
                                         }
                                     }
@@ -354,7 +373,9 @@ impl Engine {
                             Ok(None) => {}
                         }
                     }
-                    if (self.trace_needs_health || baseline_needed) && !work.health_attempted() {
+                    if (self.trace.trace_needs_health || baseline_needed)
+                        && !work.health_attempted()
+                    {
                         let result = if proof.is_cgroup() {
                             if work.visit(proof).is_err() {
                                 progress.deferred += 1;
@@ -363,8 +384,8 @@ impl Engine {
                             progress.visited += 1;
                             // A saved demand is only a cursor into charged state.
                             // Revalidate it before any shared health syscall.
-                            let demand = self.trace_health_seed.and_then(|id| {
-                                self.trace_seeds.get(&id).and_then(|candidate| {
+                            let demand = self.trace.trace_health_seed.and_then(|id| {
+                                self.trace.trace_seeds.get(&id).and_then(|candidate| {
                                     self.views.get(candidate.position).and_then(|view| {
                                         if let TraceCandidateBody::Cgroup(registration) =
                                             &candidate.body
@@ -398,20 +419,20 @@ impl Engine {
                                 break;
                             }
                             _ => {
-                                self.trace_needs_health = false;
-                                self.trace_health_seed = None;
+                                self.trace.trace_needs_health = false;
+                                self.trace.trace_health_seed = None;
                             }
                         }
                     }
                     self.advance_trace_phase();
                 }
                 TracePhase::Settlement => {
-                    if self.trace_phase_visits >= 8 {
+                    if self.trace.trace_phase_visits >= 8 {
                         self.advance_trace_phase();
                         continue;
                     }
-                    let Some(id) = self.next_trace_seed(self.trace_settle_cursor) else {
-                        self.trace_settle_cursor = None;
+                    let Some(id) = self.next_trace_seed(self.trace.trace_settle_cursor) else {
+                        self.trace.trace_settle_cursor = None;
                         self.advance_trace_phase();
                         continue;
                     };
@@ -420,7 +441,7 @@ impl Engine {
                         break;
                     }
                     progress.visited += 1;
-                    let candidate = &self.trace_seeds[&id];
+                    let candidate = &self.trace.trace_seeds[&id];
                     let result = self
                         .views
                         .get(candidate.position)
@@ -438,14 +459,15 @@ impl Engine {
                     match result {
                         Ok(true) => {
                             let candidate = self
+                                .trace
                                 .trace_seeds
                                 .remove(&id)
                                 .expect("visited retained candidate");
                             let position = candidate.position;
                             match candidate.body {
                                 TraceCandidateBody::PidSystem(seed) => {
-                                    if self.trace_by_view.get(&seed.view_id()) == Some(&id) {
-                                        self.trace_by_view.remove(&seed.view_id());
+                                    if self.trace.trace_by_view.get(&seed.view_id()) == Some(&id) {
+                                        self.trace.trace_by_view.remove(&seed.view_id());
                                     }
                                     if let Ok(verified) =
                                         proof.verified(seed, &self.views[position])
@@ -461,7 +483,7 @@ impl Engine {
                                         work,
                                     ) {
                                         Ok((verified, interest)) => {
-                                            self.trace_seeds.insert(
+                                            self.trace.trace_seeds.insert(
                                                 id,
                                                 TraceCandidate {
                                                     body: TraceCandidateBody::Accepted(interest),
@@ -475,7 +497,7 @@ impl Engine {
                                             if let TraceWorkError::Unknown(reason) = error {
                                                 proof.park_cgroup(&mut registration, reason);
                                             }
-                                            self.trace_seeds.insert(
+                                            self.trace.trace_seeds.insert(
                                                 id,
                                                 TraceCandidate {
                                                     body: TraceCandidateBody::Cgroup(registration),
@@ -497,11 +519,14 @@ impl Engine {
                         Err(TraceWorkError::Unknown(_)) => self.drop_trace_seed(id),
                         Ok(false) => {}
                     }
-                    self.trace_settle_cursor = Some(id);
-                    self.trace_phase_visits += 1;
+                    self.trace.trace_settle_cursor = Some(id);
+                    self.trace.trace_phase_visits += 1;
                 }
                 TracePhase::Seeding => {
-                    if work.terminal() || self.views.is_empty() || self.trace_phase_visits >= 8 {
+                    if work.terminal()
+                        || self.views.is_empty()
+                        || self.trace.trace_phase_visits >= 8
+                    {
                         self.advance_trace_phase();
                         break;
                     }
@@ -523,9 +548,10 @@ impl Engine {
                     };
                     let view = &self.views[position];
                     let eligible = if proof.is_cgroup() {
-                        self.trace_by_view
+                        self.trace
+                            .trace_by_view
                             .get(&view.id())
-                            .and_then(|id| self.trace_seeds.get(id))
+                            .and_then(|id| self.trace.trace_seeds.get(id))
                             .is_none_or(|candidate| match &candidate.body {
                                 TraceCandidateBody::Accepted(interest) => proof
                                     .cgroup_interest_status(interest, view)
@@ -533,26 +559,27 @@ impl Engine {
                                 _ => false,
                             })
                     } else {
-                        !self.trace_by_view.contains_key(&view.id()) && proof.can_seed(view).is_ok()
+                        !self.trace.trace_by_view.contains_key(&view.id())
+                            && proof.can_seed(view).is_ok()
                     };
                     if eligible && !proof.is_cgroup() && !proof.has_baseline() {
                         // The baseline read retains this eligible view for its
                         // capacity recheck; no sample attempt has begun yet.
-                        self.trace_phase = TracePhase::Health;
-                        self.trace_phase_visits = 0;
+                        self.trace.trace_phase = TracePhase::Health;
+                        self.trace.trace_phase_visits = 0;
                         progress.deferred += 1;
                         break;
                     }
                     // Charge the fair slot before a sample can overrun. Partial
                     // samples roll back; this view is retried on a later pass.
-                    let prior_provider_cursor = self.trace_provider_cursor;
+                    let prior_provider_cursor = self.trace.trace_provider_cursor;
                     if provider {
-                        self.trace_provider_cursor = Some(view.id());
+                        self.trace.trace_provider_cursor = Some(view.id());
                     } else {
-                        self.trace_view_cursor = (position + 1) % self.views.len();
+                        self.trace.trace_view_cursor = (position + 1) % self.views.len();
                     }
-                    self.trace_provider_turn = !provider;
-                    self.trace_phase_visits += 1;
+                    self.trace.trace_provider_turn = !provider;
+                    self.trace.trace_phase_visits += 1;
                     if eligible {
                         let result = if proof.is_cgroup() {
                             proof
@@ -566,8 +593,9 @@ impl Engine {
                         match result {
                             Ok(body) => {
                                 let id = body.id();
-                                self.trace_by_view.insert(view.id(), id);
-                                self.trace_seeds
+                                self.trace.trace_by_view.insert(view.id(), id);
+                                self.trace
+                                    .trace_seeds
                                     .insert(id, TraceCandidate { body, position });
                                 progress.seeded += 1;
                             }
@@ -585,14 +613,14 @@ impl Engine {
                                     // fresh ordinary ticket. Time/stop/unknown
                                     // failures keep their fair advancement.
                                     if provider {
-                                        self.trace_provider_cursor = prior_provider_cursor;
+                                        self.trace.trace_provider_cursor = prior_provider_cursor;
                                     } else {
-                                        self.trace_view_cursor = position;
+                                        self.trace.trace_view_cursor = position;
                                     }
-                                    self.trace_provider_turn = provider;
+                                    self.trace.trace_provider_turn = provider;
                                 }
-                                if self.trace_phase_visits as usize >= self.views.len()
-                                    || self.trace_phase_visits >= 8
+                                if self.trace.trace_phase_visits as usize >= self.views.len()
+                                    || self.trace.trace_phase_visits >= 8
                                 {
                                     self.advance_trace_phase();
                                 }
@@ -603,7 +631,7 @@ impl Engine {
                         }
                     }
                     // One complete bounded view pass need not revisit a short list.
-                    if self.trace_phase_visits as usize >= self.views.len() {
+                    if self.trace.trace_phase_visits as usize >= self.views.len() {
                         self.advance_trace_phase();
                         break;
                     }
@@ -618,11 +646,11 @@ impl Engine {
         remaining: std::time::Duration,
     ) -> TraceWorkTicket {
         self.note_graph_inputs_mutated();
-        if let Some(ticket) = &self.trace_terminal {
+        if let Some(ticket) = &self.trace.trace_terminal {
             return ticket.clone();
         }
         let mut ticket = TraceWorkTicket::default();
-        if let Some(proof) = &self.trace_owner
+        if let Some(proof) = &self.trace.trace_owner
             && let Some(now) = proof.now()
             && let Ok(ns) = u64::try_from(remaining.as_nanos())
             && let Some(stop) = now.checked_add(ns)
@@ -636,7 +664,7 @@ impl Engine {
                 self.cancel_flag.clone(),
             );
         }
-        self.trace_terminal = Some(ticket.clone());
+        self.trace.trace_terminal = Some(ticket.clone());
         ticket
     }
 }
@@ -750,4 +778,24 @@ pub(super) fn known_heap_table_layout(
         return Some(target_layout(*abi));
     }
     None
+}
+
+pub(super) struct TraceState {
+    pub(super) trace_seeds: BTreeMap<SeedId, TraceCandidate>,
+    pub(super) trace_by_view: BTreeMap<ProcessViewId, SeedId>,
+    pub(super) trace_owner: Option<ProofSession>,
+    pub(super) trace_active: Option<TraceWorkTicket>,
+    /// Inherited frame limit; only with_live_frame activates ordinary deferral.
+    pub(super) trace_frame_deadline_ns: Option<u64>,
+    pub(super) trace_terminal: Option<TraceWorkTicket>,
+    pub(super) trace_phase: TracePhase,
+    pub(super) trace_phase_visits: u32,
+    pub(super) trace_arm_cursor: Option<SeedId>,
+    pub(super) trace_settle_cursor: Option<SeedId>,
+    pub(super) trace_view_cursor: usize,
+    pub(super) trace_provider_views: BTreeMap<ProcessViewId, ViewAdmission>,
+    pub(super) trace_provider_cursor: Option<ProcessViewId>,
+    pub(super) trace_provider_turn: bool,
+    pub(super) trace_needs_health: bool,
+    pub(super) trace_health_seed: Option<SeedId>,
 }

@@ -249,7 +249,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let mut full = fixture.engine();
     full.set_disable_publish_deferral_for_test(true);
     for engine in [&deferred, &full] {
-        let cache = engine.loader_plan_cache.as_ref().unwrap();
+        let cache = engine.publish.loader_plan_cache.as_ref().unwrap();
         assert_eq!(cache.plan.surfaces.len(), 2);
         assert_eq!(engine.plan.surfaces.len(), 3);
     }
@@ -557,7 +557,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     assert_eq!(module.object, full.plan.modules[0].object);
     for engine in [&mut deferred, &mut full] {
         engine
-            .prearm
+            .prearm_watch.prearm
             .install_watch_for_test(module.object, PrearmWatch::new(BTreeSet::new()));
         assert!(engine.has_prearm_watches());
         // Converge both histories on the live watch render first, so the
@@ -691,7 +691,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
-        engine.pressure_selected = Some(PressureSelection {
+        engine.pressure.pressure_selected = Some(PressureSelection {
             pid: 4242,
             serial: 7,
         });
@@ -817,9 +817,9 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
             }
             "selection" => {
                 add_published_loader_planning_state(&mut engine);
-                let (mut key, table) = engine.selection_tables.pop_first().unwrap();
+                let (mut key, table) = engine.selection.selection_tables.pop_first().unwrap();
                 key.view = ProcessViewId(u32::MAX);
-                engine.selection_tables.insert(key, table);
+                engine.selection.selection_tables.insert(key, table);
                 engine.publish_current_capture_facts().unwrap();
             }
             _ => unreachable!(),
@@ -840,7 +840,7 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
         match input {
             "staged" => {
                 assert!(engine.capture_facts.staged.is_some());
-                assert!(engine.loader_plan_cache.is_none());
+                assert!(engine.publish.loader_plan_cache.is_none());
                 engine.capture_facts.rollback_stage();
             }
             "partial" => assert!(
@@ -853,7 +853,7 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
             "scan" => assert_eq!(engine.discovery.scan_ms, 19),
             "corroboration" => assert!(engine.counters.corroboration.is_empty()),
             "fallback" => assert!(engine.counters.manifest_fallbacks.is_empty()),
-            "selection" => assert!(engine.selection_tables.is_empty()),
+            "selection" => assert!(engine.selection.selection_tables.is_empty()),
             _ => unreachable!(),
         }
     }

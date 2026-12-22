@@ -48,7 +48,7 @@ impl Engine {
         {
             request.deferred_rearm = None;
         }
-        self.loader_arms = self.loader_arms.saturating_add(1);
+        self.loader.loader_arms = self.loader.loader_arms.saturating_add(1);
         let named = matches!(self.scope, Scope::Pid(_));
         let result = self.arm_loader_for_view(position, session, additions_allowed, pending_views);
         let generation_valid = self
@@ -56,8 +56,8 @@ impl Engine {
             .get(position)
             .is_some_and(|view| view.id() == view_id && view.still_the_same());
         #[cfg(test)]
-        let generation_valid =
-            generation_valid && !std::mem::take(&mut self.lose_generation_after_arm_for_test);
+        let generation_valid = generation_valid
+            && !std::mem::take(&mut self.loader.lose_generation_after_arm_for_test);
         let outcome =
             match loader_arm_outcome(generation_valid, result, attribution::global_ledger()) {
                 // A group in its final exit fails its arm reads (`ENOENT` on

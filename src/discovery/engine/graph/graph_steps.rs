@@ -61,13 +61,13 @@ impl Engine {
                             malformed,
                         },
                     );
-                    self.frame_fresh_blocked = false;
+                    self.frame.frame_fresh_blocked = false;
                     return Ok((records, malformed, false));
                 }
             }
         }
         let fresh_blocked = !observed_empty;
-        self.frame_fresh_blocked = fresh_blocked;
+        self.frame.frame_fresh_blocked = fresh_blocked;
         Ok((records, malformed, fresh_blocked))
     }
     /// One graph credit (§1.6, §1.9): takes the boxed graph, steps exactly
@@ -82,6 +82,7 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
     ) -> GraphService {
         let mut graph = self
+            .graph
             .collected_graph
             .take()
             .expect("a collected graph is stepped only while boxed");
@@ -92,7 +93,7 @@ impl Engine {
             graph.verdict,
             Some(Verdict::RefusedUntouched | Verdict::RefusedRetained)
         ) {
-            self.collected_graph = Some(graph);
+            self.graph.collected_graph = Some(graph);
             return GraphService::default();
         }
         let service = self.step_graph_inner(session, q, reserve, collect, &mut graph);
@@ -113,8 +114,8 @@ impl Engine {
             // graph, and report `changed` only after Install.
             let installed = graph.installed;
             if let Some(mut handoff) = graph.handoff.take() {
-                handoff.prev = self.retired_files.take();
-                self.retired_files = Some(handoff);
+                handoff.prev = self.graph.retired_files.take();
+                self.graph.retired_files = Some(handoff);
             }
             GraphService {
                 changed: installed,
@@ -122,7 +123,7 @@ impl Engine {
                 named_generation_lost: false,
             }
         } else {
-            self.collected_graph = Some(graph);
+            self.graph.collected_graph = Some(graph);
             service
         }
     }
@@ -156,11 +157,12 @@ impl Engine {
                 | GraphPhase::NativePrepare
                 | GraphPhase::NativeBegin
                 | GraphPhase::NativePoll
-        ) && self.graph_inputs_epoch != graph.epoch
+        ) && self.graph.graph_inputs_epoch != graph.epoch
         {
             if graph.mutated {
                 graph.verdict = Some(Verdict::RefusedRetained);
-                self.collected_graph_refusal
+                self.graph
+                    .collected_graph_refusal
                     .get_or_insert("native ownership uncertain");
             } else {
                 self.refuse_graph_before_native(graph);
@@ -170,7 +172,7 @@ impl Engine {
         match graph.phase {
             GraphPhase::Intake => self.step_graph_intake(graph),
             GraphPhase::Freeze => {
-                graph.epoch = self.graph_inputs_epoch;
+                graph.epoch = self.graph.graph_inputs_epoch;
                 graph.pins_revision = self.pinned.revision();
                 graph.plan_slots = self.plan.slots.len();
                 graph.phase = GraphPhase::Selection;
@@ -202,8 +204,9 @@ impl Engine {
     ) -> GraphService {
         use std::ops::Bound::{Excluded, Unbounded};
         let next = match graph.intake_after {
-            None => self.retirement_intents.keys().next().copied(),
+            None => self.retire.retirement_intents.keys().next().copied(),
             Some(after) => self
+                .retire
                 .retirement_intents
                 .range((Excluded(after), Unbounded))
                 .next()
@@ -232,23 +235,24 @@ impl Engine {
         graph.intake_after = Some(view);
         #[cfg(test)]
         {
-            self.collected_intake_intents = self.collected_intake_intents.saturating_add(1);
+            self.graph.collected_intake_intents =
+                self.graph.collected_intake_intents.saturating_add(1);
         }
-        let Some(cause) = self.retirement_intents.get(&view).copied() else {
+        let Some(cause) = self.retire.retirement_intents.get(&view).copied() else {
             // Unreachable: the barrier fences dispatch while a graph exists,
             // so intents only leave through Intake and Consume.
             return idle;
         };
         if self.views.iter().all(|owner| owner.id() != view) {
             // No ProcessView: drop the intent now; no ID release at Q.
-            self.retirement_intents.remove(&view);
-            self.ready_expected_removals.remove(&view);
+            self.retire.retirement_intents.remove(&view);
+            self.retire.ready_expected_removals.remove(&view);
             return idle;
         }
         if cause == RetirementCause::ExecRefresh {
             // OD-3: an exec refresh observed before the terminal stop is not
             // rescanned. The view stays.
-            self.retirement_intents.remove(&view);
+            self.retire.retirement_intents.remove(&view);
             self.mark_partial(
                 "live discovery lifecycle",
                 "an exec refresh observed before the terminal stop was not rescanned",
@@ -260,7 +264,7 @@ impl Engine {
             .iter()
             .find(|owner| owner.id() == view)
             .expect("view presence checked above");
-        let ready = if self.ready_expected_removals.contains(&view)
+        let ready = if self.retire.ready_expected_removals.contains(&view)
             && cause == RetirementCause::ExpectedRemoval
         {
             Ok(true)
@@ -285,8 +289,9 @@ impl Engine {
         if graph.sel_storage.is_none() {
             // Count pass: walk both sets without inserting.
             if let Some(next) = match graph.sel_after_view {
-                None => self.pending_retirements.first().copied(),
+                None => self.retire.pending_retirements.first().copied(),
                 Some(after) => self
+                    .retire
                     .pending_retirements
                     .range((Excluded(after), Unbounded))
                     .next()
@@ -297,8 +302,9 @@ impl Engine {
                 return Self::graph_idle(true);
             }
             if let Some(next) = match graph.sel_after_key {
-                None => self.pending_rejected_keys.first().copied(),
+                None => self.retire.pending_rejected_keys.first().copied(),
                 Some(after) => self
+                    .retire
                     .pending_rejected_keys
                     .range((Excluded(after), Unbounded))
                     .next()
@@ -326,8 +332,9 @@ impl Engine {
         }
         // Insert pass: the reservation precedes every insert.
         if let Some(next) = match graph.sel_after_view {
-            None => self.pending_retirements.first().copied(),
+            None => self.retire.pending_retirements.first().copied(),
             Some(after) => self
+                .retire
                 .pending_retirements
                 .range((Excluded(after), Unbounded))
                 .next()
@@ -338,8 +345,9 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if let Some(next) = match graph.sel_after_key {
-            None => self.pending_rejected_keys.first().copied(),
+            None => self.retire.pending_rejected_keys.first().copied(),
             Some(after) => self
+                .retire
                 .pending_rejected_keys
                 .range((Excluded(after), Unbounded))
                 .next()

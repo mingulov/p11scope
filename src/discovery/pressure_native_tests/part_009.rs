@@ -33,7 +33,7 @@ fn kill_quantum_post_covers_kill_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine.counters.object_skips.push(row());
     // Normal sighting below capacity latches clean.
     fill_refresh_queue(&mut engine, head_pid, 200, false, 5_000_000);
@@ -58,7 +58,7 @@ fn kill_quantum_post_covers_kill_service() {
         engine
             .views
             .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-        engine.next_view_id = 2;
+        engine.view_ids.next_view_id = 2;
         engine.counters.object_skips.push(row());
         fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
         let floor = engine.refresh_queue.refresh_ledger().len();
@@ -85,7 +85,7 @@ fn kill_quantum_post_covers_kill_service() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
     let out = kill_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted, false);
@@ -101,7 +101,7 @@ fn kill_quantum_post_covers_kill_service() {
 /// aggregates by error text). The live twin pins zero at every
 /// boundary; the escalation twin pins its three forced drops.
 fn dropped_pass_total(engine: &Engine) -> u64 {
-    engine.dropped_pass_gaps.values().map(|gap| gap.count).sum()
+    engine.newcomer.dropped_pass_gaps.values().map(|gap| gap.count).sum()
 }
 
 /// Drop escalation (false-green close): three consecutive dropped
@@ -224,7 +224,7 @@ fn head_request_slow_host_completes_late() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .counters
         .object_skips
@@ -304,7 +304,7 @@ fn head_request_fast_host_completes_early() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .counters
         .object_skips
@@ -371,7 +371,7 @@ fn head_request_foreign_generation_fails() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .counters
         .object_skips
@@ -407,7 +407,7 @@ fn head_request_foreign_generation_fails() {
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .counters
         .object_skips
@@ -472,7 +472,7 @@ fn head_service_state_pins_all_four_fields() {
     engine
         .views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     assert!(!head_viewless(&engine, head_pid));
 
     // Clean under a generations scope: no ticket, no request, no
@@ -549,7 +549,7 @@ fn assert_no_episode_loss(engine: &Engine, what: &str) {
         "{what}: no refusal in the episode"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 0,
+        engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "{what}: no dropped newcomer in the episode"
     );
     let loss: Vec<_> = engine
@@ -584,9 +584,9 @@ fn twin_census(engine: &Engine, owned: &BTreeSet<u32>, tag: &str, what: &str) {
         ambient_views,
         minted.len(),
         missing,
-        engine.retirement_intents.len(),
-        engine.pending_retirements.len(),
-        engine.exploratory_evictions,
+        engine.retire.retirement_intents.len(),
+        engine.retire.pending_retirements.len(),
+        engine.turnover.exploratory_evictions,
         engine.discovery_truncated
     );
 }

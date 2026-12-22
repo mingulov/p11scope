@@ -212,16 +212,16 @@ fn replay_freshen_marks_unadmitted_listing_pids_only() {
     let (mut engine, _, _, _) = engine_with_overlay(82);
     engine.scope = cgroup;
     assert!(
-        engine.newcomer_first_seen.is_empty(),
+        engine.newcomer.newcomer_first_seen.is_empty(),
         "the fixture starts unmarked"
     );
     engine.freshen_newcomer_marks();
     assert!(
-        engine.newcomer_first_seen.contains_key(&424241),
+        engine.newcomer.newcomer_first_seen.contains_key(&424241),
         "unadmitted listing pids mark"
     );
     assert!(
-        engine.newcomer_first_seen.contains_key(&424242),
+        engine.newcomer.newcomer_first_seen.contains_key(&424242),
         "unadmitted listing pids mark"
     );
 }
@@ -238,7 +238,7 @@ fn replay_freshen_skips_held_back_and_dead_tracked_pids() {
     let cgroup = crate::scope::cgroup(dir.path()).expect("scope");
     let (mut engine, _, _, _) = engine_with_overlay(82);
     engine.scope = cgroup;
-    engine.held_back.insert(
+    engine.newcomer.held_back.insert(
         424242,
         HeldBack {
             strikes: 1,
@@ -246,18 +246,18 @@ fn replay_freshen_skips_held_back_and_dead_tracked_pids() {
             start_time: None,
         },
     );
-    engine.admitted_cgroup_pid_counts.insert(424243, 1);
+    engine.cgroup.admitted_cgroup_pid_counts.insert(424243, 1);
     engine.freshen_newcomer_marks();
     assert!(
-        engine.newcomer_first_seen.contains_key(&424241),
+        engine.newcomer.newcomer_first_seen.contains_key(&424241),
         "a true newcomer still marks"
     );
     assert!(
-        !engine.newcomer_first_seen.contains_key(&424242),
+        !engine.newcomer.newcomer_first_seen.contains_key(&424242),
         "a held-back pid is never re-marked"
     );
     assert!(
-        !engine.newcomer_first_seen.contains_key(&424243),
+        !engine.newcomer.newcomer_first_seen.contains_key(&424243),
         "a tracked pid with no live process is never re-marked"
     );
 }

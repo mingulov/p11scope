@@ -113,7 +113,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         engine.refresh_queue.get(&live_pid)
     );
     assert!(
-        engine.handles_deferred.contains_key(&live_pid),
+        engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
     let skips = engine.counters.object_skips.clone();
@@ -285,7 +285,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         engine.refresh_queue.get(&live_pid)
     );
     assert!(
-        engine.handles_deferred.contains_key(&live_pid),
+        engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
     let skips = engine.counters.object_skips.clone();
@@ -538,7 +538,7 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
         "stale views retire live, not here"
     );
     assert_eq!(
-        discovered.retirement_intents.get(&exited),
+        discovered.retire.retirement_intents.get(&exited),
         Some(&RetirementCause::ExpectedRemoval),
         "a provable exit is the process ending"
     );
@@ -546,11 +546,11 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     // is deferred with a partial mark, never recorded as loss — there is
     // no positive evidence anything changed, and the live pass re-checks.
     assert!(
-        !discovered.retirement_intents.contains_key(&unprovable),
+        !discovered.retire.retirement_intents.contains_key(&unprovable),
         "an unprovable generation records no intent: {:?}",
-        discovered.retirement_intents
+        discovered.retire.retirement_intents
     );
-    assert!(!discovered.retirement_intents.contains_key(&kept));
+    assert!(!discovered.retire.retirement_intents.contains_key(&kept));
     assert!(
         discovered
             .counters
@@ -574,8 +574,8 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
             &mut PauseClosure::new(true),
         )
         .unwrap();
-    assert!(discovered.retirement_intents.is_empty());
-    assert!(discovered.pending_retirements.is_empty());
+    assert!(discovered.retire.retirement_intents.is_empty());
+    assert!(discovered.retire.pending_retirements.is_empty());
     assert!(
         discovered.views.iter().all(|view| view.id() != exited),
         "the exited view is gone"

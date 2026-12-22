@@ -166,10 +166,10 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
     let view = ProcessViewId(0);
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
@@ -185,7 +185,7 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
         "a cancelled stall does not trip the bound"
     );
     assert!(
-        engine.expected_target_exit_pending.is_some(),
+        engine.expected_exit.expected_target_exit_pending.is_some(),
         "the wait stays armed past cancellation"
     );
     assert_eq!(
@@ -210,7 +210,7 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
         "the all-clear latches even when cancelled"
     );
     assert!(
-        engine.expected_target_exit_pending.is_none(),
+        engine.expected_exit.expected_target_exit_pending.is_none(),
         "the all-clear disarms the wait"
     );
     assert!(
@@ -233,15 +233,15 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
     let view = ProcessViewId(0);
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
-    engine.expected_target_exit_since = Some(
+    engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
             - EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT
             - std::time::Duration::from_secs(1),
     );
-    engine.collected_finish_actions = Some(usize::MAX);
+    engine.graph.collected_finish_actions = Some(usize::MAX);
     let skips_before = engine.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     engine
@@ -252,7 +252,7 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
         "a stalled finish does not trip the bound"
     );
     assert!(
-        engine.expected_target_exit_pending.is_some(),
+        engine.expected_exit.expected_target_exit_pending.is_some(),
         "the wait stays armed through the finish"
     );
     assert_eq!(
@@ -277,7 +277,7 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
         "the all-clear latches even during the finish"
     );
     assert!(
-        engine.expected_target_exit_pending.is_none(),
+        engine.expected_exit.expected_target_exit_pending.is_none(),
         "the all-clear disarms the wait"
     );
     assert!(
@@ -300,9 +300,9 @@ fn unarmed_empty_views_still_fail_as_no_longer_retained() {
     let view = ProcessViewId(0);
     engine.views.clear();
     engine.release_view_id(view);
-    engine.retirement_intents.clear();
+    engine.retire.retirement_intents.clear();
     engine.scan_inputs.remove(&view);
-    assert!(engine.expected_target_exit_pending.is_none());
+    assert!(engine.expected_exit.expected_target_exit_pending.is_none());
     let mut session = ScriptedSession::default();
     let error = engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
@@ -487,7 +487,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
             }]
         );
         assert_eq!(
-            engine.loader_contexts,
+            engine.getter.loader_contexts,
             BTreeMap::from([(
                 (ProcessViewId(0), LoaderAggregateKey::Unbound, false),
                 LoaderContextClass {
@@ -521,7 +521,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         engine.counters.object_skips
     );
     assert!(
-        engine.loader_contexts.is_empty(),
+        engine.getter.loader_contexts.is_empty(),
         "NotArmable records no loader context"
     );
     assert!(
@@ -719,7 +719,7 @@ fn arming_a_static_executable_is_not_armable_not_partial() {
         engine.counters.object_skips
     );
     assert!(
-        engine.loader_contexts.is_empty(),
+        engine.getter.loader_contexts.is_empty(),
         "NotArmable records no loader context"
     );
     assert!(
@@ -855,7 +855,7 @@ fn arming_a_view_exited_mid_arm_is_silent_not_unavailable() {
         engine.counters.object_skips
     );
     assert!(
-        engine.loader_contexts.is_empty(),
+        engine.getter.loader_contexts.is_empty(),
         "an exited view records no loader context"
     );
     assert!(

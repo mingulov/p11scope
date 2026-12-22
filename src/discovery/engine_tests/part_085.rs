@@ -42,7 +42,7 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
         probe,
         "no retained rescan ran before the measured passes"
     );
-    let scans_before = fixture.engine.deep_scans;
+    let scans_before = fixture.engine.turnover.deep_scans;
     let mut attached_any = false;
     for _ in 0..2 {
         let mut polls = 0;
@@ -71,7 +71,7 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
         "the retained refresh rescanned within the two passes, not just the newcomer"
     );
     assert!(
-        fixture.engine.deep_scans >= scans_before + 2,
+        fixture.engine.turnover.deep_scans >= scans_before + 2,
         "the retained rescan plus the newcomer admission scanned within two passes"
     );
     assert!(
@@ -104,7 +104,7 @@ fn zero_or_failed_clock_keeps_refresh_order_and_requests() {
     let pid = fixture.children[0].pid();
     fixture.engine.request_refresh(pid, Some(10));
     let requested = fixture.engine.refresh_queue.snapshot_map_for_test();
-    let scans_before = fixture.engine.deep_scans;
+    let scans_before = fixture.engine.turnover.deep_scans;
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(0);
     fixture.engine.scheduler.begin_deep_scan_tick(Some(0));
     let (scans, _, deferred, _) =
@@ -120,7 +120,7 @@ fn zero_or_failed_clock_keeps_refresh_order_and_requests() {
             .scan_inventory_views(&BTreeSet::from([view]), "failed clock", &mut || None);
     assert!(scans.is_empty());
     assert!(deferred.contains(&pid));
-    assert_eq!(fixture.engine.deep_scans, scans_before);
+    assert_eq!(fixture.engine.turnover.deep_scans, scans_before);
     assert_eq!(
         fixture.engine.refresh_queue.snapshot_map_for_test(),
         requested
@@ -148,7 +148,7 @@ fn zero_or_failed_clock_keeps_refresh_order_and_requests() {
 #[test]
 fn pressure_parked_head_waits_for_unprotected_service() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..255u32 {
         assert!(
             engine
@@ -205,7 +205,7 @@ fn pressure_parked_head_waits_for_unprotected_service() {
         );
         previous = request.serial;
     }
-    assert_eq!(engine.deep_scans, 0, "stale-only service scans nothing");
+    assert_eq!(engine.turnover.deep_scans, 0, "stale-only service scans nothing");
     assert!(
         session.attached_slots.is_empty(),
         "stale-only service attaches nothing"
@@ -229,7 +229,7 @@ fn pressure_parked_head_waits_for_unprotected_service() {
 #[test]
 fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let pid = engine.views[0].pid();
     let mut peers: Vec<u32> = (0..2).map(|_| fixture.spawn_peer()).collect();
     peers.sort_unstable();
@@ -243,7 +243,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
             .views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.next_view_id = 3;
+    engine.view_ids.next_view_id = 3;
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
@@ -271,7 +271,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         engine.discovery_backlog_pending(session.staged_discovery_len()),
         "populated pending is schedulable backlog"
     );
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
     let arms_before = engine.loader_arms();
     // First opportunity: the decoy rescans honestly, then its candidate
     // preflight refuses and the request is retained. Exactly one
@@ -279,32 +279,32 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     // next opportunity instead of running second in this one.
     session.refuse_preflights([true]);
     let serial_before = engine.refresh_queue.last_serial_for_test();
-    let passes_before = engine.pressure_service_passes;
+    let passes_before = engine.pressure.pressure_service_passes;
     let outcome = engine
         .service_backlog_quantum(&mut session)
         .expect("the ruled-out yield keeps the quantum alive");
     assert_eq!(
-        engine.pressure_service_passes,
+        engine.pressure.pressure_service_passes,
         passes_before + 1,
         "one transaction per backlog opportunity"
     );
     assert_eq!(
-        engine.pressure_attempts, 1,
+        engine.pressure.pressure_attempts, 1,
         "the refused rescan is a real attempt"
     );
     assert_eq!(
-        engine.deep_scans,
+        engine.turnover.deep_scans,
         scans_before + 1,
         "exactly the selected rescan ran"
     );
     assert_eq!(engine.discovery_truncated, 0, "the yield refuses nothing");
     assert!(
-        engine.pressure_rotation_pending,
+        engine.pressure.pressure_rotation_pending,
         "rotation continues past the ruled-out entry"
     );
     assert_eq!(
         engine
-            .pressure_episode
+            .pressure.pressure_episode
             .as_ref()
             .map(|episode| episode.ruled_out.clone()),
         Some(BTreeSet::from([decoy])),
@@ -352,21 +352,21 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     // transaction runs.
     session.refuse_preflights([false, false]);
     let serial_before = engine.refresh_queue.last_serial_for_test();
-    let passes_before = engine.pressure_service_passes;
+    let passes_before = engine.pressure.pressure_service_passes;
     let outcome = engine
         .service_backlog_quantum(&mut session)
         .expect("the completing yield keeps the quantum alive");
     assert_eq!(
-        engine.pressure_service_passes,
+        engine.pressure.pressure_service_passes,
         passes_before + 1,
         "one transaction per backlog opportunity"
     );
     assert_eq!(
-        engine.pressure_attempts, 2,
+        engine.pressure.pressure_attempts, 2,
         "the successful completion is a real attempt"
     );
     assert_eq!(
-        engine.deep_scans,
+        engine.turnover.deep_scans,
         scans_before + 3,
         "one refused rescan plus the ordinary two-scan completion"
     );
@@ -433,11 +433,11 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         "the backlog fully settled"
     );
     assert!(
-        engine.pressure_episode.is_none(),
+        engine.pressure.pressure_episode.is_none(),
         "the settled head discards its episode"
     );
     assert!(
-        !engine.pressure_rotation_pending,
+        !engine.pressure.pressure_rotation_pending,
         "no rotation outlives its head"
     );
     assert!(outcome.progressed, "the completing pass moves work");
@@ -449,7 +449,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         (false, false, false)
     );
     assert_eq!(
-        engine.pressure_service_passes,
+        engine.pressure.pressure_service_passes,
         passes_before + 1,
         "the quiet end runs no transaction"
     );
@@ -469,7 +469,7 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
     // plus a later old-context record (the suffix) for each.
     let (mut provider, _seed_view, _module, _pins) = loaded_seed_provider();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     let mut pids = Vec::with_capacity(MAX_PENDING_REFRESH);
     let mut contexts = Vec::with_capacity(MAX_PENDING_REFRESH);
     for _ in 0..MAX_PENDING_REFRESH {
@@ -538,7 +538,7 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         "a refused head leaves no request behind"
     );
     assert_eq!(
-        engine.newcomer_ages.dropped_unknown, 1,
+        engine.newcomer.newcomer_ages.dropped_unknown, 1,
         "the refused gone head drops its unknown age"
     );
     assert!(
@@ -566,11 +566,11 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         previous = request.serial;
     }
     assert_eq!(
-        engine.deep_scans, 0,
+        engine.turnover.deep_scans, 0,
         "the all-blocked case runs zero safe scans"
     );
     assert_eq!(
-        engine.pressure_attempts, 0,
+        engine.pressure.pressure_attempts, 0,
         "no selection was ever attempted"
     );
     // No protected context is retired before its record: every obligation
@@ -594,7 +594,7 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         assert!(view.still_the_same(), "pid {pid} stays live");
     }
     assert!(
-        engine.retirement_intents.is_empty(),
+        engine.retire.retirement_intents.is_empty(),
         "the blocked pass queues no retirements"
     );
     engine

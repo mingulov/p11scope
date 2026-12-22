@@ -23,7 +23,7 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
         .group_by(&[group_a.clone(), group_b.clone()]);
     let mate_key = plan::AttachKey::of(&mate);
     let b_key = plan::AttachKey::of(&slots[2]);
-    engine.prearm.install_watch_for_test(
+    engine.prearm_watch.prearm.install_watch_for_test(
         mate.object,
         crate::prearm_module::PrearmWatch::new(BTreeSet::from([mate_key, b_key])),
     );
@@ -102,12 +102,12 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
     }
     assert!(!session.has_slot_link(mate.index), "group A detached whole");
     assert_eq!(
-        engine.prearm.ended_pid_stamp(mate_key),
+        engine.prearm_watch.prearm.ended_pid_stamp(mate_key),
         Some(4242),
         "the deactivated declared mate keeps its attach stamp"
     );
     assert_eq!(
-        engine.prearm.ended_pid_stamp(b_key),
+        engine.prearm_watch.prearm.ended_pid_stamp(b_key),
         None,
         "a slot still active keeps reading its current stamp"
     );
@@ -212,7 +212,7 @@ fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     assert!(
@@ -329,7 +329,7 @@ fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap(
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     let spec = LoaderContextSpec {
         view,
@@ -393,7 +393,7 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     assert!(
@@ -487,7 +487,7 @@ fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attache
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::with_records([], 0);
     session.dynamic_attach_reports_added = true;
     let mut additions_allowed = true;
@@ -565,7 +565,7 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::default();
     let mut additions_allowed = true;
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
@@ -604,7 +604,7 @@ fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collaps
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.getter_loader_views.insert(view);
+    engine.getter.getter_loader_views.insert(view);
     let mut contexts = Vec::new();
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
@@ -687,10 +687,10 @@ fn skipped_manifest_getter_views_are_requested_without_a_loader_context() {
     engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(!engine.refresh_queue.contains_key(&pid));
     accept_a_manifest_getter(&mut engine);
-    engine.getter_sites_settled.insert(view);
+    engine.getter.getter_sites_settled.insert(view);
     engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(!engine.refresh_queue.contains_key(&pid), "settled");
-    engine.getter_sites_settled.remove(&view);
+    engine.getter.getter_sites_settled.remove(&view);
     engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(engine.refresh_queue.contains_key(&pid));
 }
@@ -702,7 +702,7 @@ fn a_failed_orphan_getter_detach_leaves_the_pass_incomplete() {
     let mut engine = Engine::empty();
     accept_a_manifest_getter(&mut engine);
     let context = LoaderContextId::view_owned(0).unwrap();
-    engine.orphaned_getter_contexts.push(context);
+    engine.getter.orphaned_getter_contexts.push(context);
     let mut session = ScriptedSession::default();
     session.detach_failed = true;
     let mut additions_allowed = true;
@@ -711,7 +711,7 @@ fn a_failed_orphan_getter_detach_leaves_the_pass_incomplete() {
     assert_eq!(session.detached, vec![context]);
     assert!(!additions_allowed);
     assert!(!outcome.1, "the pass is incomplete");
-    assert!(!engine.getter_sites_settled.contains(&ProcessViewId(9)));
+    assert!(!engine.getter.getter_sites_settled.contains(&ProcessViewId(9)));
 }
 
 /// The settled cache skips the per-tick maps read only until the view is
@@ -725,16 +725,16 @@ fn settled_manifest_getter_sites_reopen_on_rescan_and_release() {
     refresh_inventory_once(&mut engine);
     let view = engine.views[0].id();
     let admission = engine.views[0].view_admission();
-    engine.getter_sites_settled.insert(view);
+    engine.getter.getter_sites_settled.insert(view);
     engine.note_scan_observed(view, admission, &[]);
     assert!(
-        !engine.getter_sites_settled.contains(&view),
+        !engine.getter.getter_sites_settled.contains(&view),
         "a rescan reopens it"
     );
-    engine.getter_sites_settled.insert(view);
+    engine.getter.getter_sites_settled.insert(view);
     engine.release_view_id(view);
     assert!(
-        !engine.getter_sites_settled.contains(&view),
+        !engine.getter.getter_sites_settled.contains(&view),
         "a release clears it"
     );
 }
@@ -760,7 +760,7 @@ fn repeated_single_view_eviction_still_dirties_facts() {
         .collect();
     assert!(victims.len() >= 2, "two evictable sleep views: {victims:?}");
     engine.evict_exploratory_views(&BTreeSet::from([victims[0]]));
-    let revision_after_first = engine.facts_revision;
+    let revision_after_first = engine.publish.facts_revision;
     let skips_after_first = engine.counters.object_skips.len();
     let views_after_first = engine.views.len();
     engine.evict_exploratory_views(&BTreeSet::from([victims[1]]));
@@ -775,9 +775,9 @@ fn repeated_single_view_eviction_still_dirties_facts() {
         "the second eviction message is a dedup hit"
     );
     assert!(
-        engine.facts_revision > revision_after_first,
+        engine.publish.facts_revision > revision_after_first,
         "a real eviction must dirty the facts revision even when its message repeats: {} -> {}",
         revision_after_first,
-        engine.facts_revision
+        engine.publish.facts_revision
     );
 }

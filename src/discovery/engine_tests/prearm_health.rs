@@ -29,9 +29,15 @@ fn prearm_global_gate_preserves_last_proof_without_a_current_module() {
     // Exercise the global gate independently of the per-module health map.
     let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
     engine.refresh_prearm_liveness(&session, Some(1500));
-    let object = *engine.prearm.watches().keys().next().unwrap();
+    let object = *engine.prearm_watch.prearm.watches().keys().next().unwrap();
     assert_eq!(
-        engine.prearm.get(object).unwrap().render().state,
+        engine
+            .prearm_watch
+            .prearm
+            .get(object)
+            .unwrap()
+            .render()
+            .state,
         PrearmWatchState::Armed
     );
     engine.plan.modules.clear();
@@ -52,7 +58,7 @@ fn prearm_global_gate_preserves_last_proof_without_a_current_module() {
         None,
     );
     assert_eq!(
-        engine.prearm.get(object).unwrap().render(),
+        engine.prearm_watch.prearm.get(object).unwrap().render(),
         PrearmWatch {
             state: PrearmWatchState::Ended,
             since_ns: Some(900),
@@ -139,11 +145,17 @@ fn identity_close(
 ) -> (crate::render::PrearmWatchState, PrearmWatch) {
     use crate::discovery::identity::pin_check_fault_test::with_faults;
     let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
-    let object = *engine.prearm.watches().keys().next().unwrap();
+    let object = *engine.prearm_watch.prearm.watches().keys().next().unwrap();
     with_faults([(object, mid_faults)], || {
         engine.refresh_prearm_liveness(&session, Some(1500))
     });
-    let mid = engine.prearm.get(object).unwrap().render().state;
+    let mid = engine
+        .prearm_watch
+        .prearm
+        .get(object)
+        .unwrap()
+        .render()
+        .state;
     with_faults([(object, terminal_faults)], || {
         engine.finish_prearm_capture(
             &session,
@@ -227,11 +239,18 @@ fn prearm_failed_mid_capture_identity_recheck_cannot_advance_the_bound() {
 fn prearm_unproven_identity_is_scoped_to_its_object() {
     let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
     engine.refresh_prearm_liveness(&session, Some(1500));
-    let object = *engine.prearm.watches().keys().next().unwrap();
+    let object = *engine.prearm_watch.prearm.watches().keys().next().unwrap();
     let sibling = crate::discovery::identity::PinnedObjectId(u32::MAX);
     assert!(engine.pinned().check_object_unchanged(sibling).is_err());
-    let declared = engine.prearm.get(object).unwrap().declared().clone();
+    let declared = engine
+        .prearm_watch
+        .prearm
+        .get(object)
+        .unwrap()
+        .declared()
+        .clone();
     engine
+        .prearm_watch
         .prearm
         .install_watch_for_test(sibling, crate::prearm_module::PrearmWatch::new(declared));
     engine.finish_prearm_capture(
@@ -247,13 +266,13 @@ fn prearm_unproven_identity_is_scoped_to_its_object() {
         None,
     );
     assert_eq!(
-        engine.prearm.get(object).unwrap().render(),
+        engine.prearm_watch.prearm.get(object).unwrap().render(),
         identity_interval(PrearmWatchState::ArmedIdle, 5000, PrearmWatchEnd::ScopeEnd)
     );
     // The sibling arms in the final link evaluation, so its bound is its
     // own arm instant.
     assert_eq!(
-        engine.prearm.get(sibling).unwrap().render(),
+        engine.prearm_watch.prearm.get(sibling).unwrap().render(),
         identity_interval(PrearmWatchState::Ended, 900, PrearmWatchEnd::ScopeUncertain)
     );
 }

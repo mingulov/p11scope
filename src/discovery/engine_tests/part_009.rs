@@ -80,7 +80,7 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
     let admitted = p11scope_ebpf_common::MAX_SLOTS - 1;
     let (mut engine, raw) = retained_publication_engine(211, admitted);
     engine.scope = Scope::System;
-    engine.broad_admit = true;
+    engine.selection.broad_admit = true;
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         engine.dispatch_lifecycle_record(
@@ -102,7 +102,7 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
         &mut pending,
     );
     assert_eq!(engine.discovery_truncated, 1);
-    assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     // The next successful provider transaction models recovery, after the
     // earlier queued work has completed. It must not clear the earlier
     // refusal's dropped row.
@@ -130,7 +130,7 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
             engine.discovery.modules_skipped
         );
         assert_eq!(engine.capture_facts().discovery_truncated, 1);
-        assert_eq!(engine.newcomer_ages.dropped_unknown, 1);
+        assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
         assert!(engine.plan.skipped.iter().any(|skip| {
             skip.subject == "live discovery refresh"
                 && skip.reason == super::REFRESH_QUEUE_DROPPED_REASON
@@ -149,14 +149,14 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
 fn staged_publication_does_not_complete_the_public_revision() {
     let (mut engine, raw) = retained_publication_engine(212, 1);
     engine.publish_batch_tail(false).unwrap();
-    let public_revision = engine.published_facts_revision;
+    let public_revision = engine.publish.published_facts_revision;
     let public_discovery = serde_json::to_value(&engine.discovery).unwrap();
     let before = publication_operation_counts(&engine);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     engine.mark_partial(&raw.path, "staged acquisition gap");
     engine.publish_batch_tail(true).unwrap();
-    assert_eq!(engine.published_facts_revision, public_revision);
-    assert_ne!(engine.facts_revision, public_revision);
+    assert_eq!(engine.publish.published_facts_revision, public_revision);
+    assert_ne!(engine.publish.facts_revision, public_revision);
     assert_eq!(
         serde_json::to_value(&engine.discovery).unwrap(),
         public_discovery
@@ -168,7 +168,7 @@ fn staged_publication_does_not_complete_the_public_revision() {
     engine
         .finish_start_capture_attempt(snapshot, Ok(()))
         .unwrap();
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
             .plan
@@ -185,7 +185,7 @@ fn staged_publication_does_not_complete_the_public_revision() {
 fn failed_publication_keeps_the_revision_dirty() {
     let (mut engine, _) = retained_publication_engine(213, 1);
     engine.publish_batch_tail(false).unwrap();
-    let public_revision = engine.published_facts_revision;
+    let public_revision = engine.publish.published_facts_revision;
     let discovery = serde_json::to_value(&engine.discovery).unwrap();
     engine.mark_partial("publication failure control", "unpublished later input");
     engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
@@ -200,8 +200,8 @@ fn failed_publication_keeps_the_revision_dirty() {
         "a counted named gap records the dropped tail: {:?}",
         engine.counters.object_skips
     );
-    assert_eq!(engine.published_facts_revision, public_revision);
-    assert_ne!(engine.facts_revision, public_revision);
+    assert_eq!(engine.publish.published_facts_revision, public_revision);
+    assert_ne!(engine.publish.facts_revision, public_revision);
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
     assert_eq!(
         publication_operation_counts(&engine),
@@ -210,7 +210,7 @@ fn failed_publication_keeps_the_revision_dirty() {
     engine.manifest_ordinals.clear();
     engine.note_facts_mutated();
     engine.publish_batch_tail(false).unwrap();
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
             .plan
@@ -228,19 +228,19 @@ fn failed_start_does_not_leave_unpublished_state_clean() {
     let (mut engine, _) = retained_publication_engine(214, 1);
     engine.publish_batch_tail(false).unwrap();
     let discovery = serde_json::to_value(&engine.discovery).unwrap();
-    let public_revision = engine.published_facts_revision;
+    let public_revision = engine.publish.published_facts_revision;
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     engine.mark_partial("failed start control", "failure remains public evidence");
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.published_facts_revision, public_revision);
+    assert_eq!(engine.publish.published_facts_revision, public_revision);
     let failure: Result<()> =
         engine.finish_start_capture_attempt(snapshot, Err(anyhow!("startup control failure")));
     assert_eq!(failure.unwrap_err().to_string(), "startup control failure");
     assert!(engine.capture_facts.staged.is_none());
-    assert_ne!(engine.published_facts_revision, engine.facts_revision);
+    assert_ne!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
     engine.publish_batch_tail(false).unwrap();
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
             .plan
@@ -268,7 +268,7 @@ fn publication_reuse_preserves_later_ambiguity() {
     );
     assert_eq!(engine.discovery.module_ambiguous, 1);
     assert_eq!(engine.plan.module_of_slot(0), None);
-    assert_eq!(engine.published_facts_revision, engine.facts_revision);
+    assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 }
 
 /// The ambiguity latch mutates plan state outside commits, so it clears
@@ -280,10 +280,10 @@ fn ambiguity_latch_clears_rebuild_stability() {
     let mut shared = engine.plan.slots[0].clone();
     shared.module_ids.push(plan::ModuleId(99));
     let candidate = plan::AttachPlan::from_slots(vec![shared]);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     assert!(engine.latch_candidate_ambiguity(&candidate));
     assert!(
-        !engine.plan_rebuild_stable,
+        !engine.publish.plan_rebuild_stable,
         "the latch clears rebuild stability"
     );
 }

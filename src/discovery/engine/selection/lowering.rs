@@ -21,6 +21,7 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         let (binding_view, hook_name, binding_object, binding_owner) = self
+            .selection
             .selection_bindings
             .get(&record.binding_id)
             .and_then(|binding| {
@@ -222,12 +223,13 @@ impl Engine {
             })
             .collect();
         let previous_claims = self
+            .selection
             .selection_claims
             .iter()
             .filter(|(claim, _)| selection_table_key(claim) == table_key)
             .map(|(claim, value)| (claim.clone(), value.clone()))
             .collect();
-        let mut tables = self.selection_tables.clone();
+        let mut tables = self.selection.selection_tables.clone();
         if let Some(known) = tables.get(&table_key) {
             if known.object != binding.object
                 || known.file_offset != table_file_offset
@@ -255,7 +257,7 @@ impl Engine {
                 },
             );
         }
-        let mut claims = self.selection_claims.clone();
+        let mut claims = self.selection.selection_claims.clone();
         for target in targets {
             let key = SelectionClaimKey {
                 binding_id: binding.id,
@@ -300,7 +302,7 @@ impl Engine {
                     .collect(),
             },
             previous_claims,
-            previous_tables: self.selection_tables.clone(),
+            previous_tables: self.selection.selection_tables.clone(),
         };
         Some((claims, tables, pending))
     }
@@ -316,8 +318,8 @@ impl Engine {
         fresh: &BTreeSet<ProcessViewId>,
         retired: &BTreeSet<ProcessViewId>,
     ) -> Result<LiveCandidate> {
-        let old_claims = std::mem::replace(&mut self.selection_claims, selection_claims);
-        let old_tables = std::mem::replace(&mut self.selection_tables, selection_tables);
+        let old_claims = std::mem::replace(&mut self.selection.selection_claims, selection_claims);
+        let old_tables = std::mem::replace(&mut self.selection.selection_tables, selection_tables);
         let result = self.live_candidate_with_pending(
             pinned,
             raw_modules,
@@ -328,8 +330,8 @@ impl Engine {
             retired,
             None,
         );
-        self.selection_claims = old_claims;
-        self.selection_tables = old_tables;
+        self.selection.selection_claims = old_claims;
+        self.selection.selection_tables = old_tables;
         result.map(|mut candidate| {
             candidate.selection_admission = Some(selection_admission);
             candidate
@@ -400,7 +402,12 @@ impl Engine {
             .as_ref()
             .is_some_and(|(_, additions_allowed, _)| **additions_allowed);
         let record = &queued.record;
-        let Some(binding) = self.selection_bindings.get(&record.binding_id).copied() else {
+        let Some(binding) = self
+            .selection
+            .selection_bindings
+            .get(&record.binding_id)
+            .copied()
+        else {
             self.mark_live_loss(
                 "live interface selection",
                 "a selection record named an unknown capture-local binding",
@@ -713,10 +720,10 @@ impl Engine {
             && !claim_will_truncate
             && !read_loss
             && !matches_truncated
-            && self.counter_snapshot.ring_loss == 0
-            && self.counter_snapshot.export_state_failures == 0
-            && self.counter_snapshot.export_bounded_read_failures == 0
-            && self.counter_snapshot.abi_refusals == 0
+            && self.publish.counter_snapshot.ring_loss == 0
+            && self.publish.counter_snapshot.export_state_failures == 0
+            && self.publish.counter_snapshot.export_bounded_read_failures == 0
+            && self.publish.counter_snapshot.abi_refusals == 0
             && !self.capture_facts.visible_history().selection_truncated
             && authority_shape
             && result.as_ref().is_some_and(|result| {
@@ -841,7 +848,7 @@ impl Engine {
         hook_id: u32,
         provider: plan::ModuleId,
     ) -> Option<SelectionBindingFact> {
-        if let Some(binding) = self.selection_bindings.values().find(|binding| {
+        if let Some(binding) = self.selection.selection_bindings.values().find(|binding| {
             binding.context == context
                 && binding.object == object
                 && binding.file_offset == file_offset
@@ -849,14 +856,14 @@ impl Engine {
         }) {
             return Some(*binding);
         }
-        let Some(id) = self.next_selection_binding_id.take() else {
+        let Some(id) = self.selection.next_selection_binding_id.take() else {
             self.mark_partial(
                 "live selection hook",
                 "the capture-local selection binding ID space was exhausted",
             );
             return None;
         };
-        self.next_selection_binding_id = id.checked_add(1);
+        self.selection.next_selection_binding_id = id.checked_add(1);
         Some(SelectionBindingFact {
             id,
             context,

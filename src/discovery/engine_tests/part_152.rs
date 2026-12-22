@@ -355,7 +355,7 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     let child_view = ProcessViewId(4);
-    engine.next_view_id = 5;
+    engine.view_ids.next_view_id = 5;
     engine
         .views
         .push(ProcessView::open(child_view, child.pid()).unwrap());
@@ -507,7 +507,7 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut additions = true;
@@ -515,7 +515,7 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
         engine.arm_initial_views(&mut session, &mut additions, &mut pending, &|| false);
     assert!(fatal.is_none());
     assert!(
-        engine.startup_arms_attempted.contains(&view),
+        engine.getter.startup_arms_attempted.contains(&view),
         "the failed arm was still presented"
     );
     assert!(
@@ -592,7 +592,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
         .expect("just pushed")
         .uses_pidfd_pin();
     candidates.push((last, last_pid, last_pidfd));
-    engine.next_view_id = 68;
+    engine.view_ids.next_view_id = 68;
     assert_eq!(candidates.len(), 65);
     assert!(
         candidates.iter().all(|(_, _, pidfd)| *pidfd),
@@ -607,7 +607,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
     let deferred =
         engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
     assert_eq!(
-        engine.stamp_units_spent_for_test, 64,
+        engine.getter.stamp_units_spent_for_test, 64,
         "one unit per examined candidate, none past the stride"
     );
     assert_eq!(
@@ -664,7 +664,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         module.scanned.view = view;
         engine.modules.push(module);
     }
-    engine.next_view_id = 6;
+    engine.view_ids.next_view_id = 6;
     for pid in [child_a.pid(), child_b.pid(), child_c.pid()] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
@@ -690,7 +690,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         BTreeSet::from([ProcessViewId(4), ProcessViewId(5)])
     );
     assert_eq!(
-        engine.stamp_units_spent_for_test, 1,
+        engine.getter.stamp_units_spent_for_test, 1,
         "pass one examines only the first candidate under its bound"
     );
     assert!(
@@ -731,7 +731,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         engine.stamp_skipped_arm_marks(&outstanding, crate::discovery::engine::GRAPH_STRIDE);
     assert!(redeferred.is_empty(), "fresh budget stamps the rest");
     assert_eq!(
-        engine.stamp_units_spent_for_test, 3,
+        engine.getter.stamp_units_spent_for_test, 3,
         "one unit per examined candidate across both passes"
     );
     let mut session = ScriptedSession::default();
@@ -825,7 +825,7 @@ fn skipped_arm_stamp_guards_matrix() {
     bare_module.scanned.view = bare;
     bare_module.scanned.exports.clear();
     engine.modules.push(bare_module);
-    engine.next_view_id = 7;
+    engine.view_ids.next_view_id = 7;
     let candidates: Vec<(ProcessViewId, u32, bool)> = [control, view, dead, bare]
         .iter()
         .map(|id| {
@@ -846,7 +846,7 @@ fn skipped_arm_stamp_guards_matrix() {
         engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
     assert!(deferred.is_empty(), "nothing defers under the stride");
     assert_eq!(
-        engine.stamp_units_spent_for_test, 19,
+        engine.getter.stamp_units_spent_for_test, 19,
         "pin price plus five per unqueued pid: 6 control + 1 prepared + 6 dead + 6 bare"
     );
     assert_eq!(

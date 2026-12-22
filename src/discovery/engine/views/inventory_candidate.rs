@@ -37,7 +37,7 @@ impl Engine {
         }
         let admitted: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
         let (pids, skipped) = scope_pids(&self.scope);
-        self.last_scope_walk_complete = skipped.is_empty();
+        self.carried.last_scope_walk_complete = skipped.is_empty();
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
         }
@@ -49,7 +49,11 @@ impl Engine {
             if self.held_back_waiting(pid) {
                 continue;
             }
-            if !newcomer_arrival_possible(&self.proc_root, pid, &self.admitted_cgroup_pid_counts) {
+            if !newcomer_arrival_possible(
+                &self.proc_root,
+                pid,
+                &self.cgroup.admitted_cgroup_pid_counts,
+            ) {
                 continue;
             }
             self.mark_newcomer_arrival(pid, now);
@@ -88,16 +92,18 @@ impl Engine {
         candidate_pins: PinnedObjects,
         skipped: Vec<Skipped>,
     ) -> Result<LiveCandidate> {
-        self.pending_rejected_keys
+        self.retire
+            .pending_rejected_keys
             .extend(candidate_pins.newly_rejected_keys(&self.pinned));
         if self.pinned.has_overlay_uncertainty() || candidate_pins.has_overlay_uncertainty() {
             self.invalidate_causal_timing();
         }
-        self.loader_plan_cache = None;
+        self.publish.loader_plan_cache = None;
         self.note_object_skips(skipped);
         let prearm_pieces = resolve_prearm_pieces(self.prearm_input.as_ref(), &candidate_pins);
         let declared = plan::operator_target_keys(&self.manifests, &prearm_pieces, &candidate_pins);
-        self.prearm
+        self.prearm_watch
+            .prearm
             .create_watches(&self.plan.modules, &declared, &candidate_pins);
         let mut lowered = self.plan.clone();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
@@ -161,8 +167,8 @@ impl Engine {
             views,
             corroboration: self.counters.corroboration.clone(),
             manifest_fallbacks: self.counters.manifest_fallbacks.clone(),
-            selection_claims: self.selection_claims.clone(),
-            selection_tables: self.selection_tables.clone(),
+            selection_claims: self.selection.selection_claims.clone(),
+            selection_tables: self.selection.selection_tables.clone(),
             selection_admission: None,
             manifest_selection_admissions,
             manifest_inventory_slots,
@@ -185,7 +191,7 @@ impl Engine {
     /// it so any residual holder cannot blind admission. Maintained at
     /// the commit/release boundary; reads O(1) here.
     pub(in crate::discovery::engine) fn held_view_id_count(&self) -> usize {
-        self.held_view_ids.len()
+        self.view_ids.held_view_ids.len()
     }
 
     pub(in crate::discovery::engine) fn inventory_candidate(
@@ -198,13 +204,13 @@ impl Engine {
     ) -> Result<LiveCandidate> {
         #[cfg(test)]
         {
-            self.inventory_candidate_calls_for_test += 1;
-            if self.fail_inventory_candidate_call_for_test
-                == Some(self.inventory_candidate_calls_for_test)
+            self.apply_knobs.inventory_candidate_calls_for_test += 1;
+            if self.apply_knobs.fail_inventory_candidate_call_for_test
+                == Some(self.apply_knobs.inventory_candidate_calls_for_test)
             {
                 bail!("test-forced candidate failure");
             }
-            if let Some(poison) = self.fail_candidate_with_pid_for_test {
+            if let Some(poison) = self.apply_knobs.fail_candidate_with_pid_for_test {
                 let poisoned = refreshed.iter().any(|(view, _, _)| {
                     self.views
                         .iter()
@@ -217,14 +223,15 @@ impl Engine {
             }
         }
         #[cfg(not(test))]
-        let fast_path_disabled = self.force_full_candidate;
+        let fast_path_disabled = self.newcomer.force_full_candidate;
         #[cfg(test)]
-        let fast_path_disabled = self.force_full_candidate || self.empty_tick_fast_path_disabled();
+        let fast_path_disabled =
+            self.newcomer.force_full_candidate || self.empty_tick_fast_path_disabled();
         if removed.is_empty()
             && refreshed.is_empty()
             && new_views.is_empty()
             && declined.is_empty()
-            && self.plan_rebuild_stable
+            && self.publish.plan_rebuild_stable
             && !fast_path_disabled
             && !self.carried_rows_would_drop()
         {
@@ -278,15 +285,16 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
-        let preserve_refreshed: Vec<PinnedObjectId> =
-            if matches!(self.scope, Scope::Cgroup { .. }) || !self.newcomer_first_seen.is_empty() {
-                carry_objects.iter().copied().collect()
-            } else {
-                Vec::new()
-            };
+        let preserve_refreshed: Vec<PinnedObjectId> = if matches!(self.scope, Scope::Cgroup { .. })
+            || !self.newcomer.newcomer_first_seen.is_empty()
+        {
+            carry_objects.iter().copied().collect()
+        } else {
+            Vec::new()
+        };
         let preserve_modules_refreshed = self.owned_run_pid.is_some();
         if declined.is_empty()
-            && self.plan_rebuild_stable
+            && self.publish.plan_rebuild_stable
             && !fast_path_disabled
             && removed.iter().all(|view| {
                 !self
@@ -339,7 +347,7 @@ impl Engine {
             // A fold would change the pins: fall through to the full path.
         }
         #[cfg(test)]
-        if self.fail_full_candidate_rebuild_for_test {
+        if self.apply_knobs.fail_full_candidate_rebuild_for_test {
             bail!("test-forced full rebuild failure");
         }
         let assemble_start = crate::attach::monotonic_ns();
@@ -445,7 +453,7 @@ impl Engine {
             Some(&pre_carriers),
         )?;
         #[cfg(test)]
-        if let Some(poison) = self.fail_candidate_with_pid_after_bind_for_test
+        if let Some(poison) = self.apply_knobs.fail_candidate_with_pid_after_bind_for_test
             && new_views.iter().any(|(view, _, _)| view.pid() == poison)
         {
             bail!("test-forced post-bind candidate failure");

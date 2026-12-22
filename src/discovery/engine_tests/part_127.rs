@@ -13,9 +13,9 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
     // any context attaches for it.
     engine.release_view_id(view);
     assert!(
-        engine.loader_context_gap_views.is_empty(),
+        engine.getter.loader_context_gap_views.is_empty(),
         "release folds the owed filing out of the list ({} left)",
-        engine.loader_context_gap_views.len()
+        engine.getter.loader_context_gap_views.len()
     );
     engine.views.retain(|candidate| candidate.id() != view);
     engine.settle_terminal_drain();
@@ -253,7 +253,7 @@ fn deferred_rearm_mark_is_stamped_on_deferral_and_consumed_on_rearm() {
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
-    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+    engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(
             "opening object within retained target root: {}",
@@ -359,7 +359,7 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     // The loader arm defers: the typed mark stamps, nothing binds.
-    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+    engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(
             "opening object within retained target root: {}",
@@ -468,7 +468,7 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
         ),
     };
     // The loader arm defers: the typed mark stamps, nothing binds.
-    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine.loader.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
     engine
         .arm_loader_or_partial(
             0,
@@ -494,8 +494,8 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
     );
     // The re-arm attempt defers again and loses the generation: the
     // mark re-stamps for the owed re-arm.
-    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
-    engine.lose_generation_after_arm_for_test = true;
+    engine.loader.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine.loader.lose_generation_after_arm_for_test = true;
     engine
         .arm_loader_or_partial(
             0,
@@ -581,8 +581,8 @@ fn generation_lost_ordinary_failure_stamps_no_mark() {
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
-    engine.fail_next_loader_locate_for_test = true;
-    engine.lose_generation_after_arm_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
+    engine.loader.lose_generation_after_arm_for_test = true;
     engine
         .arm_loader_or_partial(
             0,
@@ -637,7 +637,7 @@ fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
         Ok(true),
         "fixture precondition: the pin proves the exit"
     );
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     engine
         .arm_loader_or_partial(
             0,
@@ -663,7 +663,7 @@ fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
 fn queued_retirement_postpones_only_ending_cleanup_exactly() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
-    engine.pending_retirements.insert(view);
+    engine.retire.pending_retirements.insert(view);
     assert!(
         !engine.postpones_only_ending_cleanup(true, true),
         "a live group's queued retirement is a disclosed postponement"
@@ -678,12 +678,12 @@ fn queued_retirement_postpones_only_ending_cleanup_exactly() {
         !engine.postpones_only_ending_cleanup(true, false),
         "a waiting refreshed view is postponed work"
     );
-    engine.pending_retirements.insert(ProcessViewId(99));
+    engine.retire.pending_retirements.insert(ProcessViewId(99));
     assert!(
         engine.postpones_only_ending_cleanup(true, true),
         "a released view was queued only by a leaving retirement"
     );
-    engine.pending_rejected_keys.insert(ObjectKey {
+    engine.retire.pending_rejected_keys.insert(ObjectKey {
         device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
         inode: 1,
     });
@@ -705,11 +705,11 @@ fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
             .into(),
     };
     let seed = |engine: &mut Engine, owed: &[ProcessViewId]| {
-        engine.quantum_deferred_views.extend(
+        engine.tick.quantum_deferred_views.extend(
             owed.iter()
                 .map(|id| (*id, crate::process::ViewAdmission::test_new())),
         );
-        engine.quantum_deferral_records.push(record.clone());
+        engine.tick.quantum_deferral_records.push(record.clone());
         engine.counters.object_skips.push(record.clone());
         engine.plan.skipped.push(record.clone());
     };

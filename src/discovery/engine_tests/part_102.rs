@@ -123,7 +123,7 @@ impl CollectedFinishGraphCase {
         let probe = engine.allocate_view_id().unwrap();
         assert_ne!(probe, view, "the original graph owner ID is still held");
         engine.release_view_id(probe);
-        assert_eq!(engine.deep_scans, 0);
+        assert_eq!(engine.turnover.deep_scans, 0);
         assert!(session.attached_slots.is_empty());
         assert!(session.dynamic_attach_calls.is_empty());
         assert!(session.replaced_slot_indices.is_empty());
@@ -246,7 +246,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
             &collected_finish_leader_exit(case.child.pid()),
             &mut PendingViewRetirements::new(),
         );
-        assert!(case.engine.pending_leader_exit_views.contains(&case.view));
+        assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&case.view));
         let plan = case.engine.plan.clone();
         let pins = case.engine.pinned.revision();
         let reads = case.session.counter_reads();
@@ -266,7 +266,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
         );
         case.assert_original_pending();
         case.reach_native_handoff();
-        assert!(case.engine.pending_retirements.contains(&case.view));
+        assert!(case.engine.retire.pending_retirements.contains(&case.view));
         case.release();
         case.returned
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -280,7 +280,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
             });
             if fail_return && refused {
                 assert!(progress.pending);
-                assert!(case.engine.pending_retirements.contains(&case.view));
+                assert!(case.engine.retire.pending_retirements.contains(&case.view));
                 case.assert_original_pending();
                 for _ in 0..4 {
                     assert!(case.service(1).pending);
@@ -298,7 +298,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
                         .borrow()
                         .blocking()
                 );
-                assert!(!case.engine.pending_retirements.contains(&case.view));
+                assert!(!case.engine.retire.pending_retirements.contains(&case.view));
                 assert!(
                     case.engine
                         .views
@@ -334,7 +334,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
             .borrow()
             .begins;
         assert_eq!(begins, 1);
-        assert_eq!(case.engine.deep_scans, 0);
+        assert_eq!(case.engine.turnover.deep_scans, 0);
         assert!(
             case.session.attached_slots.is_empty() && case.session.dynamic_attach_calls.is_empty()
         );
@@ -397,7 +397,7 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
     assert!(!case.session.preflight_targets.borrow().is_empty());
     case.engine
         .queue_apply_outcome(&outcome, &mut PendingViewRetirements::new());
-    assert!(case.engine.pending_rejected_keys.contains(&key));
+    assert!(case.engine.retire.pending_rejected_keys.contains(&key));
     assert!(case.engine.plan.is_active(case.original_slot.index));
     case.assert_original_pending();
     assert_eq!(
@@ -418,18 +418,18 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
             .has_slot_link(case.original_slot.index)
     );
     let reads = case.session.counter_reads();
-    let facts = case.engine.facts_revision;
+    let facts = case.engine.publish.facts_revision;
     let revision = case.engine.pinned.revision();
     let zero = case.service(0);
     assert!(zero.pending && !zero.progressed);
     assert_eq!(case.session.counter_reads(), reads);
-    assert_eq!(case.engine.facts_revision, facts);
+    assert_eq!(case.engine.publish.facts_revision, facts);
     assert_eq!(case.engine.pinned.revision(), revision);
-    assert!(case.engine.pending_rejected_keys.contains(&key));
+    assert!(case.engine.retire.pending_rejected_keys.contains(&key));
     case.session.refuse_preflights([]);
 
     case.reach_native_handoff();
-    assert!(case.engine.pending_rejected_keys.contains(&key));
+    assert!(case.engine.retire.pending_rejected_keys.contains(&key));
     assert!(
         !case.engine.pinned.rejects(key),
         "the old canonical graph remains held before native settlement"
@@ -450,7 +450,7 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
         );
         std::thread::yield_now();
     }
-    assert!(case.engine.pending_rejected_keys.is_empty());
+    assert!(case.engine.retire.pending_rejected_keys.is_empty());
     assert!(
         case.engine.pinned.rejects(key),
         "the actual collision stays irreversibly rejected"
@@ -464,7 +464,7 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
     assert!(case.engine.views.iter().any(|owner| {
         owner.id() == case.view && owner.view_admission().same_allocation(&case.admission)
     }));
-    assert_eq!(case.engine.deep_scans, 0);
+    assert_eq!(case.engine.turnover.deep_scans, 0);
     assert!(case.session.attached_slots.is_empty() && case.session.dynamic_attach_calls.is_empty());
     assert!(case.session.replaced_slot_indices.is_empty());
     assert_eq!(
@@ -529,7 +529,7 @@ impl TwoViewProviderEngine {
         let view = ProcessView::open(ProcessViewId(4), child.pid()).unwrap();
         let second = child_provider_modules(&view);
         engine.views.push(view);
-        engine.next_view_id = 5;
+        engine.view_ids.next_view_id = 5;
         // The peer object is distinct from the accepted one by construction of
         // `snapshot_two_provider_modules` (distinct `ObjectKey`s).
         assert_ne!(second[1].key, first[0].key);
@@ -609,7 +609,7 @@ fn collected_plan_cursor_matches_removal_only_reference() {
         &surviving,
         &engine.manifests,
         &engine.pinned,
-        engine.broad_admit,
+        engine.selection.broad_admit,
     );
     engine
         .capture_facts
@@ -626,7 +626,7 @@ fn collected_plan_cursor_matches_removal_only_reference() {
     let pinned = &engine.pinned;
     let facts = &engine.capture_facts;
     let manifests = &engine.manifests;
-    let broad_admit = engine.broad_admit;
+    let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&surviving, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
 
@@ -740,7 +740,7 @@ fn collected_plan_cursor_never_grows_at_q() {
         &grown,
         &engine.manifests,
         &engine.pinned,
-        engine.broad_admit,
+        engine.selection.broad_admit,
     );
     engine
         .capture_facts
@@ -756,7 +756,7 @@ fn collected_plan_cursor_never_grows_at_q() {
     let pinned = &engine.pinned;
     let facts = &engine.capture_facts;
     let manifests = &engine.manifests;
-    let broad_admit = engine.broad_admit;
+    let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&grown, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
     let mut cursor = ConservativePlanCursor::new();
@@ -811,7 +811,7 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
     let pinned = &engine.pinned;
     let facts = &engine.capture_facts;
     let manifests = &engine.manifests;
-    let broad_admit = engine.broad_admit;
+    let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&surviving, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
 

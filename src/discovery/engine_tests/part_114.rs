@@ -99,7 +99,7 @@ fn newcomer_flood_does_not_starve_marked_backlog_two_attempts() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.newcomer_first_seen.contains_key(&backlog),
+        engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked"
     );
 
@@ -150,7 +150,7 @@ fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.newcomer_first_seen.contains_key(&backlog),
+        engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked"
     );
 
@@ -193,14 +193,14 @@ fn truly_new_pid_with_stale_mark_still_admits_first() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.newcomer_first_seen.contains_key(&backlog),
+        engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked backlog"
     );
 
     e06_write_listing(scope_dir.path(), &[initial, backlog, newcomer]);
     // Simulate a stale mark (e.g. a pressure service pass marked the truly
     // new pid): classification must still see it as a newcomer.
-    engine.newcomer_first_seen.insert(newcomer, None);
+    engine.newcomer.newcomer_first_seen.insert(newcomer, None);
     opus_probe_refresh_with_permits(&mut engine, 1);
     let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
     assert!(
@@ -263,7 +263,7 @@ fn scarce_tick_serves_fresh_pending_newcomer_before_older_backlog() {
         "the older backlog pid waits another tick"
     );
     assert_eq!(
-        engine.probationary_completions, 1,
+        engine.turnover.probationary_completions, 1,
         "exactly one viewless completion on the truncated tick"
     );
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -271,7 +271,7 @@ fn scarce_tick_serves_fresh_pending_newcomer_before_older_backlog() {
         !engine.refresh_queue.contains_key(&older_pid),
         "the older backlog pid completes next"
     );
-    assert_eq!(engine.probationary_completions, 2);
+    assert_eq!(engine.turnover.probationary_completions, 2);
 }
 
 /// A fresh pending newcomer that was windowed but never attempted (the
@@ -311,7 +311,7 @@ fn scarce_tick_keeps_unattempted_fresh_newcomer_ahead_of_backlog() {
         engine.refresh_queue.contains_key(&fresh_pid),
         "the fresh newcomer was not attempted on tick 1"
     );
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Tick 2: one permit. Arrival-freshness has expired for both pids, but
     // the unattempted fresh pid still completes first.
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -323,7 +323,7 @@ fn scarce_tick_keeps_unattempted_fresh_newcomer_ahead_of_backlog() {
         engine.refresh_queue.contains_key(&older_pid),
         "the older backlog pid waits another tick"
     );
-    assert_eq!(engine.probationary_completions, 1);
+    assert_eq!(engine.turnover.probationary_completions, 1);
 }
 
 /// At view capacity, a provider-free attempt must not consume the last
@@ -373,7 +373,7 @@ fn scarce_tick_provider_free_attempt_does_not_consume_last_slot() {
         !engine.views.iter().any(|view| view.pid() == sleep_pid),
         "the provider-free attempt consumed no view slot"
     );
-    assert_eq!(engine.probationary_completions, 1);
+    assert_eq!(engine.turnover.probationary_completions, 1);
     assert!(!engine.refresh_queue.contains_key(&sleep_pid));
     assert!(!engine.refresh_queue.contains_key(&provider_pid));
 }
@@ -411,7 +411,7 @@ fn scarce_tick_demotes_fresh_newcomer_after_one_carry_over_tick() {
     // zero permits): nobody is attempted, nobody completes.
     opus_probe_refresh_with_permits(&mut engine, 0);
     opus_probe_refresh_with_permits(&mut engine, 0);
-    assert_eq!(engine.probationary_completions, 0);
+    assert_eq!(engine.turnover.probationary_completions, 0);
     // Tick 3: the carry-over is spent, so the older backlog pid wins.
     opus_probe_refresh_with_permits(&mut engine, 1);
     assert!(
@@ -422,7 +422,7 @@ fn scarce_tick_demotes_fresh_newcomer_after_one_carry_over_tick() {
         engine.refresh_queue.contains_key(&fresh_pid),
         "the twice-deferred fresh pid demoted to backlog"
     );
-    assert_eq!(engine.probationary_completions, 1);
+    assert_eq!(engine.turnover.probationary_completions, 1);
 }
 
 /// Backlog rotation passes a persistently failing low pid: three backlog
@@ -467,7 +467,7 @@ fn opus_r3_backlog_rotation_passes_failing_low_pid() {
         "the fourth under-cap tick spends its permit on polling rescans"
     );
     assert!(
-        engine.polling_rescans_queued > 0,
+        engine.turnover.polling_rescans_queued > 0,
         "the third one-permit tick ran the polling round"
     );
     opus_probe_refresh_with_permits(&mut engine, 1);
@@ -680,13 +680,13 @@ fn reconcile_marked_waiter_vs_ungrouped_slice_settles_within_one_sweep() {
         "an ordinary pass"
     );
     assert!(!opus_probe_view_pids(&engine).contains(&waiter));
-    let marked = engine.newcomer_first_seen.contains_key(&waiter);
+    let marked = engine.newcomer.newcomer_first_seen.contains_key(&waiter);
     let mut settled_after = None;
     for pass in 0..24 {
         let marks: std::collections::BTreeSet<u32> =
-            engine.newcomer_first_seen.keys().copied().collect();
+            engine.newcomer.newcomer_first_seen.keys().copied().collect();
         let before = opus_probe_view_pids(&engine);
-        let evictions = engine.exploratory_evictions;
+        let evictions = engine.turnover.exploratory_evictions;
         let order = crate::discovery::scheduler::DiscoveryScheduler::rotated_after(
             &listing,
             engine.scheduler.cursor(),
@@ -705,7 +705,7 @@ fn reconcile_marked_waiter_vs_ungrouped_slice_settles_within_one_sweep() {
             "OPUS-PROBE-{tag} pass={pass} sweeps={} pre_evictable={evictable} pre_pool={pool} slice_has_waiter={} evicted={} added={} added_previously_marked={added_marked} waiter_view={}",
             engine.scheduler.reconcile_sweeps_for_test() - sweeps0,
             slice.contains(&waiter),
-            engine.exploratory_evictions - evictions,
+            engine.turnover.exploratory_evictions - evictions,
             added.len(),
             after.contains(&waiter)
         );
@@ -781,14 +781,14 @@ fn opus_r4_b4_fresh_waiters_settle_within_one_sweep() {
     }
     let mut settled = 0usize;
     for pass in 0..24 {
-        let evictions = engine.exploratory_evictions;
+        let evictions = engine.turnover.exploratory_evictions;
         refresh_inventory_once(&mut engine);
         let after = opus_probe_view_pids(&engine);
         settled = waiters.iter().filter(|pid| after.contains(pid)).count();
         let sweeps = engine.scheduler.reconcile_sweeps_for_test() - sweeps0;
         eprintln!(
             "OPUS-B4F pass={pass} sweeps={sweeps} evicted={} waiters_settled={settled}/20 views={}",
-            engine.exploratory_evictions - evictions,
+            engine.turnover.exploratory_evictions - evictions,
             after.len()
         );
         if sweeps >= 1 {

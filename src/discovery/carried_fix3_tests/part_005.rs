@@ -16,7 +16,7 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -52,17 +52,17 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
     child.kill().expect("the member exits");
     child.wait().expect("the member reaps");
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain settles the backlog"
     );
     let harvested = &proofs[PROOFS - 1].module;
@@ -76,7 +76,7 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
     // proving pins must survive that install, not just the drain.
     engine.pinned = scratch;
     assert_eq!(
-        engine.run_learned_modules.len(),
+        engine.learn.run_learned_modules.len(),
         1,
         "proof 65's tables union exactly once"
     );
@@ -104,7 +104,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(424242);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let view_id = ProcessViewId(64);
     let view = ProcessView::open(view_id, me).expect("own view opens");
     let key = overlay_key(9993);
@@ -130,7 +130,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
     };
     engine.defer_owned_learn_proof(&proof, &view, &source);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the proof queues with its custody"
     );
@@ -154,7 +154,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
     let mut scratch_target = target;
     engine.learn_owned_proofs_with_views(&mut scratch_target, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the conflicting entry"
     );
     assert!(
@@ -162,7 +162,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
         "no alias files against the target's different file"
     );
     assert!(
-        engine.run_learned_modules.is_empty(),
+        engine.learn.run_learned_modules.is_empty(),
         "conflicting tables never union"
     );
     assert!(
@@ -175,7 +175,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
         engine.counters.object_skips,
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the proving file itself still stages (tables-only refusal)"
     );
@@ -202,7 +202,7 @@ fn carried_fix5_newcomer_direct_child_stages_on_drain() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     // Unlike the retained-child twin, the newcomer view never
     // commits: its rows may never exist.
@@ -224,30 +224,30 @@ fn carried_fix5_newcomer_direct_child_stages_on_drain() {
     };
     engine.defer_owned_learn_proof(&proof, &child_view, &pins);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the newcomer proof queues"
     );
     assert!(
-        engine.owned_learn_deferred[0].is_direct_child,
+        engine.learn.owned_learn_deferred[0].is_direct_child,
         "control: the pid snapshot marks the owned child"
     );
     assert!(
-        !engine.owned_learn_deferred[0].proving_retained,
+        !engine.learn.owned_learn_deferred[0].proving_retained,
         "control: the retention snapshot marks the newcomer uncommitted"
     );
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the drain pops the newcomer proof"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 1,
+        engine.learn.owned_learn_stage_attempts_for_test, 1,
         "the uncommitted direct-child proof attempts under credit (never silently skipped)"
     );
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the uncommitted direct-child proof stages its file"
     );
@@ -300,7 +300,7 @@ fn carried_fix5_newcomer_direct_child_stages_at_shutdown() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     // The owned child itself, scanned before its first commit: a
     // newcomer view the fresh loop does not skip (it is not retained).
     let watch_id = engine.allocate_view_id().unwrap();
@@ -325,22 +325,22 @@ fn carried_fix5_newcomer_direct_child_stages_at_shutdown() {
     }
     engine.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&watch_view));
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "the paced-out proof queues with its pin"
     );
     assert!(
-        engine.owned_learn_deferred[0].is_direct_child,
+        engine.learn.owned_learn_deferred[0].is_direct_child,
         "control: the queued proof snapshots the owned child"
     );
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.shutdown_file_learning();
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "capture end settles the newcomer backlog"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test,
+        engine.learn.owned_learn_stage_attempts_for_test,
         (super::GRAPH_STRIDE + 1) as u64,
         "proof 65 attempts exactly once, at capture end"
     );
@@ -373,7 +373,7 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
         .views
@@ -432,7 +432,7 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
             &source,
         );
         engine
-            .owned_learn_deferred
+            .learn.owned_learn_deferred
             .back_mut()
             .expect("just queued")
             .proof
@@ -460,20 +460,20 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
             &other_view,
             &source,
         );
-        let back = engine.owned_learn_deferred.back().expect("just queued");
+        let back = engine.learn.owned_learn_deferred.back().expect("just queued");
         let staged_key = super::owned_learn_key(&back.scan_pins, &back.proof)
             .expect("the hashed fixture proofs key");
-        engine.owned_learned_staged.insert(staged_key);
+        engine.learn.owned_learned_staged.insert(staged_key);
     }
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         TOTAL,
         "all three terminal arms queue to the cap"
     );
     // Weak shares of every stashed file (sources dropped above, so
     // each stash is the last share): pops must pace the closes.
     let weaks: Vec<std::sync::Weak<std::fs::File>> = engine
-        .owned_learn_deferred
+        .learn.owned_learn_deferred
         .iter()
         .map(|entry| {
             // Unresolvable entries name a dangling id; their stash
@@ -494,12 +494,12 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         TOTAL - super::GRAPH_STRIDE,
         "one apply pops exactly one stride of terminal entries"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "terminal pops attempt nothing"
     );
     assert_eq!(
@@ -509,11 +509,11 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
     );
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the second apply settles the remainder"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "still no stage attempt after the full drain"
     );
     assert!(
@@ -526,7 +526,7 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
         "each unresolvable pop refuses loudly with counted loss"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "terminal entries stage nothing"
     );
     member.kill().expect("the member exits");
@@ -552,7 +552,7 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 100;
+    engine.view_ids.next_view_id = 100;
     let mut member = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -580,18 +580,18 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
             &other_view,
             &source,
         );
-        let back = engine.owned_learn_deferred.back().expect("just queued");
+        let back = engine.learn.owned_learn_deferred.back().expect("just queued");
         let staged_key = super::owned_learn_key(&back.scan_pins, &back.proof)
             .expect("the hashed fixture proofs key");
-        engine.owned_learned_staged.insert(staged_key);
+        engine.learn.owned_learned_staged.insert(staged_key);
     }
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         STAGED,
         "every staged entry queues"
     );
     let weaks: Vec<std::sync::Weak<std::fs::File>> = engine
-        .owned_learn_deferred
+        .learn.owned_learn_deferred
         .iter()
         .map(|entry| {
             entry
@@ -603,12 +603,12 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
     let mut scratch = PinnedObjects::empty();
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert_eq!(
-        engine.owned_learn_deferred.len(),
+        engine.learn.owned_learn_deferred.len(),
         1,
         "one apply pops exactly one stride of staged entries"
     );
     assert_eq!(
-        engine.owned_learn_stage_attempts_for_test, 0,
+        engine.learn.owned_learn_stage_attempts_for_test, 0,
         "staged pops attempt nothing"
     );
     assert_eq!(
@@ -618,7 +618,7 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
     );
     engine.learn_owned_proofs_with_views(&mut scratch, &[], &[], None);
     assert!(
-        engine.owned_learn_deferred.is_empty(),
+        engine.learn.owned_learn_deferred.is_empty(),
         "the second apply settles the last staged entry"
     );
     assert!(
@@ -626,7 +626,7 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
         "every popped file loses its last share"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "staged entries stage nothing"
     );
     member.kill().expect("the member exits");
@@ -716,7 +716,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     engine.pinned.reapply_rejected_keys(&targets);
     // Absence stays unproven so normalization keeps every row and
     // only the rejection filter drops them.
-    engine.newcomer_first_seen.insert(424310, None);
+    engine.newcomer.newcomer_first_seen.insert(424310, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let weaks: Vec<std::sync::Weak<std::fs::File>> = objects
         .iter()
@@ -728,7 +728,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
         })
         .collect();
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -743,7 +743,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
         "the rejection filter drops every carrier row at once"
     );
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test,
+        engine.carried.carrier_pins_reclaimed_for_test,
         super::GRAPH_STRIDE as u64,
         "one rebuild reclaims one stride of rejected pins"
     );
@@ -764,7 +764,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     // ordinary fast-path gate (re-enabled here): pending reclaim
     // must defeat it, or the pin stalls forever.
     engine.set_disable_empty_tick_fast_path_for_test(false);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -772,7 +772,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     engine.pinned = tick2.pinned;
     engine.modules = tick2.modules;
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, CARRIERS as u64,
+        engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim of rejected pins"
     );
     assert!(
@@ -799,7 +799,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.newcomer_first_seen.insert(424312, None);
+    engine.newcomer.newcomer_first_seen.insert(424312, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let weaks: Vec<std::sync::Weak<std::fs::File>> = objects
         .iter()
@@ -811,7 +811,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
         })
         .collect();
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -826,7 +826,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
         "strict binding drops every carrier row at once"
     );
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test,
+        engine.carried.carrier_pins_reclaimed_for_test,
         super::GRAPH_STRIDE as u64,
         "one rebuild reclaims one stride of bind-dropped pins"
     );
@@ -836,7 +836,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
         "one stride of bind-dropped files loses its last share"
     );
     engine.set_disable_empty_tick_fast_path_for_test(false);
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -844,7 +844,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     engine.pinned = tick2.pinned;
     engine.modules = tick2.modules;
     assert_eq!(
-        engine.carrier_pins_reclaimed_for_test, CARRIERS as u64,
+        engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim of bind-dropped pins"
     );
     assert!(

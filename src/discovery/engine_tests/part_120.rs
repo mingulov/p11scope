@@ -42,7 +42,7 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "the race requeues the candidate"
     );
     let attempted_before_retry = engine.budget.attempted_io_bytes();
@@ -125,7 +125,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "the race requeues the candidate"
     );
     // Capture pressure arrives between the passes, the way production
@@ -143,7 +143,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
         1,
         "the retry stages on its pass budget despite exhausted capture credit"
     );
-    assert!(engine.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     // The capture budget paid nothing for the recovery: still
     // exhausted, still the same DetailedLegacy allowance.
     assert_eq!(
@@ -215,7 +215,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "the race requeues the candidate on the large table"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -230,7 +230,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
         1,
         "the retry stages from the same supported table"
     );
-    assert!(engine.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -288,15 +288,15 @@ fn learned_pin_refuses_overlimit_mount_table() {
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(1, 67_108_865);
     engine.service_learned_files();
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "an over-limit pin settles at once"
     );
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "an over-limit pin requeues nothing"
     );
     assert!(
-        !engine.learned_pin_retries.contains_key(&(dev, ino)),
+        !engine.learn.learned_pin_retries.contains_key(&(dev, ino)),
         "an over-limit pin leaves no retry count"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -375,7 +375,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
         1,
         "the padded pin stages"
     );
-    assert!(engine.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     let (answer, consumed) =
         crate::discovery::identity::prearm_pin_test::take_last_overlay_probe_for_test()
             .expect("the padded overlay probe ran");
@@ -448,7 +448,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "the race requeues the candidate on the padded input"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -459,7 +459,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         1,
         "the retry stages past the padded proof"
     );
-    assert!(engine.learned_settled.contains(&(dev, ino)));
+    assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -555,14 +555,14 @@ fn learned_pin_failure_files_after_bounded_retries() {
             engine.counters.object_skips
         );
         assert!(
-            !engine.learned_settled.contains(&(dev, ino)),
+            !engine.learn.learned_settled.contains(&(dev, ino)),
             "retries settle nothing"
         );
     }
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "exhausted retries settle the candidate"
     );
     let public: Vec<_> = engine
@@ -714,7 +714,7 @@ fn drive_learned_pin_lines(
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        !engine.pending_learned.is_empty(),
+        !engine.learn.pending_learned.is_empty(),
         "the pin requeues at {verbosity:?}"
     );
     for _ in 0..10 {
@@ -722,7 +722,7 @@ fn drive_learned_pin_lines(
         engine.service_learned_files();
     }
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "exhausted retries settle the candidate at {verbosity:?}"
     );
     let public: Vec<_> = engine

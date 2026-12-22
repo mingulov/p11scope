@@ -158,9 +158,11 @@ impl Engine {
     ) -> bool {
         self.queue_apply_outcome(outcome, pending_views);
         if !outcome.retains_intent() {
-            self.pending_retirements
+            self.retire
+                .pending_retirements
                 .retain(|view| !retirements.contains(view));
-            self.pending_rejected_keys
+            self.retire
+                .pending_rejected_keys
                 .retain(|key| !rejected_keys.contains(key));
         }
         outcome.changed
@@ -173,8 +175,8 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) -> ApplyOutcome {
         self.freshen_newcomer_marks();
-        let retirements = self.pending_retirements.clone();
-        let keys = self.pending_rejected_keys.clone();
+        let retirements = self.retire.pending_retirements.clone();
+        let keys = self.retire.pending_rejected_keys.clone();
         let exit_proven = self.exit_proven_retire_modules(&retirements, &keys);
         let candidate = match self.conservative_candidate(&retirements, &keys) {
             Ok(candidate) => candidate,
@@ -188,7 +190,7 @@ impl Engine {
             }
         };
         let mut no_additions = false;
-        let ended = self.ended_pid_retirement.take();
+        let ended = self.retire.ended_pid_retirement.take();
         let outcome = match self.apply_candidate_with_ended(
             session,
             candidate,
@@ -202,7 +204,7 @@ impl Engine {
         ) {
             Ok(outcome) => outcome,
             Err(_) => {
-                self.ended_pid_retirement = ended;
+                self.retire.ended_pid_retirement = ended;
                 *additions_allowed = false;
                 self.mark_partial(
                     "live discovery transaction",
@@ -218,12 +220,14 @@ impl Engine {
             *additions_allowed = false;
         }
         if outcome.retains_intent() {
-            self.ended_pid_retirement = ended;
+            self.retire.ended_pid_retirement = ended;
         }
         self.record_apply_timing(&outcome);
         self.queue_conservative_outcome(&outcome, &retirements, &keys, pending_views);
-        let pending = &self.pending_retirements;
-        self.exit_proven_views.retain(|view| pending.contains(view));
+        let pending = &self.retire.pending_retirements;
+        self.retire
+            .exit_proven_views
+            .retain(|view| pending.contains(view));
         outcome
     }
 
@@ -247,7 +251,7 @@ impl Engine {
         let proven: BTreeSet<ProcessViewId> = retirements
             .iter()
             .copied()
-            .filter(|view| self.exit_proven_views.contains(view) && !live.contains(view))
+            .filter(|view| self.retire.exit_proven_views.contains(view) && !live.contains(view))
             .collect();
         self.zero_mapper_modules(&proven)
     }
@@ -290,13 +294,13 @@ impl Engine {
     pub(in crate::discovery::engine) fn settle_unreferenced_collected_retirement(
         &mut self,
     ) -> bool {
-        let Some(view) = self.pending_retirements.first().copied() else {
+        let Some(view) = self.retire.pending_retirements.first().copied() else {
             return false;
         };
         if self.names_view_bounded(view) {
             return false;
         }
-        self.pending_retirements.remove(&view);
+        self.retire.pending_retirements.remove(&view);
         self.finalize_expected_target_exit();
         true
     }
@@ -309,7 +313,7 @@ impl Engine {
         &mut self,
         session: &mut dyn EngineSession,
     ) -> Option<(RetirementPoll, BacklogOutcome)> {
-        let ticket = self.pending_global_retirement.as_ref()?;
+        let ticket = self.retire.pending_global_retirement.as_ref()?;
         let poll = session.poll_global_retirement(ticket);
         let settled = match poll {
             RetirementPoll::Pending => false,
@@ -323,10 +327,10 @@ impl Engine {
                 false
             }
             RetirementPoll::Settled => {
-                self.pending_global_retirement = None;
+                self.retire.pending_global_retirement = None;
                 if !self.cancellation_requested() && !session.mutation_stopped() {
-                    self.immediate_exec_recovery_frame = true;
-                    self.global_retirement_frame_owed = true;
+                    self.leader_exit.immediate_exec_recovery_frame = true;
+                    self.retire.global_retirement_frame_owed = true;
                 }
                 true
             }
@@ -348,9 +352,11 @@ impl Engine {
     /// the merge it feeds always reads fresh session truth.
     pub(in crate::discovery::engine) fn refresh_revivable(&mut self, session: &dyn EngineSession) {
         let retired = self.plan.retired_slots();
-        self.revival_finalized
+        self.retire
+            .revival_finalized
             .retain(|slot| retired.contains(&(*slot as usize)));
-        self.revival_observed_detached
+        self.retire
+            .revival_observed_detached
             .retain(|slot| retired.contains(&(*slot as usize)));
         let detailed = matches!(
             self.plan.admission_policy(),
@@ -364,8 +370,8 @@ impl Engine {
         // Worker-owned links read detached in the registry while their
         // probes are still live: never observe ticket-covered slots, and
         // clear nothing while a ticket is pending at all.
-        let pending = self.pending_global_retirement.is_some();
-        if let Some(ticket) = &self.pending_global_retirement {
+        let pending = self.retire.pending_global_retirement.is_some();
+        if let Some(ticket) = &self.retire.pending_global_retirement {
             for index in ticket.retired_slots() {
                 detached_now.remove(index);
             }
@@ -379,14 +385,16 @@ impl Engine {
                     };
                     let slot = position as u32;
                     if !detached_now.contains(&slot)
-                        || !self.revival_observed_detached.contains(&slot)
+                        || !self.retire.revival_observed_detached.contains(&slot)
                     {
                         continue;
                     }
-                    if !self.revival_finalized.contains(&slot) && session.revival_finalized(slot) {
-                        self.revival_finalized.insert(slot);
+                    if !self.retire.revival_finalized.contains(&slot)
+                        && session.revival_finalized(slot)
+                    {
+                        self.retire.revival_finalized.insert(slot);
                     }
-                    if self.revival_finalized.contains(&slot) {
+                    if self.retire.revival_finalized.contains(&slot) {
                         plan::remember_retired(&mut revivable, *key, position, semantic);
                     }
                 }
@@ -402,7 +410,7 @@ impl Engine {
             // withholds whatever shape failed, semantic included —
             // cross-checked against the retired slot, so the clearance
             // can never disagree with the retirement memory.
-            for (key, position) in &self.withheld_revivable {
+            for (key, position) in &self.retire.withheld_revivable {
                 let shape = self.plan.retired_keys().get(key).and_then(|remembered| {
                     if remembered.get(true) == Some(*position) {
                         Some(true)
@@ -427,7 +435,7 @@ impl Engine {
         }
         // Seeds that no longer name a retired cell (revived, withdrawn,
         // or superseded) leave with it: bounded by the retired set.
-        self.withheld_revivable.retain(|key, position| {
+        self.retire.withheld_revivable.retain(|key, position| {
             self.plan
                 .retired_keys()
                 .get(key)
@@ -439,7 +447,7 @@ impl Engine {
                     .get(*position)
                     .is_some_and(|slot| plan::AttachKey::of(slot) == *key)
         });
-        self.revival_observed_detached = detached_now;
+        self.retire.revival_observed_detached = detached_now;
         self.plan.set_revivable(revivable);
     }
 
@@ -470,7 +478,7 @@ impl Engine {
     /// chain is empty. The retired-file debt lives beyond the graph on
     /// the Engine chain so no synchronous close joins a graph credit.
     pub(crate) fn close_retired_files(&mut self, max: usize) -> bool {
-        match self.retired_files.as_mut() {
+        match self.graph.retired_files.as_mut() {
             Some(handoff) => handoff.close_some(max),
             None => true,
         }
@@ -488,14 +496,14 @@ impl Engine {
     ) {
         match ready {
             Ok(true) => {
-                self.pending_retirements.insert(view);
+                self.retire.pending_retirements.insert(view);
             }
             Ok(false) => {
-                self.retirement_intents.remove(&view);
+                self.retire.retirement_intents.remove(&view);
                 graph.unproven = graph.unproven.saturating_add(1);
             }
             Err(error) => {
-                self.retirement_intents.remove(&view);
+                self.retire.retirement_intents.remove(&view);
                 graph.unproven = graph.unproven.saturating_add(1);
                 self.mark_live_loss(
                     "live discovery lifecycle",
@@ -512,9 +520,9 @@ impl Engine {
     /// exec binding} request and its existing pending/unserved disclosure stay
     /// unchanged. This is neither a served/admitted credit nor a native receipt.
     pub(in crate::discovery::engine) fn dispose_collected_finish_recovery_hint(&mut self) {
-        debug_assert!(self.pending_global_retirement.is_none());
-        self.global_retirement_frame_owed = false;
-        self.immediate_exec_recovery_frame = false;
+        debug_assert!(self.retire.pending_global_retirement.is_none());
+        self.retire.global_retirement_frame_owed = false;
+        self.leader_exit.immediate_exec_recovery_frame = false;
     }
 
     /// Deactivates the plan slots of prematurely ended watches
@@ -525,6 +533,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn retire_prematurely_ended_watch_slots(&mut self) {
         use crate::render::PrearmWatchEnd::*;
         let premature: BTreeSet<plan::AttachKey> = self
+            .prearm_watch
             .prearm
             .watches()
             .values()
@@ -541,7 +550,7 @@ impl Engine {
             .filter_map(|key| self.plan.slot_index_for_key(*key))
             .collect();
         if !indices.is_empty() {
-            self.plan_rebuild_stable = false;
+            self.publish.plan_rebuild_stable = false;
         }
         for index in indices {
             self.plan.deactivate(index);

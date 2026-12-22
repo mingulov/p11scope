@@ -39,7 +39,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
         &collected_finish_leader_exit(child.pid()),
         &mut PendingViewRetirements::new(),
     );
-    assert!(engine.pending_leader_exit_views.contains(&view));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
     let service = |engine: &mut Engine, session: &mut ScriptedSession| {
         engine
             .service_collected_finish_records(session, Vec::new(), 0, 1)
@@ -49,7 +49,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
     // owes the ticket cancel instead of mutating.
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativeBegin && !graph.mutated)
     });
@@ -58,7 +58,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
     assert!(outcome.pending, "the owed cancel keeps Finish pending");
     session.fail_collected_begin.set(false);
     assert!(
-        engine.collected_graph.as_ref().is_some_and(|graph| {
+        engine.graph.collected_graph.as_ref().is_some_and(|graph| {
             graph.phase == GraphPhase::NativeBegin
                 && graph.native_cancel_owed
                 && graph.verdict.is_none()
@@ -75,7 +75,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
         credits += 1;
         assert!(outcome.pending, "the owed debt keeps Finish pending");
         if engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict)
             .is_some()
@@ -89,7 +89,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
         );
         assert!(
             engine
-                .collected_graph
+                .graph.collected_graph
                 .as_ref()
                 .is_some_and(|graph| graph.native_cancel_owed),
             "still owed with no verdict at interim cancel {credits}"
@@ -105,7 +105,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
         credits <= 4096,
         "the owed cancel settles within bounded credits ({credits})"
     );
-    let graph = engine.collected_graph.as_ref().expect("boxed");
+    let graph = engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedUntouched));
     assert!(
         !graph.native_cancel_owed,
@@ -168,7 +168,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
     let mut case = graph_case_with_exit(false);
     drive_graph_until(&mut case.engine, &mut case.session, |engine, _, _| {
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::NativeBegin && !graph.mutated)
     });
@@ -177,7 +177,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
     assert!(outcome.pending, "the owed cancel keeps Finish pending");
     case.session.fail_collected_begin.set(false);
     assert!(
-        case.engine.collected_graph.as_ref().is_some_and(|graph| {
+        case.engine.graph.collected_graph.as_ref().is_some_and(|graph| {
             graph.phase == GraphPhase::NativeBegin
                 && graph.native_cancel_owed
                 && graph.verdict.is_none()
@@ -195,7 +195,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
         assert!(outcome.pending, "the owed debt keeps Finish pending");
         if case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .and_then(|graph| graph.verdict)
             .is_some()
@@ -209,7 +209,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
         );
         assert!(
             case.engine
-                .collected_graph
+                .graph.collected_graph
                 .as_ref()
                 .is_some_and(|graph| { graph.native_cancel_owed }),
             "still owed with no verdict at interim cancel {credits}"
@@ -230,7 +230,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
         Err(std::sync::mpsc::TryRecvError::Empty),
         "the closer never runs on the owed-cancel path"
     );
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedUntouched));
     assert!(
         !graph.native_cancel_owed,
@@ -282,11 +282,11 @@ fn collected_graph_closed_never_owes_recovery_frame() {
     assert!(case.engine.refresh_queue.is_empty());
     drive_graph_case_to_drained(&mut case);
     assert!(
-        !case.engine.global_retirement_frame_owed,
+        !case.engine.retire.global_retirement_frame_owed,
         "a closed graph owes no global retirement frame"
     );
     assert!(
-        !case.engine.immediate_exec_recovery_frame,
+        !case.engine.leader_exit.immediate_exec_recovery_frame,
         "a closed graph owes no exec recovery frame"
     );
     assert!(
@@ -329,7 +329,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
     // A selection binding on that context, a claim and a table, scan
     // inputs, and an exec rearm marker, all for the retiring view.
     let generation = std::num::NonZeroU64::new(1).unwrap();
-    case.engine.selection_bindings.insert(
+    case.engine.selection.selection_bindings.insert(
         1,
         SelectionBindingFact {
             id: 1,
@@ -351,7 +351,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
         .pinned
         .owned_timing_key(case.original_slot.object)
         .expect("the retired object has a timing key");
-    case.engine.selection_claims.insert(
+    case.engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 1,
             view,
@@ -373,7 +373,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
             object_path: case.original_slot.object_path.clone(),
         },
     );
-    case.engine.selection_tables.insert(
+    case.engine.selection.selection_tables.insert(
         SelectionTableKey {
             view,
             provider,
@@ -406,21 +406,21 @@ fn collected_graph_consume_disposes_every_view_owner() {
     );
     assert!(
         case.engine
-            .selection_claims
+            .selection.selection_claims
             .keys()
             .all(|key| key.view != view),
         "claims are gone"
     );
     assert!(
         case.engine
-            .selection_tables
+            .selection.selection_tables
             .keys()
             .all(|key| key.view != view),
         "tables are gone"
     );
     let binding = case
         .engine
-        .selection_bindings
+        .selection.selection_bindings
         .get(&1)
         .expect("legacy keeps the retired binding row");
     assert!(binding.retired, "the binding is retired");
@@ -441,7 +441,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
         "exec rearm markers are gone"
     );
     assert!(
-        !case.engine.pending_retirements.contains(&view),
+        !case.engine.retire.pending_retirements.contains(&view),
         "pending retirements are gone"
     );
     let probe = case.engine.allocate_view_id().unwrap();
@@ -488,7 +488,7 @@ fn collected_graph_pid_scope_matches_legacy_physical_gap_summary() {
     );
     assert!(pid.engine.views.iter().all(|owner| owner.id() != pid.view));
     assert!(
-        pid.engine.ended_pid_retirement.is_none(),
+        pid.engine.retire.ended_pid_retirement.is_none(),
         "no ended-PID proof is taken at Q"
     );
     let system_after = system.session.physical_gap_summary();
@@ -517,7 +517,7 @@ fn collected_graph_retired_pin_file_stays_open_until_handoff_close() {
         let file = held.retirement_lease();
         std::sync::Arc::downgrade(&file)
     };
-    let baseline = case.engine.collected_test_pool.snapshot().charged_bytes;
+    let baseline = case.engine.graph.collected_test_pool.snapshot().charged_bytes;
     drive_graph_case_to_drained(&mut case);
     assert_eq!(
         weak.strong_count(),
@@ -533,7 +533,7 @@ fn collected_graph_retired_pin_file_stays_open_until_handoff_close() {
             break;
         }
     }
-    let charged_at_done = case.engine.collected_test_pool.snapshot().charged_bytes;
+    let charged_at_done = case.engine.graph.collected_test_pool.snapshot().charged_bytes;
     assert!(
         weak.upgrade().is_none(),
         "the handoff close drops the last file"
@@ -542,17 +542,17 @@ fn collected_graph_retired_pin_file_stays_open_until_handoff_close() {
     // Files carry no pool charge: the close drops the last Arc while
     // the pool keeps the baseline plus the live backing.
     assert_eq!(
-        case.engine.collected_test_pool.snapshot().charged_bytes,
+        case.engine.graph.collected_test_pool.snapshot().charged_bytes,
         charged_at_done,
         "closing files moves no pool charge"
     );
     // Exact release: the installed backing and the retired-file handoff
     // are Engine-owned live graph state; dropping both returns the pool
     // to its baseline (§1.6 Done chains the handoff with a live lease).
-    drop(case.engine.graph_backing.take());
-    drop(case.engine.retired_files.take());
+    drop(case.engine.graph.graph_backing.take());
+    drop(case.engine.graph.retired_files.take());
     assert_eq!(
-        case.engine.collected_test_pool.snapshot().charged_bytes,
+        case.engine.graph.collected_test_pool.snapshot().charged_bytes,
         baseline,
         "the graph releases to baseline"
     );
@@ -568,17 +568,17 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(view, RetirementCause::ExpectedRemoval)
             .is_none()
     );
-    assert!(engine.ready_expected_removals.insert(view));
+    assert!(engine.retire.ready_expected_removals.insert(view));
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Reclaim);
     // Finish plan reclaim first: the pins fence the clone breaks runs
     // at reclaim stage 1, so one credit after the clone refuses.
     for _ in 0..64 {
         if engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.reclaim_step == 1)
         {
@@ -590,7 +590,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     }
     assert_eq!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .map(|graph| graph.reclaim_step),
         Some(1)
@@ -605,8 +605,8 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
         !outcome.pending,
         "Finish continues after a forgotten reclaim"
     );
-    assert!(engine.collected_graph.is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 1);
+    assert!(engine.graph.collected_graph.is_none());
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 1);
     assert_eq!(
         engine
             .counters
@@ -639,11 +639,11 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
             .expect("a spare child"),
     );
     wait_sleep_child_settled(_spare.pid());
-    let bare = ProcessViewId(engine.next_view_id);
+    let bare = ProcessViewId(engine.view_ids.next_view_id);
     engine
         .views
         .push(ProcessView::open(bare, _spare.pid()).expect("a live process view"));
-    engine.next_view_id += 1;
+    engine.view_ids.next_view_id += 1;
     engine.scan_inputs.insert(
         bare,
         ScanInput {
@@ -654,15 +654,15 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     );
     assert!(
         engine
-            .retirement_intents
+            .retire.retirement_intents
             .insert(bare, RetirementCause::ExpectedRemoval)
             .is_none()
     );
-    assert!(engine.ready_expected_removals.insert(bare));
+    assert!(engine.retire.ready_expected_removals.insert(bare));
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Reclaim);
     for _ in 0..64 {
         if engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.reclaim_step == 1)
         {
@@ -674,7 +674,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     }
     assert_eq!(
         engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .map(|graph| graph.reclaim_step),
         Some(1)
@@ -684,8 +684,8 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(!outcome.pending);
-    assert!(engine.collected_graph.is_none());
-    assert_eq!(engine.collected_graph_reclaim_forgotten, 2);
+    assert!(engine.graph.collected_graph.is_none());
+    assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 2);
     assert_eq!(
         engine
             .counters
@@ -712,7 +712,7 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
     while std::time::Instant::now() < deadline {
         if case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Install && graph.install_step == 0)
         {
@@ -730,7 +730,7 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
     );
     assert!(
         case.engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("boxed")
             .pins
@@ -743,13 +743,13 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
     let slots = case.engine.plan.slots.clone();
     // Test-only seam: the plan sink refuses at install.
     case.engine
-        .collected_graph
+        .graph.collected_graph
         .as_mut()
         .expect("boxed")
         .plan
         .cancel();
     assert!(case.service(1).pending);
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert!(!graph.installed);
     // No half-swap: the pins loan is untouched and every canonical
@@ -776,7 +776,7 @@ fn drive_graph_case_to_install_step0(case: &mut CollectedFinishGraphCase) {
     while std::time::Instant::now() < deadline {
         if case
             .engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .is_some_and(|graph| graph.phase == GraphPhase::Install && graph.install_step == 0)
         {
@@ -803,7 +803,7 @@ fn collected_graph_install_pins_refusal_swaps_nothing() {
     );
     assert!(
         case.engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("boxed")
             .pins
@@ -815,9 +815,9 @@ fn collected_graph_install_pins_refusal_swaps_nothing() {
     let modules = case.engine.modules.clone();
     let slots = case.engine.plan.slots.clone();
     // Test-only seam: the pins sink is not ready at install.
-    case.engine.collected_graph.as_mut().expect("boxed").pins = PinnedConservativeCursor::new();
+    case.engine.graph.collected_graph.as_mut().expect("boxed").pins = PinnedConservativeCursor::new();
     assert!(case.service(1).pending);
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert!(!graph.installed);
     // No half-swap: the pins sink is first, so its refusal swaps
@@ -846,7 +846,7 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
     );
     assert!(
         case.engine
-            .collected_graph
+            .graph.collected_graph
             .as_ref()
             .expect("boxed")
             .pins
@@ -858,9 +858,9 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
     let modules = case.engine.modules.clone();
     let slots = case.engine.plan.slots.clone();
     // Test-only seam: the rebind sink is not ready at install.
-    case.engine.collected_graph.as_mut().expect("boxed").rebind = ScannedRebindCursor::new();
+    case.engine.graph.collected_graph.as_mut().expect("boxed").rebind = ScannedRebindCursor::new();
     assert!(case.service(1).pending);
-    let graph = case.engine.collected_graph.as_ref().expect("boxed");
+    let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
     assert_eq!(graph.verdict, Some(Verdict::RefusedRetained));
     assert!(!graph.installed);
     // No half-swap: the pins loan is untouched and every canonical

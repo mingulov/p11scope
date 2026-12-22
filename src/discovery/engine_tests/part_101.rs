@@ -17,15 +17,15 @@ fn collected_finish_services_matched_leader_exit_assessments() {
         let record = collected_finish_leader_exit(child.pid());
         engine.dispatch_lifecycle_record(&mut session, &record, &mut PendingViewRetirements::new());
     }
-    assert_eq!(engine.pending_leader_exit_views.len(), 2);
+    assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
     assert!(
         engine
             .views
             .iter()
             .all(|view| view.original_exited() == Ok(false))
     );
-    assert_eq!(engine.task_uprobe_link_losses, 0);
-    assert!(engine.retirement_intents.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
+    assert!(engine.retire.retirement_intents.is_empty());
 
     // Keep the SAME actual view locally while the Engine cannot obtain it.
     // An unavailable assessment is not a proved exit or an empty queue.
@@ -47,8 +47,8 @@ fn collected_finish_services_matched_leader_exit_assessments() {
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         assert!(pending.pending);
-        assert_eq!(engine.pending_leader_exit_views.len(), 2);
-        assert_eq!(engine.task_uprobe_link_losses, 0);
+        assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     }
     engine.views = retained;
     assert!(
@@ -67,15 +67,15 @@ fn collected_finish_services_matched_leader_exit_assessments() {
             .iter()
             .all(|view| view.original_exited() == Ok(true))
     );
-    let scans = engine.deep_scans;
+    let scans = engine.turnover.deep_scans;
     let mut completed = false;
     for _ in 0..32 {
-        let assessments = engine.pending_leader_exit_views.len();
+        let assessments = engine.leader_exit.pending_leader_exit_views.len();
         let progress = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         assert!(
-            assessments.saturating_sub(engine.pending_leader_exit_views.len()) <= 1,
+            assessments.saturating_sub(engine.leader_exit.pending_leader_exit_views.len()) <= 1,
             "one action cannot settle every retained assessment"
         );
         if !progress.pending {
@@ -87,8 +87,8 @@ fn collected_finish_services_matched_leader_exit_assessments() {
         completed,
         "a matched assessment must be serviced after the actual original group exits"
     );
-    assert!(engine.pending_leader_exit_views.is_empty());
-    assert!(engine.pending_leader_exit_order.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert!(
         engine
             .views
@@ -100,16 +100,16 @@ fn collected_finish_services_matched_leader_exit_assessments() {
         "System scope does not become a named-target exit"
     );
     assert_eq!(
-        engine.task_uprobe_link_losses, 0,
+        engine.leader_exit.task_uprobe_link_losses, 0,
         "proved exit is not invented link loss"
     );
-    assert_eq!(engine.deep_scans, scans);
+    assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
     let quiet = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(!quiet.pending && !quiet.progressed);
-    assert_eq!(engine.task_uprobe_link_losses, 0);
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
 }
 
 /// Create the debt through actual lifecycle dispatch, one-shot native detach,
@@ -127,7 +127,7 @@ fn collected_finish_incomplete_terminal_route() -> (Engine, ScriptedSession, Loa
         Some(view)
     );
     assert_eq!(
-        engine.retirement_intents.get(&view),
+        engine.retire.retirement_intents.get(&view),
         Some(&RetirementCause::ExecRefresh)
     );
     let mut a = loader_record_for(owner, pid);
@@ -153,7 +153,7 @@ fn collected_finish_incomplete_terminal_route() -> (Engine, ScriptedSession, Loa
         .unwrap();
     assert!(!complete);
     assert_eq!(session.detached, [owner]);
-    let batch = engine.terminal_batch.as_ref().unwrap();
+    let batch = engine.terminal.terminal_batch.as_ref().unwrap();
     assert_eq!(
         (
             batch.authority.owner,
@@ -163,7 +163,7 @@ fn collected_finish_incomplete_terminal_route() -> (Engine, ScriptedSession, Loa
         (owner, 2, false)
     );
     assert_eq!(batch.tagged_owners(), [Some(owner), None]);
-    assert_eq!(engine.loader_records_accepted, 0);
+    assert_eq!(engine.loader.loader_records_accepted, 0);
     assert_eq!(
         engine.terminal_journal_for_test(),
         Some((owner, false, false))
@@ -192,8 +192,8 @@ fn collected_finish_continues_original_terminal_journal() {
             &mut PauseClosure::new(false),
         )
         .unwrap();
-    assert_eq!(ordinary.loader_records_accepted, 3);
-    assert!(ordinary.terminal_batch.is_none() && ordinary.terminal_journal.is_none());
+    assert_eq!(ordinary.loader.loader_records_accepted, 3);
+    assert!(ordinary.terminal.terminal_batch.is_none() && ordinary.terminal.terminal_journal.is_none());
 
     let (mut engine, mut session, owner) = collected_finish_incomplete_terminal_route();
     let original = collected_finish_terminal_originals(&engine);
@@ -222,18 +222,18 @@ fn collected_finish_continues_original_terminal_journal() {
     );
     assert_eq!(collected_finish_terminal_originals(&engine), original);
     assert_eq!(session.staged_discovery_len(), 1);
-    let scans = engine.deep_scans;
+    let scans = engine.turnover.deep_scans;
     let mut settled = false;
     for _ in 0..32 {
-        let before = engine.loader_records_accepted;
+        let before = engine.loader.loader_records_accepted;
         let progress = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         assert!(
-            engine.loader_records_accepted - before <= 1,
+            engine.loader.loader_records_accepted - before <= 1,
             "one action cannot replay a whole prefix"
         );
-        if engine.terminal_journal.is_none() {
+        if engine.terminal.terminal_journal.is_none() {
             settled = true;
             break;
         }
@@ -243,16 +243,16 @@ fn collected_finish_continues_original_terminal_journal() {
         settled,
         "the original terminal journal must reach its retained FIFO suffix instead of starving it"
     );
-    assert_eq!(engine.loader_records_accepted, 3);
+    assert_eq!(engine.loader.loader_records_accepted, 3);
     assert_eq!(session.staged_discovery_len(), 0);
-    assert!(engine.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
     assert_eq!(
         session.detached,
         [owner],
         "the native close is never repeated"
     );
-    assert_eq!(engine.deep_scans, scans);
+    assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
 }
 
@@ -274,7 +274,7 @@ fn collected_finish_terminal_batch_respects_one_action() {
         original.iter().map(|record| record.at).collect::<Vec<_>>(),
         [101, 102, 103]
     );
-    assert!(engine.terminal_batch.as_ref().unwrap().complete());
+    assert!(engine.terminal.terminal_batch.as_ref().unwrap().complete());
     assert_eq!(
         engine.terminal_journal_for_test(),
         Some((owner, false, false))
@@ -295,27 +295,27 @@ fn collected_finish_terminal_batch_respects_one_action() {
             .is_err()
     );
     assert_eq!(collected_finish_terminal_originals(&engine), original);
-    assert_eq!(engine.loader_records_accepted, 0);
-    let scans = engine.deep_scans;
+    assert_eq!(engine.loader.loader_records_accepted, 0);
+    let scans = engine.turnover.deep_scans;
     let mut settled = false;
     for _ in 0..32 {
-        let before = engine.loader_records_accepted;
+        let before = engine.loader.loader_records_accepted;
         engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
-        let applied = engine.loader_records_accepted - before;
+        let applied = engine.loader.loader_records_accepted - before;
         assert!(
             applied <= 1,
             "one terminal action dispatched {applied} originals from its retained batch"
         );
         let remaining = collected_finish_terminal_originals(&engine);
-        assert!(engine.loader_records_accepted <= 3);
+        assert!(engine.loader.loader_records_accepted <= 3);
         assert_eq!(
             remaining,
-            original[engine.loader_records_accepted as usize..],
+            original[engine.loader.loader_records_accepted as usize..],
             "only the exact undispatched originals remain; an accepted prefix cannot remain replayable"
         );
-        if engine.terminal_journal.is_none() {
+        if engine.terminal.terminal_journal.is_none() {
             settled = true;
             break;
         }
@@ -324,16 +324,16 @@ fn collected_finish_terminal_batch_respects_one_action() {
         settled,
         "bounded dispatch and original registry cleanup must complete"
     );
-    assert_eq!(engine.loader_records_accepted, 3);
+    assert_eq!(engine.loader.loader_records_accepted, 3);
     assert_eq!(session.detached, [owner]);
-    assert_eq!(engine.deep_scans, scans);
+    assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
-    let before = engine.loader_records_accepted;
+    let before = engine.loader.loader_records_accepted;
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert_eq!(
-        engine.loader_records_accepted, before,
+        engine.loader.loader_records_accepted, before,
         "no terminal original is replayed twice"
     );
 }
@@ -395,7 +395,7 @@ impl CollectedFinishRetirementCase {
             );
             assert!(
                 engine
-                    .pending_leader_exit_views
+                    .leader_exit.pending_leader_exit_views
                     .contains(&engine.views[0].id())
             );
         }
@@ -419,7 +419,7 @@ impl CollectedFinishRetirementCase {
             .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
             .unwrap();
         assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
-        assert!(case.engine.pending_global_retirement.is_some());
+        assert!(case.engine.retire.pending_global_retirement.is_some());
         entered
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
@@ -459,7 +459,7 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
                 case.engine
                     .service_collected_finish_records(&mut case.session, Vec::new(), 0, 1);
             if result.is_err()
-                || case.engine.pending_global_retirement.is_none()
+                || case.engine.retire.pending_global_retirement.is_none()
                 || case
                     .engine
                     .counters
@@ -491,7 +491,7 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
                     .to_string()
                     .contains("ordinary native retirement failed")
             );
-            let ticket = case.engine.pending_global_retirement.as_ref().unwrap();
+            let ticket = case.engine.retire.pending_global_retirement.as_ref().unwrap();
             let mut native = case
                 .session
                 .global_retirement
@@ -516,7 +516,7 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
             );
         } else {
             assert!(terminal.is_ok());
-            assert!(case.engine.pending_global_retirement.is_none());
+            assert!(case.engine.retire.pending_global_retirement.is_none());
             assert!(
                 !case
                     .session
@@ -573,14 +573,14 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
                 .service_collected_finish_records(&mut case.session, Vec::new(), 0, 1)
                 .is_err()
         );
-        assert!(case.engine.pending_global_retirement.is_some());
+        assert!(case.engine.retire.pending_global_retirement.is_some());
         let held = case
             .engine
             .service_collected_finish_records(&mut case.session, Vec::new(), 0, 1)
             .unwrap();
         assert!(held.pending && !held.progressed);
-        assert!(case.engine.pending_leader_exit_views.contains(&view));
-        let scans = case.engine.deep_scans;
+        assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&view));
+        let scans = case.engine.turnover.deep_scans;
         case.release();
         case.returned
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -596,9 +596,9 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
                         .to_string()
                         .contains("ordinary native retirement failed")
                 );
-                assert!(case.engine.pending_global_retirement.is_some());
+                assert!(case.engine.retire.pending_global_retirement.is_some());
                 assert!(case.engine.collected_finish_backlog_pending(0));
-                assert!(case.engine.pending_leader_exit_views.contains(&view));
+                assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&view));
                 assert!(
                     case.engine
                         .counters
@@ -610,13 +610,13 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
                 break;
             }
             let progress = result.unwrap();
-            if !case.engine.pending_leader_exit_views.is_empty() {
+            if !case.engine.leader_exit.pending_leader_exit_views.is_empty() {
                 assert!(
                     progress.pending,
                     "a settled native ticket cannot hide the still-owned matched assessment"
                 );
             }
-            if !fail_return && case.engine.pending_global_retirement.is_none() {
+            if !fail_return && case.engine.retire.pending_global_retirement.is_none() {
                 break;
             }
             assert!(
@@ -625,7 +625,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
             );
             std::thread::yield_now();
         }
-        assert_eq!(case.engine.deep_scans, scans);
+        assert_eq!(case.engine.turnover.deep_scans, scans);
         assert!(
             case.session.attached_slots.is_empty() && case.session.replaced_slot_indices.is_empty()
         );
@@ -641,15 +641,15 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while case.engine.pending_global_retirement.is_some() {
+    while case.engine.retire.pending_global_retirement.is_some() {
         case.engine
             .service_backlog_quantum(&mut case.session)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert!(case.engine.global_retirement_frame_owed);
-    assert!(case.engine.immediate_exec_recovery_frame);
+    assert!(case.engine.retire.global_retirement_frame_owed);
+    assert!(case.engine.leader_exit.immediate_exec_recovery_frame);
     assert!(
         !case
             .session
@@ -674,16 +674,16 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         &mut PendingViewRetirements::new(),
     );
     assert_eq!(
-        case.engine.pending_leader_exit_views,
+        case.engine.leader_exit.pending_leader_exit_views,
         BTreeSet::from([sibling_id])
     );
     assert_eq!(
-        case.engine.pending_leader_exit_order[&sibling_id],
+        case.engine.leader_exit.pending_leader_exit_order[&sibling_id],
         Some(exit.hook_ts_ns)
     );
-    let assessments = case.engine.pending_leader_exit_views.clone();
-    let assessment_order = case.engine.pending_leader_exit_order.clone();
-    let scans = case.engine.deep_scans;
+    let assessments = case.engine.leader_exit.pending_leader_exit_views.clone();
+    let assessment_order = case.engine.leader_exit.pending_leader_exit_order.clone();
+    let scans = case.engine.turnover.deep_scans;
     let slots = case.engine.plan.slots.len();
     let pinned = case.engine.pinned.pinned().count();
     let requests = case.engine.refresh_queue.snapshot_map_for_test();
@@ -717,10 +717,10 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         .unwrap();
     assert!(zero.pending && !zero.progressed);
     assert_eq!(case.session.counter_reads(), reads);
-    assert!(case.engine.global_retirement_frame_owed && case.engine.immediate_exec_recovery_frame);
+    assert!(case.engine.retire.global_retirement_frame_owed && case.engine.leader_exit.immediate_exec_recovery_frame);
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), requests);
-    assert_eq!(case.engine.pending_leader_exit_views, assessments);
-    assert_eq!(case.engine.pending_leader_exit_order, assessment_order);
+    assert_eq!(case.engine.leader_exit.pending_leader_exit_views, assessments);
+    assert_eq!(case.engine.leader_exit.pending_leader_exit_order, assessment_order);
     let hint = case
         .engine
         .service_collected_finish_records(&mut case.session, Vec::new(), 0, 1)
@@ -729,10 +729,10 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         hint.progressed && hint.pending,
         "the actual owed hint is disposed, but the unchanged matched assessment still prevents Finish readiness"
     );
-    assert!(!case.engine.global_retirement_frame_owed);
-    assert!(!case.engine.immediate_exec_recovery_frame);
-    assert_eq!(case.engine.pending_leader_exit_views, assessments);
-    assert_eq!(case.engine.pending_leader_exit_order, assessment_order);
+    assert!(!case.engine.retire.global_retirement_frame_owed);
+    assert!(!case.engine.leader_exit.immediate_exec_recovery_frame);
+    assert_eq!(case.engine.leader_exit.pending_leader_exit_views, assessments);
+    assert_eq!(case.engine.leader_exit.pending_leader_exit_order, assessment_order);
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), requests);
     assert!(
         case.engine
@@ -755,12 +755,12 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         Ok(true)
     );
     for _ in 1..32 {
-        let owed = case.engine.global_retirement_frame_owed;
+        let owed = case.engine.retire.global_retirement_frame_owed;
         let progress = case
             .engine
             .service_collected_finish_records(&mut case.session, Vec::new(), 0, 1)
             .unwrap();
-        if owed && !case.engine.global_retirement_frame_owed {
+        if owed && !case.engine.retire.global_retirement_frame_owed {
             assert!(progress.progressed);
             dispositions += 1;
         }
@@ -773,8 +773,8 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         completed,
         "an actual settled ticket's frame debt cannot wait forever for forbidden fresh admission"
     );
-    assert!(!case.engine.global_retirement_frame_owed);
-    assert!(!case.engine.immediate_exec_recovery_frame);
+    assert!(!case.engine.retire.global_retirement_frame_owed);
+    assert!(!case.engine.leader_exit.immediate_exec_recovery_frame);
     assert_eq!(
         dispositions, 1,
         "one bounded terminal-hint disposition reports actual progress"
@@ -801,7 +801,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
             unserved.dropped_unknown
         )
     );
-    assert_eq!(case.engine.deep_scans, scans);
+    assert_eq!(case.engine.turnover.deep_scans, scans);
     assert_eq!(case.engine.plan.slots.len(), slots);
     assert_eq!(case.engine.pinned.pinned().count(), pinned);
     assert_eq!(
@@ -844,7 +844,7 @@ fn collected_finish_pending_graph_retains_actual_view_and_id() {
         &collected_finish_leader_exit(child.pid()),
         &mut PendingViewRetirements::new(),
     );
-    assert!(engine.pending_leader_exit_views.contains(&view));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
     let reads = session.counter_reads();
     let zero = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 0)
@@ -863,7 +863,7 @@ fn collected_finish_pending_graph_retains_actual_view_and_id() {
             .iter()
             .any(|module| module.scanned.view == view)
             || engine.pinned.view_claims(view).is_some()
-            || engine.pending_retirements.contains(&view);
+            || engine.retire.pending_retirements.contains(&view);
         if graph_retained {
             observed_graph = true;
             let actual_view_retained = engine.views.iter().any(|owner| {
@@ -889,6 +889,6 @@ fn collected_finish_pending_graph_retains_actual_view_and_id() {
         observed_graph,
         "the control must reach actual retained graph inputs"
     );
-    assert_eq!(engine.deep_scans, 0);
+    assert_eq!(engine.turnover.deep_scans, 0);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
 }

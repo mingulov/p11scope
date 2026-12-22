@@ -71,7 +71,7 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
             session
                 .staged_discovery_len()
                 .saturating_add(engine.pending_discovery_records.len())
-                .saturating_add(engine.terminal_batch.as_ref().map_or(0, TerminalBatch::len))
+                .saturating_add(engine.terminal.terminal_batch.as_ref().map_or(0, TerminalBatch::len))
                 .saturating_add(local),
         );
     };
@@ -79,9 +79,9 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
     // Pending first: an exhausted frame defers exactly its 2,000-record
     // script into the pending queue, charged once at its entry boundary.
     session.dequeues.extend(script(PENDING as u32));
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     assert_eq!(engine.pending_discovery_records.len(), PENDING);
     assert!(
         session.dequeues.is_empty(),
@@ -255,7 +255,7 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
     // Zero credits everywhere, nothing lost, peak exact.
     assert_eq!(session.staged_discovery_len(), 0);
     assert!(engine.pending_discovery_records.is_empty());
-    assert!(engine.terminal_batch.is_none());
+    assert!(engine.terminal.terminal_batch.is_none());
     assert!(
         session.dequeues.is_empty(),
         "the restaged ring fully drained"
@@ -308,9 +308,9 @@ fn discovery_backlog_combined_cap_survives_nested_collection() {
         record.hook_ts_ns = u64::MAX;
         Ok(Some(crate::events::DiscoveryItem::Record(record)))
     }));
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     session.dequeues.extend((0..595).map(|index| {
         let mut record = exec_record_for(FAKE_PID_FLOOR + index % 200);
         record.hook_ts_ns = u64::MAX;
@@ -482,9 +482,9 @@ fn discovery_capacity_block_is_not_terminal_empty() {
             record.hook_ts_ns = u64::MAX;
             Ok(Some(crate::events::DiscoveryItem::Record(record)))
         }));
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     assert_eq!(engine.pending_discovery_records.len(), DISCOVERY_HELD_CAP);
     session.dequeues.extend((0..500).map(|index| {
         let mut record = exec_record_for(6_000_000 + index);
@@ -576,10 +576,10 @@ fn discovery_capacity_block_is_not_terminal_empty() {
 fn attach_live_loader_context(engine: &mut Engine, pid: u32) -> (ProcessViewId, LoaderContextId) {
     use scopekit_elf::SymbolFact;
 
-    let id = ProcessViewId(engine.next_view_id);
+    let id = ProcessViewId(engine.view_ids.next_view_id);
     let view = ProcessView::open(id, pid).expect("a live process view");
     engine.views.push(view);
-    engine.next_view_id += 1;
+    engine.view_ids.next_view_id += 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -635,9 +635,9 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
         record.hook_ts_ns = u64::MAX;
         Ok(Some(crate::events::DiscoveryItem::Record(record)))
     }));
-    engine.frame_work_budget_ns = 0;
+    engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
-    engine.frame_work_budget_ns = u64::MAX;
+    engine.frame.frame_work_budget_ns = u64::MAX;
     assert_eq!(engine.pending_discovery_records.len(), 3_840);
     assert_eq!(
         engine.loader_registry.ids_for_view(engine.views[0].id()),
@@ -858,8 +858,8 @@ fn assert_proven_named_exit_has_no_new_physical_gap(queued_exit: bool) {
     apply_ordinary_batch(&mut engine, &mut session, records).unwrap();
     assert!(engine.expected_target_exit());
     assert!(engine.views.is_empty());
-    assert!(engine.pending_retirements.is_empty());
-    assert!(engine.retirement_intents.is_empty());
+    assert!(engine.retire.pending_retirements.is_empty());
+    assert!(engine.retire.retirement_intents.is_empty());
     assert_eq!(engine.plan.active_slot_count(), 0);
     assert_eq!(engine.plan.slots.len(), historical_slots);
     assert_eq!(engine.plan.entries_seen, historical_entries);

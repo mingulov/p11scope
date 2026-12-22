@@ -643,7 +643,7 @@ fn cgroup_native_owner_stable_retained_member_activates_after_final_permit() {
         (4, 41, 1),
         (5, 41, 1),
     ]);
-    let tail_before = scene.coordinator.engine.tail_publishes;
+    let tail_before = scene.coordinator.engine.publish.tail_publishes;
     let completion = scene.commit_membership_pass(false);
     assert_eq!(completion.outcome, ScopedCollectionOutcome::Complete);
     assert_eq!(completion.admitted, 0);
@@ -675,11 +675,11 @@ fn cgroup_native_owner_stable_retained_member_activates_after_final_permit() {
     // after the batch tail ran, so the commit must revise the tail
     // before publishing. RED until packet 2 revisions land.
     assert!(
-        scene.coordinator.engine.tail_publishes > tail_before,
+        scene.coordinator.engine.publish.tail_publishes > tail_before,
         "late activation republishes the engine tail"
     );
     assert_eq!(
-        scene.coordinator.engine.published_facts_revision, scene.coordinator.engine.facts_revision,
+        scene.coordinator.engine.publish.published_facts_revision, scene.coordinator.engine.publish.facts_revision,
         "no activation revision is left unpublished"
     );
 }

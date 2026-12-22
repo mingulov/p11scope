@@ -12,7 +12,7 @@ fn complete_initial_arming_services_discovery_between_arms() {
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.scope = Scope::Pid(std::process::id());
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     let mut session = ScriptedSession::default();
     // An out-of-scope exec record: servicing it runs a tick without
     // exec-refreshing the named views (which would re-arm them).
@@ -24,13 +24,13 @@ fn complete_initial_arming_services_discovery_between_arms() {
     session
         .stage_discovery(1, 0)
         .expect("the exec record stages before arming");
-    assert_eq!(engine.inventory_passes, 0, "no tick before the completion");
+    assert_eq!(engine.newcomer.inventory_passes, 0, "no tick before the completion");
     engine
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
     assert_eq!(engine.loader_arms(), 3, "every initial view still arms");
     assert!(
-        engine.inventory_passes >= 1,
+        engine.newcomer.inventory_passes >= 1,
         "a discovery tick ran between arms instead of after all of them"
     );
 }
@@ -53,7 +53,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
+    engine.turnover.max_scan_pids = 0;
     session.dynamic_attach_reports_added = true;
     engine.attach_initial_exports(
         &mut session,
@@ -61,7 +61,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         &mut PendingViewRetirements::new(),
         &mut PauseClosure::new(true),
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     // The return below must travel the exhausted-authority path (like the
     // selection twin it copies) so the fresh table word becomes a slot.
     let tuple = LiveSelectionTuple {
@@ -127,7 +127,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         valid_discovery_record(&record),
         "real opaque transport carries an address, not fabricated prefix words"
     );
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(11);
     assert!(
         engine.plan.slots.is_empty(),
@@ -179,8 +179,8 @@ fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
-    engine.initial_arming_pending = true;
+    engine.turnover.max_scan_pids = 0;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(9000);
     session.dynamic_attach_reports_added = true;
     // The seed route binds the provider but reads no tables, so the plan
@@ -251,8 +251,8 @@ fn complete_initial_arming_files_no_window_gap_when_no_coverage_added() {
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
-    engine.initial_arming_pending = true;
+    engine.turnover.max_scan_pids = 0;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(9000);
     let arms_before = engine.loader_arms();
     let exports_before = session.dynamic_attach_calls.len();
@@ -296,7 +296,7 @@ fn complete_initial_arming_files_no_window_gap_for_pid_scope() {
         matches!(engine.scope, Scope::Pid(_)),
         "the route is a pid-scope capture"
     );
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(11);
     session.dynamic_attach_reports_added = true;
     engine
@@ -349,8 +349,8 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
-    engine.next_view_id = 2;
+    engine.turnover.max_scan_pids = 0;
+    engine.view_ids.next_view_id = 2;
     engine.views.push(view_a);
     engine
         .views
@@ -394,7 +394,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
         &mut closure,
         &mut export_incomplete,
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     // The return below must travel the exhausted-authority path (like the
     // selection twin it copies) so the fresh table word becomes a slot.
     let tuple = LiveSelectionTuple {
@@ -460,7 +460,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
         valid_discovery_record(&record),
         "real opaque transport carries an address, not fabricated prefix words"
     );
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     assert!(
         engine.plan.slots.is_empty(),
         "no counting coverage before the completion"
@@ -533,8 +533,8 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
-    engine.next_view_id = 2;
+    engine.turnover.max_scan_pids = 0;
+    engine.view_ids.next_view_id = 2;
     engine.views.push(view_a);
     engine
         .views
@@ -578,7 +578,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
         &mut closure,
         &mut export_incomplete,
     );
-    let binding = *engine.selection_bindings.values().next().unwrap();
+    let binding = *engine.selection.selection_bindings.values().next().unwrap();
     // The return below must travel the exhausted-authority path (like the
     // selection twin it copies) so the fresh table word becomes a slot.
     let tuple = LiveSelectionTuple {
@@ -654,7 +654,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     engine
         .scheduler
         .note_new_view_attempt(foreign_pid.saturating_sub(1));
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     assert!(
         engine.plan.slots.is_empty(),
         "no counting coverage before the completion"
@@ -731,8 +731,8 @@ fn complete_initial_arming_files_no_window_gap_when_nothing_armed() {
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
-    engine.max_scan_pids = 0;
-    engine.initial_arming_pending = true;
+    engine.turnover.max_scan_pids = 0;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(9000);
     let mut session = ScriptedSession::default();
     engine
@@ -816,7 +816,7 @@ fn regressing_live_produced_reading_retains_the_prior_triple() {
 fn complete_initial_arming_files_no_window_gap_when_arming_instant() {
     let (_fixture, mut engine, mut session) = initial_export_route();
     engine.scope = Scope::System;
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(0);
     session.dynamic_attach_reports_added = true;
     engine
@@ -847,7 +847,7 @@ fn complete_initial_arming_stop_files_a_single_initial_arming_gap() {
         .collect();
     let mut engine = lifecycle_discovered(views);
     engine.scope = Scope::Pid(std::process::id());
-    engine.initial_arming_pending = true;
+    engine.loader.initial_arming_pending = true;
     engine.initial_arming_window_ms_for_test = Some(11);
     let mut session = ScriptedSession::default();
     let stop = std::rc::Rc::new(Cell::new(false));

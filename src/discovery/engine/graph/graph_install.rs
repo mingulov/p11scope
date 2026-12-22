@@ -200,7 +200,7 @@ impl Engine {
         graph: &mut CollectedGraph,
     ) -> GraphService {
         if graph.install_step == 0 {
-            if self.graph_inputs_epoch != graph.epoch
+            if self.graph.graph_inputs_epoch != graph.epoch
                 || self.pinned.revision() != graph.pins_revision
                 || self.plan.slots.len() != graph.plan_slots
             {
@@ -251,15 +251,21 @@ impl Engine {
                 self.refuse_graph_after_closed(graph);
                 return Self::graph_idle(true);
             };
-            graph.retired_backing = self.graph_backing.replace(Box::new(GraphBacking {
+            graph.retired_backing = self.graph.graph_backing.replace(Box::new(GraphBacking {
                 pins: pins_backing,
                 modules: modules_backing,
                 plan: plan_backing,
                 storage: Some(backing_storage),
                 facts: std::mem::take(&mut graph.facts.live_storage),
             }));
-            std::mem::swap(&mut graph.facts.claims, &mut self.selection_claims);
-            std::mem::swap(&mut graph.facts.tables, &mut self.selection_tables);
+            std::mem::swap(
+                &mut graph.facts.claims,
+                &mut self.selection.selection_claims,
+            );
+            std::mem::swap(
+                &mut graph.facts.tables,
+                &mut self.selection.selection_tables,
+            );
             graph.old_claims = std::mem::take(&mut graph.facts.claims);
             graph.old_tables = std::mem::take(&mut graph.facts.tables);
             std::mem::swap(

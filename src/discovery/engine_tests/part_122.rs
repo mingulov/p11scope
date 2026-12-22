@@ -5,7 +5,7 @@
 #[test]
 fn terminal_rowless_resolved_note_publishes_with_its_gap() {
     let (mut engine, _, fd_key, _) = split_terminal_state();
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = Vec::new();
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -30,7 +30,7 @@ fn terminal_rowless_resolved_note_publishes_with_its_gap() {
 #[test]
 fn terminal_exact_duplicate_note_folds_onto_planned_row() {
     let (mut engine, _, _, maps_key) = split_merged_terminal_state();
-    engine.learned_notes.insert(maps_key, split_note());
+    engine.learn.learned_notes.insert(maps_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -56,7 +56,7 @@ fn terminal_exact_duplicate_note_folds_onto_planned_row() {
 fn terminal_exact_duplicate_note_without_row_publishes_representation() {
     use crate::discovery::identity::test_fixture::PATH;
     let (mut engine, _, _, maps_key) = split_merged_terminal_state();
-    engine.learned_notes.insert(maps_key, split_note());
+    engine.learn.learned_notes.insert(maps_key, split_note());
     engine.discovery.modules = Vec::new();
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -85,7 +85,7 @@ fn terminal_exact_duplicate_note_without_row_publishes_representation() {
 #[test]
 fn terminal_exact_note_with_noted_row_stays_single() {
     let (mut engine, _, _, maps_key) = split_merged_terminal_state();
-    engine.learned_notes.insert(maps_key, split_note());
+    engine.learn.learned_notes.insert(maps_key, split_note());
     let mut row = split_live_row(maps_key);
     row.first_loaded_by = Some(split_note());
     engine.discovery.modules = vec![row];
@@ -136,7 +136,7 @@ fn terminal_same_file_second_spelling_note_folds_onto_planned_row() {
     plan.modules[0].key = maps_key;
     plan.modules[0].path = PATH.to_string();
     engine.plan = plan;
-    engine.learned_notes.insert(fd_key, split_note());
+    engine.learn.learned_notes.insert(fd_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -162,7 +162,7 @@ fn terminal_same_file_second_spelling_note_folds_onto_planned_row() {
 #[test]
 fn terminal_exact_note_for_unproven_scan_object_folds_onto_planned_row() {
     let (mut engine, _, _, maps_key) = split_terminal_state();
-    engine.learned_notes.insert(maps_key, split_note());
+    engine.learn.learned_notes.insert(maps_key, split_note());
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
@@ -187,7 +187,7 @@ fn terminal_exact_note_for_unproven_scan_object_folds_onto_planned_row() {
 #[test]
 fn terminal_exact_note_with_stale_noted_row_stays_single() {
     let (mut engine, _, _, maps_key) = split_merged_terminal_state();
-    engine.learned_notes.insert(maps_key, split_note());
+    engine.learn.learned_notes.insert(maps_key, split_note());
     let mut row = split_live_row(maps_key);
     row.id = plan::ModuleId(99);
     row.first_loaded_by = Some(split_note());
@@ -302,7 +302,7 @@ fn terminal_flush_duplicate_note_folds_onto_planned_row() {
         0,
         "the duplicate arm stages no fresh object"
     );
-    let note = engine.learned_notes.get(&key).expect("the duplicate note");
+    let note = engine.learn.learned_notes.get(&key).expect("the duplicate note");
     assert_eq!(
         note.exe.as_deref(),
         Some("/usr/bin/pkcs11-tool"),
@@ -348,7 +348,7 @@ fn terminal_unjoined_gaps_dedupe_at_top_level() {
         let mut foreign = split_prearm_pin(fd, maps, SHA, 1);
         reback(&mut foreign, &other);
         assert!(engine.pinned.absorb(foreign).is_empty());
-        engine.learned_notes.insert(fd, split_note());
+        engine.learn.learned_notes.insert(fd, split_note());
     }
     engine.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
@@ -438,7 +438,7 @@ fn learned_cap_names_the_excess_once() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
     for ordinal in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
-        engine.learned_notes.insert(
+        engine.learn.learned_notes.insert(
             ObjectKey {
                 device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
                 inode: ordinal as u64,
@@ -590,14 +590,14 @@ fn learned_capture_end_flushes_pending_candidates() {
         8,
         "eight pins per tick"
     );
-    assert_eq!(engine.pending_learned.len(), 1);
+    assert_eq!(engine.learn.pending_learned.len(), 1);
     engine.flush_learned_files_at_capture_end();
     assert_eq!(
         engine.learned_staged_files_for_test(),
         9,
         "the flush stages the rest"
     );
-    assert!(engine.pending_learned.is_empty());
+    assert!(engine.learn.pending_learned.is_empty());
 }
 
 /// Capture-end shutdown stages everything still queued even with no
@@ -837,7 +837,7 @@ fn learned_pin_refusal_after_proof_settles_without_staging() {
         "a pin-refused candidate never stages"
     );
     assert!(
-        engine.learned_notes.is_empty(),
+        engine.learn.learned_notes.is_empty(),
         "no loader note for a refused file"
     );
     assert!(
@@ -846,11 +846,11 @@ fn learned_pin_refusal_after_proof_settles_without_staging() {
         engine.counters.object_skips
     );
     assert!(
-        engine.learned_settled.contains(&(dev, ino)),
+        engine.learn.learned_settled.contains(&(dev, ino)),
         "the refused identity settles"
     );
     assert!(
-        !engine.learned_load_tally.contains_key(&(dev, ino)),
+        !engine.learn.learned_load_tally.contains_key(&(dev, ino)),
         "the tally drops with the refusal"
     );
 }

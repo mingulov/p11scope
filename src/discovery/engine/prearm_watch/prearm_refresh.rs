@@ -29,7 +29,11 @@ impl Engine {
             .collect();
         for record in &mut self.discovery.modules {
             if let Some(object) = objects.get(&record.id) {
-                record.watch = self.prearm.get(*object).map(|watch| watch.render());
+                record.watch = self
+                    .prearm_watch
+                    .prearm
+                    .get(*object)
+                    .map(|watch| watch.render());
             }
         }
     }
@@ -38,7 +42,7 @@ impl Engine {
     /// `watch` transitions need one — generic attach/window assembly runs
     /// with or without watches.
     pub(crate) fn has_prearm_watches(&self) -> bool {
-        !self.prearm.is_empty()
+        !self.prearm_watch.prearm.is_empty()
     }
 
     /// Evaluates every pre-arm watch against current link facts: unarmed
@@ -54,17 +58,17 @@ impl Engine {
         session: &impl EngineSession,
         now: Option<u64>,
     ) {
-        if self.prearm.is_empty() {
+        if self.prearm_watch.prearm.is_empty() {
             return;
         }
         // Identity first: a link snapshot advances the verified bound
         // only at an instant whose held-fd recheck proved the object.
         let checks = self.recheck_prearm_identity();
-        let ids: Vec<PinnedObjectId> = self.prearm.watches().keys().copied().collect();
+        let ids: Vec<PinnedObjectId> = self.prearm_watch.prearm.watches().keys().copied().collect();
         for id in ids {
             let links = self.declared_links(id, session);
             let proven = crate::prearm_module::IdentityRecheck::proven(checks.get(&id));
-            if let Some(watch) = self.prearm.get_mut(id) {
+            if let Some(watch) = self.prearm_watch.prearm.get_mut(id) {
                 watch.evaluate_arm(&links);
                 watch.verify_links(&links, if proven { now } else { None });
             }
@@ -89,13 +93,13 @@ impl Engine {
         global_clean: bool,
         checks: &BTreeMap<PinnedObjectId, crate::prearm_module::IdentityRecheck>,
     ) {
-        if self.prearm.is_empty() {
+        if self.prearm_watch.prearm.is_empty() {
             return;
         }
-        let ids: Vec<PinnedObjectId> = self.prearm.watches().keys().copied().collect();
+        let ids: Vec<PinnedObjectId> = self.prearm_watch.prearm.watches().keys().copied().collect();
         for id in ids {
             let links = self.declared_links(id, session);
-            if let Some(watch) = self.prearm.get_mut(id) {
+            if let Some(watch) = self.prearm_watch.prearm.get_mut(id) {
                 watch.evaluate_arm(&links);
                 let clean = health_clean_by_object
                     .get(&id)
@@ -115,15 +119,15 @@ impl Engine {
     /// Owned `run` sessions drop the witness without a verdict (inert);
     /// no live witness (or a dropped one) is a no-op.
     pub(in crate::discovery::engine) fn finalize_prearm_witness(&mut self, owned_run: bool) {
-        let live = self.prearm_witness_live.take();
+        let live = self.prearm_watch.prearm_witness_live.take();
         let Some(live) = live else {
             return;
         };
         let Some(verdict) = live.finalize(owned_run) else {
             return;
         };
-        self.prearm_witness = Some(Self::map_verdict_slots_to_objects(
-            self.prearm.watches(),
+        self.prearm_watch.prearm_witness = Some(Self::map_verdict_slots_to_objects(
+            self.prearm_watch.prearm.watches(),
             &self.pinned,
             &verdict,
         ));

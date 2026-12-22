@@ -348,7 +348,7 @@ fn count_manifest_enters_the_collector_before_shared_admission() {
             .iter()
             .all(|entry| entry.abi == scopekit_elf::ElfAbi::Lp64)
     );
-    assert!(coordinator.engine.selection_claims.is_empty());
+    assert!(coordinator.engine.selection.selection_claims.is_empty());
     assert!(
         coordinator.engine.manifests.is_empty(),
         "count admission grants no semantic inputs to the engine"
@@ -674,7 +674,7 @@ fn count_manifest_partial_rows_preserve_the_complete_count_only_union() {
     );
     coordinator.commit_batch(false).unwrap();
     assert_eq!(coordinator.attach_set().len(), 32);
-    assert!(coordinator.engine.selection_claims.is_empty());
+    assert!(coordinator.engine.selection.selection_claims.is_empty());
 }
 
 #[test]
@@ -736,7 +736,7 @@ fn native_pass_over_self_commits_and_publishes_through_one_batch() {
     assert_eq!(receipt.registry_facts, receipt.registry_published);
     assert!(receipt.registry_facts > 1);
     // The engine tail ran through the same boundary.
-    assert!(coordinator.engine.tail_publishes > 0);
+    assert!(coordinator.engine.publish.tail_publishes > 0);
     // The owner closed its serviced epoch with nothing pending.
     let owner = coordinator.owner_of(caller).unwrap();
     let epochs = coordinator.engine.inventory_owner_epochs(owner).unwrap();

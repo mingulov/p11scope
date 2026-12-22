@@ -159,7 +159,7 @@ fn member_stop_bind_rejected_key_refuses_the_hold_without_a_commit() {
         None,
     );
     assert!(
-        engine.pending_rejected_keys.contains(&staged_key),
+        engine.retire.pending_rejected_keys.contains(&staged_key),
         "a bind rejection queues the pending key"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -258,7 +258,7 @@ fn member_stop_superseded_staging_key_refuses_the_hold() {
         None,
     );
     assert!(
-        engine.pending_superseded_keys.contains(&staged_key),
+        engine.retire.pending_superseded_keys.contains(&staged_key),
         "the bind harvests the supersede"
     );
     // Resolve BEFORE the bound (10 ms after an intake at ~0).
@@ -336,7 +336,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
         None,
     );
     assert!(
-        engine.pending_superseded_keys.contains(&staged_key),
+        engine.retire.pending_superseded_keys.contains(&staged_key),
         "the bind harvests the supersede"
     );
     // The batch ends: apply the staging directly (a service pass would
@@ -344,7 +344,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     // must not override the proven attach.
     engine.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(!engine.member_stops_held(), "the hold resolves");
     let stats = engine.member_stop_stats_for_test();
@@ -408,15 +408,15 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
         &std::collections::BTreeSet::new(),
         None,
     );
-    assert!(engine.pending_superseded_keys.contains(&staged_key));
+    assert!(engine.retire.pending_superseded_keys.contains(&staged_key));
     engine.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     // A learned retry of the same identity is still queued.
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     engine
-        .pending_learned
+        .learn.pending_learned
         .push(crate::fanotify::LearnedCandidate {
             file,
             dev,
@@ -438,7 +438,7 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
         engine.member_stops_held(),
         "the queued retry keeps the hold waiting"
     );
-    engine.pending_learned.clear();
+    engine.learn.pending_learned.clear();
     engine.service_member_stops(&mut io, &mut session, Some(30));
     assert!(!engine.member_stops_held(), "the hold resolves");
     let stats = engine.member_stop_stats_for_test();
@@ -490,10 +490,10 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
         &std::collections::BTreeSet::new(),
         None,
     );
-    assert!(engine.pending_superseded_keys.contains(&staged_key));
+    assert!(engine.retire.pending_superseded_keys.contains(&staged_key));
     engine.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
-    assert!(!engine.learned_unapplied, "the staging applied");
+    assert!(!engine.learn.learned_unapplied, "the staging applied");
     // An unrelated second provider: never staged, no slots.
     let probe = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&probe).unwrap();
@@ -541,7 +541,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
         "the HIT stages nothing yet"
     );
     assert_eq!(
-        engine.learned_pin_retries.get(&identity).copied(),
+        engine.learn.learned_pin_retries.get(&identity).copied(),
         Some(1),
         "the HIT requeues"
     );
@@ -698,7 +698,7 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     // Control: without a re-proof the stale staging cannot attach.
     engine.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
-    assert!(engine.learned_unapplied, "a stale pin never attaches");
+    assert!(engine.learn.learned_unapplied, "a stale pin never attaches");
     // A scan observes generation 2 (same bytes) and joins the committed
     // set: the pin rotates in place under the same object id.
     let mut budget = CaptureWorkBudget::default();
@@ -711,7 +711,7 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
         "the rotation is recorded"
     );
     engine.apply_learned_staging(&mut session);
-    assert!(!engine.learned_unapplied, "the re-proved staging attaches");
+    assert!(!engine.learn.learned_unapplied, "the re-proved staging attaches");
     let staged_objects: std::collections::BTreeSet<_> = engine
         .pinned
         .pinned()
@@ -811,7 +811,7 @@ fn member_stop_committed_supersede_refuses_the_hold() {
         crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_eq!(kept_pin, live_pin, "generation 2 is kept");
     assert!(
-        engine.pending_superseded_keys.is_empty(),
+        engine.retire.pending_superseded_keys.is_empty(),
         "no candidate ran: committed-only"
     );
     // A member stops on the settled file: intake creates the hold
@@ -824,7 +824,7 @@ fn member_stop_committed_supersede_refuses_the_hold() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
-        engine.pending_superseded_keys.is_empty(),
+        engine.retire.pending_superseded_keys.is_empty(),
         "the apply harvests nothing new"
     );
     let stats = engine.member_stop_stats_for_test();

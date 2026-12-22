@@ -56,7 +56,7 @@ fn owned_tree_watch_repeat_after_file_replace_by_rename_misses() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(std::process::id());
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let _force = ForcePreopenConsultGuard::new();
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
@@ -109,7 +109,7 @@ fn owned_tree_watch_rotation_reaches_the_middle_member() {
     engine.owned_run_pid = Some(me);
     // Unbounded run budget: this test pins exact per-run scan counts,
     // and a wall budget is inherently load-sensitive.
-    engine.owned_watch_run_budget_ns = u64::MAX;
+    engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
     engine.owned_tree_watch(Some(first + OWNED_WATCH_SCAN_MIN_NS));
@@ -119,7 +119,7 @@ fn owned_tree_watch_rotation_reaches_the_middle_member() {
     for pid in &pids {
         assert_eq!(
             engine
-                .owned_watch_unproven
+                .owned_watch.owned_watch_unproven
                 .get(pid)
                 .map(|entry| entry.scans),
             Some(2),
@@ -151,10 +151,10 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 1;
+    engine.view_ids.next_view_id = 1;
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        engine.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
         "the unretained member joins the rotation"
     );
     engine
@@ -162,7 +162,7 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
         .push(ProcessView::open(ProcessViewId(0), sleeper.pid()).expect("sleeper view opens"));
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     assert!(
-        !engine.owned_watch_unproven.contains_key(&sleeper.pid()),
+        !engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
         "a newly retained member leaves the rotation for the frames"
     );
     sleeper.close();
@@ -190,20 +190,20 @@ fn owned_tree_watch_telemetry_scans_keep_the_loader_plan_cache() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.loader_plan_cache = Some(LoaderPlanCache {
-        revision: engine.published_facts_revision,
-        broad_admit: engine.broad_admit,
-        counter_hint: engine.counter_hint,
+    engine.publish.loader_plan_cache = Some(LoaderPlanCache {
+        revision: engine.publish.published_facts_revision,
+        broad_admit: engine.selection.broad_admit,
+        counter_hint: engine.selection.counter_hint,
         plan: plan_with(0, 0),
     });
-    let revision = engine.facts_revision;
+    let revision = engine.publish.facts_revision;
     engine.owned_tree_watch(Some(1_000));
     assert_eq!(
-        engine.facts_revision, revision,
+        engine.publish.facts_revision, revision,
         "a telemetry-only watch run dirties no publication input"
     );
     assert!(
-        engine.loader_plan_cache.is_some(),
+        engine.publish.loader_plan_cache.is_some(),
         "a telemetry-only watch run keeps the cached loader plan"
     );
     sleeper.close();
@@ -236,7 +236,7 @@ fn owned_tree_watch_charges_transient_view_opens() {
         "the attempted transient open charges the capture budget"
     );
     assert!(
-        !engine.owned_watch_unproven.contains_key(&ghost),
+        !engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
         "an unopenable member still drops at once"
     );
 }
@@ -264,7 +264,7 @@ fn owned_tree_watch_keeps_members_refused_by_a_stopped_budget() {
     engine.budget.note_io_refusal();
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        engine.owned_watch_unproven.contains_key(&ghost),
+        engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
         "a budget-refused member stays in rotation"
     );
 }
@@ -279,7 +279,7 @@ fn view_owns_provider_pins_the_exploration_predicate() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -326,7 +326,7 @@ fn owned_child_arm_priority_moves_the_scheduled_child_first() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -447,16 +447,16 @@ fn owned_tree_watch_spent_budget_scans_exactly_one_member_per_run() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.owned_watch_run_budget_ns = 1;
+    engine.owned_watch.owned_watch_run_budget_ns = 1;
     engine.owned_tree_watch(Some(1_000));
     let scans: u32 = engine
-        .owned_watch_unproven
+        .owned_watch.owned_watch_unproven
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans, 1, "a spent budget scans exactly one member");
     assert_eq!(
-        engine.owned_watch_unproven.len(),
+        engine.owned_watch.owned_watch_unproven.len(),
         2,
         "the unscanned member keeps its rotation slot"
     );
@@ -539,7 +539,7 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     // The proving view is a descendant (the sleeper), not the owned
     // child: only transient descendants teach the run their files.
     engine
@@ -560,36 +560,36 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the scan-proven file stages exactly once"
     );
     assert_eq!(
-        engine.pending_learned[0].display_path,
+        engine.learn.pending_learned[0].display_path,
         backing.to_string_lossy(),
         "the staging carries the scanned spelling"
     );
     // A second proof of the same file stages nothing more.
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "a pending identity never duplicates"
     );
     // Settled identities stay silent even with an empty pending queue.
-    let staged = engine.pending_learned.pop().expect("one staged");
-    engine.learned_settled.insert((staged.dev, staged.ino));
+    let staged = engine.learn.pending_learned.pop().expect("one staged");
+    engine.learn.learned_settled.insert((staged.dev, staged.ino));
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "a settled identity never re-stages"
     );
     // Scopes the run does not own stage nothing.
     engine.owned_run_pid = None;
-    engine.learned_settled.clear();
+    engine.learn.learned_settled.clear();
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "an unowned scope stages nothing"
     );
     // The direct child's own files stage nothing either: its view
@@ -605,7 +605,7 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     }];
     engine.learn_owned_proofs(&mut pins, &child_proofs);
     assert!(
-        engine.pending_learned.is_empty(),
+        engine.learn.pending_learned.is_empty(),
         "the direct child's files need no learning"
     );
     sleeper.close();
@@ -648,7 +648,7 @@ fn learn_owned_proofs_records_whether_the_proving_view_was_retained() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -677,16 +677,16 @@ fn learn_owned_proofs_records_whether_the_proving_view_was_retained() {
     engine.learn_owned_proofs(&mut retained_pins, &retained_proofs);
     engine.learn_owned_proofs(&mut transient_pins, &transient_proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         2,
         "both proofs stage (distinct files)"
     );
     assert!(
-        engine.pending_learned[0].proving_retained,
+        engine.learn.pending_learned[0].proving_retained,
         "a retained prover stages as retained"
     );
     assert!(
-        !engine.pending_learned[1].proving_retained,
+        !engine.learn.pending_learned[1].proving_retained,
         "a transient prover stages as transient"
     );
     sleeper.close();
@@ -717,7 +717,7 @@ fn learn_owned_proofs_stages_the_proofs_stored_loader_naming() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run_pid = Some(me);
-    engine.next_view_id = 8;
+    engine.view_ids.next_view_id = 8;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -738,16 +738,16 @@ fn learn_owned_proofs_stages_the_proofs_stored_loader_naming() {
     }];
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
-        engine.pending_learned.len(),
+        engine.learn.pending_learned.len(),
         1,
         "the scan-proven file still stages"
     );
     assert_eq!(
-        engine.pending_learned[0].loader_exe, None,
+        engine.learn.pending_learned[0].loader_exe, None,
         "a gone loader is never named behind the proof"
     );
     assert_eq!(
-        engine.pending_learned[0].loader_unknown_reason,
+        engine.learn.pending_learned[0].loader_unknown_reason,
         Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON),
         "the stored finite unknown travels with the proof"
     );

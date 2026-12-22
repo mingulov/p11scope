@@ -70,7 +70,7 @@ fn redelivered_exit_drops_reseeded_stash_and_exec_timing() {
 #[test]
 fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut engine = armed_cgroup_engine();
-    engine.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
+    engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
         .map(|index| (index as u32 + 1, index as u64 + 1))
         .collect();
     let dir = tempfile::tempdir().unwrap();
@@ -84,14 +84,14 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
         &mut pending,
     );
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
-    assert!(engine.exit_map.execs.contains_key(&7201));
+    assert!(engine.leader_exit.exit_map.execs.contains_key(&7201));
     let mut exit = exit_mappings_record(7201, MAX_SCAN_PIDS as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.cgroup_ingress_overflow);
+    assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
-    assert!(!engine.exit_map.execs.contains_key(&7201));
+    assert!(!engine.leader_exit.exit_map.execs.contains_key(&7201));
     assert!(engine.exit_mapping_reasons_for_test().is_empty());
 }
 
@@ -127,7 +127,7 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
     engine.close_cgroup_admission_at_removal(ProcessViewId(0));
     engine.views.retain(|view| view.id() != ProcessViewId(0));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
-    let closed = engine.admitted_cgroup_views[&ProcessViewId(0)]
+    let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId(0)]
         .closed_ns
         .expect("removal closes the admission");
     // A fork-only reused PID (no EXEC of its own): the gap exit reads
@@ -243,7 +243,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(
-        engine.admitted_cgroup_views[&ProcessViewId(0)]
+        engine.cgroup.admitted_cgroup_views[&ProcessViewId(0)]
             .closed_ns
             .is_some(),
         "matched exit closes the admission"

@@ -33,7 +33,7 @@ impl Engine {
     /// harvest path names drops on the diagnostics channel in product.
     #[cfg(test)]
     pub(crate) fn merge_tables_dropped(&self) -> u64 {
-        self.merge_tables_dropped
+        self.learn.merge_tables_dropped
     }
 
     /// Fresh live tables the per-module live allowance dropped.
@@ -63,7 +63,10 @@ impl Engine {
     /// `merge_tables_marked`, the run-learned harvest, and the
     /// carried-carrier unions (via `normalize_carried_modules`).
     pub(super) fn absorb_merge_overflow(&mut self, overflow: MergeOverflow) {
-        self.merge_tables_dropped = self.merge_tables_dropped.saturating_add(overflow.dropped);
+        self.learn.merge_tables_dropped = self
+            .learn
+            .merge_tables_dropped
+            .saturating_add(overflow.dropped);
         if overflow.live_dropped > 0 {
             self.merge_live_tables_dropped = self
                 .merge_live_tables_dropped
@@ -96,12 +99,12 @@ impl Engine {
     /// while full). Once drained, every listed pid is desired and
     /// admitted, so absence re-proves on the first complete, serviced walk.
     pub(super) fn carried_absence_proven(&self) -> bool {
-        self.last_scope_walk_complete
-            && self.newcomer_first_seen.is_empty()
+        self.carried.last_scope_walk_complete
+            && self.newcomer.newcomer_first_seen.is_empty()
             && self.refresh_queue.is_empty()
-            && self.held_back.is_empty()
-            && self.views.len() < self.max_scan_pids
-            && !self.last_selection_deferred_any
+            && self.newcomer.held_back.is_empty()
+            && self.views.len() < self.turnover.max_scan_pids
+            && !self.carried.last_selection_deferred_any
     }
 
     /// True when a committed carried row would drop on a full rebuild:
@@ -123,7 +126,7 @@ impl Engine {
     pub(super) fn carried_rows_would_drop(&mut self) -> bool {
         // Rollover first: outstanding reclaim work forces the full
         // rebuild even with no rows left to drop.
-        if !self.carrier_reclaim_pending.is_empty() {
+        if !self.carried.carrier_reclaim_pending.is_empty() {
             return true;
         }
         // O(1) key first: with no carriers the answer is false without
@@ -137,16 +140,16 @@ impl Engine {
         }
         let key = CarriedDropCache {
             verdict: false,
-            walk_complete: self.last_scope_walk_complete,
-            marks_empty: self.newcomer_first_seen.is_empty(),
+            walk_complete: self.carried.last_scope_walk_complete,
+            marks_empty: self.newcomer.newcomer_first_seen.is_empty(),
             refresh_empty: self.refresh_queue.is_empty(),
-            held_back_empty: self.held_back.is_empty(),
-            spare_capacity: self.views.len() < self.max_scan_pids,
-            selection_deferred: self.last_selection_deferred_any,
+            held_back_empty: self.newcomer.held_back.is_empty(),
+            spare_capacity: self.views.len() < self.turnover.max_scan_pids,
+            selection_deferred: self.carried.last_selection_deferred_any,
             modules_len: self.modules.len(),
             views_len: self.views.len(),
         };
-        if let Some(cached) = self.carried_drop_cache
+        if let Some(cached) = self.carried.carried_drop_cache
             && cached.walk_complete == key.walk_complete
             && cached.marks_empty == key.marks_empty
             && cached.refresh_empty == key.refresh_empty
@@ -158,15 +161,19 @@ impl Engine {
         {
             #[cfg(test)]
             {
-                self.carried_drop_cache_hits_for_test =
-                    self.carried_drop_cache_hits_for_test.saturating_add(1);
+                self.carried.carried_drop_cache_hits_for_test = self
+                    .carried
+                    .carried_drop_cache_hits_for_test
+                    .saturating_add(1);
             }
             return cached.verdict;
         }
         #[cfg(test)]
         {
-            self.carried_drop_computations_for_test =
-                self.carried_drop_computations_for_test.saturating_add(1);
+            self.carried.carried_drop_computations_for_test = self
+                .carried
+                .carried_drop_computations_for_test
+                .saturating_add(1);
         }
         let live: BTreeSet<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
         let mut live_by_object: BTreeMap<PinnedObjectId, Vec<&ScannedModule>> = BTreeMap::new();
@@ -189,7 +196,7 @@ impl Engine {
                 None => absence_proven,
                 Some(rows) => carrier_covered_by_live(&module.scanned, rows),
             });
-        self.carried_drop_cache = Some(CarriedDropCache { verdict, ..key });
+        self.carried.carried_drop_cache = Some(CarriedDropCache { verdict, ..key });
         verdict
     }
 
@@ -224,7 +231,7 @@ impl Engine {
         pre_carriers: &BTreeSet<PinnedObjectId>,
         bound: &[ReconciledModule],
     ) -> usize {
-        if pre_carriers.is_empty() && self.carrier_reclaim_pending.is_empty() {
+        if pre_carriers.is_empty() && self.carried.carrier_reclaim_pending.is_empty() {
             return 0;
         }
         let rowed: BTreeSet<PinnedObjectId> = bound.iter().map(|module| module.object).collect();
@@ -236,13 +243,20 @@ impl Engine {
         // precomputes exactly (see the per-clause twins).
         let mut selection_referenced: BTreeSet<PinnedObjectId> = BTreeSet::new();
         selection_referenced.extend(
-            self.selection_claims
+            self.selection
+                .selection_claims
                 .keys()
                 .flat_map(|key| [key.hook_owner, key.selected_object]),
         );
-        selection_referenced.extend(self.selection_tables.values().map(|fact| fact.object));
         selection_referenced.extend(
-            self.selection_bindings
+            self.selection
+                .selection_tables
+                .values()
+                .map(|fact| fact.object),
+        );
+        selection_referenced.extend(
+            self.selection
+                .selection_bindings
                 .values()
                 .map(|binding| binding.object),
         );
@@ -255,12 +269,12 @@ impl Engine {
         // Rollover first (older losses drain before new ones), then
         // this rebuild's newly rowless carriers, each in id order.
         let mut candidates: Vec<PinnedObjectId> = Vec::new();
-        candidates.extend(self.carrier_reclaim_pending.iter().copied());
+        candidates.extend(self.carried.carrier_reclaim_pending.iter().copied());
         candidates.extend(
             pre_carriers
                 .iter()
                 .copied()
-                .filter(|id| !self.carrier_reclaim_pending.contains(id)),
+                .filter(|id| !self.carried.carrier_reclaim_pending.contains(id)),
         );
         let mut removed = 0usize;
         let mut rolled: BTreeSet<PinnedObjectId> = BTreeSet::new();
@@ -280,10 +294,11 @@ impl Engine {
             if manifest_referenced.contains(&id) {
                 continue;
             }
-            if self.prearm.watches().contains_key(&id) {
+            if self.prearm_watch.prearm.watches().contains_key(&id) {
                 continue;
             }
             if self
+                .prearm_watch
                 .prearm_witness
                 .as_ref()
                 .is_some_and(|witness| witness.contains_key(&id))
@@ -298,15 +313,17 @@ impl Engine {
                 removed = removed.saturating_add(1);
                 #[cfg(test)]
                 {
-                    self.carrier_pins_reclaimed_for_test =
-                        self.carrier_pins_reclaimed_for_test.saturating_add(1);
+                    self.carried.carrier_pins_reclaimed_for_test = self
+                        .carried
+                        .carrier_pins_reclaimed_for_test
+                        .saturating_add(1);
                 }
             }
             // A failed removal holds nothing (the entry is already
             // gone, e.g. a rollover id from a discarded candidate):
             // it drops here instead of rolling over again.
         }
-        self.carrier_reclaim_pending = rolled;
+        self.carried.carrier_reclaim_pending = rolled;
         removed
     }
 
@@ -320,4 +337,67 @@ impl Engine {
     /// stale or admission checks. No `ProcessView` ever carries this
     /// ID, and no engine path may open, retain, refresh or retire it.
     pub(crate) const CARRIED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 2);
+}
+
+pub(super) struct CarriedState {
+    /// Test-only: [`Self::carried_rows_would_drop`] full-scan computations
+    /// vs cache hits, cumulative per engine. Repeated quiet checks over
+    /// unchanged inputs must hit, not recompute.
+    #[cfg(test)]
+    pub(super) carried_drop_computations_for_test: u64,
+    /// Test-only: see `carried_drop_computations_for_test`.
+    #[cfg(test)]
+    pub(super) carried_drop_cache_hits_for_test: u64,
+    /// Test-only: carrier-only pins reclaimed when their final carrier
+    /// retired, cumulative per engine.
+    #[cfg(test)]
+    pub(super) carrier_pins_reclaimed_for_test: u64,
+    /// Rowless carrier pins that qualified for reclaim but waited
+    /// past the per-rebuild cap ([`CARRIED_RETIRE_PER_ASSEMBLY`]).
+    /// The next rebuild re-evaluates them first (a pin that regained
+    /// rows or a co-owner drops out instead of reclaiming), so
+    /// bulk reject/bind losses pace at one stride per rebuild like
+    /// normalize drops. Non-empty defeats the quiet fast paths (see
+    /// [`Self::carried_rows_would_drop`]), so the rollover always
+    /// drains. Memory-only ids; each still pins its file until the
+    /// reclaiming rebuild.
+    pub(super) carrier_reclaim_pending: BTreeSet<PinnedObjectId>,
+    /// Whether the last inventory selection left any enumerated scope
+    /// member outside the desired set (stashed once per tick, beside the
+    /// selection itself, so every path — pressure, zero-cap, over-cap and
+    /// under-cap — maintains it). An unselected member is unscanned with
+    /// no arrival mark and no queued work, so
+    /// [`Self::carried_absence_proven`] requires this to be false: spare
+    /// view capacity alone cannot prove no unscanned member sits outside
+    /// the admitted set (cooling and otherwise excluded members are the
+    /// isolated shape). Same freshness as the arrival marks and queues:
+    /// last tick's membership state; no carrier exists before the first
+    /// tick stashes it.
+    pub(super) last_selection_deferred_any: bool,
+    /// Whether the last scope walk enumerated every member (stashed once
+    /// per inventory tick beside the selection bit, and once per
+    /// conservative replay by the newcomer-mark freshen). A cgroup member
+    /// outside the observer's PID namespace lists as `0` and is omitted
+    /// from the PID set with a skip; an unreadable `cgroup.procs` or
+    /// directory entry likewise hides members. Absence must be proven
+    /// over the full member set, so [`Self::carried_absence_proven`]
+    /// requires this to be true: on a partial walk every carrier is kept
+    /// and the walk's skips stay filed as the named gap. Distinct from
+    /// the selection bit (a complete walk that deferred a listed member).
+    /// Defaults true so direct-candidate tests (no tick walked) read as
+    /// complete; the first tick/replay stashes the real verdict before
+    /// any retirement can use it, and no carrier exists before then.
+    pub(super) last_scope_walk_complete: bool,
+    /// Cached [`Self::carried_rows_would_drop`] verdict, qualified by the
+    /// exact tick signals that feed it plus the commit-epoch lengths.
+    /// Quiet checks (the tick idle gate and both candidate fast-path
+    /// gates) ask the same question every tick; without this each asks a
+    /// full nested interface/table scan (2,346 entry comparisons for one
+    /// 68-entry table). The cache is invalidated on every commit epoch
+    /// (inside [`Self::refresh_held_view_ids`], which runs beside every
+    /// modules/views assignment except the terminal graph install that
+    /// ends the capture), so within one epoch modules/views are fixed and
+    /// the tick signals below are the only varying inputs — the key is
+    /// exact. A hit returns O(1); a miss recomputes once and stores.
+    pub(super) carried_drop_cache: Option<CarriedDropCache>,
 }

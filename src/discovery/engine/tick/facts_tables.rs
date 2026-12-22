@@ -26,12 +26,14 @@ impl Engine {
             let after = graph.facts.claims_cursor.clone();
             let range: Vec<(SelectionClaimKey, usize)> = match after {
                 None => self
+                    .selection
                     .selection_claims
                     .iter()
                     .take(GRAPH_STRIDE)
                     .map(|(key, claim)| (key.clone(), claim.object_path.len()))
                     .collect(),
                 Some(after) => self
+                    .selection
                     .selection_claims
                     .range((Excluded(after), Unbounded))
                     .take(GRAPH_STRIDE)
@@ -125,12 +127,14 @@ impl Engine {
             let after = graph.facts.claims_cursor.clone();
             let range: Vec<(SelectionClaimKey, SelectionClaim)> = match after {
                 None => self
+                    .selection
                     .selection_claims
                     .iter()
                     .take(GRAPH_STRIDE)
                     .map(|(key, claim)| (key.clone(), claim.clone()))
                     .collect(),
                 Some(after) => self
+                    .selection
                     .selection_claims
                     .range((Excluded(after), Unbounded))
                     .take(GRAPH_STRIDE)
@@ -142,7 +146,7 @@ impl Engine {
                 .loaned_output()
                 .expect("loaned pins checked above");
             for (key, claim) in &range {
-                let Some(binding) = self.selection_bindings.get(&key.binding_id) else {
+                let Some(binding) = self.selection.selection_bindings.get(&key.binding_id) else {
                     continue;
                 };
                 let live_view = graph.facts.live_views.contains(&key.view);
@@ -199,6 +203,7 @@ impl Engine {
             let after = graph.facts.tables_cursor.clone();
             let range: Vec<(SelectionTableKey, usize)> = match after {
                 None => self
+                    .selection
                     .selection_tables
                     .iter()
                     .take(GRAPH_STRIDE)
@@ -212,6 +217,7 @@ impl Engine {
                     })
                     .collect(),
                 Some(after) => self
+                    .selection
                     .selection_tables
                     .range((Excluded(after), Unbounded))
                     .take(GRAPH_STRIDE)
@@ -322,12 +328,14 @@ impl Engine {
             let after = graph.facts.tables_cursor.clone();
             let range: Vec<(SelectionTableKey, SelectionTableFact)> = match after {
                 None => self
+                    .selection
                     .selection_tables
                     .iter()
                     .take(GRAPH_STRIDE)
                     .map(|(key, fact)| (key.clone(), fact.clone()))
                     .collect(),
                 Some(after) => self
+                    .selection
                     .selection_tables
                     .range((Excluded(after), Unbounded))
                     .take(GRAPH_STRIDE)

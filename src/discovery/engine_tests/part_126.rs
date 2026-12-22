@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
         .set_tick_quantum_ns_for_test(3_600_000_000_000);
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
-    let max_scan_pids = engine.max_scan_pids;
+    let max_scan_pids = engine.turnover.max_scan_pids;
 
     // Tick 1: admission scans the live providers. Admission stages;
     // production commits staged views through the candidate build, so
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
         &mut tick_now,
     );
     assert!(
-        engine.handle_table.len() <= CAP,
+        engine.handles.handle_table.len() <= CAP,
         "tick 1: admission holds the cap"
     );
     assert!(
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
     let prearm = crate::discovery::identity::file_prearm_proved(proved, engine.handle_table_mut());
     trusted_gaps += prearm.skipped.len();
     assert!(
-        engine.handle_table.len() <= CAP,
+        engine.handles.handle_table.len() <= CAP,
         "tick 2: trusted inputs hold the cap"
     );
 
@@ -184,7 +184,7 @@ int main(int argc, char **argv) {
     });
     engine.service_learned_files();
     assert!(
-        engine.handle_table.len() <= CAP,
+        engine.handles.handle_table.len() <= CAP,
         "tick 3: learned holds the cap"
     );
 
@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
     let mut refresh_now = crate::attach::monotonic_ns;
     let (_scans, _, _, _) = engine.scan_inventory_views(&views, "test refresh", &mut refresh_now);
     assert!(
-        engine.handle_table.len() <= CAP,
+        engine.handles.handle_table.len() <= CAP,
         "tick 4: refresh holds the cap"
     );
     assert!(
@@ -224,7 +224,7 @@ int main(int argc, char **argv) {
     // Pressure was real: over-cap demand deferred, and every deferral
     // surfaced as a counted gap.
     assert!(
-        engine.handle_table.stats().defers > 0,
+        engine.handles.handle_table.stats().defers > 0,
         "over-cap demand must defer or the cap assertions are vacuous"
     );
     let engine_gaps = engine
@@ -251,7 +251,7 @@ fn loader_arm_failure_on_a_group_in_final_exit_files_no_loader_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     engine.set_final_exit_for_test(view);
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     let mut additions_allowed = true;
     let armed = engine.arm_loader_or_partial(
         0,
@@ -285,7 +285,7 @@ fn loader_arm_failure_on_a_group_in_final_exit_files_no_loader_gap() {
 #[test]
 fn loader_arm_failure_on_a_live_group_still_files_the_loader_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.fail_next_loader_locate_for_test = true;
+    engine.loader.fail_next_loader_locate_for_test = true;
     let mut additions_allowed = true;
     let armed = engine.arm_loader_or_partial(
         0,

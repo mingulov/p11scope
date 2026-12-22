@@ -27,14 +27,14 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
     // Rebuild counts, not wall-time budgets, are under test: an infinite
     // tick quantum keeps deep-scan admission deterministic under load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    engine.max_scan_pids = 2;
+    engine.turnover.max_scan_pids = 2;
     engine
         .views
         .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
     engine
         .views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    engine.next_view_id = 2;
+    engine.view_ids.next_view_id = 2;
     assert!(engine.request_refresh_consumed(p3, Some(1_000)));
     // The waiter sits out reconcile selection on cooldown (reconcile pools
     // exclude cooling pids without bypass), so sweeps find an empty pool
@@ -42,7 +42,7 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
     engine.scheduler.note_evicted(p3);
     let serial = engine.refresh_queue[&p3].serial;
     let before = loader_planning_operation_counts(&engine);
-    let scans_before = engine.deep_scans;
+    let scans_before = engine.turnover.deep_scans;
     refresh_inventory_once(&mut engine);
     assert_eq!(
         loader_planning_operation_counts(&engine),
@@ -60,10 +60,10 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
         "an empty-handed reconcile takes the early return"
     );
     assert_eq!(
-        engine.deep_scans, scans_before,
+        engine.turnover.deep_scans, scans_before,
         "the reconcile selects nothing from the empty pool"
     );
-    assert_eq!(engine.probationary_completions, 0, "nobody probed");
+    assert_eq!(engine.turnover.probationary_completions, 0, "nobody probed");
     assert_eq!(
         engine.refresh_queue.get(&p3).map(|request| request.serial),
         Some(serial),
@@ -86,7 +86,7 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
         "a stable idle tick must not rebuild candidates"
     );
     assert_eq!(
-        engine.deep_scans, scans_before,
+        engine.turnover.deep_scans, scans_before,
         "the ordinary tick selects nothing without free slots"
     );
     assert_eq!(
@@ -129,15 +129,15 @@ fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
         full.counters.manifest_fallbacks
     );
     assert_eq!(fast.counters.object_skips, full.counters.object_skips);
-    assert_eq!(fast.selection_claims, full.selection_claims);
-    assert_eq!(fast.selection_tables, full.selection_tables);
+    assert_eq!(fast.selection.selection_claims, full.selection.selection_claims);
+    assert_eq!(fast.selection.selection_tables, full.selection.selection_tables);
     assert_eq!(fast.modules, full.modules);
     assert_eq!(fast.pinned.pinned().count(), full.pinned.pinned().count());
     for pin in fast.pinned.pinned() {
         assert!(fast.pinned.exactly_matches(pin.id, &full.pinned, pin.id));
         assert_eq!(fast.pinned.sources(pin.id), full.pinned.sources(pin.id));
     }
-    assert_eq!(fast.pending_rejected_keys, full.pending_rejected_keys);
+    assert_eq!(fast.retire.pending_rejected_keys, full.retire.pending_rejected_keys);
     assert_eq!(
         fast.refresh_queue.snapshot_map_for_test(),
         full.refresh_queue.snapshot_map_for_test()
@@ -154,18 +154,18 @@ fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
     );
     assert_eq!(fast.discovery_truncated, full.discovery_truncated);
     assert_eq!(
-        fast.newcomer_ages.dropped_unknown,
-        full.newcomer_ages.dropped_unknown
+        fast.newcomer.newcomer_ages.dropped_unknown,
+        full.newcomer.newcomer_ages.dropped_unknown
     );
-    assert_eq!(fast.loader_arms, full.loader_arms);
+    assert_eq!(fast.loader.loader_arms, full.loader.loader_arms);
     for view in fast.views.iter() {
         assert_eq!(
             fast.loader_registry.ids_for_view(view.id()),
             full.loader_registry.ids_for_view(view.id())
         );
     }
-    assert_eq!(fast.facts_revision, full.facts_revision);
-    assert_eq!(fast.published_facts_revision, full.published_facts_revision);
+    assert_eq!(fast.publish.facts_revision, full.publish.facts_revision);
+    assert_eq!(fast.publish.published_facts_revision, full.publish.published_facts_revision);
     // Whole-struct: a later added field is compared automatically. Scan
     // durations are wall time, not decisions; each engine scanned for real
     // on its own clock.
@@ -196,14 +196,14 @@ fn exploratory_eviction_clears_rebuild_stability() {
         .expect("a provider-free sleep view is evictable")
         .id();
     // Simulate the verified stability a converged commit would leave.
-    engine.plan_rebuild_stable = true;
+    engine.publish.plan_rebuild_stable = true;
     engine.evict_exploratory_views(&BTreeSet::from([victim]));
     assert!(
         !engine.views.iter().any(|view| view.id() == victim),
         "eviction displaced the victim"
     );
     assert!(
-        !engine.plan_rebuild_stable,
+        !engine.publish.plan_rebuild_stable,
         "rotation eviction forces the next tick onto the full rebuild path"
     );
 }
@@ -233,8 +233,8 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     );
     let (owner, sibling) = (evictable[0], evictable[1]);
     let context = LoaderContextId::view_owned(0).unwrap();
-    engine.view_getter_contexts.insert(owner, context);
-    engine.getter_sites_settled.insert(owner);
+    engine.getter.view_getter_contexts.insert(owner, context);
+    engine.getter.getter_sites_settled.insert(owner);
     // The owner's C_GetInterface selection, open; twin: another
     // context's open selection.
     let generation = NonZeroU64::new(1).unwrap();
@@ -253,8 +253,8 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
         coverage: SelectionCoverageState::OwnedOpen(generation),
     };
     let other = LoaderContextId::view_owned(1).unwrap();
-    engine.selection_bindings.insert(1, binding(1, context));
-    engine.selection_bindings.insert(2, binding(2, other));
+    engine.selection.selection_bindings.insert(1, binding(1, context));
+    engine.selection.selection_bindings.insert(2, binding(2, other));
     assert!(
         !engine.exploratory_evictable(owner),
         "a getter owner is not ballast"
@@ -274,15 +274,15 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     // Any other removal path that releases the id without retiring the
     // owner first.
     engine.release_view_id(owner);
-    assert!(!engine.view_getter_contexts.contains_key(&owner));
-    assert!(!engine.getter_sites_settled.contains(&owner));
-    assert_eq!(engine.orphaned_getter_contexts, vec![context]);
+    assert!(!engine.getter.view_getter_contexts.contains_key(&owner));
+    assert!(!engine.getter.getter_sites_settled.contains(&owner));
+    assert_eq!(engine.getter.orphaned_getter_contexts, vec![context]);
     // Its selection fails closed at release, as a retirement's does; the
     // other context's selection is untouched.
-    let released = &engine.selection_bindings[&1];
+    let released = &engine.selection.selection_bindings[&1];
     assert!(released.retired);
     assert_eq!(released.coverage, SelectionCoverageState::Uncovered);
-    let kept = &engine.selection_bindings[&2];
+    let kept = &engine.selection.selection_bindings[&2];
     assert!(!kept.retired);
     assert_eq!(kept.coverage, SelectionCoverageState::OwnedOpen(generation));
     // A later view on the same id starts with no owner and no settled
@@ -298,7 +298,7 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     engine.attach_manifest_getters(owner, &mut session, &mut additions_allowed);
     assert_eq!(session.detached, vec![context]);
     assert!(additions_allowed);
-    assert!(engine.orphaned_getter_contexts.is_empty());
+    assert!(engine.getter.orphaned_getter_contexts.is_empty());
     engine.attach_manifest_getters(owner, &mut session, &mut additions_allowed);
     assert_eq!(session.detached, vec![context]);
 }
@@ -344,11 +344,11 @@ fn a_settled_view_skips_the_getter_maps_read_until_retirement() {
         engine.budget.attempted_io_bytes() > before
     };
     assert!(pass(&mut engine), "the first pass reads the maps");
-    assert!(engine.getter_sites_settled.contains(&id));
+    assert!(engine.getter.getter_sites_settled.contains(&id));
     assert!(!pass(&mut engine), "a settled view reads nothing");
     let mut closure = PauseClosure::new(true);
     engine.retire_view_getter_context(id, &mut ScriptedSession::default(), &mut true, &mut closure);
-    assert!(!engine.getter_sites_settled.contains(&id));
+    assert!(!engine.getter.getter_sites_settled.contains(&id));
     assert!(pass(&mut engine), "retirement reopens it");
 }
 
@@ -501,7 +501,7 @@ fn a_gated_dynamic_view_with_manifest_getters_is_armed_on_the_next_scan() {
     );
     // A released id does not carry the ungating to a later view.
     engine.release_view_id(view);
-    assert!(!engine.getter_loader_views.contains(&view));
+    assert!(!engine.getter.getter_loader_views.contains(&view));
 }
 
 /// The first executable file mapping of `pid`: its path and the file
@@ -546,7 +546,7 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
     let _ = engine.pinned.absorb(pins);
     engine.manifests = vec![manifest];
     engine.manifest_ordinals = vec![0];
-    engine.startup_views.insert(view);
+    engine.getter.startup_views.insert(view);
     assert!(engine.loader_arming_gated(view));
 
     let mut session = ScriptedSession::with_records([], 0);
@@ -554,7 +554,7 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
     engine.request_refresh(pid, None);
     refresh_inventory_with(&mut engine, &mut session);
     assert!(
-        engine.getter_loader_views.contains(&view),
+        engine.getter.getter_loader_views.contains(&view),
         "the first pass asks for the getter view's loader"
     );
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
@@ -570,7 +570,7 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
         session.dynamic_export_links
     );
     assert!(engine.manifest_getter_context_cached(view).is_none());
-    assert!(engine.getter_unreturned.contains(&view));
+    assert!(engine.getter.getter_unreturned.contains(&view));
 
     let named = |engine: &Engine| {
         engine
@@ -579,12 +579,12 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
             .iter()
             .any(|skip| skip.reason == GETTER_NO_RETURN)
     };
-    let mut returned = engine.getter_unreturned.clone();
+    let mut returned = engine.getter.getter_unreturned.clone();
     engine.note_getter_return(pid);
-    assert!(engine.getter_unreturned.is_empty(), "a return clears it");
+    assert!(engine.getter.getter_unreturned.is_empty(), "a return clears it");
     engine.settle_frame_deferrals_at_capture_end();
     assert!(!named(&engine));
-    engine.getter_unreturned.append(&mut returned);
+    engine.getter.getter_unreturned.append(&mut returned);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         named(&engine),
@@ -616,7 +616,7 @@ fn an_unreturned_getter_with_a_scanned_table_names_nothing() {
                 module.scanned.tables.clear();
             }
         }
-        engine.getter_unreturned.insert(id);
+        engine.getter.getter_unreturned.insert(id);
         engine.settle_frame_deferrals_at_capture_end();
         let named = engine
             .counters
@@ -643,12 +643,12 @@ fn a_loader_record_scan_owes_a_getter_pass_when_getters_are_accepted() {
         let view = engine.views[0].id();
         engine.refresh_queue.clear_for_test();
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-        assert_eq!(engine.loader_records_accepted, 1);
+        assert_eq!(engine.loader.loader_records_accepted, 1);
         // The batch's own tick pays the debt the record scan owed, although
         // a named-pid tick with no refresh request does nothing else.
-        assert!(engine.getter_pass_owed.is_empty(), "getters={getters}");
+        assert!(engine.getter.getter_pass_owed.is_empty(), "getters={getters}");
         assert_eq!(
-            engine.getter_sites_settled.contains(&view),
+            engine.getter.getter_sites_settled.contains(&view),
             getters,
             "getters={getters}: the owed getter pass ran"
         );
@@ -659,12 +659,12 @@ fn a_loader_record_scan_owes_a_getter_pass_when_getters_are_accepted() {
             "getters={getters}"
         );
         // A debt a spent frame carried over is paid by a later quiet tick.
-        engine.getter_sites_settled.remove(&view);
-        engine.getter_pass_owed.insert(view);
+        engine.getter.getter_sites_settled.remove(&view);
+        engine.getter.getter_pass_owed.insert(view);
         refresh_inventory_with(&mut engine, &mut session);
-        assert!(engine.getter_pass_owed.is_empty(), "getters={getters}");
+        assert!(engine.getter.getter_pass_owed.is_empty(), "getters={getters}");
         assert_eq!(
-            engine.getter_sites_settled.contains(&view),
+            engine.getter.getter_sites_settled.contains(&view),
             getters,
             "getters={getters}: the owed pass ran on the quiet tick"
         );
@@ -672,10 +672,10 @@ fn a_loader_record_scan_owes_a_getter_pass_when_getters_are_accepted() {
             !engine.refresh_queue.contains_key(&pid),
             "getters={getters}"
         );
-        engine.getter_pass_owed.insert(view);
+        engine.getter.getter_pass_owed.insert(view);
         engine.release_view_id(view);
         assert!(
-            engine.getter_pass_owed.is_empty(),
+            engine.getter.getter_pass_owed.is_empty(),
             "release clears the debt"
         );
     }
@@ -696,12 +696,12 @@ fn a_quiet_scope_tick_runs_an_owed_getter_pass() {
         if getters {
             accept_a_manifest_getter(&mut engine);
         }
-        assert!(!engine.getter_sites_settled.contains(&view));
-        engine.getter_pass_owed.insert(view);
+        assert!(!engine.getter.getter_sites_settled.contains(&view));
+        engine.getter.getter_pass_owed.insert(view);
         refresh_inventory_once(&mut engine);
-        assert!(engine.getter_pass_owed.is_empty(), "getters={getters}");
+        assert!(engine.getter.getter_pass_owed.is_empty(), "getters={getters}");
         assert_eq!(
-            engine.getter_sites_settled.contains(&view),
+            engine.getter.getter_sites_settled.contains(&view),
             getters,
             "getters={getters}"
         );

@@ -126,7 +126,7 @@ fn automatic_exec_named_pid_proven_exit_preserves_earlier_physical_gap_history()
         fixture.child.wait().unwrap();
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert!(engine.expected_target_exit());
-        assert!(engine.ended_pid_retirement.is_none());
+        assert!(engine.retire.ended_pid_retirement.is_none());
         assert_eq!(engine.plan.active_slot_count(), 0);
         assert_eq!(engine.plan.slots.len(), slots.len());
         assert_eq!(session.physical_gap_summary(), previous, "{history}");
@@ -355,9 +355,9 @@ fn automatic_exec_named_pid_spurious_report_then_proven_exit_ends_gracefully() {
         "the spurious report queues nothing: {pending:?}"
     );
     assert!(
-        !engine.retirement_intents.contains_key(&view),
+        !engine.retire.retirement_intents.contains_key(&view),
         "the spurious report records no intent: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
@@ -366,11 +366,11 @@ fn automatic_exec_named_pid_spurious_report_then_proven_exit_ends_gracefully() {
     assert!(engine.expected_target_exit());
     assert!(
         !engine
-            .retirement_intents
+            .retire.retirement_intents
             .values()
             .any(|cause| *cause == RetirementCause::GenerationLost),
         "no loss is invented: {:?}",
-        engine.retirement_intents
+        engine.retire.retirement_intents
     );
 }
 
@@ -416,7 +416,7 @@ fn cold_leader_exit_bound_route() -> (TabledSeedProvider, Engine, ScriptedSessio
         .unwrap();
     let outcome = engine.service_backlog_quantum(&mut session).unwrap();
     assert!(outcome.progressed);
-    assert!(engine.pending_leader_exit_views.contains(&view));
+    assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
     assert_eq!(engine.views[0].original_exited(), Ok(false));
     assert!(engine.views[0].still_the_same());
     let request = &engine.refresh_queue[&pid];
@@ -439,7 +439,7 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
     let original_admission = engine.views[0].view_admission();
     let request = engine.refresh_queue[&pid].clone();
     let entries_before = engine.plan.entries_seen;
-    let early_unknown_before = engine.newcomer_ages.dropped_unknown;
+    let early_unknown_before = engine.newcomer.newcomer_ages.dropped_unknown;
     let native_before = session
         .pid_continuity
         .as_ref()
@@ -450,8 +450,8 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
 
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     assert!(!outcome.required_complete, "the loss remains explicit");
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(engine.views[0].still_the_same());
     assert!(
         engine.views[0]
@@ -459,7 +459,7 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
             .same_allocation(&original_admission)
     );
     assert_eq!(engine.plan.entries_seen, entries_before);
-    assert_eq!(engine.newcomer_ages.dropped_unknown, early_unknown_before);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, early_unknown_before);
     assert_eq!(
         session
             .pid_continuity
@@ -538,7 +538,7 @@ fn automatic_exec_cold_leader_exit_immediate_frame_keeps_refusals_closed() {
             )
             .unwrap();
         assert!(!outcome.required_complete, "{refusal}");
-        assert_eq!(engine.task_uprobe_link_losses, 1, "{refusal}");
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1, "{refusal}");
         assert_eq!(
             session
                 .pid_continuity
@@ -597,8 +597,8 @@ fn automatic_exec_cold_leader_exit_later_bound_exec_recovers() {
         !settled.required_complete,
         "the loss opportunity stays incomplete"
     );
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_views.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(engine.views[0].still_the_same());
     assert_eq!(
         session
@@ -674,8 +674,8 @@ fn automatic_exec_cold_leader_exit_later_bound_exec_recovers() {
     );
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(!engine.exec_rearm_views.contains_key(&view));
-    assert_eq!(engine.task_uprobe_link_losses, 1);
-    assert!(engine.pending_leader_exit_order.is_empty());
+    assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
+    assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
 }
 
 fn assert_physical_gap_public_categories(engine: &Engine, expected: &[&str]) {

@@ -574,7 +574,7 @@ fn prearm_scope_identity_refusal_ends_scope_uncertain() {
         session.scripted_links.insert(slot.index);
         session.scripted_stamps.insert(slot.index, 1000);
     }
-    engine.counter_snapshot.abi_refusals = 1;
+    engine.publish.counter_snapshot.abi_refusals = 1;
     engine.finish_prearm_capture(
         &session,
         crate::render::PrearmWatchEnd::ScopeEnd,
@@ -672,7 +672,7 @@ fn prearm_object_change_detected_after_stop_never_exceeds_first_stop() {
     let mut engine = fixture.discover_prearm_before_load();
     assert!(engine.has_prearm_watches());
     let watch_id = engine
-        .prearm
+        .prearm_watch.prearm
         .watches()
         .keys()
         .next()
@@ -757,7 +757,7 @@ fn prearm_unknown_first_stop_keeps_end_unknown_after_object_change() {
     let mut engine = fixture.discover_prearm_before_load();
     assert!(engine.has_prearm_watches());
     let watch_id = engine
-        .prearm
+        .prearm_watch.prearm
         .watches()
         .keys()
         .next()

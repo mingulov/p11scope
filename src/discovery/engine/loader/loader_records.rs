@@ -23,8 +23,8 @@ impl Engine {
         reason: &str,
     ) -> bool {
         self.loader_registry.reject_hit();
-        self.exit_ended_truncations = self.exit_ended_truncations.saturating_add(1);
-        self.exit_ended_by_route[1] = self.exit_ended_by_route[1].saturating_add(1);
+        self.loader.exit_ended_truncations = self.loader.exit_ended_truncations.saturating_add(1);
+        self.loader.exit_ended_by_route[1] = self.loader.exit_ended_by_route[1].saturating_add(1);
         self.mark_live_loss("live loader discovery", reason);
         false
     }
@@ -50,7 +50,7 @@ impl Engine {
                 .exit_rescans_mut()
                 .note_loader_witness((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
         }
-        if self.loader_records_accepted >= self.counter_snapshot.loader_hits {
+        if self.loader.loader_records_accepted >= self.publish.counter_snapshot.loader_hits {
             self.mark_live_loss(
                 "live loader discovery",
                 "a loader record had no producer-counter authority",
@@ -59,7 +59,7 @@ impl Engine {
                 RecordRejection::LoaderMissingCounterAuthority,
             ));
         };
-        self.loader_records_accepted = self.loader_records_accepted.saturating_add(1);
+        self.loader.loader_records_accepted = self.loader.loader_records_accepted.saturating_add(1);
         if record.status_flags & DISCOVERY_STATUS_LOADER_CONTEXT_INVALID != 0 {
             self.reject_loader_record(
                 "the kernel rejected a loader context before userspace resolution",
@@ -220,7 +220,7 @@ impl Engine {
         };
         // Actual validated loader work owns the scan now, including the
         // RT_ADD path's existing deferred memory scan. No duplicate catch-up.
-        self.pending_loader_arm_scans.remove(&key);
+        self.loader.pending_loader_arm_scans.remove(&key);
         if matches!(record.announced_count, 1 | 2) {
             self.defer_loader_memory_scan(key, record.hook_ts_ns, record.announced_count);
             let result = self.process_validated_loader_scan(
@@ -280,7 +280,7 @@ impl Engine {
                 Err(fatal @ LoaderStepError::Fatal(_)) => Err(fatal),
             }
         } else {
-            let resolving = self.pending_loader_scans.remove(&key);
+            let resolving = self.loader.pending_loader_scans.remove(&key);
             let resolving_pending = resolving.is_some();
             let resolving_kind = resolving.map(|(_, announced)| announced);
             let result = self.process_validated_loader_scan(
@@ -311,7 +311,7 @@ impl Engine {
                     // once, with its counted gap.
                     match resolving {
                         Some(stamps) => {
-                            self.pending_loader_scans.insert(key, stamps);
+                            self.loader.pending_loader_scans.insert(key, stamps);
                         }
                         None => {
                             self.prepend_pending_records(vec![QueuedDiscoveryRecord {

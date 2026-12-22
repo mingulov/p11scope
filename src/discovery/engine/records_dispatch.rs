@@ -30,7 +30,7 @@ impl Engine {
             self.extensive.note_exec_record(record);
             // 6.14 Option A: seed the exec timing behind the
             // late-watch rule from the same EXEC.
-            self.exit_map.note_exec(pid, record.hook_ts_ns);
+            self.leader_exit.exit_map.note_exec(pid, record.hook_ts_ns);
         }
         if let Some((view, cause)) = self.admitted_lifecycle_match(record) {
             // 7.10b: validate a target EXEC under exact-PID scope
@@ -62,7 +62,7 @@ impl Engine {
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) {
                 self.close_cgroup_admission(view, record.hook_ts_ns);
-                if !self.admitted_cgroup_views.contains_key(&view) {
+                if !self.cgroup.admitted_cgroup_views.contains_key(&view) {
                     self.record_unmatched_cgroup_leader_exit(
                         record,
                         session.instance_hooks_refused(),
@@ -75,10 +75,10 @@ impl Engine {
                 // pending exe identity and exec timing are dead, so drop
                 // them before a reused PID can consume them as a gap.
                 self.extensive.drop_stash_for_pid(pid);
-                self.exit_map.drop_exec_for_pid(pid);
+                self.leader_exit.exit_map.drop_exec_for_pid(pid);
                 self.queue_leader_exit_assessment(view, Some(record.hook_ts_ns));
             } else {
-                if let Some(admission) = self.admitted_cgroup_views.get_mut(&view) {
+                if let Some(admission) = self.cgroup.admitted_cgroup_views.get_mut(&view) {
                     admission.closed_ns = None;
                 }
                 let accepted = self.request_refresh_consumed_for_matched(
@@ -142,7 +142,7 @@ impl Engine {
             && unmatched_exec_requests_refresh(&self.views, pid)
         {
             // An exec replaces the image whose data broke the pass.
-            self.held_back.remove(&pid);
+            self.newcomer.held_back.remove(&pid);
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),
@@ -413,7 +413,7 @@ impl Engine {
             return Ok(false);
         }
         self.note_discovery_held_high_water(records.len());
-        if self.pending_global_retirement.is_some() {
+        if self.retire.pending_global_retirement.is_some() {
             // Re-park before H5 selects or rules out any pressure request.
             self.pending_discovery_records.append(records);
             closure.fail();
@@ -431,7 +431,7 @@ impl Engine {
         // queue, tick re-dispatches share the owned vec).
         // A re-parked rotation never leaks across record passes: this pass
         // sets it again only if it re-parks a head itself.
-        self.pressure_rotation_pending = false;
+        self.pressure.pressure_rotation_pending = false;
         let mut changed = false;
         let mut named_generation_lost = false;
         let mut conservative_replay_attempted = false;
@@ -443,15 +443,16 @@ impl Engine {
         // Fresh session records diverted by service passes, oldest first.
         // They rejoin the pending queue behind every parked record.
         let mut diverted_fresh: Vec<QueuedDiscoveryRecord> = Vec::new();
-        let intents = if self.collected_finish_actions.is_some() {
+        let intents = if self.graph.collected_finish_actions.is_some() {
             // The persistent map remains the owner of the other intents.
-            self.retirement_intents
+            self.retire
+                .retirement_intents
                 .first_key_value()
                 .map(|(view, cause)| (*view, *cause))
                 .into_iter()
                 .collect()
         } else {
-            self.retirement_intents.clone()
+            self.retire.retirement_intents.clone()
         };
         for (view, cause) in intents {
             pending_views
@@ -469,7 +470,7 @@ impl Engine {
                         .extend(std::iter::once(queued).chain(batch));
                     break;
                 }
-                if self.pending_global_retirement.is_some() {
+                if self.retire.pending_global_retirement.is_some() {
                     self.pending_discovery_records
                         .extend(std::iter::once(queued).chain(batch));
                     closure.fail();
@@ -506,7 +507,7 @@ impl Engine {
                 // Never a frame deferral: deferral would suppress the
                 // inventory work that frees capacity.
                 if !pressure_quiet && self.pressure_head_pending(&queued) {
-                    if self.collected_finish_actions.is_some() {
+                    if self.graph.collected_finish_actions.is_some() {
                         // The terminal stop takes the "rotation ruled every
                         // entry out" route: no service pass, scan, admit,
                         // evict or refresh runs here. The head is refused
@@ -563,14 +564,14 @@ impl Engine {
                         ) {
                             Ok(outcome) => {
                                 changed |= outcome.changed;
-                                if self.pending_global_retirement.is_none()
-                                    && let Some(episode) = self.pressure_episode.as_mut()
+                                if self.retire.pending_global_retirement.is_none()
+                                    && let Some(episode) = self.pressure.pressure_episode.as_mut()
                                 {
                                     episode.ruled_out.insert(selection.pid);
                                 }
                                 if outcome.attempted {
-                                    self.pressure_attempts =
-                                        self.pressure_attempts.saturating_add(1);
+                                    self.pressure.pressure_attempts =
+                                        self.pressure.pressure_attempts.saturating_add(1);
                                 }
                             }
                             Err(error) => {
@@ -579,7 +580,7 @@ impl Engine {
                                 // The fatal entry is ruled out so a later
                                 // retry never reselects it; the episode
                                 // otherwise survives for that retry.
-                                if let Some(episode) = self.pressure_episode.as_mut() {
+                                if let Some(episode) = self.pressure.pressure_episode.as_mut() {
                                     episode.ruled_out.insert(selection.pid);
                                 }
                                 self.pending_discovery_records.extend(parked);
@@ -591,9 +592,9 @@ impl Engine {
                     self.note_discovery_held_high_water(
                         parked.len().saturating_add(diverted_fresh.len()),
                     );
-                    if self.pending_global_retirement.is_some() {
+                    if self.retire.pending_global_retirement.is_some() {
                         self.pending_discovery_records.extend(parked);
-                        self.pressure_rotation_pending = true;
+                        self.pressure.pressure_rotation_pending = true;
                         closure.fail();
                         break;
                     }
@@ -618,7 +619,7 @@ impl Engine {
                     let protection = self.pressure_protection_for(&parked, &diverted_fresh);
                     if !clock_ok || self.pressure_select_next(&protection).is_some() {
                         self.pending_discovery_records.extend(parked);
-                        self.pressure_rotation_pending = true;
+                        self.pressure.pressure_rotation_pending = true;
                         break;
                     }
                     // One bounded rotation ruled every entry out: refuse the
@@ -673,16 +674,17 @@ impl Engine {
             // the frame deferred: they are newer than every parked record.
             self.pending_discovery_records.append(&mut diverted_fresh);
             self.settle_deferred_loader_mismatches(deferred_mismatches, &exec_refresh_views);
-            if self.pending_global_retirement.is_some() {
+            if self.retire.pending_global_retirement.is_some() {
                 closure.fail();
                 break;
             }
             // A terminal opportunity never turns a single dispatched original
             // into an unbounded retirement pass. Its persistent intents remain
             // beside the same Engine for a later opportunity.
-            if self.collected_finish_actions == Some(0) {
+            if self.graph.collected_finish_actions == Some(0) {
                 for (view, cause) in std::mem::take(pending_views) {
-                    self.retirement_intents
+                    self.retire
+                        .retirement_intents
                         .entry(view)
                         .and_modify(|old| *old = old.merge(cause))
                         .or_insert(cause);
@@ -691,25 +693,27 @@ impl Engine {
             }
             self.promote_stale_execs(pending_views);
             if pending_views.is_empty() {
-                if self.collected_finish_actions.is_some() {
+                if self.graph.collected_finish_actions.is_some() {
                     // Rejections or a named first retirement ask the barrier
                     // for one bounded graph; anything else settles here (§1.4).
                     if self.take_collected_finish_action() {
-                        if !self.pending_rejected_keys.is_empty()
+                        if !self.retire.pending_rejected_keys.is_empty()
                             || self
+                                .retire
                                 .pending_retirements
                                 .first()
                                 .is_some_and(|view| self.names_view_bounded(*view))
                         {
                             // Reported as progressed (item 15).
-                            self.collected_graph_requested = true;
+                            self.graph.collected_graph_requested = true;
                         } else {
                             changed |= self.settle_unreferenced_collected_retirement();
                         }
                     }
                     break;
                 }
-                if (self.pending_rejected_keys.is_empty() && self.pending_retirements.is_empty())
+                if (self.retire.pending_rejected_keys.is_empty()
+                    && self.retire.pending_retirements.is_empty())
                     || conservative_replay_attempted
                 {
                     break;
@@ -733,7 +737,8 @@ impl Engine {
             }
             for (view, mut cause) in std::mem::take(pending_views) {
                 if !self.take_collected_finish_action() {
-                    self.retirement_intents
+                    self.retire
+                        .retirement_intents
                         .entry(view)
                         .and_modify(|old| *old = old.merge(cause))
                         .or_insert(cause);
@@ -742,16 +747,17 @@ impl Engine {
                 if let Some(next) = pending_views.remove(&view) {
                     cause = cause.merge(next);
                 }
-                if let Some(persistent) = self.retirement_intents.get(&view).copied() {
+                if let Some(persistent) = self.retire.retirement_intents.get(&view).copied() {
                     cause = cause.merge(persistent);
                 }
-                if self.collected_finish_actions.is_some() && self.names_view_bounded(view) {
+                if self.graph.collected_finish_actions.is_some() && self.names_view_bounded(view) {
                     // Until the actual conservative graph/native continuation
                     // can dispose these inputs, refuse BEFORE context mutation,
                     // ProcessView removal, scan-input pruning or ID release.
                     // The request asks the barrier for one bounded graph (§1.4).
-                    self.collected_graph_requested = true;
-                    self.retirement_intents
+                    self.graph.collected_graph_requested = true;
+                    self.retire
+                        .retirement_intents
                         .entry(view)
                         .and_modify(|old| *old = old.merge(cause))
                         .or_insert(cause);
@@ -759,8 +765,8 @@ impl Engine {
                 }
                 let Some(retained) = self.views.iter().find(|candidate| candidate.id() == view)
                 else {
-                    self.retirement_intents.remove(&view);
-                    self.ready_expected_removals.remove(&view);
+                    self.retire.retirement_intents.remove(&view);
+                    self.retire.ready_expected_removals.remove(&view);
                     // Deferred reclamation: the intent was the reason this ID
                     // stayed allocated past the tick that dropped its view
                     // (`release_unadmitted_views`). With the intent settled,
@@ -791,6 +797,7 @@ impl Engine {
                 // not whole-scope work for this pass; they retry after
                 // the parked prefix is dispatched.
                 if self
+                    .pressure
                     .pressure_selected
                     .is_some_and(|selected| retained_pid != selected.pid)
                 {
@@ -809,7 +816,7 @@ impl Engine {
                 {
                     continue;
                 }
-                let ready = if self.ready_expected_removals.contains(&view)
+                let ready = if self.retire.ready_expected_removals.contains(&view)
                     && cause == RetirementCause::ExpectedRemoval
                 {
                     Ok(true)
@@ -846,7 +853,7 @@ impl Engine {
                 if let Some(next) = pending_views.remove(&view) {
                     cause = cause.merge(next);
                 }
-                if let Some(persistent) = self.retirement_intents.get(&view).copied() {
+                if let Some(persistent) = self.retire.retirement_intents.get(&view).copied() {
                     cause = cause.merge(persistent);
                 }
                 named_generation_lost |=
@@ -878,7 +885,7 @@ impl Engine {
                 // allocated for targets that already have one.
                 let ended = if cause == RetirementCause::ExpectedRemoval
                     && matches!(self.scope, Scope::Pid(pid) if pid == retained_pid)
-                    && self.ended_pid_retirement.is_none()
+                    && self.retire.ended_pid_retirement.is_none()
                 {
                     let slots: Vec<_> = self
                         .plan
@@ -895,10 +902,10 @@ impl Engine {
                     None
                 };
                 if cause != RetirementCause::ExecRefresh {
-                    self.pending_retirements.insert(view);
+                    self.retire.pending_retirements.insert(view);
                 }
-                self.retirement_intents.remove(&view);
-                self.ready_expected_removals.remove(&view);
+                self.retire.retirement_intents.remove(&view);
+                self.retire.ready_expected_removals.remove(&view);
                 if cause == RetirementCause::ExpectedRemoval {
                     self.close_cgroup_admission_at_removal(view);
                     self.settle_leader_exits_at_removal([view]);
@@ -909,10 +916,10 @@ impl Engine {
                         // exited or provably left the scope — the pin
                         // proved the exit, or a complete walk proved the
                         // departure (the ready bypass above).
-                        self.exit_proven_views.insert(view);
+                        self.retire.exit_proven_views.insert(view);
                         self.note_ended_loader_origin(&owner);
                         if let Some(proof) = ended {
-                            self.ended_pid_retirement =
+                            self.retire.ended_pid_retirement =
                                 Some(PendingEndedPidRetirement { owner, proof });
                         }
                         self.release_view_id(view);

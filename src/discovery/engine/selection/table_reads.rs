@@ -426,7 +426,9 @@ impl Engine {
                     Self::note_dynamic_export_attached(work);
                     if let Some(mut binding) = work.selection_binding {
                         binding.attached = true;
-                        self.selection_bindings.insert(binding.id, binding);
+                        self.selection
+                            .selection_bindings
+                            .insert(binding.id, binding);
                     }
                     if added && let Some(module) = &work.module {
                         self.complete_causal_timing(
@@ -453,7 +455,9 @@ impl Engine {
                     Self::note_dynamic_export_attached(work);
                     if let Some(mut binding) = work.selection_binding {
                         binding.attached = true;
-                        self.selection_bindings.insert(binding.id, binding);
+                        self.selection
+                            .selection_bindings
+                            .insert(binding.id, binding);
                     }
                     complete = false;
                     if let Some(module) = &work.module {

@@ -161,6 +161,7 @@ impl Engine {
             && !self.retire.frame_owed()
             && self.intake.pending().is_empty()
             && !self.loader.scans_pending()
+            && !self.loader.arm_scans_pending()
             && self.retire.intents().is_empty()
             && self.retire.queued().is_empty()
             && self.retire.rejected_keys().is_empty()

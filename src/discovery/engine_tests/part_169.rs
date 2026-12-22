@@ -155,3 +155,18 @@ fn a_hook_returned_outside_a_live_frame_owes_a_look() {
         assert_eq!(engine.owes_a_look(), !held, "held: {held}");
     }
 }
+
+/// A quiet system still makes the looks it owes: such a frame is not idle.
+#[test]
+fn an_owed_look_keeps_a_quiet_frame_from_being_skipped() {
+    let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    engine.inputs.scope = Scope::System;
+    engine.turnover.max_scan_pids = 0;
+    assert!(engine.owes_a_look());
+    assert!(!engine.discovery_shallow_idle());
+    engine
+        .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
+        .unwrap();
+    assert!(!engine.owes_a_look());
+    assert!(engine.discovery_shallow_idle(), "nothing else was waiting");
+}

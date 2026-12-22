@@ -88,6 +88,20 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# The same generated parts in the BPF crate: GPL-2.0-only like the crate.
+[[annotations]]
+path = ["crates/ebpf/src/**/part_*.rs"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+# And in the definitions shared with the observer: GPL-2.0-or-later.
+[[annotations]]
+path = ["crates/ebpf-common/src/**/part_*.rs"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
 # Upstream CycloneDX schemas (project decision 2026-11-09):
 # byte-identical Apache-2.0 files from the CycloneDX specification (see
 # tests/fixtures/cbom/README.md); their $comment fields name no holder,

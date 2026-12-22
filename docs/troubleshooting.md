@@ -98,7 +98,7 @@ in the `Next:` step. See
 Why: live capture requires usable `uprobe_multi` load and self-link
 capability, normally Linux 6.6+ or a working backport; capability is
 tested, never admitted by version. The release is qualified on 6.6
-through 7.4-rc3
+through 7.4
 ([qualification record](../CHANGELOG.md#qualification-of-this-release)).
 Without working uprobe_multi, `inventory --capture auto` falls back to
 the scan lane by itself there, and `inspect`, `inventory --capture scan`

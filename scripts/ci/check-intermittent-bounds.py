@@ -50,7 +50,7 @@ sys.dont_write_bytecode = True
 from result_row import duplicate_cells, parse_json_strict, validate_row  # noqa: E402
 
 # The run-tree matrix legs (privileged-tests.yml); public-cli and
-# witness-cli carry v7.4-rc3 too, run-tree does not.
+# witness-cli carry v7.4 too, run-tree does not.
 DEFAULT_KERNELS = ("host", "v6.6.157", "v6.12.111", "v6.18.58", "v7.3.1")
 ARTIFACT_PREFIX = "run-tree-"
 RESULTS_PATH = "cells/results.jsonl"

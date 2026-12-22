@@ -2164,7 +2164,7 @@ class ScriptContractTests(unittest.TestCase):
         # reddens even with the comment intact.
         lines = [line.strip() for line in self.script.splitlines()
                  if line.strip().startswith("set -- ")]
-        self.assertEqual(lines, ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1"])
+        self.assertEqual(lines, ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1 v7.4"])
 
     def test_writes_one_results_row_per_kernel(self):
         self.assertIn("results.jsonl", self.text)

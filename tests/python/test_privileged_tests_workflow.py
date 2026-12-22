@@ -1789,7 +1789,7 @@ write_dynamic_selection
         kernels = [kernel.strip() for kernel in match.group(1).split(",")]
         self.assertEqual(kernels,
                          ["host", "v6.6.157", "v6.12.111", "v6.18.58", "v7.3.1",
-                          "v7.4-rc3"])
+                          "v7.4"])
         sums = ROOT / "tests" / "fixtures" / "vng-kernel-sha256sums"
         for kernel in kernels[1:]:
             self.assertTrue((sums / f"{kernel}.sums").is_file(),

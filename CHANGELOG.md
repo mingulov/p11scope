@@ -16,6 +16,10 @@ versioned separately and are opaque, exact dispatch keys.
   observations of a load kept across them. Both are in
   `observation.semantic_capture`.
 
+### Changed
+
+- The tested kernel matrix moves from Linux 7.4-rc3 to 7.4.
+
 ### Fixed
 
 - A process that maps memory while its list of mappings is read is

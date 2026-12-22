@@ -31,16 +31,16 @@ COUNTER_BUDGETS_FILE = ROOT / "tests/counter-bpf-verifier-budgets.json"
 KERNEL = "v6.1.188-test"
 OBSERVER = "ab" * 32
 # The driver's default kernel list (scripts/check-bpf-load-kernels.sh)
-# plus the 7.0 guest and the 7.4-rc3 newest-mainline cell the budgets
+# plus the 7.0 guest and the 7.4 newest-mainline cell the budgets
 # also cover. Variant-group members split this set instead of carrying
 # it whole (see below). Each budget-key namespace (prefix before "/")
 # pins its own kernel set; all five namespaces currently cover the
 # same measured 6-kernel set.
 EXPECTED_BUDGET_KERNELS = frozenset({
-    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4-rc3",
+    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4",
 })
 EXPECTED_GATE1_BUDGET_KERNELS = frozenset({
-    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4-rc3",
+    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4",
 })
 EXPECTED_BUDGET_KERNELS_BY_NAMESPACE = {
     "detailed": EXPECTED_BUDGET_KERNELS,
@@ -78,7 +78,7 @@ EXCLUSIVE_VARIANT_GROUPS = [
 # modes. Every loaded counter program has a cell for each 6.6+ kernel
 # and nothing else.
 EXPECTED_COUNTER_BUDGET_KERNELS = frozenset({
-    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4-rc3",
+    "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4",
 })
 _COUNTER_MODES = ("counts", "timestamps", "latency")
 _COUNTER_ROOTS = (
@@ -895,14 +895,13 @@ class ReportTests(unittest.TestCase):
         self.assertIn("counter-<mode>-probe-", text)
 
     def test_driver_comment_records_the_rc_default_decision(self):
-        # v7.4-rc3 stays out of the local-qualification defaults by
-        # decision (an -rc joins only when its final ships), while CI
-        # runs it as an extra matrix cell. The 7.3.1 precedent extended
-        # the defaults, so the deviation must say so next to them.
+        # An -rc stays out of the local-qualification defaults by decision
+        # and joins only when its final ships; 7.4 shipped, so it is the
+        # default newest-stable and the driver says so next to the list.
         self.assertTrue(DRIVER.is_file(),
                         "scripts/check-bpf-load-kernels.sh is missing")
         text = DRIVER.read_text(encoding="ascii")
-        self.assertIn("v7.3.1 stays the default newest-stable", text)
+        self.assertIn("v7.4 is the default newest-stable", text)
         self.assertIn("an -rc joins the defaults only when its final ships",
                       text)
 
@@ -912,7 +911,7 @@ class ReportTests(unittest.TestCase):
         # exact `set --` line names the decided local defaults (no
         # -rc). A comment match cannot satisfy this; dropping or
         # adding a kernel on the operative line reddens.
-        expected = ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1"]
+        expected = ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1 v7.4"]
         for name in ("check-bpf-load-kernels.sh",
                      "check-bpf-load-gate1.sh"):
             path = ROOT / "scripts" / name

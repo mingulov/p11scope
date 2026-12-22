@@ -492,3 +492,32 @@
             ));
         assert_eq!(capture.router.instances_minted(), 4);
     }
+
+    /// Calls made before their process ran another program can never be
+    /// proven by a later scan: they end with the scan that shows the later
+    /// program, and hold nobody until their deadline. A scan that shows an
+    /// earlier image proves nothing about them, so they still wait.
+    #[test]
+    fn calls_of_an_image_the_task_left_do_not_wait_for_their_deadline() {
+        for (shown, waits) in [(3, false), (1, true)] {
+            let mut io = ScriptIo::new(NativeDomainId::mint());
+            let mut capture = super::capture(&io);
+            io.output_image = Some(ImageIdentity {
+                task_cookie: 1,
+                exec_id: shown,
+            });
+            io.call_image(1, 2, 0);
+            let report = capture.tick_with(&mut io).unwrap();
+            assert_eq!(report.scans, 1);
+            assert_eq!(report.awaited_jobs_pending, waits, "shown {shown}");
+            assert_eq!(capture.awaiting.len(), usize::from(waits));
+            assert_eq!(capture.jobs.len(), usize::from(waits));
+            let routes: Vec<_> = report.calls().map(|call| call.route()).collect();
+            assert_eq!(routes.len(), usize::from(!waits));
+            assert!(
+                routes
+                    .iter()
+                    .all(|route| matches!(route, Route::Unknown(_)))
+            );
+        }
+    }

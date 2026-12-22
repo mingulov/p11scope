@@ -323,6 +323,16 @@ impl SemanticCapture {
                 self.expire(job.image, &mut report);
             } else if healthy && io.now() < attempt_deadline {
                 match result {
+                    // The task runs a later program: no scan can prove the
+                    // load these calls used any more. They end here and do
+                    // not hold everyone else until the job's deadline.
+                    Ok(proof)
+                        if proof.domain() == self.router.domain()
+                            && proof.image().task_cookie == job.image.task_cookie
+                            && proof.image().exec_id > job.image.exec_id =>
+                    {
+                        self.expire(job.image, &mut report);
+                    }
                     Ok(proof) => {
                         self.accept_scan(io, proof, &job, fence, &mut report);
                     }

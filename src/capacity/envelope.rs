@@ -2,69 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/capacity.rs
 
-use super::*;
-
-/// One resource dimension measured three ways: current live use, peak use,
-/// and retained (acknowledged but still held) use.
-pub struct ResourceGauge {
-    pub current: u64,
-    pub peak: u64,
-    pub retained: u64,
-}
-
-/// Peak/current/retained envelope report across the three bounded
-/// dimensions. Live resources track occupancy; history growth tracks its own
-/// budget; nothing is folded together.
-pub struct EnvelopeReport {
-    pub(super) ram: ResourceGauge,
-    pub(super) history: ResourceGauge,
-    pub(super) disk: ResourceGauge,
-}
-
-impl EnvelopeReport {
-    pub fn capture(
-        ram: &RamBudget,
-        history: &HistoryBudget,
-        disk: &DiskBudget,
-        retained_ram: u64,
-        retained_history: u64,
-        retained_disk: u64,
-    ) -> Self {
-        Self {
-            ram: ResourceGauge {
-                current: ram.current(),
-                peak: ram.peak(),
-                retained: retained_ram,
-            },
-            history: ResourceGauge {
-                current: history.current(),
-                peak: history.peak(),
-                retained: retained_history,
-            },
-            disk: ResourceGauge {
-                current: disk.used(),
-                peak: disk.peak(),
-                retained: retained_disk,
-            },
-        }
-    }
-
-    pub fn render(&self) -> String {
-        format!(
-            "ram current={} peak={} retained={}\nhistory current={} peak={} retained={}\ndisk current={} peak={} retained={}\n",
-            self.ram.current,
-            self.ram.peak,
-            self.ram.retained,
-            self.history.current,
-            self.history.peak,
-            self.history.retained,
-            self.disk.current,
-            self.disk.peak,
-            self.disk.retained,
-        )
-    }
-}
-
 /// FDs beyond one-per-link reserved by the T7 boundary preflight for the
 /// loaded maps, evidence files, fixture stdio and the sampling enumerator.
 /// The preflight is a lower bound: refusal fires only when even one FD per

@@ -7,7 +7,7 @@
 use super::*;
 use crate::attach::Scope;
 use crate::attach::capture::NativeDomainId;
-use crate::capacity::{AttachCost, InventoryBudget};
+use crate::capacity::InventoryBudget;
 include!("inventory_workload_tests/part_001.rs");
 #[path = "inventory_workload_tests_oracle.rs"]
 mod oracle;

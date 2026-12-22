@@ -311,9 +311,6 @@ fn owned_pidfd_census_classifier() {
 /// cardinality. Controller lanes run them; implementer lanes record
 /// them unrun.
 fn attach_projection(n: u64, callers: usize, modules: usize, first_pid: u32) {
-    let cost = AttachCost::for_endpoints(n);
-    assert_eq!(cost.links, n);
-    assert_eq!(cost.program_loads, 2);
     let budget = InventoryBudget::new(n, 8 * n).expect("8N inventory payload");
     assert_eq!(budget.payload_bytes(), 8 * n);
     let prepared = crate::attach::PreparedInventory::prepare(

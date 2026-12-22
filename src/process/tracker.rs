@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(crate) const MAX_TRACKED: usize = 16_384;
 /// Producer history bound: one registry slot per lifetime identity ticket,
 /// tracking the ticket budget exactly (ADR identity-design Decision 4).

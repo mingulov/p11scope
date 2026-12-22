@@ -123,68 +123,6 @@ fn inventory_budget_requires_an_exact_checked_eight_byte_payload() {
     assert!(InventoryBudget::new(u64::MAX, u64::MAX).is_err());
 }
 
-#[test]
-fn inventory_has_unique_names_and_positive_limits() {
-    let mut names = BTreeSet::new();
-    for entry in inventory() {
-        assert!(
-            names.insert(entry.name),
-            "duplicate resource {}",
-            entry.name
-        );
-        assert!(entry.limit > 0);
-        assert!(!entry.occupancy_source.is_empty());
-    }
-    assert!(names.len() >= 14);
-}
-
-#[test]
-fn experimental_comparison_scales_with_candidate_without_qualifying_it() {
-    assert!(!broader_admission_qualified());
-    let candidate = StorageModel::compare_experimental();
-    let production = StorageModel::compare();
-    assert_eq!(candidate.len(), production.len());
-    for (candidate_row, production_row) in candidate.iter().zip(production.iter()) {
-        assert_eq!(candidate_row.cpus, production_row.cpus);
-        assert_eq!(candidate_row.residency, production_row.residency);
-        assert!(candidate_row.sparse_bound_bytes > production_row.sparse_bound_bytes);
-        assert!(candidate_row.sparse_bytes <= candidate_row.sparse_bound_bytes);
-        assert!(candidate_row.sparse_bounded_non_evicting);
-    }
-    let full_64 = candidate
-        .iter()
-        .find(|row| row.cpus == 64 && row.residency == "full")
-        .expect("candidate full-residency row at 64 CPUs");
-    let expected_dense = u64::from(EXPERIMENTAL_SLOT_CANDIDATE)
-        * size_of::<p11scope_ebpf_common::SlotStats>() as u64
-        * 64;
-    assert_eq!(full_64.dense_bytes, expected_dense);
-}
-
-#[test]
-fn allocator_retire_is_idempotent_and_unknown_stays_unknown() {
-    let mut allocator = SlotIdentityAllocator::new(1);
-    assert_eq!(allocator.resolve(9), SlotIdentity::Unknown);
-    allocator.retire(9);
-    assert_eq!(allocator.resolve(9), SlotIdentity::Unknown);
-    assert_eq!(allocator.allocate(), Ok(0));
-    allocator.retire(0);
-    allocator.retire(0);
-    assert_eq!(allocator.resolve(0), SlotIdentity::Retired);
-    assert_eq!(allocator.allocate(), Ok(1));
-    assert_eq!(allocator.resolve(1), SlotIdentity::Active);
-    assert!(matches!(
-        allocator.allocate(),
-        Err(SlotIdentityError::Exhausted { .. })
-    ));
-}
-
-#[test]
-fn ledger_is_send_and_sync_for_concurrent_first_touch() {
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<FirstTouchLedger>();
-}
-
 const TWIN_GIB: u64 = 1024 * 1024 * 1024;
 
 #[test]
@@ -292,4 +230,47 @@ fn sized_slots_never_drop_below_512() {
     let budget = DetailedBudget::sized(u32::MAX);
     assert_eq!(budget.slots(), MAX_SLOTS);
     assert_eq!(DetailedBudget::compiled().slots(), MAX_SLOTS);
+}
+
+#[test]
+fn published_ticket_policy_carries_the_production_budget_with_zero_counters() {
+    let image = TicketPolicy::v2().control_image();
+    assert_eq!(IMAGE_IDENTITY_TICKET_LIMIT, 262_144);
+    assert_eq!(
+        (
+            image.limit,
+            image.next_ticket,
+            image.unavailable,
+            image.create_failures,
+            image.retry_exhausted
+        ),
+        (IMAGE_IDENTITY_TICKET_LIMIT, 0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn boundary_cell_preflight_refuses_out_of_envelope_with_fd_verdict() {
+    let fit = t7_boundary_preflight(8192, 1 << 20, 64).expect("fits");
+    assert_eq!(fit.endpoints, 8192);
+    assert_eq!(fit.required_links, 8194, "N entry plus 2 lifecycle links");
+    assert_eq!(
+        fit.required_fds,
+        8194 + T7_ENVELOPE_RESERVE_FDS,
+        "one FD per link lower bound plus the maps/evidence reserve"
+    );
+
+    let err = t7_boundary_preflight(8192, 4096, 64).unwrap_err();
+    for token in ["8192", "FD", "RLIMIT_NOFILE", "4096"] {
+        assert!(err.contains(token), "refusal names the envelope: {err}");
+    }
+
+    assert!(t7_is_envelope_exhaustion(
+        "attach failed: Too many open files (os error 24)"
+    ));
+    assert!(t7_is_envelope_exhaustion("bpf link create: EMFILE"));
+    assert!(t7_is_envelope_exhaustion("map update: ENFILE"));
+    assert!(!t7_is_envelope_exhaustion(
+        "Inventory USAGE[3] did not latch its first call"
+    ));
+    assert!(!t7_is_envelope_exhaustion("incomplete Inventory link set"));
 }

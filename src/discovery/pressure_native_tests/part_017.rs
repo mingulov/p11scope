@@ -1,5 +1,6 @@
 /// A program that holds one provider from its start, which gets its loader
-/// hooked, loads a second one when told to and calls that one when told again.
+/// hooked, loads a second one when told to, asks that one for its functions
+/// when told again and calls one of them when told a third time.
 const LATE_LOADER_C: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@ typedef unsigned long (*get_list)(void **);
 typedef unsigned long (*call)(void *);
 static void wait_for(const char *path) { while (access(path, F_OK)) usleep(2000); }
 int main(int argc, char **argv) {
-    if (argc != 5 || !dlopen(argv[4], RTLD_NOW)) return 2;
+    if (argc != 6 || !dlopen(argv[4], RTLD_NOW)) return 2;
     puts("READY"); fflush(stdout);
     wait_for(argv[2]);
     void *handle = dlopen(argv[1], RTLD_NOW);
@@ -18,10 +19,12 @@ int main(int argc, char **argv) {
     wait_for(argv[3]);
     void *list = 0;
     for (int i = 0; i < 5; i++) if (get(&list)) return 4;
+    puts("CALLED"); fflush(stdout);
+    wait_for(argv[5]);
     /* C_Initialize, the first function behind the table's version. */
     call function = *(call *)((char *)list + sizeof(void *));
     for (int i = 0; i < 5; i++) if (function(0)) return 5;
-    puts("CALLED"); fflush(stdout);
+    puts("USED"); fflush(stdout);
     pause();
     return 0;
 }
@@ -54,6 +57,7 @@ struct LateLoader {
     child: LiveChild,
     load: PathBuf,
     call: PathBuf,
+    use_table: PathBuf,
 }
 
 impl LateLoader {
@@ -64,7 +68,7 @@ impl LateLoader {
         std::fs::write(&source, LATE_LOADER_C).unwrap();
         let program = dir.join("late-loader");
         compile(&program, &["-O1"], &source);
-        let (load, call) = (dir.join("load"), dir.join("call"));
+        let [load, call, use_table] = ["load", "call", "use"].map(|name| dir.join(name));
         let log = dir.join("late-loader.log");
         let child = LiveChild {
             role: "late",
@@ -73,6 +77,7 @@ impl LateLoader {
                 .arg(&load)
                 .arg(&call)
                 .arg(&fixtures.early)
+                .arg(&use_table)
                 .stdin(Stdio::null())
                 .stdout(std::fs::File::create(&log).unwrap())
                 .die_with_parent()
@@ -81,7 +86,7 @@ impl LateLoader {
             log,
         };
         wait_for_line(&child, "READY", what);
-        Self { child, load, call }
+        Self { child, load, call, use_table }
     }
 
     /// The view of the process, once its loader is hooked.
@@ -105,6 +110,11 @@ impl LateLoader {
     fn call(&self, what: &str) {
         std::fs::write(&self.call, b"").unwrap();
         wait_for_line(&self.child, "CALLED", what);
+    }
+
+    fn use_table(&self, what: &str) {
+        std::fs::write(&self.use_table, b"").unwrap();
+        wait_for_line(&self.child, "USED", what);
     }
 
     fn end(mut self) {
@@ -350,7 +360,8 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     let program = LateLoader::spawn(&fixtures, WHAT);
     let started = Instant::now();
     let mut ticks = 0;
-    let (mut armed, mut hooked) = (None, None);
+    let (mut armed, mut hooked, mut table_hooked) = (None, None, None);
+    let mut hooks_before_the_table = 0;
     // The storm goes on for a while after the provider is hooked, and past
     // the bound of the exit ledgers.
     while started.elapsed() < Duration::from_secs(180)
@@ -367,10 +378,21 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
         let (planned, attached) = late_hooks(&engine, &session);
         if hooked.is_none() && planned > 0 && planned == attached {
             hooked = Some(started.elapsed());
+            hooks_before_the_table = planned;
             program.call(WHAT);
-            // Five of the getter, and five through the table it returned.
             let calls = late_calls(&engine, &mut session, program.child.pid());
-            assert_eq!(calls, 10, "{WHAT}: every call made once all hooks are in place");
+            assert_eq!(calls, 5, "{WHAT}: every call of the getter");
+        } else if hooked.is_some()
+            && table_hooked.is_none()
+            && planned > hooks_before_the_table
+            && planned == attached
+        {
+            // The provider fills its table in the first of those calls, so
+            // only their reports bring the hooks of its functions.
+            table_hooked = Some(started.elapsed());
+            program.use_table(WHAT);
+            let calls = late_calls(&engine, &mut session, program.child.pid());
+            assert_eq!(calls, 5, "{WHAT}: every call through the reported table");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -378,13 +400,14 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     let took = started.elapsed();
     println!("{WHAT}: {stormed} processes started and ended in {took:?}");
     println!(
-        "{WHAT}: loader hooked after {armed:?}, provider after {hooked:?}, {ticks} ticks, \
+        "{WHAT}: loader hooked after {armed:?}, provider after {hooked:?}, its table after {table_hooked:?}, {ticks} ticks, \
          {} views, {} processes ended unseen; engine time {}",
         engine.view_table.views.len(),
         engine.pid_descendant_gaps(),
         engine.stage_timings.ops_line(),
     );
     assert!(hooked.is_some(), "{WHAT}: the provider was never hooked");
+    assert!(table_hooked.is_some(), "{WHAT}: the reported table was never hooked");
     assert!(
         engine.pid_descendant_gaps() > MAX_SCAN_PIDS as u64,
         "{WHAT}: too few processes for the exit ledgers' bound"

@@ -262,7 +262,7 @@ int main(void) {
                 (0x2400, 0),                           // PERF_EVENT_IOC_ENABLE
             ] {
                 // SAFETY: both requests take an integer argument.
-                let done = unsafe { libc::ioctl(event.as_raw_fd(), request, value) };
+                let done = unsafe { libc::ioctl(event.as_raw_fd(), request as libc::Ioctl, value) };
                 assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
             }
             Self {

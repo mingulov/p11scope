@@ -6,11 +6,12 @@
 use crate::discovery::hooks::HookAbi;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use crate::discovery::loader::LoaderContextId;
+use crate::discovery::pause::PauseCell;
 use crate::events;
 use crate::plan::{AttachPlan, ObjectSlotEligibility, Slot};
 use crate::run::OwnedChild;
 use anyhow::{Context as _, Result, anyhow, bail};
-use aya::maps::{Array, HashMap, Map, MapError, MapType, PerCpuArray, ProgramArray};
+use aya::maps::{Array, HashMap, Map, MapType, PerCpuArray, ProgramArray};
 use aya::programs::raw_trace_point::RawTracePointLinkId;
 use aya::programs::tp_btf::BtfTracePointLinkId;
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLinkId, UProbeScope};
@@ -25,8 +26,8 @@ use p11scope_ebpf_common::{
     EVIDENCE_RING_LOSS, FLAG_COUNT_ONLY_ARMED, FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED,
     FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, FUNCTION_NAME_MAX_BYTES, FunctionNameKey,
     IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LoaderGateControl,
-    MAX_DESCRIPTORS, PAIR_CALLS_SECOND_SLOT, PAUSE_ARMED, PRODUCED_DISCOVERY, PRODUCED_EVENTS,
-    PauseKey, ROOT_AFFILIATION_POSITIVE, RootAffiliationControl, SlotSemantics,
+    MAX_DESCRIPTORS, PAIR_CALLS_SECOND_SLOT, PRODUCED_DISCOVERY, PRODUCED_EVENTS, PauseKey,
+    ROOT_AFFILIATION_POSITIVE, RootAffiliationControl, SlotSemantics,
     TAIL_CALLS_INTERFACE_WORKER_SLOT, TAIL_CALLS_TEMPLATE_SECOND_SLOT, THREAD_OWNER_LIMIT,
     ThreadOwnerControl, attach_cookie,
 };
@@ -99,12 +100,14 @@ pub(crate) use inventory::EXPECTED_INVENTORY_DISCOVERY_BYTES;
 #[allow(unused_imports)]
 pub(crate) use inventory::PreparedInventory;
 pub(crate) use inventory::capture;
+mod mapped_words;
 #[allow(dead_code)] // Closed preparation; activation CAS is native, its promotion proof is joint.
 pub(crate) mod selected_detailed;
-mod mapped_words;
 pub(crate) use mapped_words::MappedWords;
 mod stop_gate;
-pub(crate) use stop_gate::{FirstStop, StopGate, stop_gate_map_data, validate_stop_gate};
+pub(crate) use stop_gate::{
+    FirstStop, HooksQuiet, StopGate, stop_gate_map_data, validate_stop_gate,
+};
 // Task 3 Stage A: the readers are consumed by the Task 6 native seam
 // (`stage_native`, DR-T3A-1) and today by the privileged instance gates.
 pub(crate) mod host_btf;
@@ -450,7 +453,7 @@ pub(crate) fn classify_bpf_loop_probe(
 ///         dynamic_attach_evidence: panic!("compile-only placeholder"),
 ///         policy: panic!("compile-only placeholder"),
 ///         uprobe_scope: panic!("compile-only placeholder"),
-///         pause_key: panic!("compile-only placeholder"),
+///         pause_cell: panic!("compile-only placeholder"),
 ///         lifecycle_tracking_unavailable: panic!("compile-only placeholder"),
 ///         process_creation_tracking_unavailable: panic!("compile-only placeholder"),
 ///         retained_static: panic!("compile-only placeholder"),
@@ -572,8 +575,7 @@ pub struct Session {
     /// fit (JK-22a): the official-first subset published, count gapped.
     unpublished_mechanisms: u64,
     uprobe_scope: UProbeScope,
-    #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
-    pause_key: Option<PauseKey>,
+    pause_cell: PauseCell,
     lifecycle_tracking_unavailable: Option<String>,
     process_creation_tracking_unavailable: Option<String>,
     /// Exact reattach facts per statically attached slot, retained so a

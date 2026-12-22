@@ -7,43 +7,240 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(in crate::discovery::engine) struct CaptureInputs {
-    pub(in crate::discovery::engine) return_probe_admission:
-        Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
-    pub(in crate::discovery::engine) manifests: Vec<Manifest>,
-    pub(in crate::discovery::engine) manifest_ordinals: Vec<u32>,
-    pub(in crate::discovery::engine) manifest_inputs: Vec<ManifestInput>,
-    pub(in crate::discovery::engine) prearm_input: Option<PrearmInput>,
-    /// The pool an owner granted for parking this engine's retained
-    /// views' mount-table reads across passes (the inventory registry's
-    /// pool). `None` (a Detailed capture without a registry): views read
-    /// their tables one-shot and park nothing.
-    pub(in crate::discovery::engine) mount_park_reserver: Option<SemanticResourceReserver>,
-    /// Dedicated accounting pool for counter captures (terminal hold,
-    /// keepalive, stages, reads). One pool per Engine, so per capture;
-    /// counter captures never charge the graph, registry or test pools.
-    pub(in crate::discovery::engine) counter_pool: SemanticResourcePool,
-    /// Test-only CPU count for the counter preflight seam. Production
-    /// always reads the host topology.
-    #[cfg(test)]
-    pub(in crate::discovery::engine) counter_cpus_override: Option<usize>,
-    /// The capture's operator-stop flag, checked between work items.
-    pub(in crate::discovery::engine) cancel_flag:
-        Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    pub(in crate::discovery::engine) scope: Scope,
-    pub(in crate::discovery::engine) hooks: HookRegistry,
-    pub(in crate::discovery::engine) module_hints: Vec<PathBuf>,
-    /// `--module-only` provider files; empty ⇒ ordinary scanning. The
-    /// stored list is the mode for every later gate (live ticks, file
-    /// learning, verdict carve): set once in `discover_plan`, never
-    /// mutated after.
-    pub(in crate::discovery::engine) module_only: Vec<PathBuf>,
-    /// Proc root the kernel-thread classifier reads (`/proc` in
-    /// production; tests point it at a fixture dir).
-    pub(in crate::discovery::engine) proc_root: PathBuf,
+owned_state! {
+    pub(in crate::discovery::engine) struct CaptureInputs {
+        return_probe_admission:
+            Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
+        manifests: Vec<Manifest>,
+        manifest_ordinals: Vec<u32>,
+        manifest_inputs: Vec<ManifestInput>,
+        prearm_input: Option<PrearmInput>,
+        /// The pool an owner granted for parking this engine's retained
+        /// views' mount-table reads across passes (the inventory registry's
+        /// pool). `None` (a Detailed capture without a registry): views read
+        /// their tables one-shot and park nothing.
+        mount_park_reserver: Option<SemanticResourceReserver>,
+        /// Dedicated accounting pool for counter captures (terminal hold,
+        /// keepalive, stages, reads). One pool per Engine, so per capture;
+        /// counter captures never charge the graph, registry or test pools.
+        counter_pool: SemanticResourcePool,
+        /// Test-only CPU count for the counter preflight seam. Production
+        /// always reads the host topology.
+        #[cfg(test)]
+        counter_cpus_override: Option<usize>,
+        /// The capture's operator-stop flag, checked between work items.
+        cancel_flag:
+            Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        scope: Scope,
+        hooks: HookRegistry,
+        module_hints: Vec<PathBuf>,
+        /// `--module-only` provider files; empty ⇒ ordinary scanning. The
+        /// stored list is the mode for every later gate (live ticks, file
+        /// learning, verdict carve): set once in `discover_plan`, never
+        /// mutated after.
+        module_only: Vec<PathBuf>,
+        /// Proc root the kernel-thread classifier reads (`/proc` in
+        /// production; tests point it at a fixture dir).
+        proc_root: PathBuf,
+    }
 }
 
 impl CaptureInputs {
+    /// The processes the capture covers.
+    pub(in crate::discovery::engine) fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
+    /// The functions discovery hooks, by name.
+    pub(in crate::discovery::engine) fn hooks(&self) -> &HookRegistry {
+        &self.hooks
+    }
+
+    /// The `--module` files.
+    pub(in crate::discovery::engine) fn module_hints(&self) -> &[PathBuf] {
+        &self.module_hints
+    }
+
+    /// The `--module-only` files; empty means ordinary scanning.
+    pub(in crate::discovery::engine) fn module_only(&self) -> &[PathBuf] {
+        &self.module_only
+    }
+
+    /// The manifests the first rebuild accepted.
+    pub(in crate::discovery::engine) fn manifests(&self) -> &[Manifest] {
+        &self.manifests
+    }
+
+    /// The position each accepted manifest had on the command line.
+    pub(in crate::discovery::engine) fn manifest_ordinals(&self) -> &[u32] {
+        &self.manifest_ordinals
+    }
+
+    /// Every manifest that was read, with its pins.
+    pub(in crate::discovery::engine) fn manifest_inputs(&self) -> &[ManifestInput] {
+        &self.manifest_inputs
+    }
+
+    /// The files watched before a process maps them, with their pins.
+    pub(in crate::discovery::engine) fn prearm_input(&self) -> Option<&PrearmInput> {
+        self.prearm_input.as_ref()
+    }
+
+    /// The flag the operator stops the capture with.
+    pub(in crate::discovery::engine) fn cancel_flag(
+        &self,
+    ) -> Option<&Arc<std::sync::atomic::AtomicBool>> {
+        self.cancel_flag.as_ref()
+    }
+
+    /// Where process facts are read; `/proc` in a capture.
+    pub(in crate::discovery::engine) fn proc_root(&self) -> &Path {
+        &self.proc_root
+    }
+
+    /// The pool that pays for parked mount-table reads.
+    pub(in crate::discovery::engine) fn mount_park_reserver(
+        &self,
+    ) -> Option<&SemanticResourceReserver> {
+        self.mount_park_reserver.as_ref()
+    }
+
+    /// The permission for return probes, once it was granted.
+    pub(in crate::discovery::engine) fn return_probe_admission(
+        &self,
+    ) -> Option<&crate::uretprobe_hazard::ReturnProbeAdmission> {
+        self.return_probe_admission.as_ref()
+    }
+
+    /// The pool that pays for counter captures.
+    pub(in crate::discovery::engine) fn counter_pool(&self) -> &SemanticResourcePool {
+        &self.counter_pool
+    }
+
+    /// Takes the capture's scope and names from the command line, once.
+    pub(in crate::discovery::engine) fn set_command_line(
+        &mut self,
+        scope: &Scope,
+        args: &CaptureArgs,
+    ) {
+        self.scope = scope.clone();
+        self.hooks = args.hooks.clone();
+        self.module_hints = args.modules.clone();
+    }
+
+    /// Takes an inventory capture's scope and names, once.
+    pub(in crate::discovery::engine) fn set_inventory_selection(
+        &mut self,
+        scope: Scope,
+        hooks: HookRegistry,
+        module_hints: Vec<PathBuf>,
+    ) {
+        self.scope = scope;
+        self.hooks = hooks;
+        self.module_hints = module_hints;
+    }
+
+    /// Only the listed files are observed: no process is scanned.
+    pub(in crate::discovery::engine) fn set_module_only(&mut self, files: &[PathBuf]) {
+        self.module_only = files.to_vec();
+    }
+
+    /// The operator can stop the capture with this flag.
+    pub(in crate::discovery::engine) fn set_cancel_flag(
+        &mut self,
+        flag: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.cancel_flag = Some(flag);
+    }
+
+    /// Retained views may park their mount-table reads, paid from this pool.
+    pub(in crate::discovery::engine) fn grant_mount_parking(
+        &mut self,
+        reserver: SemanticResourceReserver,
+    ) {
+        self.mount_park_reserver = Some(reserver);
+    }
+
+    /// Return probes may be used on these terms.
+    pub(in crate::discovery::engine) fn allow_return_probes(
+        &mut self,
+        admission: crate::uretprobe_hazard::ReturnProbeAdmission,
+    ) {
+        self.return_probe_admission = Some(admission);
+    }
+
+    /// One manifest was read and its objects pinned.
+    pub(in crate::discovery::engine) fn add_manifest(&mut self, input: ManifestInput) {
+        self.manifest_inputs.push(input);
+    }
+
+    /// The first rebuild accepted these manifests.
+    pub(in crate::discovery::engine) fn accept_manifests(
+        &mut self,
+        manifests: Vec<Manifest>,
+        ordinals: Vec<u32>,
+    ) {
+        self.manifests = manifests;
+        self.manifest_ordinals = ordinals;
+    }
+
+    /// The files the operator listed for watching before any mapping.
+    pub(in crate::discovery::engine) fn set_prearm(&mut self, input: PrearmInput) {
+        self.prearm_input = Some(input);
+    }
+
+    /// Objects and bytes the manifests and the watched files pin.
+    pub(in crate::discovery::engine) fn pinned_totals(&self) -> (usize, u64) {
+        self.manifest_inputs
+            .iter()
+            .map(|input| &input.pins)
+            .chain(self.prearm_input.iter().map(|input| &input.pins))
+            .fold((0, 0), |(objects, bytes), pins| {
+                (
+                    objects.saturating_add(pins.pinned().count()),
+                    bytes.saturating_add(pins.pinned_object_bytes()),
+                )
+            })
+    }
+
+    /// Joins the pins of files learned while the capture runs, returning the
+    /// skips of what did not fit.
+    pub(in crate::discovery::engine) fn absorb_learned_pins(
+        &mut self,
+        pins: PinnedObjects,
+    ) -> Vec<Skipped> {
+        self.prearm_input
+            .get_or_insert_with(|| PrearmInput {
+                pins: PinnedObjects::empty(),
+                inputs: Vec::new(),
+            })
+            .pins
+            .absorb(pins)
+    }
+
+    /// Whether this file is staged already. `any_path` ignores the spelling of
+    /// its path.
+    pub(in crate::discovery::engine) fn is_staged(
+        &self,
+        input: &PrearmPinnedInput,
+        any_path: bool,
+    ) -> bool {
+        self.prearm_input.as_ref().is_some_and(|staged| {
+            staged
+                .inputs
+                .iter()
+                .any(|entry| entry.key == input.key && (any_path || entry.path == input.path))
+        })
+    }
+
+    /// Stages one learned file for every later process that maps it. Its pins
+    /// were joined before ([`Self::absorb_learned_pins`]).
+    pub(in crate::discovery::engine) fn stage_learned(&mut self, input: PrearmPinnedInput) {
+        if let Some(staged) = self.prearm_input.as_mut() {
+            staged.inputs.push(input);
+        }
+    }
+
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {

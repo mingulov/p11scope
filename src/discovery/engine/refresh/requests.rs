@@ -43,7 +43,7 @@ impl Engine {
             // ExecRefresh. Stronger existing retirement causes still win.
             for view in self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .filter(|view| view.pid() == pid)
             {
@@ -135,7 +135,7 @@ impl Engine {
             now_ns,
             consumed,
             owner,
-            &self.view_table.views,
+            self.view_table.views(),
             collected_finish,
             waiter_proof,
         ) {
@@ -144,11 +144,8 @@ impl Engine {
                 owner,
                 inserted,
             } => {
-                if inserted
-                    && let Some(owner) = owner
-                    && let Some(marker) = self.view_table.exec_rearm_views.get_mut(&owner)
-                {
-                    *marker = Some(serial);
+                if inserted && let Some(owner) = owner {
+                    self.view_table.name_exec_rearm(owner, serial);
                 }
                 true
             }
@@ -234,7 +231,7 @@ impl Engine {
         if let Some(id) = owner {
             match self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|view| view.id() == id && view.pid() == pid)
             {
@@ -249,8 +246,8 @@ impl Engine {
                 None => {}
             }
         }
-        if !self.view_table.views.iter().any(|view| view.pid() == pid)
-            && !self.inputs.proc_root.join(pid.to_string()).exists()
+        if !self.view_table.views().iter().any(|view| view.pid() == pid)
+            && !self.inputs.proc_root().join(pid.to_string()).exists()
         {
             return WaiterProof::Gone;
         }
@@ -259,12 +256,12 @@ impl Engine {
         }
         if self
             .view_table
-            .views
+            .views()
             .iter()
             .any(|view| view.pid() == pid && view.still_the_same())
         {
             WaiterProof::LiveView
-        } else if self.view_table.views.iter().any(|view| view.pid() == pid) {
+        } else if self.view_table.views().iter().any(|view| view.pid() == pid) {
             WaiterProof::DeadView
         } else {
             WaiterProof::LivePid
@@ -341,7 +338,7 @@ impl Engine {
             .iter()
             .filter_map(|view| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|retained| retained.id() == *view && retained.still_the_same())
                     .map(ProcessView::pid)

@@ -270,29 +270,39 @@ impl Engine {
         if protection.pids.contains(&pid) {
             return false;
         }
-        if let Some(view) = request
-            .owner
-            .and_then(|owner| self.view_table.views.iter().find(|view| view.id() == owner))
-            && protection.pids.contains(&view.pid())
+        if let Some(view) = request.owner.and_then(|owner| {
+            self.view_table
+                .views()
+                .iter()
+                .find(|view| view.id() == owner)
+        }) && protection.pids.contains(&view.pid())
         {
             return false;
         }
         if protection.block_all {
-            return !self.view_table.views.iter().any(|view| view.pid() == pid)
+            return !self.view_table.views().iter().any(|view| view.pid() == pid)
                 && request.owner.is_none_or(|owner| {
-                    !self.view_table.views.iter().any(|view| view.id() == owner)
+                    !self
+                        .view_table
+                        .views()
+                        .iter()
+                        .any(|view| view.id() == owner)
                 });
         }
         let mut views: Vec<ProcessViewId> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
             .collect();
         if let Some(owner) = request.owner
             && !views.contains(&owner)
-            && self.view_table.views.iter().any(|view| view.id() == owner)
+            && self
+                .view_table
+                .views()
+                .iter()
+                .any(|view| view.id() == owner)
         {
             views.push(owner);
         }

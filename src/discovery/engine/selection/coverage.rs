@@ -317,7 +317,7 @@ impl Engine {
         #[cfg(test)]
         self.retire.names_inspected.set(0);
         if self.publish.pinned().view_claims(view).is_some()
-            || self.view_table.scan_inputs.contains_key(&view)
+            || self.view_table.scan_inputs().contains_key(&view)
             || self
                 .retire
                 .ended()

@@ -202,7 +202,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             staged = true;
         }
         if !self.newcomers.completed_scan_pass
-            || matches!(self.engine.inputs.scope, Scope::Cgroup { .. })
+            || matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
             || self.newcomers.stop_diff_done
         {
             return staged;
@@ -527,7 +527,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         live_at_stop: &[u32],
         exec_newcomers: &BTreeSet<(u32, Option<u64>)>,
     ) -> Vec<u32> {
-        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
             return Vec::new();
         }
         let exec_pids: BTreeSet<u32> = exec_newcomers.iter().map(|(pid, _)| *pid).collect();
@@ -536,7 +536,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if exec_pids.contains(pid) {
                 continue;
             }
-            if matches!(self.engine.inputs.scope, Scope::Pid(target) if *pid != target) {
+            if matches!(self.engine.inputs.scope(), Scope::Pid(target) if pid != target) {
                 continue;
             }
             let recorded: Vec<Option<u64>> = self

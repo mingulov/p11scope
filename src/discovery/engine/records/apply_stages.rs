@@ -33,7 +33,7 @@ impl Engine {
             });
             let replace_targets_start = crate::attach::monotonic_ns();
             let replacement = generation_checked_mutation(
-                || process_views_are_current(&self.view_table.views, extra_views, candidate_views),
+                || process_views_are_current(self.view_table.views(), extra_views, candidate_views),
                 || {
                     session.replace_targets(
                         &mut candidate.plan,
@@ -229,7 +229,7 @@ impl Engine {
             .collect();
         let pids: BTreeSet<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| views.contains(&view.id()))
             .map(ProcessView::pid)

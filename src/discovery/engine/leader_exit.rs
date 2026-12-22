@@ -58,6 +58,19 @@ owned_state! {
     }
 }
 
+/// Receipt: a pending exit of each of these views was judged from the view's
+/// own pidfd. Only the settlement below makes one.
+#[must_use]
+pub(in crate::discovery::engine) struct LeaderExitsSettled {
+    views: BTreeSet<ProcessViewId>,
+}
+
+impl LeaderExitsSettled {
+    pub(in crate::discovery::engine) fn views(&self) -> &BTreeSet<ProcessViewId> {
+        &self.views
+    }
+}
+
 impl LeaderExitState {
     /// Views whose observed leader exit is not judged yet.
     pub(in crate::discovery::engine) fn pending(&self) -> &BTreeSet<ProcessViewId> {
@@ -504,7 +517,7 @@ impl Engine {
     /// the gate sees; and only when no discovery record was lost, malformed,
     /// truncated or left unprocessed can "no later record" mean anything.
     pub(super) fn leader_exit_withdrawal_allowed(&self) -> bool {
-        matches!(self.inputs.scope, Scope::System | Scope::Cgroup { .. })
+        matches!(self.inputs.scope(), Scope::System | Scope::Cgroup { .. })
             && self.leader_exit.static_probes_process_wide == Some(true)
             && self.publish.counters().ring_loss == 0
             && self.publish.counters().export_state_failures == 0
@@ -548,7 +561,7 @@ impl Engine {
             return false;
         };
         self.view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| {
@@ -569,8 +582,9 @@ impl Engine {
     pub(super) fn settle_leader_exits_at_removal(
         &mut self,
         removed: impl IntoIterator<Item = ProcessViewId>,
-    ) {
-        for view in removed {
+    ) -> LeaderExitsSettled {
+        let removed: BTreeSet<_> = removed.into_iter().collect();
+        for view in removed.iter().copied() {
             if self.leader_exit.counted_leader_exit_views.contains(&view) {
                 self.note_counted_leader_exit_removal(view);
             }
@@ -579,7 +593,7 @@ impl Engine {
             }
             let original_exited = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|candidate| candidate.id() == view)
                 .map_or_else(
@@ -597,6 +611,7 @@ impl Engine {
                 self.leader_exit.pending_leader_exit_order.remove(&view);
             }
         }
+        LeaderExitsSettled { views: removed }
     }
 
     /// Keeps observation stamps only for retained pids and for the pids
@@ -656,7 +671,7 @@ impl Engine {
     /// keep just enough to judge the loss at capture end; records stamped
     /// later from the same pid (even after removal) still keep it.
     pub(super) fn note_counted_leader_exit_removal(&mut self, view: ProcessViewId) {
-        if !matches!(self.inputs.scope, Scope::System | Scope::Cgroup { .. }) {
+        if !matches!(self.inputs.scope(), Scope::System | Scope::Cgroup { .. }) {
             return;
         }
         let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
@@ -664,7 +679,7 @@ impl Engine {
         };
         if let Some(retained) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             && retained.original_exited() == Ok(true)
@@ -721,10 +736,10 @@ impl Engine {
         pid: u32,
         exit_hook_ts_ns: Option<u64>,
     ) -> bool {
-        matches!(self.inputs.scope, Scope::Pid(named) if named == pid)
+        matches!(self.inputs.scope(), Scope::Pid(named) if *named == pid)
             && self.refresh_queue.get(&pid).is_some_and(|request| {
                 request.owner == Some(view)
-                    && self.view_table.exec_rearm_views.get(&view) == Some(&Some(request.serial))
+                    && self.view_table.exec_rearm_views().get(&view) == Some(&Some(request.serial))
                     && request.exec_binding.is_some()
                     && request
                         .exec_hook_ts_ns
@@ -760,7 +775,7 @@ impl Engine {
             .flatten();
         let result = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map_or_else(
@@ -793,7 +808,7 @@ impl Engine {
                 self.close_owned_selection_for_view(view);
                 if let Some(pid) = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == view)
                     .map(ProcessView::pid)

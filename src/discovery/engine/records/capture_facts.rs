@@ -318,8 +318,8 @@ impl Engine {
     pub(in crate::discovery::engine) fn merge_and_project_capture_facts(&mut self) -> Result<()> {
         let merge_start = crate::attach::monotonic_ns();
         let merged = self.publish.merge_into_history(
-            &self.inputs.manifests,
-            &self.inputs.manifest_ordinals,
+            self.inputs.manifests(),
+            self.inputs.manifest_ordinals(),
             self.prearm_watch.watches(),
             self.learn.notes(),
         );
@@ -376,8 +376,8 @@ impl Engine {
             excluded: self.budget.excluded(),
             excludes: self.budget.excludes(),
             forwarding: self.budget.forwarding(),
-            module_hints: &self.inputs.module_hints,
-            module_only: !self.inputs.module_only.is_empty(),
+            module_hints: self.inputs.module_hints(),
+            module_only: !self.inputs.module_only().is_empty(),
         });
         self.stage_timings.span(
             crate::timing::StageKind::Projection,

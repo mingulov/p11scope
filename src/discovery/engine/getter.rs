@@ -232,7 +232,7 @@ impl Engine {
     ) {
         let admission = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
@@ -287,7 +287,7 @@ impl Engine {
     /// keeps nothing: the keep-row files only with a withdrawn row, so
     /// a second settle files nothing more.
     pub(super) fn withdraw_landed_loader_context_gaps(&mut self) {
-        let views = &self.view_table.views;
+        let views = self.view_table.views();
         let mut departed = Vec::new();
         self.getter.loader_context_gap_views.retain(|owed| {
             let retained = views.iter().any(|view| {

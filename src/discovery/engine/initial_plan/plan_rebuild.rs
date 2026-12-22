@@ -68,7 +68,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let aggregate_start = crate::attach::monotonic_ns();
     let mut counters = discovered.cgroup.base_counters().clone();
     let mut scan_modules = Vec::new();
-    for input in discovered.view_table.scan_inputs.values() {
+    for input in discovered.view_table.scan_inputs().values() {
         counters.scan_unavailable = counters
             .scan_unavailable
             .or(input.counters.scan_unavailable);
@@ -82,7 +82,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let (mut pinned, aggregation_skips) = PinnedObjects::aggregate_views(
         discovered
             .view_table
-            .scan_inputs
+            .scan_inputs()
             .values()
             .map(|input| &input.pins),
     );
@@ -103,7 +103,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let mut pending_fallbacks = Vec::new();
     let mut pending_outcomes = Vec::new();
     let mut identity_mismatches = 0usize;
-    for (manifest_index, input) in discovered.inputs.manifest_inputs.iter().enumerate() {
+    for (manifest_index, input) in discovered.inputs.manifest_inputs().iter().enumerate() {
         let mut manifest = input.manifest.clone();
         let manifest_pins = &input.pins;
         let mut stale_ids = BTreeSet::new();
@@ -342,7 +342,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // Pre-arm pins join the capture set like manifest pins: one pinned
     // object however many of pre-arm/manifest/scan name it, sources
     // gaining the `"prearm"` label on merge.
-    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input() {
         let absorbed = pinned.absorb(prearm.pins.clone());
         attribution::note_all(&absorbed);
         counters.object_skips.extend(absorbed);
@@ -358,7 +358,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // first: a manifest alias may share the fd-keyed entry, and moving the
     // pre-arm alias first leaves the manifest alias owning alone for its own
     // re-filing below. Exact captures never move an alias.
-    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input() {
         for input in &prearm.inputs {
             pinned.refile_split_prearm_alias(&input.path);
         }
@@ -412,7 +412,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // named the object, so outcome labels stay one-per-manifest plus at
     // most one pre-arm agreement (two operator inputs never manufacture
     // independent scan corroboration on their own).
-    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input() {
         let manifest_objects: BTreeSet<PinnedObjectId> = accepted
             .iter()
             .filter_map(|manifest| manifest_module_object(manifest, &pinned))
@@ -489,7 +489,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // computes it and later rebuilds reuse it, so the plan, the loaded
     // STATS map and the disclosure cannot disagree mid-capture.
     let detailed_slots = discovered.publish.size_slots()?;
-    let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input.as_ref(), &pinned);
+    let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input(), &pinned);
     let mut plan = build_current_plan(
         &modules,
         &accepted,
@@ -506,7 +506,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         detailed_slots,
     )
     .inspect_err(|_| counters.report_notes())?;
-    if !discovered.inputs.module_only.is_empty() {
+    if !discovered.inputs.module_only().is_empty() {
         // The module-only carve, at the rebuild site that owns the
         // mode: pure-prearm modules do not count as uncorroborated
         // because no scan ran to corroborate them; terminal proof
@@ -590,8 +590,9 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         evidence_start,
         crate::attach::monotonic_ns(),
     );
-    discovered.inputs.manifests = accepted;
-    discovered.inputs.manifest_ordinals = accepted_ordinals;
+    discovered
+        .inputs
+        .accept_manifests(accepted, accepted_ordinals);
     discovered.publish.install_initial(
         plan,
         pinned,

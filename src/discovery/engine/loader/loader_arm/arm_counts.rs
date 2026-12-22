@@ -28,14 +28,14 @@ impl Engine {
             let cookie = context.cookie;
             let Some(position) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .position(|view| view.id() == spec.view)
             else {
                 continue;
             };
             if self.retire.intents().contains_key(&spec.view)
-                || !self.view_table.views[position].still_the_same()
+                || !self.view_table.views()[position].still_the_same()
                 || !self
                     .publish
                     .pinned()
@@ -51,7 +51,7 @@ impl Engine {
                 continue;
             }
             let Ok(Some(locator)) =
-                Self::loader_locator(&self.view_table.views[position], &mut self.budget)
+                Self::loader_locator(&self.view_table.views()[position], &mut self.budget)
             else {
                 continue;
             };
@@ -84,7 +84,7 @@ impl Engine {
                     });
             // Agreeing current snapshots cannot replace the original retained pin.
             if valid
-                && self.view_table.views[position].still_the_same()
+                && self.view_table.views()[position].still_the_same()
                 && self
                     .publish
                     .pinned()

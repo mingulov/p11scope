@@ -15,7 +15,7 @@ impl Engine {
         view: ProcessViewId,
     ) -> Result<Vec<(PinnedObjectId, u64, String)>> {
         let mut sites = Vec::new();
-        for manifest in &self.inputs.manifests {
+        for manifest in self.inputs.manifests() {
             for getter in &manifest.getters {
                 let Resolution::Resolved {
                     object,
@@ -37,13 +37,13 @@ impl Engine {
         }
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
             return Ok(Vec::new());
         };
-        let maps = Self::read_maps(&self.view_table.views[position], &mut self.budget)?;
+        let maps = Self::read_maps(&self.view_table.views()[position], &mut self.budget)?;
         let mapped: BTreeSet<ObjectKey> = maps
             .iter()
             .filter(|mapping| mapping.permissions[2] == b'x')
@@ -131,7 +131,7 @@ impl Engine {
             }
             let live = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|candidate| candidate.id() == view_id)
                 .is_some_and(|view| view.still_the_same());
@@ -220,7 +220,7 @@ impl Engine {
         }
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
@@ -229,7 +229,7 @@ impl Engine {
         if !self.loader_registry.ids_for_view(view).is_empty() {
             return Err(GetterNoOwner::NoUniqueContext);
         }
-        match Self::loader_locator(&self.view_table.views[position], &mut self.budget) {
+        match Self::loader_locator(&self.view_table.views()[position], &mut self.budget) {
             Ok(None) => {}
             // A dynamically linked program the multi-process scope left
             // unarmed (it owns no provider module): arm its loader on the
@@ -237,7 +237,7 @@ impl Engine {
             // request stays owed (`request_refresh`).
             Ok(Some(_)) if self.loader_arming_gated(view) => {
                 self.getter.getter_loader_views.insert(view);
-                let pid = self.view_table.views[position].pid();
+                let pid = self.view_table.views()[position].pid();
                 self.request_refresh(pid, crate::attach::monotonic_ns());
                 return Ok(GetterOwner::AwaitLoader);
             }
@@ -273,7 +273,7 @@ impl Engine {
     ) -> (bool, bool, bool, bool) {
         if self
             .inputs
-            .manifests
+            .manifests()
             .iter()
             .all(|manifest| manifest.getters.is_empty())
         {
@@ -354,7 +354,7 @@ impl Engine {
         let sites: Vec<_> = sites
             .into_iter()
             .filter(|(_, _, name)| {
-                let interface = self.inputs.hooks.abi(name) == Some(HookAbi::Interface);
+                let interface = self.inputs.hooks().abi(name) == Some(HookAbi::Interface);
                 if interface && aggregate {
                     complete = false;
                 }
@@ -436,9 +436,10 @@ impl Engine {
             required_seed_complete: true,
         };
         for (object, file_offset, name) in sites {
-            let (Some(abi), Some(hook_id)) =
-                (self.inputs.hooks.abi(&name), self.inputs.hooks.id(&name))
-            else {
+            let (Some(abi), Some(hook_id)) = (
+                self.inputs.hooks().abi(&name),
+                self.inputs.hooks().id(&name),
+            ) else {
                 complete = false;
                 self.mark_partial(
                     "live manifest getter hook",
@@ -495,7 +496,7 @@ impl Engine {
         for view in owed {
             if !self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .any(|candidate| candidate.id() == view)
             {
@@ -531,7 +532,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn stamp_deferred_rearm(&mut self, view_id: ProcessViewId) {
         let Some(pid) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view_id)
             .map(ProcessView::pid)
@@ -627,7 +628,7 @@ impl Engine {
         }
         for view in self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
         {

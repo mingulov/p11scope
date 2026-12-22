@@ -19,7 +19,7 @@ impl Engine {
         serial: u64,
         candidate: &LiveCandidate,
     ) -> Option<PreparedExecRearm> {
-        let Some(retained) = self.view_table.views.iter().find(|old| old.id() == view) else {
+        let Some(retained) = self.view_table.views().iter().find(|old| old.id() == view) else {
             crate::attach::reexec_diagnostic::observe!(session, |diag| {
                 diag.note(
                     DiagnosticPhase::Rearm,
@@ -76,7 +76,7 @@ impl Engine {
                 ],
             );
         });
-        let slots = if matches!(self.inputs.scope, Scope::Pid(_)) {
+        let slots = if matches!(self.inputs.scope(), Scope::Pid(_)) {
             let slots = Self::unchanged_exec_targets(view, candidate);
             if slots.is_empty() {
                 crate::attach::reexec_diagnostic::observe!(session, |diag| {
@@ -172,7 +172,7 @@ impl Engine {
     ) -> bool {
         let current = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == prepared.view)
             .and_then(|view| self.refresh_queue.get(&view.pid()));
@@ -280,13 +280,13 @@ impl Engine {
         let marked: Vec<ProcessViewId> = refreshed
             .iter()
             .copied()
-            .filter(|view| self.view_table.exec_rearm_views.contains_key(view))
+            .filter(|view| self.view_table.exec_rearm_views().contains_key(view))
             .collect();
         let mut lowered = Vec::new();
         for view in marked {
             let serial = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|old| old.id() == view)
                 .map(ProcessView::pid)
@@ -302,13 +302,13 @@ impl Engine {
             }
             let current = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|old| old.id() == view)
                 .and_then(|old| self.refresh_queue.get(&old.pid()));
             if current
                 .is_some_and(|request| request.owner == Some(view) && request.serial == serial)
-                && self.view_table.exec_rearm_views.get(&view) == Some(&Some(serial))
+                && self.view_table.exec_rearm_views().get(&view) == Some(&Some(serial))
                 && Self::exec_rearm_moot(view, candidate)
             {
                 crate::attach::reexec_diagnostic::observe!(session, |diag| {
@@ -329,9 +329,7 @@ impl Engine {
         serviced: impl IntoIterator<Item = (ProcessViewId, u64)>,
     ) {
         for (view, serial) in serviced {
-            if self.view_table.exec_rearm_views.get(&view) == Some(&Some(serial)) {
-                self.view_table.exec_rearm_views.remove(&view);
-            }
+            self.view_table.settle_exec_rearm(view, serial);
         }
     }
 

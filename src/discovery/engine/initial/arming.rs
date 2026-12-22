@@ -71,8 +71,12 @@ impl Engine {
         // The initial set is the views retained when arming starts, by ID:
         // servicing discovery between arms (below) can admit and retire
         // views, so positions are re-derived per view instead of walked.
-        let initial_ids: Vec<ProcessViewId> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let initial_ids: Vec<ProcessViewId> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         self.getter.begin_arming();
         let views = initial_ids.len() as u64;
         if self.module_only_active() {
@@ -113,14 +117,14 @@ impl Engine {
             }
             let Some(position) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .position(|view| view.id() == view_id)
             else {
                 stale = stale.saturating_add(1);
                 continue;
             };
-            if !self.view_table.views[position].still_the_same() {
+            if !self.view_table.views()[position].still_the_same() {
                 stale = stale.saturating_add(1);
                 continue;
             }

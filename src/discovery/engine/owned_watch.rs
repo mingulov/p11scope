@@ -128,7 +128,7 @@ impl Engine {
     pub(crate) fn owned_publication_pending(&self, pid: u32) -> bool {
         let views: BTreeSet<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
@@ -233,7 +233,7 @@ impl Engine {
             return;
         }
         if self.owned_run.child_pid().is_none()
-            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+            || !matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             return;
         }
@@ -248,13 +248,18 @@ impl Engine {
             return;
         }
         self.owned_watch.owned_watch_last_ns = Some(now_ns);
-        let (pids, _) = scope_pids(&self.inputs.scope);
+        let (pids, _) = scope_pids(self.inputs.scope());
         let live: BTreeSet<u32> = pids.into_iter().filter(|pid| *pid != 0).collect();
         // Retained pid set, built once: members the frames own (their
         // admission scans and loader hooks prove them) never join the
         // rotation, and members that gain a retained view below leave
         // it, so the watch never scans them twice.
-        let retained: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
+        let retained: BTreeSet<u32> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::pid)
+            .collect();
         // Forget departed members, so a later pid reuse notices fresh.
         // (An exit and reuse inside one watch interval inherits the old
         // first-seen time; the frames still own that generation and its
@@ -301,7 +306,7 @@ impl Engine {
             // so they still get a fresh clock).
             let selected = select_user_pids_lazily(
                 &unseen,
-                |pid| pid_is_user_process(&self.inputs.proc_root, pid),
+                |pid| pid_is_user_process(self.inputs.proc_root(), pid),
                 room,
             );
             for pid in selected {
@@ -360,7 +365,7 @@ impl Engine {
                     && entry.next_eligible_ns > now_ns
                     && entry.image.is_some()
                 {
-                    let image = owned_watch_member_image(&self.inputs.proc_root, pid);
+                    let image = owned_watch_member_image(self.inputs.proc_root(), pid);
                     if image.is_some() && image != entry.image {
                         entry.unproductive = 0;
                         entry.next_eligible_ns = 0;
@@ -475,12 +480,12 @@ impl Engine {
         order: &mut Vec<usize>,
     ) -> Option<ProcessViewId> {
         let owned = self.owned_run.child_pid()?;
-        if !matches!(self.inputs.scope, Scope::Cgroup { .. }) {
+        if !matches!(self.inputs.scope(), Scope::Cgroup { .. }) {
             return None;
         }
         let child = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.pid() == owned && view.still_the_same())
             .map(ProcessView::id)?;
@@ -507,7 +512,7 @@ impl Engine {
             && self.intake.is_lossless()
             && self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .any(|retained| retained.id() == view && retained.still_the_same())
             && self
@@ -545,7 +550,7 @@ impl Engine {
             && self.intake.is_lossless()
             && self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .any(|retained| retained.id() == view && retained.still_the_same())
             && self

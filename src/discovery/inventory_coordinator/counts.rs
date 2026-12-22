@@ -225,7 +225,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let hooks: HashSet<String> = self
             .engine
             .inputs
-            .hooks
+            .hooks()
             .names()
             .into_iter()
             .map(str::to_string)

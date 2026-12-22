@@ -168,7 +168,7 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
         let admission = candidate_admission(
-            &self.view_table.views,
+            self.view_table.views(),
             extra_views,
             &candidate.views,
             &self.loader_registry,
@@ -206,7 +206,8 @@ impl Engine {
         // stride credit is available, looking the view up in
         // committed then extra views — never a bare pid, so a
         // recycled pid is never named.
-        if self.owned_run.child_pid().is_some() && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        if self.owned_run.child_pid().is_some()
+            && matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             let proofs: Vec<OwnedLearnProof> = candidate
                 .modules
@@ -237,7 +238,7 @@ impl Engine {
                     // proves nothing this apply.
                     let proven = self
                         .view_table
-                        .views
+                        .views()
                         .iter()
                         .any(|view| view.id() == module.scanned.view)
                         || extra_views
@@ -288,7 +289,7 @@ impl Engine {
             // as a dead one's) and loses its module from `attach_gap_ms`,
             // so a newcomer that mapped a provider must never vanish
             // silently. Only an empty delta drops nothing.
-            if stale_views_all_dead(&outcome.stale_views, &self.view_table.views, extra_views)
+            if stale_views_all_dead(&outcome.stale_views, self.view_table.views(), extra_views)
                 && candidate.delta.new.is_empty()
                 && candidate.delta.replace.is_empty()
                 && stale_views_own_no_delta_target(&outcome.stale_views, &candidate)
@@ -333,7 +334,7 @@ impl Engine {
             && !session.mutation_stopped()
             && candidate.exec_preservations.iter().all(|prepared| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|view| view.id() == prepared.view)
                     .is_some_and(|view| {
@@ -354,7 +355,7 @@ impl Engine {
             })
             && candidate.exec_completions.iter().all(|prepared| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|view| view.id() == prepared.view)
                     .is_some_and(|view| {
@@ -620,7 +621,13 @@ impl Engine {
             let attach_targets_start = crate::attach::monotonic_ns();
             let counter_reserve = counter_growth.then(|| self.counter_reserver());
             let attach = generation_checked_mutation(
-                || process_views_are_current(&self.view_table.views, extra_views, &candidate_views),
+                || {
+                    process_views_are_current(
+                        self.view_table.views(),
+                        extra_views,
+                        &candidate_views,
+                    )
+                },
                 || {
                     if let Some(reserve) = counter_reserve.as_ref() {
                         counter_growth_attach_outcome(

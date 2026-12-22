@@ -170,32 +170,7 @@ impl Engine {
         // worker's `/proc/self/fd/N` open cannot dangle.
         let open =
             std::path::PathBuf::from(format!("/proc/self/fd/{}", candidate.file.as_raw_fd()));
-        let prior_objects: usize = self
-            .inputs
-            .manifest_inputs
-            .iter()
-            .map(|input| input.pins.pinned().count())
-            .sum::<usize>()
-            .saturating_add(
-                self.inputs
-                    .prearm_input
-                    .iter()
-                    .map(|input| input.pins.pinned().count())
-                    .sum(),
-            );
-        let prior_bytes: u64 = self
-            .inputs
-            .manifest_inputs
-            .iter()
-            .map(|input| input.pins.pinned_object_bytes())
-            .fold(0u64, |total, bytes| total.saturating_add(bytes))
-            .saturating_add(
-                self.inputs
-                    .prearm_input
-                    .iter()
-                    .map(|input| input.pins.pinned_object_bytes())
-                    .fold(0u64, |total, bytes| total.saturating_add(bytes)),
-            );
+        let (prior_objects, prior_bytes) = self.inputs.pinned_totals();
         let request = crate::discovery::identity::PrearmPinRequest::open_with_display(
             open,
             candidate.display_path.clone(),
@@ -409,15 +384,11 @@ impl Engine {
         let mut fresh = 0usize;
         let mut row_owed = false;
         {
-            let staged = self.inputs.prearm_input.get_or_insert_with(|| PrearmInput {
-                pins: PinnedObjects::empty(),
-                inputs: Vec::new(),
-            });
             // Join the committed set too: live candidates clone it, so
             // without this join the pieces below never resolve outside
             // the initial build. Mirrors the witness staging join.
             let committed = pinning.pins.clone();
-            let absorbed = staged.pins.absorb(pinning.pins);
+            let absorbed = self.inputs.absorb_learned_pins(pinning.pins);
             attribution::note_all(&absorbed);
             for skip in absorbed {
                 self.publish.append_skip(skip);
@@ -439,9 +410,7 @@ impl Engine {
                 // file stages no second input. Fanotify keeps the exact
                 // key-and-spelling match (its scan-covered backstop below
                 // already saves the divergent-spelling case silently).
-                let duplicate = staged.inputs.iter().any(|entry| {
-                    entry.key == input.key && (candidate.run_learned || entry.path == input.path)
-                });
+                let duplicate = self.inputs.is_staged(input, candidate.run_learned);
                 if duplicate {
                     // The witness or the operator staged this file first
                     // (same key; same spelling for fanotify, any spelling
@@ -475,7 +444,7 @@ impl Engine {
                     }
                     continue;
                 }
-                staged.inputs.push(input.clone());
+                self.inputs.stage_learned(input.clone());
                 self.learn.learned_notes.insert(input.key, note.clone());
                 fresh += 1;
                 // A run-learned proof from a still-retained prover over a
@@ -528,11 +497,17 @@ impl Engine {
         // round. No pid is trusted here (a recycled pid is never
         // named): every unproven member rescans, every retained
         // view refreshes.
-        if self.owned_run.child_pid().is_some() && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        if self.owned_run.child_pid().is_some()
+            && matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             let watched = self.owned_watch.end_backoff();
             let now_ns = crate::attach::monotonic_ns();
-            let pids: Vec<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
+            let pids: Vec<u32> = self
+                .view_table
+                .views()
+                .iter()
+                .map(ProcessView::pid)
+                .collect();
             for pid in &pids {
                 // Stop-when-full: past a provably full queue no further
                 // prompt request can succeed, so each excess attempt

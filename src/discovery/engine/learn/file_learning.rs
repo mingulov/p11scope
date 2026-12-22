@@ -18,7 +18,7 @@ impl Engine {
             // file would silently widen the observed set.
             return;
         }
-        if !matches!(self.inputs.scope, Scope::System) {
+        if !matches!(self.inputs.scope(), Scope::System) {
             return;
         }
         if self.learn.file_learner.is_some() {

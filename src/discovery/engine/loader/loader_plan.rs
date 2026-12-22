@@ -25,9 +25,9 @@ impl Engine {
             && self.publish.is_current()
             && self.prearm_watch.watches().is_empty()
             && self.inventory.is_none()
-            && self.inputs.manifests.is_empty()
-            && self.inputs.manifest_ordinals.is_empty()
-            && self.inputs.manifest_inputs.is_empty()
+            && self.inputs.manifests().is_empty()
+            && self.inputs.manifest_ordinals().is_empty()
+            && self.inputs.manifest_inputs().is_empty()
             && self.publish.scan_counters().manifest_fallbacks.is_empty()
             && self.selection.claims().is_empty()
             && self.retire.queued().is_empty()
@@ -229,7 +229,7 @@ impl Engine {
         loader: PinnedObjectId,
     ) -> Vec<PinnedObjectId> {
         let mut preserve = vec![loader];
-        if matches!(self.inputs.scope, Scope::Cgroup { .. }) {
+        if matches!(self.inputs.scope(), Scope::Cgroup { .. }) {
             for module in self.publish.modules() {
                 if module.object != loader && !preserve.contains(&module.object) {
                     preserve.push(module.object);

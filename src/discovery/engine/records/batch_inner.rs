@@ -126,8 +126,12 @@ impl Engine {
         let fallback_due = self.loader.due_scans();
         let loader_arm_due = self.loader.due_arm_scans();
         let mut records = queued;
-        let retained_pids: BTreeSet<_> =
-            self.view_table.views.iter().map(ProcessView::pid).collect();
+        let retained_pids: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::pid)
+            .collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
         // hg#2: seed the full in-hand vec before the extraction below
@@ -212,7 +216,7 @@ impl Engine {
         if self.frame.is_live()
             && !terminal_dispatch
             && !self.owned_run.is_paused_batch()
-            && matches!(self.inputs.scope, Scope::Pid(_))
+            && matches!(self.inputs.scope(), Scope::Pid(_))
         {
             let catchup = self.service_loader_arm_scans(
                 loader_arm_due,

@@ -58,7 +58,7 @@ pub(in crate::discovery::engine) fn remove_stale_views(
 ) -> Result<usize> {
     let accepted: BTreeSet<_> = discovered
         .view_table
-        .views
+        .views()
         .iter()
         .map(ProcessView::id)
         .collect();
@@ -68,19 +68,14 @@ pub(in crate::discovery::engine) fn remove_stale_views(
         .filter(|view| accepted.contains(view))
         .collect();
     discovered.close_cgroup_admissions_at_removal(&stale);
-    discovered.settle_leader_exits_at_removal(stale.iter().copied());
-    let before = discovered.view_table.views.len();
-    discovered
-        .view_table
-        .views
-        .retain(|view| !stale.contains(&view.id()));
-    let removed = before - discovered.view_table.views.len();
+    let settled = discovered.settle_leader_exits_at_removal(stale.iter().copied());
+    let removed = discovered.view_table.remove(&settled).len();
     if removed == 0 {
         bail!("lifecycle check did not identify an accepted process view");
     }
     for view in stale {
         discovered.release_view_id(view);
-        discovered.view_table.scan_inputs.remove(&view);
+
         let skipped = Skipped {
             subject: "process view".into(),
             reason: STALE_VIEW_REASON.into(),

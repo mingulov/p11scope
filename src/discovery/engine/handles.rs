@@ -176,7 +176,7 @@ impl Engine {
         // pends.
         self.handles.handle_table.prune(usize::MAX);
         if self.handles.handle_table.len() < held_before
-            || self.view_table.views.len() < views_before
+            || self.view_table.views().len() < views_before
         {
             self.handles.handles_freed_frame_owed = true;
         }

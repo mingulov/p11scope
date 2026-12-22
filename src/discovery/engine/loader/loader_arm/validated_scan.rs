@@ -44,16 +44,16 @@ impl Engine {
         }
         let broad_admit = self.selection.broad_admit();
         let record_path = catchup_authority.is_none();
-        let cancel = self.inputs.cancel_flag.as_deref();
+        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan above).
-        let held_pid = self.view_table.views[position].pid();
+        let held_pid = self.view_table.views()[position].pid();
         self.budget
             .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
         let (scan_result, scan_counters) = match mode {
             LoaderScanMode::Memory => Self::scan_retained_view(
-                &self.view_table.views[position],
-                &self.inputs.module_hints,
-                &self.inputs.hooks,
+                &self.view_table.views()[position],
+                self.inputs.module_hints(),
+                self.inputs.hooks(),
                 &mut self.budget,
                 broad_admit,
                 &mut self.stage_timings,
@@ -63,9 +63,9 @@ impl Engine {
                 Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             ),
             LoaderScanMode::MetadataOnly => Self::scan_retained_view_without_memory(
-                &self.view_table.views[position],
-                &self.inputs.module_hints,
-                &self.inputs.hooks,
+                &self.view_table.views()[position],
+                self.inputs.module_hints(),
+                self.inputs.hooks(),
                 &mut self.budget,
                 broad_admit,
                 &mut self.stage_timings,
@@ -78,7 +78,7 @@ impl Engine {
         let (scan_result, scan_counters) =
             self.inject_scan_fault_for_test(scan_result, scan_counters);
         // 6.14 Option B: learn the scanned generation's executable path.
-        elf_needed::learn_view_exe(&mut self.extensive, &self.view_table.views[position]);
+        elf_needed::learn_view_exe(&mut self.extensive, &self.view_table.views()[position]);
         self.turnover.note_deep_scan();
         #[cfg(test)]
         if catchup_authority.is_some()
@@ -117,7 +117,7 @@ impl Engine {
             // Proven exit before scan settlement stays the silent ordinary
             // end (no counters kept: retirement owns exit accounting, and
             // filing discoveries for a gone process would misattribute).
-            if self.exit_proven(self.view_table.views[position].id()) {
+            if self.exit_proven(self.view_table.views()[position].id()) {
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
             // A hard scan error classifies before settlement (Devin fix2
@@ -148,7 +148,7 @@ impl Engine {
                 return Ok(DiscoveryRecordOutcome::applied(false, false));
             }
             let key = PendingLoaderScanKey {
-                view: self.view_table.views[position].id(),
+                view: self.view_table.views()[position].id(),
                 context: context_id,
             };
             // The re-proof settles before the exit/budget checks: a fatal
@@ -192,7 +192,7 @@ impl Engine {
                     return Ok(DiscoveryRecordOutcome::applied(false, true));
                 }
                 AuthorityOutcome::Proven(current) => {
-                    if self.exit_proven(self.view_table.views[position].id()) {
+                    if self.exit_proven(self.view_table.views()[position].id()) {
                         // Proven exit after a proven re-proof stays the
                         // silent ordinary end (no counters kept: retirement
                         // owns exit accounting).
@@ -252,8 +252,8 @@ impl Engine {
             found_complete
         };
         self.note_scan_observed(
-            self.view_table.views[position].id(),
-            self.view_table.views[position].view_admission(),
+            self.view_table.views()[position].id(),
+            self.view_table.views()[position].view_admission(),
             &found,
         );
         // A loader hit can map a manifest getter's object: owe the view a
@@ -261,7 +261,7 @@ impl Engine {
         // followed by that tick's own export pass). No rescan is requested:
         // it would retire this loader context with its deferred scans.
         if record_path && self.getter_manifest_active() {
-            self.getter.owe_pass(self.view_table.views[position].id());
+            self.getter.owe_pass(self.view_table.views()[position].id());
         }
         if mode == LoaderScanMode::MetadataOnly {
             Self::restore_retained_decode_state(&mut found, self.publish.modules());
@@ -272,7 +272,7 @@ impl Engine {
         // independently; the scan's own completeness verdict already
         // fails closed on truncating skips.
         if let Some(class) = classify {
-            let view_id = self.view_table.views[position].id();
+            let view_id = self.view_table.views()[position].id();
             let retained_before: Vec<ScannedModule> = self
                 .publish
                 .modules()
@@ -308,7 +308,7 @@ impl Engine {
                 .publish
                 .modules()
                 .iter()
-                .filter(|module| module.scanned.view == self.view_table.views[position].id())
+                .filter(|module| module.scanned.view == self.view_table.views()[position].id())
                 .map(|module| module.scanned.clone())
                 .collect();
             export_modules
@@ -337,7 +337,7 @@ impl Engine {
                 "loader context disappeared after record validation".to_string(),
             )));
         };
-        let view_id = self.view_table.views[position].id();
+        let view_id = self.view_table.views()[position].id();
         // An incomplete scan is not proof that a provider disappeared: when
         // the memory rescan was bounded, this view's existing modules are
         // retained after their pins revalidate instead of being replaced by
@@ -388,7 +388,7 @@ impl Engine {
             .collect();
         found_files.sort();
         let same_files =
-            retained_files == found_files && self.view_table.views[position].still_the_same();
+            retained_files == found_files && self.view_table.views()[position].still_the_same();
         // A metadata-only scan never observes memory: its restored tables
         // are retained hearsay, and their dependencies carry no fresh
         // pins. Whole-view reproof would therefore refuse every unchanged
@@ -398,7 +398,7 @@ impl Engine {
         // deferred memory scan proves them fresh.
         let revalidated = (!found_complete
             && mode == LoaderScanMode::Memory
-            && self.view_table.views[position].still_the_same()
+            && self.view_table.views()[position].still_the_same()
             && self.view_pins_unchanged(view_id))
             || (same_files
                 && self.view_pins_unchanged(view_id)
@@ -465,7 +465,7 @@ impl Engine {
             }
             let pin_start = crate::attach::monotonic_ns();
             let pinned = pin_scanned_view_objects_with_table(
-                &self.view_table.views[position],
+                &self.view_table.views()[position],
                 &new_modules,
                 &mut self.budget,
                 None,
@@ -538,7 +538,7 @@ impl Engine {
             );
             (candidate_pins, raw_modules)
         } else if mode == LoaderScanMode::MetadataOnly
-            && self.view_table.views[position].still_the_same()
+            && self.view_table.views()[position].still_the_same()
         {
             // A metadata scan pinned its modules before their tables
             // were restored, so its fresh pins lack the restored
@@ -586,7 +586,7 @@ impl Engine {
             }
             let pin_start = crate::attach::monotonic_ns();
             let pinned = pin_scanned_view_objects_with_table(
-                &self.view_table.views[position],
+                &self.view_table.views()[position],
                 &new_modules,
                 &mut self.budget,
                 None,
@@ -709,7 +709,9 @@ impl Engine {
                 ));
             }
         };
-        candidate.views.insert(self.view_table.views[position].id());
+        candidate
+            .views
+            .insert(self.view_table.views()[position].id());
         let observed = candidate_timing_keys(&candidate, &export_modules);
         if let Some(hook_ts_ns) = hook_ts_ns {
             self.observe_causal_timing(&observed, hook_ts_ns);
@@ -758,7 +760,7 @@ impl Engine {
             required_complete = false;
         }
         if terminal_owner.is_none() && outcome.accepted() {
-            let view = self.view_table.views[position].id();
+            let view = self.view_table.views()[position].id();
             // A record pass has no end of its own that could request the
             // skipped work safely, so the batch tail does. An apply that
             // closed additions itself names its own cause and owes nothing.
@@ -788,7 +790,7 @@ impl Engine {
             }
 
             if retire {
-                let view = self.view_table.views[position].id();
+                let view = self.view_table.views()[position].id();
                 self.queue_stale_views(&[view].into_iter().collect(), pending_views);
             }
             for work in &collected.dynamic {

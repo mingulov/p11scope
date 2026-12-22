@@ -71,7 +71,7 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|view| view.pid() == pid)
         else {
@@ -102,12 +102,12 @@ impl Engine {
             ));
         };
         let loader = context.spec.loader;
-        let view_id = self.view_table.views[position].id();
+        let view_id = self.view_table.views()[position].id();
         // Dispatch-time scan preparation (maps read/index/charge): failures
         // propagate typed to the batch record arm (`dispatch_one_queued_record`),
         // which owns the per-record settle (fail + generation check + counted
         // gap) exactly as before; only the channel is typed now.
-        let maps = Self::read_maps(&self.view_table.views[position], &mut self.budget).map_err(
+        let maps = Self::read_maps(&self.view_table.views()[position], &mut self.budget).map_err(
             |error| {
                 classify_loader_step_error(
                     LoaderStep::Scan,
@@ -212,7 +212,7 @@ impl Engine {
             &mut self.loader_registry,
             terminal_owner,
             record,
-            self.view_table.views[position].id(),
+            self.view_table.views()[position].id(),
             loader,
             mapping,
         );
@@ -393,7 +393,7 @@ impl Engine {
             .context(context)
             .and_then(|context| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|view| view.id() == context.spec.view)
             })

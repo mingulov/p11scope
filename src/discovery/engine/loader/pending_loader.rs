@@ -116,7 +116,7 @@ impl Engine {
                 && !self.loader_registry.is_tombstoned(key.context);
             let position = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .position(|view| view.id() == key.view);
             let Some(position) = position.filter(|_| context_current) else {

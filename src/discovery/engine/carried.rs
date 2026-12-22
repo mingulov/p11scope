@@ -199,7 +199,7 @@ impl Engine {
             && self.newcomer.no_arrivals()
             && self.refresh_queue.is_empty()
             && self.newcomer.none_held_back()
-            && self.view_table.views.len() < self.turnover.scan_limit()
+            && self.view_table.views().len() < self.turnover.scan_limit()
             && !self.carried.last_selection_deferred_any
     }
 
@@ -241,10 +241,10 @@ impl Engine {
             marks_empty: self.newcomer.no_arrivals(),
             refresh_empty: self.refresh_queue.is_empty(),
             held_back_empty: self.newcomer.none_held_back(),
-            spare_capacity: self.view_table.views.len() < self.turnover.scan_limit(),
+            spare_capacity: self.view_table.views().len() < self.turnover.scan_limit(),
             selection_deferred: self.carried.last_selection_deferred_any,
             modules_len: self.publish.modules().len(),
-            views_len: self.view_table.views.len(),
+            views_len: self.view_table.views().len(),
         };
         if let Some(cached) = self.carried.carried_drop_cache
             && cached.walk_complete == key.walk_complete
@@ -272,8 +272,12 @@ impl Engine {
                 .carried_drop_computations_for_test
                 .saturating_add(1);
         }
-        let live: BTreeSet<ProcessViewId> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let live: BTreeSet<ProcessViewId> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let mut live_by_object: BTreeMap<PinnedObjectId, Vec<&ScannedModule>> = BTreeMap::new();
         for module in self
             .publish

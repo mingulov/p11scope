@@ -69,7 +69,7 @@ impl Engine {
         watch_view: Option<&ProcessView>,
     ) {
         if self.owned_run.child_pid().is_none()
-            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+            || !matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             return;
         }
@@ -208,7 +208,7 @@ impl Engine {
                 if proof.view == Self::CARRIED_VIEW_ID
                     || self
                         .view_table
-                        .views
+                        .views()
                         .iter()
                         .any(|view| view.id() == proof.view)
                 {
@@ -247,7 +247,7 @@ impl Engine {
             // snapshot instead).
             let proving_retained = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .any(|view| view.id() == proof.view);
             self.stage_owned_learn_proof(
@@ -299,7 +299,7 @@ impl Engine {
         }
         if let Some(view) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == proof.view)
         {
@@ -350,7 +350,7 @@ impl Engine {
         // generation, never the id's current holder.
         let proving_retained = self
             .view_table
-            .views
+            .views()
             .iter()
             .any(|known| known.id() == view.id());
         let is_direct_child = self

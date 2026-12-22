@@ -56,7 +56,7 @@ impl Engine {
                 image_state: ImageCheck::Exact,
             },
         );
-        self.view_table.views.push(view);
+        self.view_table.retain(view);
         Ok(id)
     }
 
@@ -103,7 +103,7 @@ impl Engine {
                 image_state: ImageCheck::Unavailable,
             },
         );
-        self.view_table.views.push(view);
+        self.view_table.retain(view);
         Ok((id, pin))
     }
 
@@ -136,7 +136,7 @@ impl Engine {
         }
         let view = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == owner)
             .ok_or_else(|| anyhow!("staged inventory owner has no retained view"))?;
@@ -186,7 +186,7 @@ impl Engine {
             );
         }
         state.owners.remove(&owner);
-        self.view_table.views.retain(|view| view.id() != owner);
+        self.view_table.drop_inventory_owner(owner);
         self.release_view_id(owner);
         Ok(())
     }
@@ -238,7 +238,7 @@ impl Engine {
         let image = record.image;
         let pin = Arc::clone(
             self.view_table
-                .views
+                .views()
                 .iter()
                 .find(|view| view.id() == owner)
                 .ok_or_else(|| anyhow!("scoped refresh owner has no retained view"))?
@@ -304,7 +304,7 @@ impl Engine {
             }
             let view = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|view| view.id() == owner)
                 .ok_or_else(|| anyhow!("scoped refresh owner has no retained view"))?;
@@ -413,7 +413,7 @@ impl Engine {
         let state = self.inventory.as_mut().expect("checked Inventory state");
         state.owners.remove(&owner);
         state.leases.remove(&owner);
-        self.view_table.views.retain(|view| view.id() != owner);
+        self.view_table.drop_inventory_owner(owner);
         self.release_view_id(owner);
         Ok(())
     }

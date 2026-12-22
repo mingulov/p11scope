@@ -235,8 +235,12 @@ impl Engine {
         if listed.is_empty() {
             return false;
         }
-        let live_views: BTreeSet<ProcessViewId> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let live_views: BTreeSet<ProcessViewId> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let live_objects: BTreeSet<PinnedObjectId> = self
             .publish
             .modules()

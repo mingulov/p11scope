@@ -147,7 +147,7 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.auth_storage.is_none() {
-            let storage = ClaimAuthority::storage_bound(self.view_table.views.len())
+            let storage = ClaimAuthority::storage_bound(self.view_table.views().len())
                 .and_then(|bytes| reserve.reserve(bytes).ok());
             let Some(storage) = storage else {
                 self.refuse_graph_before_native(graph);
@@ -161,14 +161,16 @@ impl Engine {
         // Insert pass: up to one stride of live views per credit. The
         // epoch fence freezes the live list while this runs: any
         // view-set mutation refuses the next credit before it reads.
-        if graph.auth_index < self.view_table.views.len() {
+        if graph.auth_index < self.view_table.views().len() {
             let until = self
                 .view_table
-                .views
+                .views()
                 .len()
                 .min(graph.auth_index.saturating_add(GRAPH_STRIDE));
             for position in graph.auth_index..until {
-                graph.auth_set.insert(self.view_table.views[position].id());
+                graph
+                    .auth_set
+                    .insert(self.view_table.views()[position].id());
                 #[cfg(test)]
                 {
                     self.graph.graph_authority_visits =

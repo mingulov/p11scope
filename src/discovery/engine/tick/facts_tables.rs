@@ -61,7 +61,7 @@ impl Engine {
             }
             let private = self
                 .view_table
-                .views
+                .views()
                 .len()
                 .checked_add(self.publish.plan().slots.len())
                 .and_then(|n| {
@@ -89,10 +89,10 @@ impl Engine {
         }
         if graph.facts.substep == 1 {
             // Live views, read once instead of per claim per view.
-            let views_len = self.view_table.views.len();
+            let views_len = self.view_table.views().len();
             let from = graph.facts.index;
             let until = views_len.min(from.saturating_add(GRAPH_STRIDE));
-            for view in &self.view_table.views[from..until] {
+            for view in &self.view_table.views()[from..until] {
                 if view.still_the_same() {
                     graph.facts.live_views.insert(view.id());
                 }

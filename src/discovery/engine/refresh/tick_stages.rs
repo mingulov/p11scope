@@ -31,12 +31,12 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
-        if !matches!(self.inputs.scope, Scope::Pid(_)) {
+        if !matches!(self.inputs.scope(), Scope::Pid(_)) {
             return Ok(true);
         }
         let mut stale: BTreeSet<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| !view.still_the_same())
             .map(ProcessView::id)
@@ -78,7 +78,7 @@ impl Engine {
         // views to refresh. Without this, the first pass after the
         // settling batch bails "no longer retained", and a
         // short-lived `run` child exits 1 after writing its report.
-        if self.view_table.views.is_empty() && self.expected_exit.latched_or_waiting() {
+        if self.view_table.views().is_empty() && self.expected_exit.latched_or_waiting() {
             return Ok(false);
         }
         if !stale.is_empty() {
@@ -107,7 +107,7 @@ impl Engine {
             if loss_recorded {
                 bail!("the named process generation changed during capture");
             }
-            if self.view_table.views.is_empty() {
+            if self.view_table.views().is_empty() {
                 // Settling an accepted removal retired the last view:
                 // when the exit finalized this is the ordinary end of
                 // the capture, otherwise the next pass re-checks (a
@@ -118,7 +118,7 @@ impl Engine {
                 return Ok(false);
             }
         }
-        if self.view_table.views.is_empty() {
+        if self.view_table.views().is_empty() {
             bail!("the named process generation is no longer retained");
         }
         if self.refresh_queue.is_empty() {
@@ -138,7 +138,8 @@ impl Engine {
         reconcile_evicted: bool,
     ) -> (Vec<u32>, Vec<u32>, AdmissionLedger) {
         let max_new_views = self.scheduler.max_new_views_per_tick();
-        let scarce = self.view_table.views.len() >= self.turnover.scan_limit() || reconcile_evicted;
+        let scarce =
+            self.view_table.views().len() >= self.turnover.scan_limit() || reconcile_evicted;
         if scarce {
             let pending: BTreeSet<u32> = serviced_requests.keys().copied().collect();
             // Scarce newcomer classification reads the refresh request's
@@ -244,7 +245,7 @@ impl Engine {
             // after the parked prefix is dispatched.
             if let Some(pid) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|candidate| candidate.id() == *view)
                 .map(ProcessView::pid)
@@ -284,7 +285,7 @@ impl Engine {
                 done.failed.insert(*view);
                 if let Some(pid) = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == *view)
                     .map(ProcessView::pid)
@@ -316,7 +317,12 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
-        let retained_ids: BTreeSet<_> = self.view_table.views.iter().map(ProcessView::id).collect();
+        let retained_ids: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let retained_stale: BTreeSet<_> = admission
             .stale_views
             .intersection(&retained_ids)
@@ -360,7 +366,7 @@ impl Engine {
             *additions_allowed = false;
         }
         self.release_removed_views(removed, refreshed_ok);
-        if matches!(self.inputs.scope, Scope::Pid(_)) && retained_lost {
+        if matches!(self.inputs.scope(), Scope::Pid(_)) && retained_lost {
             bail!("the named process generation changed during inventory preflight");
         }
         Ok(changed)
@@ -374,22 +380,12 @@ impl Engine {
         refreshed_ok: &BTreeSet<ProcessViewId>,
     ) {
         self.close_cgroup_admissions_at_removal(removed);
-        self.settle_leader_exits_at_removal(removed.iter().copied());
-        let released: Vec<_> = self
-            .view_table
-            .views
-            .iter()
-            .map(ProcessView::id)
-            .filter(|id| removed.contains(id))
-            .collect();
-        self.view_table
-            .views
-            .retain(|view| !removed.contains(&view.id()));
-        for id in released {
-            self.release_view_id(id);
+        let settled = self.settle_leader_exits_at_removal(removed.iter().copied());
+        for view in self.view_table.remove(&settled) {
+            self.release_view_id(view.id());
         }
-        for view in removed.iter().chain(refreshed_ok) {
-            self.view_table.scan_inputs.remove(view);
+        for view in refreshed_ok {
+            self.view_table.forget_scan(*view);
         }
     }
 
@@ -459,7 +455,12 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
-        let retained_ids: BTreeSet<_> = self.view_table.views.iter().map(ProcessView::id).collect();
+        let retained_ids: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let retained_stale: BTreeSet<_> =
             stale_views.intersection(&retained_ids).copied().collect();
         let generation_lost = self.inventory_preflight_lost_generation(
@@ -512,7 +513,7 @@ impl Engine {
         let admitted_any = !admitted.is_empty();
         for (view, _, _) in admitted {
             self.sample_newcomer_admission(view.pid(), admission_now);
-            self.view_table.views.push(view);
+            self.view_table.retain(view);
         }
         // Same-tick newcomers join `self.views` only here, after the
         // apply committed their scans: promote parked retires they
@@ -541,7 +542,7 @@ impl Engine {
             .iter()
             .filter_map(|view| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == *view)
                     .map(ProcessView::pid)
@@ -611,7 +612,7 @@ impl Engine {
             .collect();
         let retry_pids: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| failed_views.contains(&view.id()) && view.still_the_same())
             .map(ProcessView::pid)

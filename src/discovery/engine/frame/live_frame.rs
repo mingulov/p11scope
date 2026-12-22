@@ -123,7 +123,7 @@ impl Engine {
     /// generation authority). The `/proc` sweep itself is the only
     /// deferred work, bounded by the run loop's periodic forced full frame.
     pub(in crate::discovery::engine) fn discovery_shallow_idle(&self) -> bool {
-        !matches!(self.inputs.scope, Scope::Pid(_))
+        !matches!(self.inputs.scope(), Scope::Pid(_))
             && !self.retire.barrier_pending()
             && !self.retire.frame_owed()
             && self.intake.pending().is_empty()

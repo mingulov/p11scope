@@ -36,7 +36,7 @@ impl Engine {
         let Some(context) = self.loader_registry.context(key.context) else {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::NoContext);
         };
-        if context.spec.view != key.view || self.view_table.views[position].id() != key.view {
+        if context.spec.view != key.view || self.view_table.views()[position].id() != key.view {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::ViewChanged);
         }
         if !context.was_attached {
@@ -48,7 +48,7 @@ impl Engine {
         // Tri-state generation: a proven change mismatches (the binding
         // moved on); an UNPROVEN generation fails per-process (a poll or
         // /proc read error is not evidence the loader moved).
-        let sameness = self.view_table.views[position].generation_sameness();
+        let sameness = self.view_table.views()[position].generation_sameness();
         match sameness {
             GenerationProof::Current => {}
             GenerationProof::Changed => {
@@ -60,7 +60,7 @@ impl Engine {
                     LoaderHelper::PinRevalidate,
                     format!(
                         "generation proof unavailable for pid {} during authority re-proof",
-                        self.view_table.views[position].pid()
+                        self.view_table.views()[position].pid()
                     ),
                 ));
             }
@@ -115,20 +115,20 @@ impl Engine {
         let Some(mapping) = spec.mapping.as_ref() else {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::NoMapping);
         };
-        let locator = match Self::loader_locator(&self.view_table.views[position], &mut self.budget)
-        {
-            Ok(Some(locator)) => locator,
-            Ok(None) => {
-                return AuthorityOutcome::Mismatch(AuthorityMismatch::NoInterpreter);
-            }
-            Err(error) => {
-                return AuthorityOutcome::Failed(classify_loader_step_error(
-                    LoaderStep::Pin,
-                    LoaderHelper::PinRevalidate,
-                    format!("{error:#}"),
-                ));
-            }
-        };
+        let locator =
+            match Self::loader_locator(&self.view_table.views()[position], &mut self.budget) {
+                Ok(Some(locator)) => locator,
+                Ok(None) => {
+                    return AuthorityOutcome::Mismatch(AuthorityMismatch::NoInterpreter);
+                }
+                Err(error) => {
+                    return AuthorityOutcome::Failed(classify_loader_step_error(
+                        LoaderStep::Pin,
+                        LoaderHelper::PinRevalidate,
+                        format!("{error:#}"),
+                    ));
+                }
+            };
         if pin_key != ObjectKey::of(mapping) {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
         }

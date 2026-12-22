@@ -17,7 +17,7 @@ impl Engine {
             if self.newcomer.known_kernel_threads.len() >= MAX_SCAN_PIDS {
                 break;
             }
-            if pid_is_kernel_thread(&self.inputs.proc_root, *pid) {
+            if pid_is_kernel_thread(self.inputs.proc_root(), *pid) {
                 self.newcomer.known_kernel_threads.insert(*pid, 0);
             }
         }
@@ -115,7 +115,7 @@ impl Engine {
         pid: u32,
         proof_lower: Option<u64>,
     ) {
-        if pid_is_kernel_thread(&self.inputs.proc_root, pid) {
+        if pid_is_kernel_thread(self.inputs.proc_root(), pid) {
             if let Some(lower) = proof_lower
                 && self.newcomer.known_kernel_threads.len() < MAX_SCAN_PIDS
             {

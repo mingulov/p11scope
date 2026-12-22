@@ -108,7 +108,7 @@ impl Engine {
         let revision_before_commit = self.publish.revision();
         let selection_pending = candidate.selection_admission.take();
         outcome.stale_views =
-            stale_process_views(&self.view_table.views, extra_views, &candidate.views);
+            stale_process_views(self.view_table.views(), extra_views, &candidate.views);
         let retired = !outcome.stale_views.is_empty();
         if retired || !new_targets_attached {
             outcome.unpublished_views = extra_views
@@ -571,8 +571,8 @@ impl Engine {
                     self.publish.plan(),
                     self.publish.pinned(),
                     self.publish.modules(),
-                    &self.inputs.manifests,
-                    &self.inputs.manifest_ordinals,
+                    self.inputs.manifests(),
+                    self.inputs.manifest_ordinals(),
                 )
                 .is_ok()
             && !deferral_disabled;
@@ -673,7 +673,7 @@ impl Engine {
             observed.live_return = false;
             observed.manifest_supported = false;
             observed.walk = "known_prefix";
-            let view = &self.view_table.views[position];
+            let view = &self.view_table.views()[position];
             lowered.push(ScannedModule {
                 table_decode_attempted: false,
                 key_is_identity: false,

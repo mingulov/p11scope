@@ -85,7 +85,7 @@ pub(in crate::discovery::engine) fn retain_named_view_pending(
     // request is accepted; the handles-first mark is filed by the
     // deferring break beside this call.
     let pid = view.pid();
-    discovered.view_table.views.push(view);
+    discovered.view_table.retain(view);
     discovered.request_refresh(pid, crate::attach::monotonic_ns());
 }
 
@@ -202,17 +202,17 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
     mut stale_views: impl FnMut(&[ProcessView]) -> Vec<ProcessViewId>,
     mut start: impl FnMut(&plan::AttachPlan, &PinnedObjects) -> Result<S>,
 ) -> Result<S> {
-    if named && discovered.view_table.views.len() != 1 {
+    if named && discovered.view_table.views().len() != 1 {
         // A named scope always carries its PID; anything else here is a
         // test fixture, which keeps the internal wording. A pid with no
         // live process fails typed, so the caller passes the one line
         // through instead of wrapping it in attach context.
-        if let Scope::Pid(pid) = &discovered.inputs.scope
+        if let Scope::Pid(pid) = discovered.inputs.scope()
             && crate::process::generation_gone(*pid)
         {
             return Err(crate::process::MissingNamedProcess { pid: *pid }.into());
         }
-        let message = match &discovered.inputs.scope {
+        let message = match discovered.inputs.scope() {
             Scope::Pid(pid) => missing_named_process_message(*pid),
             _ => "the named process generation was not retained through discovery".to_string(),
         };
@@ -221,7 +221,7 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
     // Before any session exists a stale view costs one plan rebuild, and each
     // pass removes at least one accepted view, so this is bounded by them.
     loop {
-        let stale = stale_views(&discovered.view_table.views);
+        let stale = stale_views(discovered.view_table.views());
         if stale.is_empty() {
             break;
         }
@@ -232,7 +232,7 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
     }
 
     let session = start(discovered.publish.plan(), discovered.publish.pinned())?;
-    let stale = stale_views(&discovered.view_table.views);
+    let stale = stale_views(discovered.view_table.views());
     if stale.is_empty() {
         return Ok(session);
     }

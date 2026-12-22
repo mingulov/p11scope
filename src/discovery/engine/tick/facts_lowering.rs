@@ -21,7 +21,7 @@ impl Engine {
         if !graph.facts.measured {
             let mut tables = 0usize;
             let mut overflow = false;
-            for manifest in &self.inputs.manifests {
+            for manifest in self.inputs.manifests() {
                 match tables.checked_add(manifest.selection_evidence.tables.len()) {
                     Some(total) => tables = total,
                     None => overflow = true,
@@ -45,7 +45,7 @@ impl Engine {
             graph.facts.skips.reserve(tables);
             graph.facts.measured = true;
         }
-        if self.inputs.manifests.is_empty() {
+        if self.inputs.manifests().is_empty() {
             graph.facts.advance(FactsStep::ObjectSkips);
             return Self::graph_idle(true);
         }
@@ -75,11 +75,11 @@ impl Engine {
         // are skipped exactly like `lower_manifest_selection_tables`.
         loop {
             let at = (graph.facts.scratch_manifest, graph.facts.scratch_table);
-            if at.0 >= self.inputs.manifests.len() {
+            if at.0 >= self.inputs.manifests().len() {
                 graph.facts.advance(FactsStep::ObjectSkips);
                 return Self::graph_idle(true);
             }
-            let manifest = &self.inputs.manifests[at.0];
+            let manifest = &self.inputs.manifests()[at.0];
             let g = &mut *graph;
             let (pins, facts) = (&g.pins, &mut g.facts);
             let loaned = pins.loaned_output().expect("loaned pins checked above");

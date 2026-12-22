@@ -309,7 +309,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// after absorption; a previously folded clean exit proof also
     /// qualifies.
     fn retained_fallback_allowed(&self, batch: &WitnessBatch) -> bool {
-        if !matches!(self.engine.inputs.scope, Scope::Pid(_)) {
+        if !matches!(self.engine.inputs.scope(), Scope::Pid(_)) {
             return false;
         }
         if !self.leader_exit.clocks_comparable() {
@@ -519,7 +519,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// read (a poisoned owner drops lifecycle records before the ring,
     /// so an unhealthy capture cannot prove a hook was not missed).
     fn exit_witness_allowed(&self, batch: &WitnessBatch) -> bool {
-        matches!(self.engine.inputs.scope, Scope::System)
+        matches!(self.engine.inputs.scope(), Scope::System)
             && self.leader_exit.clocks_comparable()
             && batch.health.failures.is_empty()
             && batch.health_unproven.is_none()

@@ -57,7 +57,7 @@ impl Engine {
     /// already gone proves only by its pid naming no live process of the
     /// retained start time. Unproven, the latch stays.
     pub(crate) fn finalize_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
-        let views = &self.view_table.views;
+        let views = self.view_table.views();
         self.budget.exit_rescans_mut().settle_unretired(|record| {
             // The record's own view only: an unreleased id of the same
             // pid and start time (a released id may name another process).

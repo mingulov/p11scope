@@ -34,7 +34,7 @@ impl Engine {
     /// Module-only mode is active exactly when the operator listed
     /// provider files: the stored list is the mode, never a stale flag.
     pub(crate) fn module_only_active(&self) -> bool {
-        !self.inputs.module_only.is_empty()
+        !self.inputs.module_only().is_empty()
     }
 }
 
@@ -142,7 +142,7 @@ pub(super) fn pin_module_only(
             // Retained for path resolution (and, on the owned-run
             // cgroup scope, as the started command's own view): pin
             // resolution reads it, nothing scans it.
-            discovered.view_table.views.push(view);
+            discovered.view_table.retain(view);
         }
         None => {
             if let Scope::Pid(pid) = scope {
@@ -174,7 +174,7 @@ pub(super) fn pin_module_only(
     };
     let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
         &a.module_only,
-        &discovered.view_table.views,
+        discovered.view_table.views(),
         named_pid,
         0,
         0,
@@ -209,7 +209,7 @@ pub(super) fn pin_module_only(
         attribution::note(skip);
     }
     discovered.cgroup.note_base_skips(skipped);
-    discovered.inputs.prearm_input = Some(PrearmInput {
+    discovered.inputs.set_prearm(PrearmInput {
         pins: pinning.pins,
         inputs: pinning.inputs,
     });

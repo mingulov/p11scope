@@ -23,7 +23,7 @@ impl Engine {
         let mut stable_id = |object: PinnedObjectId| facts.module_id_for_object(pins, object).ok();
         let sources = plan::ConservativePlanSources::new(
             modules,
-            &self.inputs.manifests,
+            self.inputs.manifests(),
             pins,
             self.selection.broad_admit(),
         );

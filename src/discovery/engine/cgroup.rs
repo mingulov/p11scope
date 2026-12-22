@@ -179,7 +179,7 @@ impl Engine {
         if self.admits_generations() {
             let seeds: Vec<(ProcessViewId, CgroupAdmission)> = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .map(|view| {
                     (
@@ -208,7 +208,7 @@ impl Engine {
         for view in views {
             let Some(view_data) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|candidate| candidate.id() == view)
                 .map(|candidate| CgroupAdmission {
@@ -336,7 +336,7 @@ impl Engine {
             if self.cgroup.pid_descendant_gaps == 0 {
                 self.cgroup.pid_descendant_gaps = 1;
             }
-            let boundary = match self.inputs.scope {
+            let boundary = match self.inputs.scope() {
                 Scope::System => {
                     "a required process-creation or lifecycle boundary was unavailable"
                 }

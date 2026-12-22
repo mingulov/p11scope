@@ -103,7 +103,7 @@ impl Engine {
                 continue;
             };
             if !omitted_key_has_live_owner(
-                &self.view_table.views,
+                self.view_table.views(),
                 candidate_pins,
                 exited_views,
                 &publisher.key,

@@ -184,7 +184,7 @@ impl Engine {
             None
         } else {
             self.handles.table_mut().prune(usize::MAX);
-            Some((self.handles.table().len(), self.view_table.views.len()))
+            Some((self.handles.table().len(), self.view_table.views().len()))
         };
         self.tick.begin();
         let mut export_incomplete = BTreeSet::new();

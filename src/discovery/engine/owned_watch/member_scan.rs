@@ -20,7 +20,7 @@ impl Engine {
     /// transient views retain nothing, and the frames' own scans mark
     /// what they retain.
     pub(in crate::discovery::engine) fn scan_owned_watch_member(&mut self, pid: u32, now_ns: u64) {
-        let image = owned_watch_member_image(&self.inputs.proc_root, pid);
+        let image = owned_watch_member_image(self.inputs.proc_root(), pid);
         let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
             return;
         };
@@ -56,14 +56,14 @@ impl Engine {
         };
         let io_before = self.budget.attempted_io_bytes();
         let broad_admit = self.selection.broad_admit();
-        let cancel = self.inputs.cancel_flag.as_deref();
+        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan).
         self.budget
             .set_scan_view_held(self.member_stops.held.contains_key(&pid));
         let (scan_result, scan_counters) = Self::scan_retained_view(
             &view,
-            &self.inputs.module_hints,
-            &self.inputs.hooks,
+            self.inputs.module_hints(),
+            self.inputs.hooks(),
             &mut self.budget,
             broad_admit,
             &mut self.stage_timings,
@@ -83,7 +83,7 @@ impl Engine {
         // change rescans promptly. Neither counts as unproductive.
         let exited = view.original_exited().unwrap_or(false);
         let image_changed =
-            image.is_some() && owned_watch_member_image(&self.inputs.proc_root, pid) != image;
+            image.is_some() && owned_watch_member_image(self.inputs.proc_root(), pid) != image;
         let (modules, mut pins, _complete) = match scan_result {
             Ok(scan) => scan,
             Err(_) => {
@@ -250,7 +250,7 @@ impl Engine {
         let incomplete_retryable = !complete && !found_modules;
         if (!incomplete_retryable && !table_gap)
             || self.owned_run.child_pid().is_none()
-            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+            || !matches!(self.inputs.scope(), Scope::Cgroup { .. })
             || self.budget.stopped_now().is_some()
         {
             self.owned_watch.owned_incomplete_scans.remove(&view);

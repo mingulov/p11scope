@@ -123,8 +123,12 @@ impl Engine {
         // claimed elsewhere. The post-bind scrub converges pre-existing
         // entries a caller left behind (and anything the pre-fix bug
         // filed) instead of persisting them.
-        let mut live: BTreeSet<ProcessViewId> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let mut live: BTreeSet<ProcessViewId> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         // The reserved run-learned owner is not a process generation, so
         // it is never among the engine's live views — but it is a
         // legitimate persistent owner (never retired), not a carried,
@@ -191,15 +195,15 @@ impl Engine {
         // fd-keyed pre-arm pin on pre-6.8 overlayfs. Re-file the split alias
         // onto its scan pin before resolving pieces, or the rebuilt
         // candidate bails on the same exact provider twice.
-        if let Some(prearm) = self.inputs.prearm_input.as_ref() {
+        if let Some(prearm) = self.inputs.prearm_input() {
             for input in &prearm.inputs {
                 pinned.refile_split_prearm_alias(&input.path);
             }
         }
-        let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input.as_ref(), &pinned);
+        let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &pinned);
         let mut rebuilt = self.publish.plan().rebuild_from_sources_broad_with_prearm(
             &modules,
-            &self.inputs.manifests,
+            self.inputs.manifests(),
             &prearm_pieces,
             &pinned,
             broad_admit,
@@ -207,13 +211,16 @@ impl Engine {
         );
         // Live rebuilds keep pre-armed modules (and only create watches for
         // newly appeared ones — live interval state is never reset).
-        let declared = plan::operator_target_keys(&self.inputs.manifests, &prearm_pieces, &pinned);
+        let declared = plan::operator_target_keys(self.inputs.manifests(), &prearm_pieces, &pinned);
         self.prearm_watch
             .watches_mut()
             .create_watches(&rebuilt.modules, &declared, &pinned);
-        let binding_losses =
-            self.publish
-                .number_modules(&mut rebuilt, &modules, &self.inputs.manifests, &pinned)?;
+        let binding_losses = self.publish.number_modules(
+            &mut rebuilt,
+            &modules,
+            self.inputs.manifests(),
+            &pinned,
+        )?;
         for loss in &binding_losses {
             let skip = slot_binding_loss_skip(loss);
             self.mark_partial(&skip.subject, &skip.reason);
@@ -234,8 +241,8 @@ impl Engine {
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut rebuilt,
             self.publish.plan(),
-            &self.inputs.manifests,
-            &self.inputs.manifest_ordinals,
+            self.inputs.manifests(),
+            self.inputs.manifest_ordinals(),
             &pinned,
         );
         for reason in selection_refusals {
@@ -319,7 +326,7 @@ impl Engine {
             // A declined view is retained but known-stale: its claims
             // survive like a live view's, or the rebuild below retires
             // their sole-owned endpoints with no accepted removal.
-            let live_view = self.view_table.views.iter().any(|view| {
+            let live_view = self.view_table.views().iter().any(|view| {
                 view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
             });
             let binding_live = binding.attached
@@ -346,7 +353,7 @@ impl Engine {
         }
         let mut selection_tables = self.selection.tables().clone();
         selection_tables.retain(|key, _| {
-            self.view_table.views.iter().any(|view| {
+            self.view_table.views().iter().any(|view| {
                 view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
             }) && modules.iter().any(|module| {
                 module.scanned.view == key.view
@@ -431,7 +438,7 @@ impl Engine {
         // dropped rows are retirement, not unattributed use).
         let exited_views: BTreeSet<ProcessViewId> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| self.original_exited(view.id()))
             .map(|view| view.id())
@@ -450,7 +457,7 @@ impl Engine {
                 continue;
             }
             if !omitted_key_has_live_owner(
-                &self.view_table.views,
+                self.view_table.views(),
                 &pinned,
                 &exited_views,
                 &module.key,
@@ -578,7 +585,7 @@ impl Engine {
         // carriers drop when redundant or proven unmapped.
         let live_past_replay: BTreeSet<ProcessViewId> = self
             .view_table
-            .views
+            .views()
             .iter()
             .map(ProcessView::id)
             .filter(|id| !retirements.contains(id))

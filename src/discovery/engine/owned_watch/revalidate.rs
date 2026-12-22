@@ -27,7 +27,7 @@ impl Engine {
         self.note_graph_inputs_mutated();
         let Some(view) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.pid() == child.pid())
             .map(ProcessView::id)
@@ -73,8 +73,8 @@ impl Engine {
             "the direct executable identity did not revalidate after exec; ordinary live discovery remains the fallback",
         );
         let mut changed = false;
-        for position in 0..self.view_table.views.len() {
-            if !self.view_table.views[position].still_the_same() {
+        for position in 0..self.view_table.views().len() {
+            if !self.view_table.views()[position].still_the_same() {
                 continue;
             }
             changed |= self.arm_loader_or_partial(

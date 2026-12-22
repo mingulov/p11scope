@@ -23,7 +23,7 @@ impl Engine {
         tail_settled: &mut bool,
     ) -> Result<bool> {
         self.tick.advance_serial();
-        self.owned_watch.prune_retries(&self.view_table.views);
+        self.owned_watch.prune_retries(self.view_table.views());
         if self.poll_global_retirement_barrier(session).is_some() {
             closure.fail();
             return Ok(false);
@@ -76,7 +76,7 @@ impl Engine {
             return Ok(stride_changed);
         }
         let enumerate_start = crate::attach::monotonic_ns();
-        let (pids, mut skipped) = scope_pids(&self.inputs.scope);
+        let (pids, mut skipped) = scope_pids(self.inputs.scope());
         // The walk read every scope member (above the view cap too): only
         // such a walk proves a held pid left or was reused.
         let walk_complete = skipped.is_empty();
@@ -94,7 +94,7 @@ impl Engine {
         // its pid only while the user-process enumeration still lists it: a
         // positively identified kernel thread is never reinserted, and its
         // request resolves or stays queued through the serial/owner rules.
-        let named = matches!(self.inputs.scope, Scope::Pid(_));
+        let named = matches!(self.inputs.scope(), Scope::Pid(_));
         let desired_pids = if named {
             pids.clone()
         } else {
@@ -138,7 +138,7 @@ impl Engine {
         if over_cap && max_scan_pids == 0 {
             skipped.push(
                 scan_cap_deferral(enumerated, 0, max_scan_pids, true)
-                    .skipped(&scope_label(&self.inputs.scope)),
+                    .skipped(&scope_label(self.inputs.scope())),
             );
         }
         // A complete /proc sweep is authoritative membership for system scope
@@ -163,7 +163,7 @@ impl Engine {
         }
         let retirement_causes: BTreeMap<_, _> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter_map(|view| {
                 // H5 pressure: a view the owned records name gets no cause
@@ -214,7 +214,7 @@ impl Engine {
             .collect();
         let known_pids: BTreeSet<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| !removed.contains(&view.id()))
             .map(ProcessView::pid)
@@ -243,7 +243,7 @@ impl Engine {
             .filter(|pid| !self.held_back_waiting(*pid))
             .filter(|pid| {
                 newcomer_arrival_possible(
-                    &self.inputs.proc_root,
+                    self.inputs.proc_root(),
                     *pid,
                     self.cgroup.admitted_pid_counts(),
                 )
@@ -482,8 +482,8 @@ impl Engine {
             admission_start,
             crate::attach::monotonic_ns(),
         );
-        let mut changed = if matches!(self.inputs.scope, Scope::Pid(_))
-            && !self.view_table.exec_rearm_views.is_empty()
+        let mut changed = if matches!(self.inputs.scope(), Scope::Pid(_))
+            && !self.view_table.exec_rearm_views().is_empty()
         {
             false // The final candidate latches only after its preservation check.
         } else {
@@ -540,7 +540,7 @@ impl Engine {
             }
             if let Some(pid) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|candidate| candidate.id() == view)
                 .map(ProcessView::pid)
@@ -604,7 +604,7 @@ impl Engine {
                 !removed.contains(view)
                     && self
                         .view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|candidate| candidate.id() == *view)
                         .is_some_and(ProcessView::still_the_same)
@@ -617,7 +617,7 @@ impl Engine {
                 removed.contains(view)
                     || !self
                         .view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|candidate| candidate.id() == *view)
                         .is_some_and(ProcessView::still_the_same)
@@ -974,13 +974,13 @@ impl Engine {
         if !outcome.accepted() {
             return Ok(changed);
         }
-        if matches!(self.inputs.scope, Scope::Pid(_)) && self.intake.physical_gap().open {
+        if matches!(self.inputs.scope(), Scope::Pid(_)) && self.intake.physical_gap().open {
             self.retry_failed_static_views(&outcome, &mut failed_refresh_pids);
         }
         if conservative_only || !*additions_allowed {
             failed_refresh_pids.extend(retirement_views.iter().filter_map(|view| {
                 self.view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == *view)
                     .map(ProcessView::pid)

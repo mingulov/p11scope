@@ -35,7 +35,7 @@ impl Engine {
                 .get(&record.binding_id)
                 .and_then(|binding| {
                     self.view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|view| view.id() == binding.view)
                 })
@@ -60,9 +60,9 @@ impl Engine {
         record: &DiscoveryRecord,
     ) -> Option<(ProcessViewId, RetirementCause)> {
         let pid = (record.pid_tgid >> 32) as u32;
-        lifecycle_retirement(&self.view_table.views, pid, record.hook_ts_ns, record.kind).filter(
+        lifecycle_retirement(self.view_table.views(), pid, record.hook_ts_ns, record.kind).filter(
             |(view, _)| {
-                !matches!(self.inputs.scope, Scope::Cgroup { .. })
+                !matches!(self.inputs.scope(), Scope::Cgroup { .. })
                     || self.cgroup.admission(*view).is_some_and(|admission| {
                         if matches!(
                             record.kind,
@@ -73,7 +73,7 @@ impl Engine {
                             admission.pid == pid
                                 && self
                                     .view_table
-                                    .views
+                                    .views()
                                     .iter()
                                     .find(|candidate| candidate.id() == *view)
                                     .is_some_and(ProcessView::still_the_same)

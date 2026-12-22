@@ -776,7 +776,7 @@ fn a_view_retired_after_its_group_exited_is_not_a_link_loss() {
     engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(40), None);
     child.close();
-    engine.settle_leader_exits_at_removal([ProcessViewId(40)]);
+    let _ = engine.settle_leader_exits_at_removal([ProcessViewId(40)]);
     assert!(
         engine.leader_exit.pending_leader_exit_views.is_empty(),
         "retirement must settle the assessment while the pidfd can still answer it"
@@ -807,7 +807,7 @@ fn a_view_retired_while_its_group_lives_is_still_a_link_loss() {
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(42), None);
-    engine.settle_leader_exits_at_removal([ProcessViewId(42)]);
+    let _ = engine.settle_leader_exits_at_removal([ProcessViewId(42)]);
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     child.close();

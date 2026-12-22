@@ -59,7 +59,7 @@ impl Engine {
     /// no pause covers a getter return: calls in that window can be
     /// missed, so the capture always names it.
     pub(crate) fn getter_manifest_active(&self) -> bool {
-        manifests_name_getters(&self.inputs.manifests)
+        manifests_name_getters(self.inputs.manifests())
     }
 
     pub(in crate::discovery::engine) fn process_export_record(
@@ -80,7 +80,7 @@ impl Engine {
         self.note_getter_return(pid);
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|view| view.pid() == pid)
         else {
@@ -107,7 +107,7 @@ impl Engine {
             Refused(&'static str),
         }
         let prep: ExportPrep = {
-            let view = &self.view_table.views[position];
+            let view = &self.view_table.views()[position];
             (|| -> Result<ExportPrep, LoaderStepError> {
                 let maps = Self::read_maps(view, &mut self.budget).map_err(|error| {
                     classify_loader_step_error(
@@ -126,7 +126,7 @@ impl Engine {
                 match lower_export_record(
                     view,
                     &index,
-                    &self.inputs.hooks,
+                    self.inputs.hooks(),
                     record,
                     &mut self.budget,
                 ) {
@@ -146,7 +146,7 @@ impl Engine {
                         match lower_heap_publication_record(
                             view,
                             &index,
-                            &self.inputs.hooks,
+                            self.inputs.hooks(),
                             record,
                             self.publish.modules(),
                             &mut self.budget,
@@ -229,7 +229,7 @@ impl Engine {
                 .iter()
                 .filter(|name| {
                     !session.capture_policy().is_aggregate()
-                        || self.inputs.hooks.abi(name) != Some(HookAbi::Interface)
+                        || self.inputs.hooks().abi(name) != Some(HookAbi::Interface)
                 })
                 .collect();
             if actionable_exports.is_empty() {
@@ -285,10 +285,10 @@ impl Engine {
                 }
             }
             for name in actionable_exports {
-                let Some(abi) = self.inputs.hooks.abi(name) else {
+                let Some(abi) = self.inputs.hooks().abi(name) else {
                     continue;
                 };
-                let Some(hook_id) = self.inputs.hooks.id(name) else {
+                let Some(hook_id) = self.inputs.hooks().id(name) else {
                     continue;
                 };
                 let fact = snapshot.as_ref().and_then(|snapshot| {
@@ -522,7 +522,7 @@ impl Engine {
                 }
                 let deferred = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == view)
                     .and_then(|found| self.refresh_queue.get(&found.pid()))
@@ -629,7 +629,12 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
         closure: &mut PauseClosure,
     ) -> bool {
-        let views: Vec<_> = self.view_table.views.iter().map(ProcessView::id).collect();
+        let views: Vec<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let startup: Vec<_> = views
             .iter()
             .copied()
@@ -647,7 +652,7 @@ impl Engine {
         // their refresh already queued, like an H-1 deferral.
         let candidates: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| !self.getter.startup_arms_attempted.contains(&view.id()))
             .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))

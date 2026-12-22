@@ -4,45 +4,138 @@
 
 use super::*;
 
-pub(in crate::discovery::engine) struct ViewTable {
-    pub(in crate::discovery::engine) views: Vec<ProcessView>,
-    pub(in crate::discovery::engine) scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
-    // Kernel lifecycle timestamps only, bounded by pending retained views.
-    // None means at least one pending EXIT has unknown ordering.
-    /// Views with a matched EXEC whose PID-bound static links may be dead
-    /// while still recorded as attached. At most one marker per retained
-    /// view: the next refresh rearms even an unchanged plan, ordinary-delta
-    /// churn or a completed rearm clears it, and view removal prunes it.
-    pub(in crate::discovery::engine) exec_rearm_views: BTreeMap<ProcessViewId, Option<u64>>,
-    /// Test-only process-view allocation/release/eviction log (R3 pressure
-    /// diagnostic): every ID minted, freed or rotated, with owned/ambient
-    /// and armed/unarmed state at the record time. Never in release bytes.
-    /// Named `--pid` views are retained, not minted: their release logs
-    /// without a matching allocation.
-    #[cfg(test)]
-    pub(in crate::discovery::engine) view_log: Vec<ViewLogEntry>,
-    pub(in crate::discovery::engine) next_view_id: u32,
-    /// Retired live-view IDs available for reuse. Allocation pops before
-    /// minting, so only simultaneously live views count against the ceiling.
-    pub(in crate::discovery::engine) retired_view_ids: Vec<u32>,
-    /// Retired IDs the free list cannot hand out: each still has a
-    /// committed row naming it. Maintained at the commit/release
-    /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
-    /// allocation), so the scheduler arms and the allocation pick read a
-    /// count without sweeping the module tables every pass (INV-2: no
-    /// per-pass compute scan). Bounded by the ID space.
-    pub(in crate::discovery::engine) held_view_ids: BTreeSet<u32>,
-    /// Every view a committed row currently names (live, retired and
-    /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
-    /// beside the held set — row naming changes only where modules are
-    /// assigned, so it stays exact between commits — and read by
-    /// [`Self::release_view_id`] for its O(log n) held verdict, so
-    /// release pays no per-release table scan either. Bounded by the
-    /// committed rows.
-    pub(in crate::discovery::engine) named_view_ids: BTreeSet<u32>,
+owned_state! {
+    pub(in crate::discovery::engine) struct ViewTable {
+        views: Vec<ProcessView>,
+        scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
+        // Kernel lifecycle timestamps only, bounded by pending retained views.
+        // None means at least one pending EXIT has unknown ordering.
+        /// Views with a matched EXEC whose PID-bound static links may be dead
+        /// while still recorded as attached. At most one marker per retained
+        /// view: the next refresh rearms even an unchanged plan, ordinary-delta
+        /// churn or a completed rearm clears it, and view removal prunes it.
+        exec_rearm_views: BTreeMap<ProcessViewId, Option<u64>>,
+        /// Test-only process-view allocation/release/eviction log (R3 pressure
+        /// diagnostic): every ID minted, freed or rotated, with owned/ambient
+        /// and armed/unarmed state at the record time. Never in release bytes.
+        /// Named `--pid` views are retained, not minted: their release logs
+        /// without a matching allocation.
+        #[cfg(test)]
+        view_log: Vec<ViewLogEntry>,
+        next_view_id: u32,
+        /// Retired live-view IDs available for reuse. Allocation pops before
+        /// minting, so only simultaneously live views count against the ceiling.
+        retired_view_ids: Vec<u32>,
+        /// Retired IDs the free list cannot hand out: each still has a
+        /// committed row naming it. Maintained at the commit/release
+        /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
+        /// allocation), so the scheduler arms and the allocation pick read a
+        /// count without sweeping the module tables every pass (INV-2: no
+        /// per-pass compute scan). Bounded by the ID space.
+        held_view_ids: BTreeSet<u32>,
+        /// Every view a committed row currently names (live, retired and
+        /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
+        /// beside the held set — row naming changes only where modules are
+        /// assigned, so it stays exact between commits — and read by
+        /// [`Self::release_view_id`] for its O(log n) held verdict, so
+        /// release pays no per-release table scan either. Bounded by the
+        /// committed rows.
+        named_view_ids: BTreeSet<u32>,
+    }
 }
 
 impl ViewTable {
+    /// The retained processes.
+    pub(in crate::discovery::engine) fn views(&self) -> &[ProcessView] {
+        &self.views
+    }
+
+    /// What the first scan of each retained process found.
+    pub(in crate::discovery::engine) fn scan_inputs(&self) -> &BTreeMap<ProcessViewId, ScanInput> {
+        &self.scan_inputs
+    }
+
+    /// Views whose static links may have died in an exec, with the refresh
+    /// that must hook them again.
+    pub(in crate::discovery::engine) fn exec_rearm_views(
+        &self,
+    ) -> &BTreeMap<ProcessViewId, Option<u64>> {
+        &self.exec_rearm_views
+    }
+
+    /// A process is retained from now on.
+    pub(in crate::discovery::engine) fn retain(&mut self, view: ProcessView) {
+        self.views.push(view);
+    }
+
+    /// Keeps what the first scan of a view found, for the first rebuild.
+    pub(in crate::discovery::engine) fn keep_scan(
+        &mut self,
+        view: ProcessViewId,
+        input: ScanInput,
+    ) {
+        self.scan_inputs.insert(view, input);
+    }
+
+    /// A later scan replaced what the first one found.
+    pub(in crate::discovery::engine) fn forget_scan(&mut self, view: ProcessViewId) {
+        self.scan_inputs.remove(&view);
+    }
+
+    /// Lets go of the views whose exits were settled, and of what their scans
+    /// found. The settlement reads each view's own pidfd, so a view can only
+    /// leave with the receipt that names it.
+    pub(in crate::discovery::engine) fn remove(
+        &mut self,
+        settled: &LeaderExitsSettled,
+    ) -> Vec<ProcessView> {
+        for view in settled.views() {
+            self.scan_inputs.remove(view);
+        }
+        self.views
+            .extract_if(.., |view| settled.views().contains(&view.id()))
+            .collect()
+    }
+
+    /// An exec was seen: the view's static links may be dead although they are
+    /// still recorded as attached.
+    pub(in crate::discovery::engine) fn owe_exec_rearm(
+        &mut self,
+        view: ProcessViewId,
+        serial: Option<u64>,
+    ) {
+        self.exec_rearm_views.insert(view, serial);
+    }
+
+    /// A refresh with this number will pay a pending exec debt of the view.
+    pub(in crate::discovery::engine) fn name_exec_rearm(
+        &mut self,
+        view: ProcessViewId,
+        serial: u64,
+    ) {
+        if let Some(debt) = self.exec_rearm_views.get_mut(&view) {
+            *debt = Some(serial);
+        }
+    }
+
+    /// An inventory owner ended or was never committed. The inventory keeps
+    /// its own account of exits, so no leader-exit receipt exists here.
+    pub(in crate::discovery::engine) fn drop_inventory_owner(&mut self, owner: ProcessViewId) {
+        self.views.retain(|view| view.id() != owner);
+    }
+
+    /// The refresh with this number hooked the view again. A newer exec keeps
+    /// its own debt.
+    pub(in crate::discovery::engine) fn settle_exec_rearm(
+        &mut self,
+        view: ProcessViewId,
+        serial: u64,
+    ) {
+        if self.exec_rearm_views.get(&view) == Some(&Some(serial)) {
+            self.exec_rearm_views.remove(&view);
+        }
+    }
+
     /// A record a scan filed is withdrawn from the kept scan inputs.
     pub(in crate::discovery::engine) fn withdraw_scan_skip(&mut self, record: &Skipped) {
         for input in self.scan_inputs.values_mut() {

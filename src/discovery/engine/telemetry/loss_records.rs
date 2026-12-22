@@ -400,7 +400,7 @@ impl Engine {
     ) {
         let admission = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
@@ -426,7 +426,7 @@ impl Engine {
     /// exit cannot be proven.
     pub(in crate::discovery::engine) fn record_generation_ended(&self, pid: u32) -> bool {
         self.view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .any(|view| view.original_exited() == Ok(true))
@@ -459,15 +459,15 @@ impl Engine {
                     cause == RetirementCause::ExecRefresh
                         && !self.owned_initial_exec_would_acknowledge(view)
                 } else {
-                    unmatched_exec_requests_refresh(&self.view_table.views, pid)
+                    unmatched_exec_requests_refresh(self.view_table.views(), pid)
                 }
             }
             DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => {
-                !self.view_table.views.iter().any(|view| view.pid() == pid)
+                !self.view_table.views().iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_LOADER => {
                 self.loader.records_accepted() < self.publish.counters().loader_hits
-                    && !self.view_table.views.iter().any(|view| view.pid() == pid)
+                    && !self.view_table.views().iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
                 queued.terminal_owner.is_none()
@@ -478,7 +478,7 @@ impl Engine {
                         .bindings()
                         .get(&record.binding_id)
                         .is_some_and(|binding| {
-                            !self.view_table.views.iter().any(|view| {
+                            !self.view_table.views().iter().any(|view| {
                                 view.id() == binding.view
                                     && view.pid() == pid
                                     && view.still_the_same()

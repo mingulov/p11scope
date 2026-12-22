@@ -17,7 +17,7 @@ impl Engine {
     ) -> Result<ManifestPinning, ManifestPinError> {
         pin_manifest_objects_deferred_in_views_with_prior_and_filing(
             manifest,
-            &self.view_table.views,
+            self.view_table.views(),
             budget,
             prior_objects,
             prior_bytes,
@@ -255,7 +255,7 @@ impl Engine {
                 Ok(view) => {
                     // An admitted view is retained across passes: its
                     // owner's grant lets its mount-table read park.
-                    if let Some(reserver) = &self.inputs.mount_park_reserver {
+                    if let Some(reserver) = self.inputs.mount_park_reserver() {
                         view.grant_mount_table_parking(reserver.share());
                     }
                     view
@@ -290,14 +290,14 @@ impl Engine {
             // scan can no longer retain past the cap; shares file no
             // new row.
             let admits_before = self.handles.table().stats().admits;
-            let cancel = self.inputs.cancel_flag.as_deref();
+            let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             // The scan takes this mark on entry (see the initial scan).
             self.budget
                 .set_scan_view_held(self.member_stops.held.contains_key(&pid));
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
-                &self.inputs.module_hints,
-                &self.inputs.hooks,
+                self.inputs.module_hints(),
+                self.inputs.hooks(),
                 &mut self.budget,
                 broad_admit,
                 &mut self.stage_timings,
@@ -420,7 +420,7 @@ impl Engine {
                     // ordinary admission below.
                     let fills_last_slot = self.inventory.is_none()
                         && max_scan_pids > 0
-                        && self.view_table.views.len() + new_views.len() + 1 >= max_scan_pids;
+                        && self.view_table.views().len() + new_views.len() + 1 >= max_scan_pids;
                     let waiter_follows = complete
                         && modules.is_empty()
                         && fills_last_slot

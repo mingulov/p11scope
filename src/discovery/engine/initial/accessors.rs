@@ -34,8 +34,7 @@ impl Engine {
 
     pub(in crate::discovery::engine) fn cancellation_requested(&self) -> bool {
         self.inputs
-            .cancel_flag
-            .as_ref()
+            .cancel_flag()
             .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
     }
 
@@ -49,7 +48,7 @@ impl Engine {
     /// The capture's operator-stop flag: a live frame that sees it set
     /// defers its remaining work so the loop can end sooner (H-1).
     pub(crate) fn set_cancel_flag(&mut self, stop: crate::run::StopToken) {
-        self.inputs.cancel_flag = Some(stop.into_inner());
+        self.inputs.set_cancel_flag(stop.into_inner());
     }
 
     /// Grants this engine's retained views (current and later admitted)
@@ -57,10 +56,10 @@ impl Engine {
     /// to `reserver`'s pool. Transient views (watch scans, probationary
     /// probes) are opened fresh per scan and never get the grant.
     pub(crate) fn set_mount_park_reserver(&mut self, reserver: SemanticResourceReserver) {
-        for view in &self.view_table.views {
+        for view in self.view_table.views() {
             view.grant_mount_table_parking(reserver.share());
         }
-        self.inputs.mount_park_reserver = Some(reserver);
+        self.inputs.grant_mount_parking(reserver);
     }
 
     /// Whether the coordinator wired a mount-table park reserver into
@@ -110,13 +109,13 @@ impl Engine {
     /// The capture's `--module` inputs for evidence-time matching
     /// against mapped files.
     pub(crate) fn module_inputs(&self) -> &[std::path::PathBuf] {
-        &self.inputs.module_hints
+        self.inputs.module_hints()
     }
 
     pub(crate) fn retain_return_probe_admission(
         &mut self,
         admission: crate::uretprobe_hazard::ReturnProbeAdmission,
     ) {
-        self.inputs.return_probe_admission = Some(admission);
+        self.inputs.allow_return_probes(admission);
     }
 }

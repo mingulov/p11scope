@@ -48,7 +48,7 @@ impl Engine {
         // Collected Finish is already admission-gated. An operator stop must
         // not strand its owned prefix; its explicit action/time bounds still
         // apply, while ordinary frames retain the cancellation check.
-        self.inputs.cancel_flag.as_ref().is_some_and(|flag| {
+        self.inputs.cancel_flag().is_some_and(|flag| {
             !self.graph.finishing() && flag.load(std::sync::atomic::Ordering::Relaxed)
         }) || crate::attach::monotonic_ns().is_some_and(|now| now >= deadline)
     }
@@ -58,7 +58,7 @@ impl Engine {
     pub(crate) fn note_unprotected_owned(&mut self, pid: u32) {
         let views: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
@@ -87,7 +87,7 @@ impl Engine {
         let held = self.frame.held_records().contains(&held_record_key(record));
         let views: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
@@ -123,7 +123,7 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         let views: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)

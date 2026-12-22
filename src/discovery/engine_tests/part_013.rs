@@ -186,7 +186,7 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
 /// Drops `view` the way every engine removal site does: settle at
 /// removal, drop the retained view, release its id.
 fn remove_view_like_retirement(engine: &mut Engine, view: ProcessViewId) {
-    engine.settle_leader_exits_at_removal([view]);
+    let _ = engine.settle_leader_exits_at_removal([view]);
     engine.view_table.views.retain(|candidate| candidate.id() != view);
     engine.release_view_id(view);
 }

@@ -25,7 +25,7 @@ impl Engine {
         // run-tree cgroup scope; it arms the PID consumer for its
         // direct child instead.
         let gap = detailed && self.admits_generations() && owned.is_none();
-        let pid = detailed && (matches!(self.inputs.scope, Scope::Pid(_)) || owned.is_some());
+        let pid = detailed && (matches!(self.inputs.scope(), Scope::Pid(_)) || owned.is_some());
         self.extensive.set_enabled(gap || pid);
         self.extensive.set_pid_target(pid);
         // 7.10b: aggregate policy stamps no EXEC ticket, so the gap
@@ -82,7 +82,7 @@ impl Engine {
             }
             let position = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .position(|view| view.id() == key.view);
             let Some(position) = position else {
@@ -90,13 +90,13 @@ impl Engine {
                 self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             };
-            let pid = self.view_table.views[position].pid();
+            let pid = self.view_table.views()[position].pid();
             if self.refresh_queue.contains_key(&pid) {
                 // Superseded: the owed refresh rescans this view whole.
                 self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             }
-            if !self.view_table.views[position].still_the_same() {
+            if !self.view_table.views()[position].still_the_same() {
                 // A provable exit is the ordinary end of a process and stays
                 // silent; an unreadable live view is loss with a named gap.
                 if !self.exit_proven(key.view) {

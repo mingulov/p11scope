@@ -49,7 +49,12 @@ impl Engine {
     /// means the generation is unreadable — fail closed (keep pins
     /// + named gap) instead of retiring it.
     pub(crate) fn retirement_proof_for(&self, view: ProcessViewId) -> Option<RetirementProof> {
-        let Some(live) = self.view_table.views.iter().find(|held| held.id() == view) else {
+        let Some(live) = self
+            .view_table
+            .views()
+            .iter()
+            .find(|held| held.id() == view)
+        else {
             return classify_retirement(false, Err("untracked".to_string()));
         };
         classify_retirement(true, live.original_generation_state())
@@ -260,7 +265,7 @@ impl Engine {
 
         if let Some(pid) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::pid)
@@ -283,14 +288,14 @@ impl Engine {
         {
             let reason =
                 "a retained process generation changed and was scheduled for conservative cleanup";
-            if matches!(self.inputs.scope, Scope::Pid(_)) {
+            if matches!(self.inputs.scope(), Scope::Pid(_)) {
                 // The first named-generation loss terminates this capture:
                 // one bounded witness, without per-record/per-PID history in
                 // multi-process captures. This is a later observation, not a
                 // replacement for the check that originally refused authority.
                 let retained = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == view);
                 let pid = retained.map_or(0, ProcessView::pid);
@@ -343,7 +348,7 @@ impl Engine {
             return work.spend(1);
         }
         self.view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| retained.final_exit_in_progress_within(work))
@@ -390,7 +395,7 @@ impl Engine {
             && self.retire.pending_retirements.iter().all(|view| {
                 !self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .any(|retained| retained.id() == *view)
                     || self.original_ending_within(*view, work)
@@ -406,7 +411,7 @@ impl Engine {
             return answer == Ok(true);
         }
         self.view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| retained.original_exited() == Ok(true))
@@ -424,7 +429,7 @@ impl Engine {
             return answer;
         }
         self.view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(|retained| retained.original_generation_state())

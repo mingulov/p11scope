@@ -94,7 +94,7 @@ impl Engine {
                         refreshed_serial = Some(request.serial);
                         request.exec_binding = self
                             .view_table
-                            .views
+                            .views()
                             .iter()
                             .find(|retained| retained.id() == view)
                             .and_then(|retained| {
@@ -116,9 +116,7 @@ impl Engine {
                 // A matched EXEC may have killed this view's PID-bound static
                 // links. The refresh rearms them even when the rescan
                 // re-accepts the same targets; removal prunes the marker.
-                self.view_table
-                    .exec_rearm_views
-                    .insert(view, refreshed_serial);
+                self.view_table.owe_exec_rearm(view, refreshed_serial);
                 crate::attach::reexec_diagnostic::observe!(session, |diag| {
                     diag.serial(refreshed_serial);
                     let request = self.refresh_queue.get(&pid);
@@ -140,7 +138,7 @@ impl Engine {
             }
             (cause == RetirementCause::ExecRefresh).then_some(view)
         } else if record.kind == DISCOVERY_KIND_EXEC
-            && unmatched_exec_requests_refresh(&self.view_table.views, pid)
+            && unmatched_exec_requests_refresh(self.view_table.views(), pid)
         {
             // An exec replaces the image whose data broke the pass.
             self.newcomer.release_hold(pid);
@@ -744,7 +742,7 @@ impl Engine {
                 }
                 let Some(retained) = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == view)
                 else {
@@ -839,7 +837,7 @@ impl Engine {
                     cause = cause.merge(persistent);
                 }
                 named_generation_lost |= cause == RetirementCause::GenerationLost
-                    && matches!(self.inputs.scope, Scope::Pid(_));
+                    && matches!(self.inputs.scope(), Scope::Pid(_));
                 changed |= retirement_changed;
                 if !complete {
                     continue;
@@ -866,7 +864,7 @@ impl Engine {
                 // provider under a fresh ID, so a second full slot set is
                 // allocated for targets that already have one.
                 let ended = if cause == RetirementCause::ExpectedRemoval
-                    && matches!(self.inputs.scope, Scope::Pid(pid) if pid == retained_pid)
+                    && matches!(self.inputs.scope(), Scope::Pid(pid) if *pid == retained_pid)
                     && self.retire.ended().is_none()
                 {
                     let slots: Vec<_> = self
@@ -878,7 +876,7 @@ impl Engine {
                         .cloned()
                         .collect();
                     self.view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|owner| owner.id() == view)
                         .and_then(|owner| session.prepare_ended_pid_retirement(owner, &slots))
@@ -891,14 +889,8 @@ impl Engine {
                 self.retire.settle_intent(view);
                 if cause == RetirementCause::ExpectedRemoval {
                     self.close_cgroup_admission_at_removal(view);
-                    self.settle_leader_exits_at_removal([view]);
-                    if let Some(index) = self
-                        .view_table
-                        .views
-                        .iter()
-                        .position(|owner| owner.id() == view)
-                    {
-                        let owner = self.view_table.views.remove(index);
+                    let settled = self.settle_leader_exits_at_removal([view]);
+                    if let Some(owner) = self.view_table.remove(&settled).pop() {
                         self.settle_exit_rescan_at_removal(&owner);
                         // Ready ExpectedRemoval: every scanned mapper
                         // exited or provably left the scope — the pin
@@ -912,7 +904,7 @@ impl Engine {
                         }
                         self.release_view_id(view);
                     }
-                    self.view_table.scan_inputs.remove(&view);
+
                     self.arm_expected_target_exit(view);
                 }
                 conservative_replay_attempted = false;

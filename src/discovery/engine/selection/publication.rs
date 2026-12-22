@@ -154,7 +154,12 @@ impl Engine {
             modules: self.publish.modules().to_vec(),
             corroboration: self.publish.scan_counters().corroboration.clone(),
             manifest_fallbacks: self.publish.scan_counters().manifest_fallbacks.clone(),
-            views: self.view_table.views.iter().map(ProcessView::id).collect(),
+            views: self
+                .view_table
+                .views()
+                .iter()
+                .map(ProcessView::id)
+                .collect(),
             next_selection_binding_id: self.selection.next_selection_binding_id,
             selection_bindings: self.selection.selection_bindings.clone(),
             selection_claims: self.selection.selection_claims.clone(),
@@ -185,8 +190,12 @@ impl Engine {
         &mut self,
         snapshot: StartPublicationSnapshot,
     ) {
-        let retained_views: BTreeSet<_> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let retained_views: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let removed_views: BTreeSet<_> = snapshot
             .views
             .difference(&retained_views)
@@ -327,7 +336,7 @@ impl Engine {
         let broad_admit = self.selection.broad_admit;
         let inventory_plan = self.publish.plan().rebuild_from_sources_broad(
             &cleaned_modules,
-            &self.inputs.manifests,
+            self.inputs.manifests(),
             &cleaned_pins,
             broad_admit,
         );
@@ -437,7 +446,7 @@ impl Engine {
             lowered,
             hook_ts_ns,
         );
-        let view = &self.view_table.views[position];
+        let view = &self.view_table.views()[position];
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(
             view,
@@ -530,7 +539,7 @@ impl Engine {
         let observed_module = lowered.clone();
         self.note_scan_observed(
             lowered.view,
-            self.view_table.views[position].view_admission(),
+            self.view_table.views()[position].view_admission(),
             std::slice::from_ref(&lowered),
         );
         self.merge_tables_marked(&mut raw_modules, lowered);
@@ -538,7 +547,7 @@ impl Engine {
         // carried views ride through it. The choke authorizes the former
         // and denies the latter (spec §3). No normalize runs here: the
         // rebuild snapshots its riding carriers itself.
-        let observed_view = self.view_table.views[position].id();
+        let observed_view = self.view_table.views()[position].id();
         let fresh = BTreeSet::from([observed_view]);
         let mut candidate = match self.live_candidate_with_events(
             candidate_pins,
@@ -558,7 +567,9 @@ impl Engine {
                 ));
             }
         };
-        candidate.views.insert(self.view_table.views[position].id());
+        candidate
+            .views
+            .insert(self.view_table.views()[position].id());
         let observed = candidate_timing_keys(&candidate, std::slice::from_ref(&observed_module));
         self.observe_causal_timing(&observed, hook_ts_ns);
         let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])

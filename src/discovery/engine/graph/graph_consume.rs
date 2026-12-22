@@ -283,25 +283,19 @@ impl Engine {
             return Self::graph_idle(true);
         }
         let mut service = Self::graph_idle(true);
-        if cause == RetirementCause::GenerationLost && matches!(self.inputs.scope, Scope::Pid(_)) {
+        if cause == RetirementCause::GenerationLost && matches!(self.inputs.scope(), Scope::Pid(_))
+        {
             service.named_generation_lost = true;
         }
         self.retire.settle_intent(view);
         if cause == RetirementCause::ExpectedRemoval {
             self.close_cgroup_admission_at_removal(view);
-            self.settle_leader_exits_at_removal([view]);
-            if let Some(index) = self
-                .view_table
-                .views
-                .iter()
-                .position(|owner| owner.id() == view)
-            {
+            let settled = self.settle_leader_exits_at_removal([view]);
+            if let Some(owner) = self.view_table.remove(&settled).pop() {
                 // Never at Q: no ended-PID proof is taken here.
-                let owner = self.view_table.views.remove(index);
                 self.note_ended_loader_origin(&owner);
             }
             self.release_view_id(view);
-            self.view_table.scan_inputs.remove(&view);
             self.arm_expected_target_exit(view);
         }
         // Last: the pending entry drops only after every effect lands.

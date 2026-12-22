@@ -372,7 +372,7 @@ impl Engine {
     ) -> (bool, bool, bool, bool) {
         let Some(pid) = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::pid)
@@ -407,7 +407,7 @@ impl Engine {
             let attach = generation_checked_mutation(
                 || {
                     self.view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|candidate| candidate.id() == view)
                         .is_some_and(ProcessView::still_the_same)

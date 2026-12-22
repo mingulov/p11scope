@@ -26,7 +26,7 @@ impl Engine {
             .get(&record.binding_id)
             .and_then(|binding| {
                 self.inputs
-                    .hooks
+                    .hooks()
                     .by_id(binding.hook_id)
                     .filter(|(_, abi)| *abi == HookAbi::Interface)
                     .map(|(name, _)| {
@@ -48,7 +48,7 @@ impl Engine {
                 ))
             })?;
         let pid = (record.pid_tgid >> 32) as u32;
-        let Some(position) = self.view_table.views.iter().position(|view| {
+        let Some(position) = self.view_table.views().iter().position(|view| {
             view.id() == binding_view && view.pid() == pid && view.still_the_same()
         }) else {
             self.request_refresh_consumed_for_record(
@@ -72,7 +72,7 @@ impl Engine {
             Refused(&'static str),
         }
         let prep: SelectionPrep = {
-            let view = &self.view_table.views[position];
+            let view = &self.view_table.views()[position];
             (|| -> Result<SelectionPrep, LoaderStepError> {
                 let maps = Self::read_maps(view, &mut self.budget).map_err(|error| {
                     classify_loader_step_error(
@@ -92,7 +92,7 @@ impl Engine {
                 match lower_publication_record(
                     view,
                     &index,
-                    &self.inputs.hooks,
+                    self.inputs.hooks(),
                     record,
                     &mut self.budget,
                     gi_hook,
@@ -109,7 +109,7 @@ impl Engine {
                         match lower_heap_publication_record(
                             view,
                             &index,
-                            &self.inputs.hooks,
+                            self.inputs.hooks(),
                             record,
                             self.publish.modules(),
                             &mut self.budget,
@@ -346,7 +346,7 @@ impl Engine {
         }
 
         self.view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == binding.view && view.pid() == pid)
     }
@@ -412,7 +412,7 @@ impl Engine {
         };
         let hook_matches = self
             .inputs
-            .hooks
+            .hooks()
             .by_id(binding.hook_id)
             .is_some_and(|(_, abi)| abi == binding.abi);
         let identity = DynamicExportIdentity {
@@ -514,7 +514,7 @@ impl Engine {
             let assessed = (|| -> Result<Vec<LiveInventoryMatch>, ()> {
                 let position = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .position(|view| {
                         view.id() == binding.view && view.pid() == pid && view.still_the_same()
@@ -540,7 +540,7 @@ impl Engine {
                 {
                     return Err(());
                 }
-                let view = &self.view_table.views[position];
+                let view = &self.view_table.views()[position];
                 let budget = &mut self.budget;
                 let (_mapping, resolved) = selection_mapping_bracket(
                     record.table_ptr,
@@ -644,7 +644,7 @@ impl Engine {
         {
             let decoded = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|view| view.id() == binding.view && view.pid() == pid)
                 .ok_or(())

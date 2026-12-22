@@ -264,7 +264,7 @@ impl Engine {
     /// counter capture mints its preparation, stage and read reservers
     /// here; no counter lease comes from another pool.
     pub(crate) fn counter_reserver(&self) -> SemanticResourceReserver {
-        self.inputs.counter_pool.reserver()
+        self.inputs.counter_pool().reserver()
     }
 
     /// Records quiescence staging hitting the shared discovery allowance

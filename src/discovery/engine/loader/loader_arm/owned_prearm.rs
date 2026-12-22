@@ -34,10 +34,10 @@ impl Engine {
             self.mark_partial("owned initial-set discovery", reason);
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         };
-        crate::scope::scope_names_child(&self.inputs.scope, child.pid()).map_err(|error| {
+        crate::scope::scope_names_child(self.inputs.scope(), child.pid()).map_err(|error| {
             anyhow!("the retained Engine scope did not name the owned child exactly: {error:#}")
         })?;
-        let Some(position) = self.view_table.views.iter().position(|view| {
+        let Some(position) = self.view_table.views().iter().position(|view| {
             view.pid() == child.pid() && view.still_the_same() && child.pin().still_the_same()
         }) else {
             bail!("the owned child generation was not retained behind its pre-exec barrier");
@@ -46,9 +46,9 @@ impl Engine {
             bail!("the intended executable or PT_INTERP changed before pre-exec loader attachment");
         }
 
-        let view_id = self.view_table.views[position].id();
+        let view_id = self.view_table.views()[position].id();
         let loader_identity = preexec_object_key(
-            &self.view_table.views[position],
+            &self.view_table.views()[position],
             prepared_executable.interpreter_file(),
             &mut self.budget,
         )
@@ -62,7 +62,7 @@ impl Engine {
             same_file_loads: 1,
             pre_copy_up: None,
             view: view_id,
-            mount_namespace: self.view_table.views[position].mount_namespace(),
+            mount_namespace: self.view_table.views()[position].mount_namespace(),
             key: loader_identity,
             path: prepared_executable.interpreter().display().to_string(),
             tables_scan_finished: false,
@@ -74,7 +74,7 @@ impl Engine {
         };
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(
-            &self.view_table.views[position],
+            &self.view_table.views()[position],
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
@@ -163,7 +163,7 @@ impl Engine {
             || {
                 // Loader-scoped (the executable has its own unchanged
                 // check above): only this loader's pin gates its prearm.
-                self.view_table.views[position].still_the_same()
+                self.view_table.views()[position].still_the_same()
                     && child.pin().still_the_same()
                     && prepared_executable.unchanged().unwrap_or(false)
                     && self
@@ -357,7 +357,7 @@ impl Engine {
             LOADER_CHILD_RESERVE_REASON, MAX_LOADER_CONTEXTS, OWNED_CHILD_CONTEXT_RESERVE,
         };
         if self.owned_run.child_pid().is_none()
-            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+            || !matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             return None;
         }
@@ -391,7 +391,8 @@ impl Engine {
         // file. Contexts stay finite (256 lifetime IDs with their
         // honest exhaustion gap); user cgroup and system scopes keep
         // exploration.
-        if self.owned_run.child_pid().is_some() && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        if self.owned_run.child_pid().is_some()
+            && matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             return false;
         }

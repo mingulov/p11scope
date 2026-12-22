@@ -412,7 +412,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// the drain stamps it.
     fn note_leader_exit_witness(&mut self, pid: u32, hook_ts_ns: u64) {
         if !self.leader_exit.exit_clocks_comparable
-            || !matches!(self.engine.inputs.scope, Scope::System)
+            || !matches!(self.engine.inputs.scope(), Scope::System)
         {
             return;
         }

@@ -247,8 +247,12 @@ impl Engine {
         if !keys.is_empty() || retirements.is_empty() {
             return BTreeSet::new();
         }
-        let live: BTreeSet<ProcessViewId> =
-            self.view_table.views.iter().map(ProcessView::id).collect();
+        let live: BTreeSet<ProcessViewId> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::id)
+            .collect();
         let proven: BTreeSet<ProcessViewId> = retirements
             .iter()
             .copied()
@@ -474,7 +478,7 @@ impl Engine {
             .filter_map(|(view, cause)| {
                 let original_current = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|candidate| candidate.id() == *view)
                     .is_some_and(ProcessView::still_the_same);

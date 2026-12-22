@@ -854,10 +854,10 @@ impl Engine {
                     .map(|meta| (meta.dev(), meta.ino()))
                     == identity
         };
-        if !self.inputs.module_hints.is_empty()
+        if !self.inputs.module_hints().is_empty()
             && !self
                 .inputs
-                .module_hints
+                .module_hints()
                 .iter()
                 .any(|hint| hint.as_os_str().as_bytes() == mapped_path || same_file(hint))
         {

@@ -307,9 +307,9 @@ impl Engine {
         engine.budget = CaptureWorkBudget::for_inventory(config.work);
         engine.budget.set_excludes(excludes);
         engine.inventory = Some(InventoryState::new(config));
-        engine.inputs.scope = scope;
-        engine.inputs.hooks = hooks;
-        engine.inputs.module_hints = module_hints;
+        engine
+            .inputs
+            .set_inventory_selection(scope, hooks, module_hints);
         engine.inventory_state()?;
         Ok(engine)
     }
@@ -329,7 +329,7 @@ impl Engine {
     }
 
     fn inventory_scope_contains(&self, pid: u32) -> bool {
-        match &self.inputs.scope {
+        match self.inputs.scope() {
             Scope::Pid(expected) => pid == *expected,
             Scope::System => true,
             // Native owner reads/refresh do not yet fit inside the cgroup
@@ -487,7 +487,7 @@ impl Engine {
         let staged_provisional = owner.staged || owner.scoped_refresh;
         let view = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == identity.owner)
             .ok_or_else(|| anyhow!("inventory owner has no retained lifetime pin"))?;

@@ -33,7 +33,7 @@ impl Engine {
         self.check_inventory_image(&identity, guard)?;
         let view = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == lease.owner)
             .expect("checked retained view");
@@ -44,11 +44,11 @@ impl Engine {
         // pending under the named budget gap, the receipt stays
         // partial, and the next pass rescans — never a silent over-cap
         // adoption.
-        let cancel = self.inputs.cancel_flag.as_deref();
+        let cancel = self.inputs.cancel_flag().map(|flag| &**flag);
         let result = scan_and_pin_with(
             view,
-            &self.inputs.module_hints,
-            &self.inputs.hooks,
+            self.inputs.module_hints(),
+            self.inputs.hooks(),
             &mut self.budget,
             &mut counters,
             false,
@@ -123,7 +123,7 @@ impl Engine {
         let id = facts.identity.owner;
         let view = self
             .view_table
-            .views
+            .views()
             .iter()
             .find(|view| view.id() == id)
             .expect("checked retained view");
@@ -199,7 +199,7 @@ impl Engine {
         )?;
         let claim_count = self
             .view_table
-            .views
+            .views()
             .iter()
             .try_fold(0usize, |total, view| {
                 let Some(claims) = candidate.pinned.view_claims(view.id()) else {

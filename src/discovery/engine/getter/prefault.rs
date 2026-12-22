@@ -115,7 +115,7 @@ impl Engine {
     ) {
         let frame_deadline = self.frame.deadline();
         let collected_finish = self.graph.finishing();
-        let cancel_flag = self.inputs.cancel_flag.clone();
+        let cancel_flag = self.inputs.cancel_flag().cloned();
         let cancelled = move || {
             cancel_flag
                 .as_ref()
@@ -135,16 +135,16 @@ impl Engine {
         }
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
             return;
         };
-        if !self.view_table.views[position].still_the_same() {
+        if !self.view_table.views()[position].still_the_same() {
             return;
         }
-        let Ok(maps) = Self::read_maps(&self.view_table.views[position], &mut self.budget) else {
+        let Ok(maps) = Self::read_maps(&self.view_table.views()[position], &mut self.budget) else {
             return;
         };
         let mut ranges = prefault_getter_ranges(&maps, &objects, self.publish.pinned());
@@ -162,7 +162,7 @@ impl Engine {
         if ranges.is_empty() {
             return;
         }
-        let _ = self.view_table.views[position].with_filesystem(&mut self.budget, |fs, work| {
+        let _ = self.view_table.views()[position].with_filesystem(&mut self.budget, |fs, work| {
             let work = std::cell::RefCell::new(work);
             let mem = fs.open_memory().map_err(|e| e.to_string())?;
             let mut proven_any = false;

@@ -700,10 +700,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // The catalog lowers its admission under the Inventory policy and
         // budget the attach set enforces, never the Detailed slot ceiling
         // `inspect` reports.
-        let cgroup_requires_transaction = matches!(self.engine.inputs.scope, Scope::Cgroup { .. });
+        let cgroup_requires_transaction =
+            matches!(self.engine.inputs.scope(), Scope::Cgroup { .. });
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
-        let hints = self.engine.inputs.module_hints.clone();
-        let hooks = self.engine.inputs.hooks.clone();
+        let hints = self.engine.inputs.module_hints().to_vec();
+        let hooks = self.engine.inputs.hooks().clone();
         let manifests = self.count_manifests.clone();
         let (prior_objects, prior_bytes) = self.prearm_watch.charged();
         let mut budget =
@@ -757,10 +758,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         semantic_capture_live: bool,
         progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
-        let cgroup_requires_transaction = matches!(self.engine.inputs.scope, Scope::Cgroup { .. });
+        let cgroup_requires_transaction =
+            matches!(self.engine.inputs.scope(), Scope::Cgroup { .. });
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
-        let hints = self.engine.inputs.module_hints.clone();
-        let hooks = self.engine.inputs.hooks.clone();
+        let hints = self.engine.inputs.module_hints().to_vec();
+        let hooks = self.engine.inputs.hooks().clone();
         let manifests = self.count_manifests.clone();
         let (prior_objects, prior_bytes) = self.prearm_watch.charged();
         let mut budget = self.collector_budget(
@@ -829,7 +831,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             native_failures: Vec::new(),
             scan_pinned: 0,
         };
-        let mut events = if matches!(resolver.engine.inputs.scope, Scope::Cgroup { .. }) {
+        let mut events = if matches!(resolver.engine.inputs.scope(), Scope::Cgroup { .. }) {
             self.adapter.reconcile_scoped(now_ns, &mut || true)
         } else {
             // Detection runs per incarnation, after its validation:

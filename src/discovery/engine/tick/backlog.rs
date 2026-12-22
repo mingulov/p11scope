@@ -148,8 +148,12 @@ impl Engine {
                 return Err(error);
             }
         };
-        let retained_pids: BTreeSet<_> =
-            self.view_table.views.iter().map(ProcessView::pid).collect();
+        let retained_pids: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::pid)
+            .collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
         // hg#2: seed the full in-hand vec before the extraction below

@@ -32,11 +32,16 @@ impl Engine {
             // Module-only never walks the scope for newcomer marks.
             return;
         }
-        if !matches!(self.inputs.scope, Scope::Cgroup { .. }) {
+        if !matches!(self.inputs.scope(), Scope::Cgroup { .. }) {
             return;
         }
-        let admitted: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
-        let (pids, skipped) = scope_pids(&self.inputs.scope);
+        let admitted: BTreeSet<u32> = self
+            .view_table
+            .views()
+            .iter()
+            .map(ProcessView::pid)
+            .collect();
+        let (pids, skipped) = scope_pids(self.inputs.scope());
         self.carried.note_scope_walk(skipped.is_empty());
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
@@ -50,7 +55,7 @@ impl Engine {
                 continue;
             }
             if !newcomer_arrival_possible(
-                &self.inputs.proc_root,
+                self.inputs.proc_root(),
                 pid,
                 self.cgroup.admitted_pid_counts(),
             ) {
@@ -101,10 +106,9 @@ impl Engine {
         }
         self.publish.forget_loader_plan();
         self.note_object_skips(skipped);
-        let prearm_pieces =
-            resolve_prearm_pieces(self.inputs.prearm_input.as_ref(), &candidate_pins);
+        let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &candidate_pins);
         let declared =
-            plan::operator_target_keys(&self.inputs.manifests, &prearm_pieces, &candidate_pins);
+            plan::operator_target_keys(self.inputs.manifests(), &prearm_pieces, &candidate_pins);
         self.prearm_watch.watches_mut().create_watches(
             &self.publish.plan().modules,
             &declared,
@@ -114,8 +118,8 @@ impl Engine {
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut lowered,
             self.publish.plan(),
-            &self.inputs.manifests,
-            &self.inputs.manifest_ordinals,
+            self.inputs.manifests(),
+            self.inputs.manifest_ordinals(),
             &candidate_pins,
         );
         for reason in selection_refusals {
@@ -124,7 +128,7 @@ impl Engine {
         let mut plan = self.publish.plan().clone();
         let binding_losses = self.publish.number_committed_modules(
             &mut plan,
-            &self.inputs.manifests,
+            self.inputs.manifests(),
             &candidate_pins,
         )?;
         for loss in &binding_losses {
@@ -288,12 +292,15 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
-        let preserve_refreshed: Vec<PinnedObjectId> =
-            if matches!(self.inputs.scope, Scope::Cgroup { .. }) || !self.newcomer.no_arrivals() {
-                carry_objects.iter().copied().collect()
-            } else {
-                Vec::new()
-            };
+        let preserve_refreshed: Vec<PinnedObjectId> = if matches!(
+            self.inputs.scope(),
+            Scope::Cgroup { .. }
+        ) || !self.newcomer.no_arrivals()
+        {
+            carry_objects.iter().copied().collect()
+        } else {
+            Vec::new()
+        };
         let preserve_modules_refreshed = self.owned_run.child_pid().is_some();
         if declined.is_empty()
             && self.publish.rebuild_is_stable()
@@ -403,7 +410,7 @@ impl Engine {
         // once; riding carriers drop when redundant or proven unmapped.
         let live_past_tick: BTreeSet<ProcessViewId> = self
             .view_table
-            .views
+            .views()
             .iter()
             .map(ProcessView::id)
             .filter(|id| !removed.contains(id))
@@ -499,7 +506,7 @@ impl Engine {
         required_views.retain(|view| !declined.contains(view));
         required_views.extend(
             self.view_table
-                .views
+                .views()
                 .iter()
                 .filter(|view| !removed.contains(&view.id()) && !declined.contains(&view.id()))
                 .map(ProcessView::id),
@@ -507,7 +514,7 @@ impl Engine {
         required_views.extend(new_views.iter().map(|(view, _, _)| view.id()));
         let extra_views: Vec<_> = new_views.iter().map(|(view, _, _)| view).collect();
         candidate_admission(
-            &self.view_table.views,
+            self.view_table.views(),
             &extra_views,
             &required_views,
             &self.loader_registry,

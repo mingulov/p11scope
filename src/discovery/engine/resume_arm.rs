@@ -223,14 +223,14 @@ impl Engine {
     pub(super) fn record_resume_arm(&mut self, view: ProcessViewId) {
         let Some(position) = self
             .view_table
-            .views
+            .views()
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
             return;
         };
-        let admission = self.view_table.views[position].view_admission();
-        let pid = self.view_table.views[position].pid();
+        let admission = self.view_table.views()[position].view_admission();
+        let pid = self.view_table.views()[position].pid();
         let exe = live_exe_identity(pid);
         let modules = self.snapshot_resume_modules(view);
         self.resume_arm.resume_arms.queue.insert(
@@ -354,7 +354,7 @@ impl Engine {
             }
             let Some(position) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .position(|candidate| candidate.id() == view)
             else {
@@ -364,15 +364,15 @@ impl Engine {
                 self.resume_arm.resume_arms.cursor = Some(view);
                 continue;
             };
-            let pid = self.view_table.views[position].pid();
+            let pid = self.view_table.views()[position].pid();
             if self.pressure_view_shielded(pid) {
                 // A pressure episode protects this pid: leave it alone
                 // and serve past it. The intent stays queued — the
                 // shield is transient, the owed arm is not lost.
                 continue;
             }
-            let admission = self.view_table.views[position].view_admission();
-            let same_process = self.view_table.views[position].still_the_same();
+            let admission = self.view_table.views()[position].view_admission();
+            let same_process = self.view_table.views()[position].still_the_same();
             let exe = live_exe_identity(pid);
             let modules = self.snapshot_resume_modules(view);
             let intent = self.resume_arm.resume_arms.queue.get(&view).cloned();

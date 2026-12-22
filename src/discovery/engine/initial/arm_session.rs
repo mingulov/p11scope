@@ -42,10 +42,10 @@ impl Engine {
         } else {
             None
         };
-        let retained_scope = self.inputs.scope.clone();
+        let retained_scope = self.inputs.scope().clone();
         let named = matches!(retained_scope, Scope::Pid(_));
         let scope = &retained_scope;
-        let admission = self.inputs.return_probe_admission.clone();
+        let admission = self.inputs.return_probe_admission().cloned();
         // 6.14 Option B: the kernel exe-identity read arms exactly when
         // the engine armed extensive mode under a Detailed policy;
         // a counter policy never forwards the bit even if the engine
@@ -154,7 +154,7 @@ impl Engine {
             if !self.module_only_active()
                 && let Some(view) = self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .find(|view| view.pid() == child.pid())
                     .map(ProcessView::id)
@@ -194,7 +194,7 @@ impl Engine {
             self.getter.begin_arming();
             if let Some(view) = self
                 .view_table
-                .views
+                .views()
                 .iter()
                 .find(|view| view.pid() == child.pid())
             {
@@ -445,7 +445,7 @@ impl Engine {
         // backlog, so slots the cleanup pass added count too; a stop,
         // staging or backlog failure already filed this subject above, so
         // the window stays unfiled then.
-        if !arm_failed && !matches!(self.inputs.scope, Scope::Pid(_)) {
+        if !arm_failed && !matches!(self.inputs.scope(), Scope::Pid(_)) {
             #[cfg(test)]
             let window_ms = self
                 .apply_knobs

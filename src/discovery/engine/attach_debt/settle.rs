@@ -160,7 +160,7 @@ impl Engine {
                 .map(|module| {
                     let live = self
                         .view_table
-                        .views
+                        .views()
                         .iter()
                         .find(|view| view.id() == module.scanned.view);
                     (
@@ -196,7 +196,7 @@ impl Engine {
             if debt.static_seeds.is_empty()
                 || !self
                     .view_table
-                    .views
+                    .views()
                     .iter()
                     .any(|candidate| candidate.id() == *view && candidate.still_the_same())
             {
@@ -258,7 +258,7 @@ impl Engine {
             return;
         }
         let mut due = Vec::new();
-        for view in &self.view_table.views {
+        for view in self.view_table.views() {
             if let Some(debt) = owed.get_mut(&view.id())
                 && debt.tail_request_owed
                 && view.still_the_same()
@@ -307,7 +307,7 @@ impl Engine {
         let getters_pending = self.getter_manifest_active();
         let requested: Vec<_> = self
             .view_table
-            .views
+            .views()
             .iter()
             .filter(|view| {
                 incomplete.contains(&view.id())

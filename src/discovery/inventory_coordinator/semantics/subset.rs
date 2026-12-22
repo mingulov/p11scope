@@ -465,7 +465,7 @@ pub(super) fn accept_retained_inputs(
     // Enabling that Engine path also requires incorporating its retained
     // claims/table latches here before preparing fresh semantic authority.
     let mut pins = engine.publish.pinned().clone();
-    let mut manifests = engine.inputs.manifests.clone();
+    let mut manifests = engine.inputs.manifests().to_vec();
     let mut accepted = BTreeSet::new();
     let mut refusals = inputs.refusals.clone();
     let scanned: Vec<_> = engine

@@ -327,8 +327,17 @@ impl CallerRegistry {
             return SealBatchProgress::Held;
         }
         let was_joint = record.feed.mode() == FeedMode::Joint;
-        let Some(reducer) = record.semantics.as_mut() else {
-            return SealBatchProgress::Held;
+        // An instance whose calls were all counted without details has no
+        // reducer and nothing staged, but its journal history still ends
+        // here. Holding it would block the commit of every process.
+        let mut unused;
+        let reducer = match record.semantics.as_mut() {
+            Some(reducer) => reducer,
+            None if record.feed.staged_len() == 0 => {
+                unused = EdgeSemantics::default();
+                &mut unused
+            }
+            None => return SealBatchProgress::Held,
         };
         let mut outer = NoSink;
         let (outcome, refused) = record.feed.apply_seal_batch(

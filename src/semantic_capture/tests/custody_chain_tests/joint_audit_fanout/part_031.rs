@@ -662,3 +662,52 @@ fn joint_machine_post_apply_refusal_rearms_and_next_quantum_publishes() {
         "the void of the keys open across the abandoned quantum is named: {subjects:?}"
     );
 }
+
+/// The process ends, and its last calls are published after its provider
+/// instance was retired: they are counted, but their key details are gone.
+/// The report says so, for this process, and the commit does not get stuck.
+#[test]
+fn calls_published_after_their_process_retired_are_named() {
+    use crate::inventory_semantics::JointServiceProgress;
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    let pid = std::process::id();
+    fixture.scene.push(pid, 0, "C_SignInit", 2);
+    fixture.scene.push(pid, 0, "C_SignUpdate", 3);
+    fixture.scene.push(pid, 0, "C_SignFinal", 4);
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let caller = coordinator
+        .registry()
+        .instance_semantic_edges()
+        .next()
+        .expect("the primed instance")
+        .caller;
+    coordinator
+        .registry_mut()
+        .retire_caller(caller, "process exited".into(), 0);
+    fixture.machine.begin_commit(true).unwrap();
+    let mut published = false;
+    for _ in 0..2_000 {
+        match fixture.service(64) {
+            Ok(JointServiceProgress::Published) => {
+                published = true;
+                break;
+            }
+            Ok(JointServiceProgress::Pending) => {}
+            Err(reason) => panic!("the commit must not refuse: {reason:?}"),
+        }
+    }
+    let named = watchdog_named_losses(&fixture);
+    assert!(
+        published,
+        "stuck in {:?}; {named:?}; {:?}",
+        fixture.machine.diagnostic_snapshot_for_test(),
+        watchdog_scope_gaps(&fixture)
+    );
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].0, Some(pid));
+    assert!(
+        named[0].1.starts_with("3 calls: "),
+        "{named:?}"
+    );
+}

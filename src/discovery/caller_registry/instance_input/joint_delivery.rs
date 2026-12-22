@@ -28,8 +28,17 @@ impl CallerRegistry {
         let caller = record.caller;
         let gap = batch.audited().failure().gap;
         let take_failed = batch.audited().failure().take_failed;
-        let Some(reducer) = record.semantics.as_mut() else {
-            return FailureBatchProgress::Held;
+        // An instance whose calls were all counted without details has no
+        // reducer and nothing staged, but its journal history still ends
+        // here. Holding it would block the commit of every process.
+        let mut unused;
+        let reducer = match record.semantics.as_mut() {
+            Some(reducer) => reducer,
+            None if record.feed.staged_len() == 0 => {
+                unused = crate::semantics_edge::EdgeSemantics::default();
+                &mut unused
+            }
+            None => return FailureBatchProgress::Held,
         };
         let mut outer = NoSink;
         let (outcome, refused) = record.feed.apply_failure_batch(

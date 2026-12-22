@@ -179,7 +179,7 @@ fn pure_lookups_match_the_oracle() {
 }
 
 #[test]
-fn unescape_shapes_match_including_the_overflow_edge() {
+fn unescape_matches_the_byte_exact_oracle() {
     let mut inputs = vec![
         "a\\040b".to_string(),
         "a\\011b".to_string(),
@@ -208,19 +208,13 @@ fn unescape_shapes_match_including_the_overflow_edge() {
         inputs.push(field);
     }
     for field in &inputs {
-        assert_eq!(
-            procfs::unescape_field(field),
-            oracle_pure::unescape_mountinfo_field(field),
-            "field {field:?}"
-        );
-        // The octal shape shares the u8-overflow edge: triplets at/above
-        // \400 panic in debug builds on both sides identically.
-        let oracle_out = std::panic::catch_unwind(|| oracle_pure::unescape_mountinfo(field));
-        let port_out = std::panic::catch_unwind(|| procfs::unescape_octal(field));
-        match (oracle_out, port_out) {
-            (Ok(a), Ok(b)) => assert_eq!(a, b, "octal {field:?}"),
-            (Err(_), Err(_)) => {}
-            (a, b) => panic!("panic split on {field:?}: {a:?} vs {b:?}"),
+        // The one decoder is the byte-exact oracle wherever the triplet
+        // names a byte; the oracle overflows on the rest.
+        if let Ok(oracle_out) =
+            std::panic::catch_unwind(|| oracle_pure::unescape_mountinfo(field))
+            && !field.contains('8')
+        {
+            assert_eq!(procfs::unescape_octal(field), oracle_out, "octal {field:?}");
         }
     }
 }

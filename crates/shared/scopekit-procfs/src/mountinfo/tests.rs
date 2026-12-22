@@ -7,23 +7,22 @@ const ROW: &str = "23 1 8:1 / / rw - ext4 /dev/sda1 rw\n";
 const OVERLAY: &str = "42 23 0:38 / /mnt/ovl rw,relatime - overlay overlay rw,relatime,lowerdir=/lo/a:/lo/b,upperdir=/up/upper,workdir=/wk/work\n";
 
 #[test]
-fn unescape_shapes_agree_on_kernel_escapes() {
+fn unescape_decodes_every_escape_that_names_a_byte() {
     for (escaped, plain) in [
         ("a\\040b", "a b"),
         ("a\\011b", "a\tb"),
         ("a\\012b", "a\nb"),
         ("a\\134b", "a\\b"),
-        ("/plain/path", "/plain/path"),
+        ("a\\043b", "a#b"),
+        ("a\\054b\\075c", "a,b=c"),
+        ("\\134040", "\\040"),
+        // Not a byte, or not a whole triplet: literal.
+        ("\\400", "\\400"),
+        ("\\888", "\\888"),
+        ("a\\1b", "a\\1b"),
     ] {
-        assert_eq!(unescape_field(escaped), plain);
-        assert_eq!(unescape_octal(escaped), PathBuf::from(plain));
+        assert_eq!(unescape_octal(escaped), PathBuf::from(plain), "{escaped:?}");
     }
-    // Only the octal shape decodes triplets the kernel never emits.
-    assert_eq!(unescape_field("\\055"), "\\055");
-    assert_eq!(unescape_octal("\\055"), PathBuf::from("-"));
-    // A backslash without three trailing digits stays literal in both.
-    assert_eq!(unescape_field("a\\1b"), "a\\1b");
-    assert_eq!(unescape_octal("a\\1b"), PathBuf::from("a\\1b"));
 }
 
 #[test]

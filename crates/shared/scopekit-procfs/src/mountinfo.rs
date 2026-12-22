@@ -5,8 +5,7 @@
 //!
 //! Ports the table lookups of `src/discovery/identity.rs`
 //! (`mount_super_options`, `mount_super_options_for_tmpfs_device`), the
-//! two octal-unescape shapes (`src/discovery/scan.rs`,
-//! `src/fanotify.rs`), the overlay row/layer readers of
+//! octal unescape, the overlay row/layer readers of
 //! `src/discovery/scan.rs`, the mount-identity pair of
 //! `src/fanotify.rs`, and the whole resumable mount-table read of
 //! `src/discovery/scan.rs` (`MountinfoProgress`, `MountinfoStep`,
@@ -26,24 +25,10 @@ mod pass;
 // Table lookups and unescape shapes.
 // ---------------------------------------------------------------------------
 
-/// Decode the four mountinfo octal escapes the kernel emits, in the
-/// `unescape_mountinfo_field` shape of `src/discovery/scan.rs`
-/// (`\040` space, `\011` tab, `\012` newline, `\134` backslash, in
-/// that order). Any other backslash sequence stays literal.
-pub fn unescape_field(field: &str) -> String {
-    field
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
-/// Decode mountinfo octal escapes in a mount-point field, byte-exact
-/// (the `unescape_mountinfo` shape of `src/fanotify.rs`): any
-/// `\NNN` octal triplet decodes to its byte, anything else stays
-/// literal. Unlike [`unescape_field`] this also decodes triplets the
-/// kernel never emits (e.g. `\055`); on kernel-emitted tables the two
-/// agree byte for byte (pinned by the differential tests).
+/// Decode the octal escapes of one mountinfo field, byte-exact: every
+/// `\NNN` triplet that names a byte decodes (the kernel writes space, tab,
+/// newline and backslash that way, and `#`, `,` and `=` in some fields),
+/// anything else stays literal.
 pub fn unescape_octal(field: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt;
     let mut out = Vec::with_capacity(field.len());
@@ -52,9 +37,9 @@ pub fn unescape_octal(field: &str) -> PathBuf {
     while index < bytes.len() {
         if bytes[index] == b'\\'
             && index + 3 < bytes.len()
-            && bytes[index + 1].is_ascii_digit()
-            && bytes[index + 2].is_ascii_digit()
-            && bytes[index + 3].is_ascii_digit()
+            && matches!(bytes[index + 1], b'0'..=b'3')
+            && matches!(bytes[index + 2], b'0'..=b'7')
+            && matches!(bytes[index + 3], b'0'..=b'7')
         {
             let value = (bytes[index + 1] - b'0') * 64
                 + (bytes[index + 2] - b'0') * 8
@@ -67,6 +52,11 @@ pub fn unescape_octal(field: &str) -> PathBuf {
         }
     }
     PathBuf::from(std::ffi::OsString::from_vec(out))
+}
+
+/// [`unescape_octal`] for a field compared as text.
+fn unescape_text(field: &str) -> String {
+    unescape_octal(field).to_string_lossy().into_owned()
 }
 
 /// One mountinfo row, as the kernel wrote it. A mount point is printed
@@ -200,7 +190,7 @@ fn overlay_row_for(mountinfo: &str, merged: &Path) -> Option<(String, String)> {
         if *fstype != "overlay" {
             continue;
         }
-        let mountpoint = unescape_field(mountpoint);
+        let mountpoint = unescape_text(mountpoint);
         let rest = match merged_str.strip_prefix(mountpoint.as_str()) {
             Some(rest) => rest,
             None => continue,
@@ -246,7 +236,7 @@ fn overlay_upperdir(super_opts: &str) -> Option<String> {
         .split(',')
         .find_map(|opt| opt.strip_prefix("upperdir="))
         .filter(|dir| !dir.is_empty())
-        .map(unescape_field)
+        .map(unescape_text)
 }
 
 /// The ordered `lowerdir` stack of an overlay row's super options,
@@ -279,13 +269,13 @@ fn overlay_lowerdirs(super_opts: &str) -> Option<Vec<String>> {
                 layers
                     .iter()
                     .filter(|layer| !layer.is_empty())
-                    .map(|layer| unescape_field(layer)),
+                    .map(|layer| unescape_text(layer)),
             );
         } else if let Some(dir) = opt.strip_prefix("lowerdir+=") {
             // fsconfig mounts print one lowerdir+= per layer, in kernel
             // order: each entry is one layer, never a colon stack.
             if !dir.is_empty() {
-                lowers.push(unescape_field(dir));
+                lowers.push(unescape_text(dir));
             }
         }
     }

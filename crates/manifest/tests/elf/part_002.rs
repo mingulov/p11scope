@@ -104,7 +104,7 @@ fn snapshot_reads_once_and_separates_data_from_attachable_hook() {
          void loader_hook(void) {}\n\
          int main(void) { loader_hook(); return (int)loader_state; }\n",
     );
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
 
     // Destroy the backing bytes after the snapshot. Every fact below must still
@@ -127,7 +127,7 @@ fn snapshot_reads_once_and_separates_data_from_attachable_hook() {
 fn interpreter_absence_and_malformed_nul_are_explicit() {
     let d = tmp("elf-interpreter-refusals");
     let shared = cc_so(&d, "no-interpreter", "int hook(void) { return 0; }\n");
-    let file = p11scope_manifest::identity::open_object(&shared).unwrap();
+    let file = scopekit_heldfile::open_object(&shared).unwrap();
     assert_eq!(ElfSnapshot::read(&file).unwrap().interpreter(), None);
 
     let exe = cc_exe(&d, "bad-interpreter", "int main(void) { return 0; }\n");
@@ -137,7 +137,7 @@ fn interpreter_absence_and_malformed_nul_are_explicit() {
     let size: usize = le_u64(&bytes, header.start + 32).try_into().unwrap();
     bytes[offset + size - 1] = b'X';
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let error = ElfSnapshot::read(&file).unwrap_err();
     assert!(error.contains("NUL"), "{error}");
 
@@ -147,7 +147,7 @@ fn interpreter_absence_and_malformed_nul_are_explicit() {
     let offset: usize = le_u64(&bytes, header.start + 8).try_into().unwrap();
     bytes[offset + 1] = 0;
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let error = ElfSnapshot::read(&file).unwrap_err();
     assert!(error.contains("embedded NUL"), "{error}");
 }
@@ -162,7 +162,7 @@ fn defined_symbol_refuses_undefined_duplicates_and_missing_names() {
          void *keep_undefined = (void *)never_defined;\n\
          void defined_hook(void) {}\n",
     );
-    let file = p11scope_manifest::identity::open_object(&shared).unwrap();
+    let file = scopekit_heldfile::open_object(&shared).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
     assert_eq!(snapshot.defined_symbol("never_defined").unwrap(), None);
     assert_eq!(snapshot.defined_symbol("missing_name").unwrap(), None);
@@ -185,7 +185,7 @@ fn defined_symbol_refuses_undefined_duplicates_and_missing_names() {
     }
     assert!(replacements >= 2, "both symbol tables must be patched");
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let error = ElfSnapshot::read(&file)
         .unwrap()
         .defined_symbol("dupe_one")
@@ -201,7 +201,7 @@ fn malformed_and_overflowing_program_header_ranges_are_refused() {
     let header = program_header(&bytes, elf::PT_INTERP, false);
     bytes[header.start + 8..header.start + 16].copy_from_slice(&u64::MAX.to_le_bytes());
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     assert!(ElfSnapshot::read(&file).is_err());
 
     let exe = cc_exe(&d, "overflow-range", "int main(void) { return 0; }\n");
@@ -210,7 +210,7 @@ fn malformed_and_overflowing_program_header_ranges_are_refused() {
     bytes[header.start + 8..header.start + 16].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
     bytes[header.start + 32..header.start + 40].copy_from_slice(&4_u64.to_le_bytes());
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     assert!(ElfSnapshot::read(&file).is_err());
 
     let exe = cc_exe(&d, "past-eof-range", "int main(void) { return 0; }\n");
@@ -219,7 +219,7 @@ fn malformed_and_overflowing_program_header_ranges_are_refused() {
     let past_end_size = bytes.len() as u64 + 1;
     bytes[header.start + 32..header.start + 40].copy_from_slice(&past_end_size.to_le_bytes());
     std::fs::write(&exe, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     assert!(
         ElfSnapshot::read(&file).is_err(),
         "a non-overflowing PT_LOAD range past EOF must be refused"
@@ -236,7 +236,7 @@ fn only_registry_exports_are_reported_with_usable_offsets() {
          unsigned long NSC_GetFunctionList(void **p){(void)p;return 0;}\n\
          unsigned long some_other_symbol(void){return 7;}\n",
     );
-    let file = p11scope_manifest::identity::open_object(&so).unwrap();
+    let file = scopekit_heldfile::open_object(&so).unwrap();
     let mut found = exports_matching(&file, REGISTRY).unwrap();
     found.sort();
     let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
@@ -267,7 +267,7 @@ fn entry_offset_is_the_custom_entry_symbol_in_both_linkages() {
     for (case, extra) in [("dynamic", &[] as &[&str]), ("static", &["-static"])] {
         let d = tmp(&format!("elf-entry-{case}"));
         let exe = cc_entry_exe(&d, "anchored", extra);
-        let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+        let file = scopekit_heldfile::open_object(&exe).unwrap();
         let entry = entry_file_offset(&file)
             .unwrap_or_else(|e| panic!("{case}: entry unreadable: {e}"))
             .unwrap_or_else(|| panic!("{case}: entry outside every loaded segment"));
@@ -290,7 +290,7 @@ fn entry_offset_is_the_custom_entry_symbol_in_both_linkages() {
 fn a_table_less_object_reports_no_registry_exports() {
     let d = tmp("elf-empty");
     let so = cc_so(&d, "plain", "int unrelated(void){return 1;}\n");
-    let file = p11scope_manifest::identity::open_object(&so).unwrap();
+    let file = scopekit_heldfile::open_object(&so).unwrap();
     assert!(exports_matching(&file, REGISTRY).unwrap().is_empty());
 }
 
@@ -298,7 +298,7 @@ fn a_table_less_object_reports_no_registry_exports() {
 fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
     let d = tmp("elf-abi");
     let lp64 = cc_so(&d, "lp64", "int hook(void) { return 0; }\n");
-    let file = p11scope_manifest::identity::open_object(&lp64).unwrap();
+    let file = scopekit_heldfile::open_object(&lp64).unwrap();
     assert_eq!(ElfSnapshot::read(&file).unwrap().abi(), ElfAbi::Lp64);
     assert_eq!(
         ElfSnapshot::read_with_reader(&file, |file, bytes, offset| { file.read_at(bytes, offset) })
@@ -330,7 +330,7 @@ fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
         status.success(),
         "the W7 test environment requires gcc -m32"
     );
-    let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
+    let file = scopekit_heldfile::open_object(&ilp32).unwrap();
     assert_eq!(ElfSnapshot::read(&file).unwrap().abi(), ElfAbi::Ilp32);
     assert_eq!(
         ElfSnapshot::read_with_reader(&file, |file, bytes, offset| { file.read_at(bytes, offset) })
@@ -345,7 +345,7 @@ fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
         bytes[4] = class;
         bytes[18..20].copy_from_slice(&machine.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let file = scopekit_heldfile::open_object(&path).unwrap();
         assert!(ElfSnapshot::read(&file).is_err(), "{name} must be refused");
     }
 
@@ -353,7 +353,7 @@ fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
     let mut bytes = std::fs::read(&lp64).unwrap();
     bytes[5] = 2;
     std::fs::write(&path, bytes).unwrap();
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     assert!(ElfSnapshot::read(&file).is_err());
 }
 
@@ -367,7 +367,7 @@ fn virtual_symbol_accepts_bss_but_requires_complete_load_memory_span() {
             "unsigned int loader_state;\nint main(void) { return (int)loader_state; }\n",
             bits,
         );
-        let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+        let file = scopekit_heldfile::open_object(&exe).unwrap();
         let snapshot = ElfSnapshot::read(&file).unwrap();
         assert_eq!(snapshot.abi(), abi);
         let address = snapshot
@@ -423,7 +423,7 @@ fn virtual_symbol_accepts_bss_but_requires_complete_load_memory_span() {
         }
         assert!(shortened);
         std::fs::write(&exe, bytes).unwrap();
-        let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+        let file = scopekit_heldfile::open_object(&exe).unwrap();
         assert_eq!(
             ElfSnapshot::read(&file)
                 .unwrap()
@@ -448,7 +448,7 @@ fn ilp32_interpreter_rejects_malformed_paths_and_program_headers() {
         .unwrap();
     let offset = u32::from_le_bytes(original[header + 4..header + 8].try_into().unwrap()) as usize;
     let size = u32::from_le_bytes(original[header + 16..header + 20].try_into().unwrap()) as usize;
-    let file = p11scope_manifest::identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
     assert_eq!(snapshot.abi(), ElfAbi::Ilp32);
     assert_eq!(
@@ -478,7 +478,7 @@ fn ilp32_interpreter_rejects_malformed_paths_and_program_headers() {
         assert_ne!(bytes, original);
         let path = d.join(case);
         std::fs::write(&path, bytes).unwrap();
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let file = scopekit_heldfile::open_object(&path).unwrap();
         assert!(ElfSnapshot::read(&file).is_err(), "accepted {case}");
     }
 }
@@ -488,7 +488,7 @@ fn non_elf_and_foreign_class_are_refused_with_a_named_reason() {
     let d = tmp("elf-refuse");
     let text = d.join("not-an-elf.so");
     std::fs::write(&text, b"#!/bin/sh\necho hi\n").unwrap();
-    let file = p11scope_manifest::identity::open_object(&text).unwrap();
+    let file = scopekit_heldfile::open_object(&text).unwrap();
     let error = exports_matching(&file, REGISTRY).unwrap_err();
     assert!(error.contains("ELF"), "{error}");
 
@@ -512,7 +512,7 @@ fn non_elf_and_foreign_class_are_refused_with_a_named_reason() {
         .map(|s| s.success())
         .unwrap_or(false);
     assert!(ok, "the W7 test environment requires gcc -m32");
-    let file = p11scope_manifest::identity::open_object(&d.join("m32.so")).unwrap();
+    let file = scopekit_heldfile::open_object(&d.join("m32.so")).unwrap();
     assert_eq!(
         exports_matching(&file, REGISTRY).unwrap()[0].0,
         "C_GetFunctionList"
@@ -523,7 +523,7 @@ fn non_elf_and_foreign_class_are_refused_with_a_named_reason() {
 
 /// Whole-file oracle: `(abi, exports)` from a retained snapshot.
 fn oracle_facts(path: &Path, wanted: &[&str]) -> Result<(ElfAbi, Vec<(String, u64)>), String> {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let snapshot = ElfSnapshot::read(&file)?;
     Ok((snapshot.abi(), snapshot.exports_matching(wanted)?))
 }
@@ -534,7 +534,7 @@ fn sparse_result(
     path: &Path,
     wanted: &[&str],
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64), String> {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     metered(|m| read_export_facts(&file, wanted, m))
 }
 
@@ -739,7 +739,7 @@ fn bounded_export_facts_map_no_more_than_the_reserved_file_length() {
 
     let d = tmp("elf-export-facts-bounded");
     let provider = cc_so(&d, "provider", provider_source());
-    let file = p11scope_manifest::identity::open_object(&provider).unwrap();
+    let file = scopekit_heldfile::open_object(&provider).unwrap();
     let reserved = file.metadata().unwrap().len();
     let ordinary = metered(|m| read_export_facts(&file, REGISTRY, m)).unwrap();
     assert_eq!(
@@ -834,7 +834,7 @@ fn export_facts_refuse_a_lying_dynstr_size_with_its_named_gap() {
         oracle_exports.is_empty(),
         "the unchecked walk still skips unreadable names"
     );
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&[], m)).unwrap();
     assert!(
         facts.exports.is_empty(),
@@ -883,7 +883,7 @@ fn export_facts_mmap_refuses_segment_past_eof() {
     // The mmap path refuses byte-identically (pre-fix: Ok with offsets past EOF).
     assert_sparse_matches_oracle(&path, REGISTRY);
     // The bounded twin shares the same refused core.
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let reserved = file.metadata().unwrap().len();
     assert_eq!(
         metered(|m| read_export_facts_bounded(&file, REGISTRY, reserved, m)).unwrap_err(),

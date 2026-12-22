@@ -3,49 +3,13 @@
 use super::mapping::parse_probed_maps_line;
 use super::*;
 use crate::maps::Device;
+use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, UnboundedProbeBudget};
+use sha2::{Digest as _, Sha256};
 use std::cell::Cell;
-
-/// `open_object_errno` preserves the open errno without changing the
-/// reason `open_object` reports for the same failure: a missing path
-/// carries its `ENOENT`, a directory carries no errno (a type
-/// refusal, never exhaustion), and a real object opens.
-#[test]
-fn open_object_errno_preserves_errno_with_identical_reasons() {
-    let missing = Path::new("/private/definitely-missing-p11scope-lib.so");
-    let plain = open_object(missing).unwrap_err();
-    let typed = open_object_errno(missing).unwrap_err();
-    assert_eq!(typed.reason, plain);
-    assert!(typed.reason.contains("open failed"), "{}", typed.reason);
-    assert_eq!(typed.errno, Some(libc::ENOENT));
-    let directory = open_object_errno(&std::env::temp_dir()).unwrap_err();
-    assert_eq!(directory.reason, "not a regular file");
-    assert_eq!(directory.errno, None);
-    assert!(open_object_errno(Path::new("/bin/sh")).is_ok());
-}
-
-/// `open_regular_errno` preserves the open errno without changing the
-/// reason `open_regular` reports for the same failure: a missing path
-/// carries its `ENOENT`, a directory carries no errno (a type
-/// refusal, never exhaustion), and a real object opens. The swap
-/// retired this forward's last in-tree callers, so the test pins the
-/// public entry directly.
-#[test]
-fn open_regular_errno_preserves_errno_with_identical_reasons() {
-    let missing = Path::new("/private/definitely-missing-p11scope-lib.so");
-    let plain = open_regular(missing).unwrap_err();
-    let typed = open_regular_errno(missing).unwrap_err();
-    assert_eq!(typed.reason, plain);
-    assert!(typed.reason.contains("open failed"), "{}", typed.reason);
-    assert_eq!(typed.errno, Some(libc::ENOENT));
-    let directory = open_regular_errno(&std::env::temp_dir()).unwrap_err();
-    assert_eq!(directory.reason, "not a regular file");
-    assert_eq!(directory.errno, None);
-    assert!(open_regular_errno(Path::new("/bin/sh")).is_ok());
-}
 
 #[test]
 fn retained_process_view_mount_table_controls_the_mapping_device() {
-    let file = open_object(Path::new("/bin/sh")).unwrap();
+    let file = scopekit_heldfile::open_object(Path::new("/bin/sh")).unwrap();
     let observer = mapping_file_key(&file).unwrap();
     let target_major = observer.device_major.saturating_add(1);
     let target_minor = observer.device_minor.saturating_add(1);
@@ -95,7 +59,7 @@ fn identity_pin_parses_from_reads_never_a_mapping() {
 
 #[test]
 fn the_missing_mount_classifier_matches_only_the_missing_mount_error() {
-    let file = open_object(Path::new("/bin/sh")).unwrap();
+    let file = scopekit_heldfile::open_object(Path::new("/bin/sh")).unwrap();
     let missing =
         mapping_file_key_in_mountinfo(&file, "999999 1 8:1 / /other rw - ext4 /dev/other rw\n")
             .expect_err("fixture table lacks the fd's mount");
@@ -111,42 +75,6 @@ fn the_missing_mount_classifier_matches_only_the_missing_mount_error() {
         "invalid mount device \"8\"",
     ] {
         assert!(!is_missing_mount_id_error(other), "{other}");
-    }
-}
-
-#[test]
-fn eof_probe_reads_one_byte_outside_any_allowance() {
-    let path = std::env::temp_dir().join(format!("p11scope-eof-probe-{}", std::process::id()));
-    std::fs::write(&path, b"abc").unwrap();
-    let file = open_object(&path).unwrap();
-    assert!(!eof_at(&file, 0).unwrap());
-    assert!(!eof_at(&file, 2).unwrap());
-    assert!(eof_at(&file, 3).unwrap());
-    assert!(eof_at(&file, 99).unwrap());
-    std::fs::remove_file(&path).unwrap();
-}
-
-#[test]
-fn an_early_zero_read_ends_the_read_as_an_empty_file() {
-    // No length comes from stat: a zero read is end-of-file by
-    // contract, so the read ends there (one call, no retry) with
-    // the empty bytes the reader reported.
-    let file = open_object(Path::new("/bin/sh")).unwrap();
-    let calls = Cell::new(0);
-    let result = read_object_bytes_with(&file, |_, bytes, _| {
-        let call = calls.get();
-        calls.set(call + 1);
-        if call == 0 { Ok(0) } else { Ok(bytes.len()) }
-    });
-
-    assert_eq!(calls.get(), 1, "end-of-file stops before a retry");
-    match result {
-        Ok(bytes) => assert!(
-            bytes.is_empty(),
-            "a first zero read reports an empty file, got {} bytes",
-            bytes.len()
-        ),
-        Err(error) => panic!("a first zero read ends the read: {error}"),
     }
 }
 
@@ -243,76 +171,6 @@ fn probe_tempfile(name: &str) -> (std::path::PathBuf, std::fs::File) {
     std::fs::write(&path, "p11scope-self-mapping-probe:page-one").unwrap();
     let file = std::fs::File::open(&path).unwrap();
     (dir, file)
-}
-
-/// The capped read stops past the cap however the file moves:
-/// a reader that extends the file to 50 GiB on its first call
-/// still retains exactly the cap, and the over-cap outcome names
-/// the growth instead of sizing from either stat.
-#[test]
-fn capped_read_stops_past_the_cap() {
-    use std::os::unix::fs::FileExt as _;
-    let (dir, _ro) = probe_tempfile("cap");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("probed.so"))
-        .unwrap();
-    let grown = Cell::new(false);
-    let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
-        if !grown.get() {
-            grown.set(true);
-            file.set_len(50 * 1024 * 1024 * 1024).unwrap();
-        }
-        file.read_at(bytes, offset)
-    };
-    match read_object_bytes_capped(&file, &mut reader, 1024 * 1024).unwrap() {
-        CappedRead::OverCap { prefix } => {
-            assert_eq!(prefix.len(), 1024 * 1024);
-            assert!(prefix.starts_with(b"p11scope-self-mapping-probe:page-one"));
-        }
-        CappedRead::Complete { .. } => panic!("a 50 GiB growth must not read complete"),
-    }
-}
-
-#[test]
-fn facts_reads_skip_the_identity_digest_while_identifying_reads_fill_it() {
-    // Facts and snapshot queries parse the retained bytes without
-    // identifying the file; hashing everything they touch costs a
-    // full extra pass, so the plain capped read carries no digest
-    // and only the digesting read fills one.
-    let dir = std::env::temp_dir().join("p11scope-digest-split-probe");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("probe");
-    std::fs::write(&path, b"p11scope digest split probe").unwrap();
-    let file = std::fs::File::open(&path).unwrap();
-    let mut reader =
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| file.read_at(bytes, offset);
-    match read_object_bytes_capped(&file, &mut reader, u64::MAX - 1).unwrap() {
-        CappedRead::Complete { digest, .. } => {
-            assert!(digest.is_none(), "facts reads carry no digest")
-        }
-        CappedRead::OverCap { .. } => panic!("a 25-byte file reads complete"),
-    }
-    let file = std::fs::File::open(&path).unwrap();
-    let mut reader =
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| file.read_at(bytes, offset);
-    match read_object_bytes_capped_with_digest(&file, &mut reader, u64::MAX - 1).unwrap() {
-        CappedRead::Complete {
-            data,
-            digest: Some(digest),
-        } => {
-            let mut expected = Sha256::new();
-            expected.update(&data);
-            assert_eq!(digest, <[u8; 32]>::from(expected.finalize()));
-        }
-        CappedRead::Complete { .. } => {
-            panic!("identifying reads fill the digest")
-        }
-        CappedRead::OverCap { .. } => panic!("a 25-byte file reads complete"),
-    }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 struct CountingBudget {
@@ -934,7 +792,7 @@ fn inspect_parse_refusals_name_the_unparseable_bytes() {
                 .unwrap_err();
         assert_eq!(error, expected, "{name}");
     }
-    let file = open_object(Path::new("/bin/sh")).unwrap();
+    let file = scopekit_heldfile::open_object(Path::new("/bin/sh")).unwrap();
     let inspected = inspect_file(&file).unwrap();
     let mut hasher = Sha256::new();
     hasher.update(std::fs::read("/bin/sh").unwrap());
@@ -944,36 +802,4 @@ fn inspect_parse_refusals_name_the_unparseable_bytes() {
         "a real object identifies with the digest of its bytes"
     );
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The constant table for the held-file ownership swap: every bound
-/// the forwarded whole-object read shares with its old body. The
-/// names, types and values are pinned on both sides — the crate's
-/// whole-read loop on one side, this crate's capped loop (which
-/// keeps its own interrupt bound) on the other — so a drift on
-/// either side fails here, not in a far-away read test.
-#[test]
-fn swapped_read_constants_match_the_shared_owner() {
-    let retained: u64 = scopekit_heldfile::MAX_RETAINED_OBJECT_BYTES;
-    assert_eq!(retained, 1024 * 1024 * 1024, "retained backstop");
-    let chunk: usize = scopekit_heldfile::READ_CHUNK_BYTES;
-    assert_eq!(chunk, 1024 * 1024, "read chunk");
-    let held_interrupts: u32 = scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
-    let capped_interrupts: u32 = crate::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
-    assert_eq!(held_interrupts, capped_interrupts, "interrupt bound agrees");
-    assert_eq!(capped_interrupts, 100, "interrupt bound value");
-}
-
-/// The probe-budget re-export is the shared type, not a twin: this
-/// compiles only when both names resolve to `scopekit_heldfile`
-/// (which re-exports `scopekit_credit::probe`).
-#[test]
-fn probe_budget_names_resolve_to_the_shared_crate_types() {
-    fn same_type<T>(_: T, _: T) {}
-    same_type(
-        UnboundedProbeBudget,
-        scopekit_heldfile::UnboundedProbeBudget,
-    );
-    fn same_trait<T: scopekit_heldfile::ProbeBudget + ?Sized>() {}
-    same_trait::<dyn ProbeBudget>();
 }

@@ -317,7 +317,7 @@ pub(crate) fn identity_of(
 /// identical; the helper passes an unbounded budget instead.
 pub(super) struct BudgetAdapter<'a>(pub(super) &'a mut CaptureWorkBudget);
 
-impl p11scope_manifest::identity::ProbeBudget for BudgetAdapter<'_> {
+impl scopekit_heldfile::ProbeBudget for BudgetAdapter<'_> {
     fn probe_expired(&mut self) -> bool {
         self.0.check_deadline_now().is_some()
     }

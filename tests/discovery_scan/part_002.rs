@@ -253,7 +253,7 @@ fn assert_legacy_shared_words(so: &Path, table: &ScannedTable, owner: ObjectKey)
         p11scope_manifest::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = p11scope_manifest::elf::exports_matching(
-        &p11scope_manifest::identity::open_object(so).unwrap(),
+        &scopekit_heldfile::open_object(so).unwrap(),
         &hooks.names(),
     )
     .unwrap()
@@ -589,7 +589,7 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
         p11scope_manifest::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = p11scope_manifest::elf::exports_matching(
-        &p11scope_manifest::identity::open_object(&so).unwrap(),
+        &scopekit_heldfile::open_object(&so).unwrap(),
         &hooks.names(),
     )
     .unwrap()

@@ -575,7 +575,7 @@ pub(super) fn stable_selection_maps_with_probe(
     identify_spent: &IdentifyBudget,
     current_maps: Vec<maps::MapEntry>,
 ) -> Result<Vec<maps::MapEntry>, ()> {
-    let file = identity::open_object(module_path).map_err(|_| ())?;
+    let file = scopekit_heldfile::open_object(module_path).map_err(|_| ())?;
     let current_key = file_key(&file).map_err(|_| ())?;
     let current_identity = validated_file_identity_with_probe(
         module_path,

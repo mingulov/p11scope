@@ -20,8 +20,9 @@
 //!   `Engine::start_file_learning` (first, before any arming step) and
 //!   its single production call site. Control: the gate predicate fails
 //!   a gate-less sample.
-use p11scope_manifest::identity::{KernelSelfMappingProbe, SelfMappingProbe, UnboundedProbeBudget};
+use p11scope_manifest::identity::{KernelSelfMappingProbe, SelfMappingProbe};
 use p11scope_manifest::maps::Device;
+use scopekit_heldfile::UnboundedProbeBudget;
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::io::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;

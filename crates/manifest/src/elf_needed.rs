@@ -36,15 +36,15 @@ pub fn needed_libraries(
     if len > MAX_BOUNDED_PROOF_BYTES {
         return needed_libraries_scattered(file, meter);
     }
-    match crate::identity::read_object_bytes_capped(
+    match scopekit_heldfile::read_object_bytes_capped(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         MAX_BOUNDED_PROOF_BYTES,
     )? {
-        crate::identity::CappedRead::Complete { data, .. } => {
+        scopekit_heldfile::CappedRead::Complete { data, .. } => {
             needed_libraries_from_bytes(&data, meter)
         }
-        crate::identity::CappedRead::OverCap { .. } => needed_libraries_scattered(file, meter),
+        scopekit_heldfile::CappedRead::OverCap { .. } => needed_libraries_scattered(file, meter),
     }
 }
 

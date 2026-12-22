@@ -611,6 +611,7 @@ dependencies = [
  "proc-macro2",
  "scopekit-cgroup",
  "scopekit-credit",
+ "scopekit-heldfile",
  "scopekit-hostenv",
  "scopekit-procfs",
  "scopekit-uprobe-multi",
@@ -633,6 +634,7 @@ dependencies = [
  "libloading 0.9.0",
  "p11scope-manifest",
  "pkcs11-module",
+ "scopekit-heldfile",
  "serde",
  "serde_json",
 ]
@@ -934,6 +936,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "p11scope-manifest",
+ "scopekit-heldfile",
 ]
 
 [[package]]

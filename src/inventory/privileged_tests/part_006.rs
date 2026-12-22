@@ -795,7 +795,8 @@ fn privileged_identity_kernel_multipass_reuse_lp64() -> Result<()> {
 /// offsets discovered from the installed provider's ELF.
 fn softhsm_joint_manifest(workload: &Workload) -> Result<std::path::PathBuf> {
     use anyhow::Context as _;
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
     let path = std::path::Path::new(softhsm());
     ensure!(path.exists(), "SoftHSM2 provider {} is missing", softhsm());

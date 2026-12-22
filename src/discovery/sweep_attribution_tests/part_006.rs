@@ -140,7 +140,7 @@ fn privileged_d4_btrfs_same_line_remap_backend_parity() {
     // identities come from file metadata, never the lexical maps device.
     let before_identity = map_files_identity(child.pid as u32, range.0, range.1).unwrap();
     assert_eq!(before_identity, a_identity);
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let a_pins: PinnedObjects = real_scan_pin(&path, Some(key), 0, &digest);
     let a_object = a_pins.pinned().next().expect("actual old-provider pin").id;
     assert_eq!(
@@ -356,7 +356,7 @@ fn privileged_d4_btrfs_deleted_mapping_backend_parity() {
         .expect("the child's actual executable mapping");
     assert_eq!(before[position].permissions, *b"r-xp");
     let key = ObjectKey::of(&before[position]);
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins: PinnedObjects = real_scan_pin(&path, Some(key), 0, &digest);
     let object = pins
         .pinned()
@@ -649,7 +649,7 @@ fn privileged_d4_btrfs_hardlink_alias_backend_parity() {
         copy_key, key,
         "the actual copy has its own lexical maps key"
     );
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins: PinnedObjects = real_scan_pin(&original_path, Some(key), 0, &digest);
     let pin = pins
         .pinned()

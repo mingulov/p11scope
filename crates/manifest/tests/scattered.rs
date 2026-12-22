@@ -8,8 +8,9 @@ use p11scope_manifest::elf::{
 };
 use p11scope_manifest::identity::{
     IdentityKind, ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
-    open_object, proof_gap_reason,
+    proof_gap_reason,
 };
+use scopekit_heldfile::open_object;
 use std::cell::Cell;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};

@@ -141,7 +141,7 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
     let copy_key = ObjectKey::of(copy_text);
     assert_eq!(ObjectKey::of(bound_data), key);
     assert_ne!(copy_key, key);
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins: PinnedObjects = real_scan_pin(&original_path, Some(key), 0, &digest);
     let pin = pins.pinned().next().expect("actual original-file pin");
     let object = pin.id;

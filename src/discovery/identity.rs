@@ -22,12 +22,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p11scope_manifest::elf::ElfAbi;
 use p11scope_manifest::identity::{
-    IdentityKind, InspectedObject, MappingFileKey, OpenObjectError, SelfMappedFallback,
-    fd_mount_id, inspect_file_with_reader_exporting, is_missing_mount_id_error,
-    mapping_file_key_in_mountinfo, open_object, open_object_errno, open_regular,
+    IdentityKind, InspectedObject, MappingFileKey, SelfMappedFallback, fd_mount_id,
+    inspect_file_with_reader_exporting, is_missing_mount_id_error, mapping_file_key_in_mountinfo,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_heldfile::{open_object, open_regular};
 
 use super::handle_table::{AcquireOutcome, DeferredReason, Filing, HandleTable, Held, TableHandle};
 use super::refresh_queue::RetirementProof;
@@ -192,19 +192,19 @@ fn synthetic_maps_padding(padding_bytes: usize) -> String {
     synthetic
 }
 
-/// A [`ProbeBudget`](p11scope_manifest::identity::ProbeBudget) that
+/// A [`ProbeBudget`](scopekit_heldfile::ProbeBudget) that
 /// counts the bytes the probe read while delegating every decision
 /// to the wrapped budget, so tests can assert how far the proof
 /// reached without changing any allowance.
 #[cfg(test)]
 struct RecordingProbeBudget<'a> {
-    inner: &'a mut dyn p11scope_manifest::identity::ProbeBudget,
+    inner: &'a mut dyn scopekit_heldfile::ProbeBudget,
     bytes: u64,
 }
 
 #[cfg(test)]
 impl<'a> RecordingProbeBudget<'a> {
-    fn new(inner: &'a mut dyn p11scope_manifest::identity::ProbeBudget) -> Self {
+    fn new(inner: &'a mut dyn scopekit_heldfile::ProbeBudget) -> Self {
         Self { inner, bytes: 0 }
     }
 
@@ -214,7 +214,7 @@ impl<'a> RecordingProbeBudget<'a> {
 }
 
 #[cfg(test)]
-impl p11scope_manifest::identity::ProbeBudget for RecordingProbeBudget<'_> {
+impl scopekit_heldfile::ProbeBudget for RecordingProbeBudget<'_> {
     fn probe_expired(&mut self) -> bool {
         self.inner.probe_expired()
     }
@@ -278,7 +278,7 @@ impl SelfMappingProbe for PaddedOverlayProbe {
     fn kernel_maps_key(
         &self,
         file: &std::fs::File,
-        budget: &mut dyn p11scope_manifest::identity::ProbeBudget,
+        budget: &mut dyn scopekit_heldfile::ProbeBudget,
     ) -> Option<ObjectKey> {
         use std::io::Read as _;
         use std::os::fd::AsRawFd as _;
@@ -504,7 +504,7 @@ impl PinnedObjects {
     /// copies test-input offsets without inspecting any ELF bytes.
     #[cfg(test)]
     pub(crate) fn prove_elf_function_starts_for_test(&mut self, elf_path: &Path) {
-        let file = p11scope_manifest::identity::open_object(elf_path).expect("the proof ELF opens");
+        let file = scopekit_heldfile::open_object(elf_path).expect("the proof ELF opens");
         let inspected =
             p11scope_manifest::identity::inspect_file(&file).expect("the proof ELF inspects");
         assert!(

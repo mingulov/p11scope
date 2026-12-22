@@ -18,9 +18,9 @@ use crate::elf_tables::{
     parse_raw_scan_shdrs, raw_scan_spans_within, raw_scan_spans_within_prefix,
     subtract_raw_zero_fill_projections,
 };
-use crate::io_capped::loop_read_capped_at;
 use object::elf;
 use object::read::elf::{FileHeader as _, ProgramHeader as _, SectionHeader as _};
+use scopekit_heldfile::loop_read_capped_at;
 
 /// Whether the raw-scan tables provably extend past `retention`
 /// bytes, from positioned header reads alone (64 bytes plus the
@@ -657,15 +657,15 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             return raw_scan_facts_from_ranged(&proof, wanted);
         }
     }
-    match crate::identity::read_object_bytes_capped(
+    match scopekit_heldfile::read_object_bytes_capped(
         file,
         |file, bytes, offset| reader(file, bytes, offset),
         retention,
     )? {
-        crate::identity::CappedRead::Complete { data, .. } => {
+        scopekit_heldfile::CappedRead::Complete { data, .. } => {
             raw_scan_facts_from_bytes_with_names(&data, wanted, None, meter)
         }
-        crate::identity::CappedRead::OverCap { prefix } => {
+        scopekit_heldfile::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table
             // the facts read already sits inside the retained prefix
             // (a sparse file with small tables): then the trailing

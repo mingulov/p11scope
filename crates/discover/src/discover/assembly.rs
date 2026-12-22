@@ -80,7 +80,7 @@ pub(super) fn interface_source(
 ) -> SurfaceSource {
     SurfaceSource::Interface {
         index,
-        raw_name_hex: name.raw.as_deref().map(identity::hex),
+        raw_name_hex: name.raw.as_deref().map(scopekit_heldfile::hex),
         name_lossy: name.lossy,
         name_error: name.error,
         flags,
@@ -97,7 +97,7 @@ pub(super) fn vendor_interface(
 ) -> VendorInterface {
     VendorInterface {
         index,
-        raw_name_hex: name.raw.as_deref().map(identity::hex),
+        raw_name_hex: name.raw.as_deref().map(scopekit_heldfile::hex),
         name_lossy: name.lossy,
         name_error: name.error,
         version: version.map(manifest_version),
@@ -277,7 +277,7 @@ impl ObjectTable {
 pub(super) fn unusable_file(reason: String, raw_path: &[u8]) -> Resolution {
     Resolution::UnusableFile {
         reason,
-        path_hex: identity::hex(raw_path),
+        path_hex: scopekit_heldfile::hex(raw_path),
     }
 }
 

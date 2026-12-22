@@ -1,7 +1,7 @@
 
 fn pinnable_null_manifest() -> Manifest {
     let path = "/bin/true";
-    let file = p11scope_manifest::identity::open_object(std::path::Path::new(path)).unwrap();
+    let file = scopekit_heldfile::open_object(std::path::Path::new(path)).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     let identity = p11scope_manifest::identity::inspect_file(&file)
         .unwrap()

@@ -357,7 +357,8 @@
     /// object pins when the table holds room, so trusted tests fail on
     /// budget behavior, never on identity mismatch.
     fn manifest_for_files(paths: &[PathBuf]) -> Manifest {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+        use scopekit_heldfile::open_object;
         let mut objects = Vec::new();
         let mut provenance = Vec::new();
         for (id, path) in paths.iter().enumerate() {

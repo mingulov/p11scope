@@ -102,7 +102,7 @@ fn object_resolve_charges_the_shared_identify_budget() {
     use std::os::unix::ffi::OsStrExt as _;
     let exe = small_owned_elf();
     let len = std::fs::metadata(&exe).unwrap().len();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
     let module_key = ObjectKey {
         device: Device { major: 8, minor: 1 },
@@ -159,7 +159,7 @@ fn object_resolve_charges_the_shared_identify_budget() {
 fn stable_selection_maps_charges_the_shared_identify_budget() {
     let exe = small_owned_elf();
     let len = std::fs::metadata(&exe).unwrap().len();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
     let identity = identity_and_key(&exe, &IdentifyBudget::default())
         .unwrap()
@@ -182,7 +182,7 @@ fn stable_selection_maps_charges_the_shared_identify_budget() {
 #[test]
 fn stable_selection_maps_retries_a_torn_snapshot() {
     let exe = small_owned_elf();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
     let identity = identity_and_key(&exe, &IdentifyBudget::default())
         .unwrap()
@@ -220,9 +220,9 @@ fn provenance_same_key_through_two_paths_charges_once() {
     let link = dir.join("link.so");
     let _ = std::fs::remove_file(&link);
     std::fs::hard_link(&exe, &link).unwrap();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
-    let link_file = identity::open_object(&link).unwrap();
+    let link_file = scopekit_heldfile::open_object(&link).unwrap();
     assert_eq!(file_key(&link_file).unwrap(), key);
     let budget = IdentifyBudget::default();
     validated_provenance_identity(&exe, &file, key, &budget).unwrap();
@@ -273,7 +273,7 @@ fn loaded_module_key_recheck_uses_the_shared_budget() {
     let entry: libloading::Symbol<unsafe extern "C" fn()> =
         unsafe { lib.get(b"p11scope_discover_small_owned_entry\0") }.expect("owned entry symbol");
     let len = std::fs::metadata(&exe).unwrap().len();
-    let module_file = identity::open_object(&exe).unwrap();
+    let module_file = scopekit_heldfile::open_object(&exe).unwrap();
     let module_file_key = file_key(&module_file).unwrap();
     let module_identity = identity_and_key(&exe, &IdentifyBudget::default())
         .unwrap()
@@ -333,7 +333,7 @@ fn loaded_module_key_reports_invalid_snapshot_before_export_absence() {
         inode: module_key.inode,
         raw_path: Some(b"/definitely-not-reachable/provider.so".to_vec()),
     };
-    let module_file = identity::open_object(&small_owned_elf()).unwrap();
+    let module_file = scopekit_heldfile::open_object(&small_owned_elf()).unwrap();
     let valid = vec![provider];
     let load = |exports, entries: &[maps::MapEntry]| {
         let index = validated_map_index(entries)?;
@@ -567,7 +567,7 @@ fn small_owned_elf_stays_pinnable() {
         "the fixture must stay small under any profile: {len} bytes"
     );
     assert_eq!(path, small_owned_elf());
-    let file = identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let inspected = identity::inspect_file(&file).unwrap();
     assert!(inspected.identity.reusable);
 }
@@ -744,7 +744,7 @@ fn loaded_split_probe_error_refuses() {
 #[test]
 fn validated_split_probe_equal_keys_accept_without_probing() {
     let exe = small_owned_elf();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
     let probe = FakeSelfMappingProbe::new(true, None);
     let mut budget = UnboundedProbeBudget;
@@ -767,7 +767,7 @@ fn validated_split_probe_equal_keys_accept_without_probing() {
 #[test]
 fn validated_split_probe_overlay_match_accepts_a_split_maps_key() {
     let exe = small_owned_elf();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let probe = FakeSelfMappingProbe::new(true, Some(split_maps_key()));
     let mut budget = UnboundedProbeBudget;
     // `expected` is the maps rendering (backing) while the fd resolves
@@ -790,7 +790,7 @@ fn validated_split_probe_overlay_match_accepts_a_split_maps_key() {
 #[test]
 fn validated_split_probe_mismatch_keeps_todays_message() {
     let exe = small_owned_elf();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     for probe in [
         FakeSelfMappingProbe::new(true, Some(wrong_key())),
         FakeSelfMappingProbe::new(false, Some(split_maps_key())),
@@ -865,7 +865,7 @@ fn identity_inspection_stays_on_the_opened_inode_after_retarget() {
     let original = small_owned_elf();
     let replacement = Path::new("/bin/true");
     std::os::unix::fs::symlink(&original, &link).unwrap();
-    let file = identity::open_object(&link).unwrap();
+    let file = scopekit_heldfile::open_object(&link).unwrap();
     let key = file_key(&file).unwrap();
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(replacement, &link).unwrap();

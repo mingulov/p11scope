@@ -11,7 +11,8 @@ use p11scope_ebpf_common::{
     CallStart, EVIDENCE_CELLS, Event, ImageIdentity, RvKey, SlotStats, StartKey, event_type,
 };
 use p11scope_manifest::elf::ElfSnapshot;
-use p11scope_manifest::identity::{mapping_file_key, open_object};
+use p11scope_manifest::identity::mapping_file_key;
+use scopekit_heldfile::open_object;
 use p11scope_manifest::maps::{Device, ObjectKey};
 use sha2::{Digest as _, Sha256};
 use std::io::{Read as _, Write as _};

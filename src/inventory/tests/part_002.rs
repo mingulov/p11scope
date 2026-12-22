@@ -119,7 +119,7 @@ fn inventory_prearm_mapped_renders_terminal_watch() {
         row["path"].as_str().unwrap(),
         lifecycle.provider.to_string_lossy()
     );
-    let file = p11scope_manifest::identity::open_object(&lifecycle.provider).unwrap();
+    let file = scopekit_heldfile::open_object(&lifecycle.provider).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     assert_eq!(
         row["identity"]["device"]["major"].as_u64(),
@@ -267,7 +267,7 @@ fn inventory_prearm_replacement_reports_change() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let file = p11scope_manifest::identity::open_object(&lifecycle.provider).unwrap();
+    let file = scopekit_heldfile::open_object(&lifecycle.provider).unwrap();
     let old_ino = p11scope_manifest::identity::mapping_file_key(&file)
         .unwrap()
         .inode;

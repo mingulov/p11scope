@@ -38,7 +38,8 @@ struct InitFixture {
 
 impl InitFixture {
     fn new() -> Self {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+        use scopekit_heldfile::open_object;
         let path = crate::discovery::identity::test_fixture::small_owned_object();
         let file = open_object(path).unwrap();
         let inspected = inspect_file(&file).unwrap();

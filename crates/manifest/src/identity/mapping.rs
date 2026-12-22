@@ -8,9 +8,9 @@ use super::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
 #[cfg(feature = "identify")]
 use super::{ProbeBudget, SelfMappingProbe};
 #[cfg(feature = "identify")]
-use crate::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
-#[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
+#[cfg(feature = "identify")]
+use scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
 #[cfg(feature = "identify")]
 use std::os::fd::AsRawFd as _;
 

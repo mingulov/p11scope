@@ -520,17 +520,18 @@ impl PinOutcome {
     /// Classifies a library-open failure: handle exhaustion waits,
     /// an open under a dead view is gone, everything else is missing
     /// evidence — each with today's reason, byte-identical.
-    pub(super) fn for_open_object_error(view: &ProcessView, error: OpenObjectError) -> Self {
-        if error
-            .errno
-            .is_some_and(crate::fd_budget::is_handle_exhaustion_errno)
-        {
-            return Self::wait(WaitCause::HandleExhaustion, error.reason);
+    pub(super) fn for_open_object_error(
+        view: &ProcessView,
+        reason: String,
+        errno: Option<i32>,
+    ) -> Self {
+        if errno.is_some_and(crate::fd_budget::is_handle_exhaustion_errno) {
+            return Self::wait(WaitCause::HandleExhaustion, reason);
         }
         if !view.still_the_same() {
-            return Self::gone(error.reason);
+            return Self::gone(reason);
         }
-        Self::unproven(UnprovenCause::OpenFailed, error.reason)
+        Self::unproven(UnprovenCause::OpenFailed, reason)
     }
 
     /// A mapping identity that could not be read from the held fd.

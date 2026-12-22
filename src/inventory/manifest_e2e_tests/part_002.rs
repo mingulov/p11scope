@@ -438,7 +438,8 @@ const SCALE_MIN_SURFACE: usize = 60;
 /// headline cell). Writes the manifest to `out` and returns the
 /// resolved function count.
 fn full_surface_manifest(module: &str, out: &Path) -> Result<usize> {
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
     let path = Path::new(module);
     let file = open_object(path).map_err(anyhow::Error::msg)?;

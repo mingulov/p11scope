@@ -15,7 +15,8 @@ use p11scope_ebpf_common::{
     instance, journal_marker,
 };
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
-use p11scope_manifest::identity::{mapping_file_key, open_object};
+use p11scope_manifest::identity::mapping_file_key;
+use scopekit_heldfile::open_object;
 use p11scope_manifest::maps::{Device, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Write as _};

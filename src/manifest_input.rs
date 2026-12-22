@@ -5,8 +5,8 @@
 //! Structural validation lives in `p11scope_manifest::validate` and is
 //! re-exported here, so writer and reader check identical predicates.
 
-use p11scope_manifest::identity::open_regular;
 use p11scope_manifest::manifest::*;
+use scopekit_heldfile::open_regular;
 use std::io::Read as _;
 use std::path::Path;
 

@@ -43,7 +43,7 @@ fn build_module(dir: &Path) -> PathBuf {
 }
 
 fn provenance_for(path: &Path) -> ProvenanceObject {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     ProvenanceObject {
         path: path.display().to_string(),

@@ -503,7 +503,7 @@ fn identify_reads_share_one_cumulative_byte_budget() {
     // keeps its partial debit.
     budget.spent.set(MAX_TOTAL_OBJECT_BYTES - 10);
     let third = copied_owned_elf("identify-third");
-    let third_file = identity::open_object(&third).unwrap();
+    let third_file = scopekit_heldfile::open_object(&third).unwrap();
     let third_key = file_key(&third_file).unwrap();
     let error = validated_identity(&third, third_key, &budget).unwrap_err();
     assert_eq!(
@@ -543,7 +543,7 @@ fn exact_total_budget_ends_at_eof_instead_of_refusing() {
 #[test]
 fn failed_partial_first_identification_stays_uncharged() {
     let third = copied_owned_elf("twin-third");
-    let third_file = identity::open_object(&third).unwrap();
+    let third_file = scopekit_heldfile::open_object(&third).unwrap();
     let third_key = file_key(&third_file).unwrap();
     let budget = IdentifyBudget::default();
     budget.spent.set(MAX_TOTAL_OBJECT_BYTES - 10);
@@ -579,7 +579,7 @@ fn failed_partial_first_identification_stays_uncharged() {
 fn split_identity_recheck_under_maps_key_is_free() {
     let exe = small_owned_elf();
     let len = std::fs::metadata(&exe).unwrap().len();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let fd_key = file_key(&file).unwrap();
     let probe = FakeSelfMappingProbe::new(true, Some(split_maps_key()));
     let mut budget = UnboundedProbeBudget;
@@ -605,7 +605,7 @@ fn failed_parse_does_not_charge_the_key() {
     let path = dir.join("note.bin");
     std::fs::write(&path, b"this is not an ELF object").unwrap();
     let len = std::fs::metadata(&path).unwrap().len();
-    let file = identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let key = file_key(&file).unwrap();
     let budget = IdentifyBudget::default();
     validated_identity(&path, key, &budget).unwrap_err();
@@ -676,11 +676,11 @@ fn recheck_of_a_charged_key_grown_to_fifty_gigabytes_refuses_fast() {
 fn provenance_reads_share_the_identify_budget() {
     let exe = small_owned_elf();
     let len = std::fs::metadata(&exe).unwrap().len();
-    let file = identity::open_object(&exe).unwrap();
+    let file = scopekit_heldfile::open_object(&exe).unwrap();
     let key = file_key(&file).unwrap();
     let other = copied_owned_elf("prov-other");
     let other_len = std::fs::metadata(&other).unwrap().len();
-    let other_file = identity::open_object(&other).unwrap();
+    let other_file = scopekit_heldfile::open_object(&other).unwrap();
     let other_key = file_key(&other_file).unwrap();
     let budget = IdentifyBudget::default();
     validated_identity(&exe, key, &budget).unwrap();
@@ -698,7 +698,7 @@ fn provenance_reads_share_the_identify_budget() {
     );
     budget.spent.set(MAX_TOTAL_OBJECT_BYTES - 10);
     let third = copied_owned_elf("prov-third");
-    let third_file = identity::open_object(&third).unwrap();
+    let third_file = scopekit_heldfile::open_object(&third).unwrap();
     let third_key = file_key(&third_file).unwrap();
     let error = validated_provenance_identity(&third, &third_file, third_key, &budget).unwrap_err();
     assert_eq!(
@@ -776,7 +776,7 @@ fn selection_snapshots_charge_the_shared_identify_budget() {
     let lib = unsafe { Library::new(&provider) }.unwrap();
     let memory = ProcessMemory::open().unwrap();
     let len = std::fs::metadata(&provider).unwrap().len();
-    let module_file = identity::open_object(&provider).unwrap();
+    let module_file = scopekit_heldfile::open_object(&provider).unwrap();
     let module_file_key = file_key(&module_file).unwrap();
     let module_identity = identity_and_key(&provider, &IdentifyBudget::default())
         .unwrap()

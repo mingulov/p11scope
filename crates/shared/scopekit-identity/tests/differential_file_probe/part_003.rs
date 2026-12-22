@@ -82,7 +82,7 @@ fn check_seams_accept_match_and_name_mismatch() {
 fn live_manifest_agrees_on_probe_outcomes() {
     let (path, file) = probe_tempfile("live-manifest");
     // The live manifest probe renders this file; the crate agrees.
-    let mut live_budget = p11scope_manifest::identity::UnboundedProbeBudget;
+    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
     let live = p11scope_manifest::identity::kernel_maps_key_for(&file, &mut live_budget)
         .expect("live render");
     let mut budget = UnboundedProbeBudget;
@@ -101,7 +101,7 @@ fn live_manifest_agrees_on_probe_outcomes() {
         inode: live.inode,
     };
     let mut budget = UnboundedProbeBudget;
-    let mut live_budget = p11scope_manifest::identity::UnboundedProbeBudget;
+    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
     assert!(unresolved_fd_matches_maps(&file, key, key, &mut budget));
     assert!(p11scope_manifest::identity::opened_file_matches_maps(
         &file,

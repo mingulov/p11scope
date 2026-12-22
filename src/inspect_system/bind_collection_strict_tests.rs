@@ -23,7 +23,7 @@ fn pinned_fixture() -> (
     let object = pins
         .id_for_scanned(&module, module.key, &module.path)
         .expect("the fixture pin resolves");
-    let file = p11scope_manifest::identity::open_object(std::path::Path::new(&module.path))
+    let file = scopekit_heldfile::open_object(std::path::Path::new(&module.path))
         .expect("the fixture opens");
     let inspected = p11scope_manifest::identity::inspect_file(&file).expect("the fixture inspects");
     (module, pins, object, inspected.executable_ranges)
@@ -426,7 +426,7 @@ fn bind_gap_with_marker_pathname_surfaces_as_skipped_and_partial() {
     std::fs::create_dir_all(&marker_dir).unwrap();
     let dest = marker_dir.join("libmarker-probe.so");
     std::fs::copy(source, &dest).unwrap();
-    let file = p11scope_manifest::identity::open_object(&dest).expect("marker copy opens");
+    let file = scopekit_heldfile::open_object(&dest).expect("marker copy opens");
     let mapping = p11scope_manifest::identity::mapping_file_key(&file).expect("marker copy keys");
     let key = ObjectKey {
         device: Device {

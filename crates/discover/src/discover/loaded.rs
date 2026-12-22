@@ -133,7 +133,7 @@ pub(super) fn validated_identity_with_probe(
     budget: &mut dyn ProbeBudget,
     identify_spent: &IdentifyBudget,
 ) -> Result<ObjectIdentity, String> {
-    let file = identity::open_object(path)
+    let file = scopekit_heldfile::open_object(path)
         .map_err(|e| format!("cannot open {} for reuse: {e}", path.display()))?;
     validated_file_identity_with_probe(path, &file, expected, probe, budget, identify_spent)
 }
@@ -142,7 +142,7 @@ pub(super) fn identity_and_key(
     path: &Path,
     identify_spent: &IdentifyBudget,
 ) -> Result<(ObjectKey, ObjectIdentity), String> {
-    let file = identity::open_object(path)
+    let file = scopekit_heldfile::open_object(path)
         .map_err(|e| format!("cannot open {} for reuse: {e}", path.display()))?;
     let key = file_key(&file)?;
     let identity = validated_file_identity(path, &file, key, identify_spent)?;
@@ -199,7 +199,7 @@ pub(super) fn budgeted_reader_for(
         // Probe EOF before spending allowance (the reader contract):
         // the terminating call needs zero bytes, so an exactly-spent
         // span or total ends the read instead of refusing it.
-        if identity::eof_at(file, offset)? {
+        if scopekit_heldfile::eof_at(file, offset)? {
             return Ok(0);
         }
         if let Some(charged) = budget.charged_bytes(&key) {

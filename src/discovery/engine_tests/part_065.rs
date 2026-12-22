@@ -142,7 +142,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
     std::fs::copy("/bin/sh", &first).unwrap();
     std::fs::copy("/bin/sh", &intended).unwrap();
     let as_module = |path: &Path| {
-        let file = p11scope_manifest::identity::open_object(path).unwrap();
+        let file = scopekit_heldfile::open_object(path).unwrap();
         let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         ScannedModule {
             table_decode_attempted: false,
@@ -213,7 +213,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
     }
 
     let opened = |path: &Path| {
-        let file = p11scope_manifest::identity::open_object(path).unwrap();
+        let file = scopekit_heldfile::open_object(path).unwrap();
         let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
         (mapping, inspected)

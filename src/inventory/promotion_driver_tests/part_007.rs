@@ -342,7 +342,8 @@ fn hold_rediscloses_settlement_after_terminal_commit_applies_calls() {
     use crate::semantic_capture::{Endpoint, RoutedCall, TickOutcome, TickReport};
     use p11scope_ebpf_common::instance::STAMP_VALID;
     use p11scope_ebpf_common::{Event, InstanceStamp, capture};
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::{
         Acquisition, FunctionRecord, Manifest, ObjectRecord, ProvenanceObject, Resolution, SCHEMA,
         SurfaceRecord, SurfaceSource, Version, WalkOutcome,

@@ -223,7 +223,7 @@ fn read_object_bytes_with_inner(
     Ok((data, digest.map(|running| running.finalize().into())))
 }
 
-fn read_error(kind: ReadKind, reason: String) -> ReadError {
+pub(crate) fn read_error(kind: ReadKind, reason: String) -> ReadError {
     ReadError { kind, reason }
 }
 

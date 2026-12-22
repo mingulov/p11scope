@@ -114,12 +114,11 @@
             },
             "mapped open [dead] is gone"
         );
-        let object = |errno: Option<i32>| OpenObjectError {
-            reason: "open failed: probe".into(),
-            errno,
+        let object = |errno: Option<i32>| {
+            PinOutcome::for_open_object_error(&live, "open failed: probe".into(), errno)
         };
         assert_eq!(
-            PinOutcome::for_open_object_error(&live, object(Some(libc::EMFILE))),
+            object(Some(libc::EMFILE)),
             PinOutcome::Wait {
                 cause: WaitCause::HandleExhaustion,
                 retry: RetryOwner::ViewRescan,
@@ -128,7 +127,7 @@
             "object open [exhausted] waits"
         );
         assert_eq!(
-            PinOutcome::for_open_object_error(&live, object(Some(libc::EACCES))),
+            object(Some(libc::EACCES)),
             PinOutcome::Unproven {
                 cause: UnprovenCause::OpenFailed,
                 reason: "open failed: probe".into(),
@@ -136,7 +135,7 @@
             "object open [live] is missing evidence"
         );
         assert_eq!(
-            PinOutcome::for_open_object_error(&dead, object(None)),
+            PinOutcome::for_open_object_error(&dead, "open failed: probe".into(), None),
             PinOutcome::Gone {
                 evidence: ExitEvidence::ProcessGenerationExited,
                 reason: "open failed: probe".into(),

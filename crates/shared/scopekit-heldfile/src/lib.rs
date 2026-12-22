@@ -47,12 +47,16 @@
 //! keeps its shape.)
 
 pub mod budget;
+pub mod capped;
 pub mod hash;
 pub mod open;
 pub mod read;
 pub mod rooted;
 
 pub use budget::{ProbeBudget, UnboundedProbeBudget};
+pub use capped::{
+    CappedRead, loop_read_capped_at, read_object_bytes_capped, read_object_bytes_capped_with_digest,
+};
 pub use hash::hex;
 pub use open::{OpenError, OpenKind, open_object, open_regular};
 pub use read::{
@@ -112,6 +116,13 @@ impl Display for HeldError {
 }
 
 impl std::error::Error for HeldError {}
+
+/// Callers that report reasons as text take them through `?`.
+impl From<HeldError> for String {
+    fn from(error: HeldError) -> Self {
+        error.reason().to_owned()
+    }
+}
 
 impl From<OpenError> for HeldError {
     fn from(error: OpenError) -> Self {

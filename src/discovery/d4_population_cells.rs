@@ -105,9 +105,8 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
     );
 
     let watched_digest =
-        p11scope_manifest::identity::hex(&Sha256::digest(std::fs::read(&watched_path).unwrap()));
-    let plain_digest =
-        p11scope_manifest::identity::hex(&Sha256::digest(std::fs::read(&plain_path).unwrap()));
+        scopekit_heldfile::hex(&Sha256::digest(std::fs::read(&watched_path).unwrap()));
+    let plain_digest = scopekit_heldfile::hex(&Sha256::digest(std::fs::read(&plain_path).unwrap()));
     let mut pins: PinnedObjects =
         real_scan_pin(&watched_path, Some(watched_key), 0, &watched_digest);
     let skipped = pins.absorb(real_scan_pin(

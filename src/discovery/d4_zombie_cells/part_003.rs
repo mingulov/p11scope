@@ -671,7 +671,7 @@ fn privileged_d4_btrfs_zombie_cold_admission_backend_parity() {
         .expect("required kernel identity capability; refusal cannot qualify");
     let btf = aya::Btf::from_sys_fs().expect("readable host BTF");
     let digest =
-        p11scope_manifest::identity::hex(&Sha256::digest(std::fs::read(&held_path).unwrap()));
+        scopekit_heldfile::hex(&Sha256::digest(std::fs::read(&held_path).unwrap()));
     let pins: PinnedObjects = real_scan_pin(&held_path, Some(key), 0, &digest);
     let object = pins.pinned().next().expect("actual held-file pin").id;
     let (userspace_index, refused) = KnownKeyIndex::build(

@@ -27,7 +27,7 @@ pub(crate) fn open_view_object_cached(
 ) -> Result<(std::fs::File, ObjectKey), String> {
     open_view_object_with(
         view,
-        |_: &crate::process::ViewFilesystem<'_>| open_regular(path),
+        |_: &crate::process::ViewFilesystem<'_>| open_regular(path).map_err(String::from),
         mounts,
         budget,
     )

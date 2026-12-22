@@ -101,7 +101,7 @@ pub(crate) fn discovery_json(engine: &Engine) -> serde_json::Value {
 }
 
 pub(crate) fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     p11scope_manifest::maps::ObjectKey {
         device: p11scope_manifest::maps::Device {

@@ -22,8 +22,8 @@ use crate::elf::{
     section0_location, table_bounds_from_header,
 };
 use crate::elf_hash::{HashReads, ProofMeter};
-use crate::io_capped::loop_read_capped_at;
 use object::elf;
+use scopekit_heldfile::loop_read_capped_at;
 use std::os::unix::fs::MetadataExt as _;
 
 // The walks live in `ranged_walk`; the re-export keeps every

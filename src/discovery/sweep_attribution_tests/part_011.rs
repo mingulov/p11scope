@@ -61,7 +61,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
     let pid = ready.mapping.tgid;
     let worker = ready.mapping.tid;
     let creator = ready.creator;
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let before_maps = observation.maps(&ready);
     let before_line = before_maps
         .iter()

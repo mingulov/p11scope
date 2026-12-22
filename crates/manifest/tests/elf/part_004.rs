@@ -261,7 +261,7 @@ fn decoy_dynsym_section_doubts_while_the_loader_exports() {
 }
 
 fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let snapshot = ElfSnapshot::read(&file)?;
     metered(|m| snapshot.raw_scan_facts(wanted, m))
 }
@@ -271,7 +271,7 @@ fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, Stri
 /// or byte-identical errors. Any fast-path doubt falls back to the
 /// contiguous read, so a mismatch is a mirror bug, never a verdict.
 fn assert_raw_scan_matches_oracle(path: &Path, wanted: &[&str]) {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let seen = metered(|m| read_raw_scan_facts_bounded(&file, wanted, u64::MAX, m));
     match (raw_scan_oracle(path, wanted), seen) {
         (Ok(expected), Ok(seen)) => {
@@ -316,7 +316,7 @@ fn raw_scan_fast_path_matches_snapshot_on_provider_and_system_objects() {
         .map(|status| status.success())
         .unwrap_or(false);
     assert!(ok, "the W7 test environment requires gcc -m32");
-    let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
+    let file = scopekit_heldfile::open_object(&ilp32).unwrap();
     let facts = metered(|m| read_raw_scan_facts_bounded(&file, REGISTRY, u64::MAX, m)).unwrap();
     assert_eq!(facts.abi, ElfAbi::Ilp32);
     assert_raw_scan_matches_oracle(&ilp32, REGISTRY);
@@ -367,7 +367,7 @@ fn raw_scan_fast_path_reads_tables_not_files() {
         expected,
         "trailing zeros are provably irrelevant"
     );
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let mut moved = 0u64;
     let seen = metered(|m| {
         read_raw_scan_facts_bounded_with_reader(
@@ -406,13 +406,13 @@ fn many_exports_wanted(count: usize) -> Vec<String> {
 fn assert_all_distinct_exports_returned(path: &Path, count: usize) {
     let wanted = many_exports_wanted(count);
     let borrowed: Vec<&str> = wanted.iter().map(String::as_str).collect();
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
     let mut index = snapshot.exports_matching(&borrowed).unwrap();
     index.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let names: Vec<&str> = index.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, borrowed, "snapshot API returns all {count}");
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let mut direct = p11scope_manifest::elf::exports_matching(&file, &borrowed).unwrap();
     direct.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(direct, index, "file API agrees with the snapshot API");
@@ -501,18 +501,18 @@ fn exports_matching_refuses_duplicate_floods_loudly() {
     std::fs::copy(&provider, &path).unwrap();
     let name = duplicate_dynsym_tail(&path, 19);
     let wanted = [&*name];
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     assert_eq!(
         p11scope_manifest::elf::exports_matching(&file, &wanted).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
     assert_eq!(
         snapshot.exports_matching(&wanted).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     assert_eq!(
         metered(|m| p11scope_manifest::elf::exports_matching_bounded(&file, &wanted, m))
             .unwrap_err(),
@@ -590,7 +590,7 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
         let name = duplicate_dynsym_tail(&path, copies);
         let wanted = [&*name];
         assert_raw_scan_matches_oracle(&path, &wanted);
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let file = scopekit_heldfile::open_object(&path).unwrap();
         let seen = metered(|m| read_raw_scan_facts_bounded(&file, &wanted, u64::MAX, m));
         if copies == 15 {
             assert_eq!(seen.unwrap().exports.len(), 16, "16 twins kept");

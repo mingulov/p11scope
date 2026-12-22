@@ -113,7 +113,7 @@ fn privileged_d4_btrfs_live_thread_private_files_backend_parity() {
     for line in &fixture_lines {
         assert_eq!(ObjectKey::of(line), key, "actual Btrfs maps-key collision");
     }
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins: PinnedObjects = real_scan_pin(&a_path, Some(key), 0, &digest);
     let object = pins.pinned().next().expect("actual held A pin").id;
     assert_eq!(identity(pins.file_for(object).unwrap()), a);

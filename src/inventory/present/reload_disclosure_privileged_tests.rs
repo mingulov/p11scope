@@ -204,8 +204,9 @@ fn observer_binary() -> Result<PathBuf> {
 /// in-process like the manifest e2e tests: every exported legacy field
 /// resolves to its ELF offset, the rest are null pointers.
 fn manifest_for(module: &Path, out: &Path) -> Result<()> {
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
     use p11scope_manifest::manifest::*;
+    use scopekit_heldfile::open_object;
     let file = open_object(module).map_err(anyhow::Error::msg)?;
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;

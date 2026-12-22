@@ -217,7 +217,7 @@ fn manifest_v4_is_rejected_precisely() {
 /// The `(device, inode)` a mapping of this file would show — the key every pin is
 /// stored under.
 fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     p11scope_manifest::maps::ObjectKey {
         device: p11scope_manifest::maps::Device {
@@ -229,7 +229,7 @@ fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
 }
 
 fn first_executable_offset(path: &Path) -> u64 {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     p11scope_manifest::identity::inspect_file(&file)
         .unwrap()
         .executable_ranges[0]
@@ -237,7 +237,7 @@ fn first_executable_offset(path: &Path) -> u64 {
 }
 
 fn first_non_executable_offset(path: &Path) -> u64 {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
     (0..file.metadata().unwrap().len())
         .find(|offset| !inspected.contains_executable_offset(*offset))

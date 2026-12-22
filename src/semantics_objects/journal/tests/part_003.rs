@@ -161,7 +161,8 @@ impl AttestationFixture {
     }
 
     fn with_quiet_function(image: ImageIdentity, quiet: bool) -> Self {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+        use scopekit_heldfile::open_object;
         use p11scope_manifest::manifest::*;
         let admitted_functions: Vec<_> = ADMITTABLE_FUNCTIONS
             .into_iter()

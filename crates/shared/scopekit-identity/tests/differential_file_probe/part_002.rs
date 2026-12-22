@@ -224,7 +224,7 @@ fn kernel_render_matches_oracle_and_live_manifest() {
     let (path, file) = probe_tempfile("render");
     let mut budget = UnboundedProbeBudget;
     let mut oracle_budget = oracle::UnboundedProbeBudget;
-    let mut live_budget = p11scope_manifest::identity::UnboundedProbeBudget;
+    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
     let got = kernel_maps_key_for(&file, &mut budget);
     let want = oracle::kernel_maps_key_for(&file, &mut oracle_budget);
     let live = p11scope_manifest::identity::kernel_maps_key_for(&file, &mut live_budget);
@@ -617,11 +617,11 @@ fn over_reported_reads_are_clamped_on_both_sides() {
 fn interrupt_bound_matches_the_manifest_loop_bound() {
     assert_eq!(
         MAX_CONSECUTIVE_INTERRUPTED_READS,
-        p11scope_manifest::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS
+        scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS
     );
     assert_eq!(
         oracle::MAX_CONSECUTIVE_INTERRUPTED_READS,
-        p11scope_manifest::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS
+        scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS
     );
 }
 

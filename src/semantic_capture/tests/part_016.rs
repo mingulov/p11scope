@@ -201,7 +201,8 @@
         > = std::sync::OnceLock::new();
         PINS.get_or_init(|| {
             std::sync::Mutex::new({
-                use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+                use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+                use scopekit_heldfile::open_object;
                 // A small owned fixture, not the test binary: instrumented
                 // builds exceed the object limit and refuse every pin.
                 let path = crate::discovery::identity::test_fixture::small_owned_object();

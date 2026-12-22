@@ -123,7 +123,7 @@ fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let file = p11scope_manifest::identity::open_object(&provider).unwrap();
+    let file = scopekit_heldfile::open_object(&provider).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
     let scan_offset = inspected.executable_ranges[0].0;
     let divergent = inspected

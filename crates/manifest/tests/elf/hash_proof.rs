@@ -103,7 +103,7 @@ fn raw_scan_metadata_only_skips_the_exports_proof_on_the_fast_path() {
     patched.extend_from_slice(&vec![0u8; 20 * 1024 * 1024]);
     let path = d.join("disagree-padded.so");
     std::fs::write(&path, &patched).unwrap();
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let mut moved = 0u64;
     let seen = metered(|m| {
         read_raw_scan_facts_bounded_with_reader(

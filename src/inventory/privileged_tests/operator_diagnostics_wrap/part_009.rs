@@ -316,7 +316,8 @@ fn operator_diagnostics_wrap_twin_paired_parity_altered_primary_fail() -> Result
 
 #[test]
 fn operator_diagnostics_wrap_twin_schedule_requires_32_objects() -> Result<()> {
-    use p11scope_manifest::identity::{UnboundedProbeBudget, kernel_maps_key_for};
+    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_heldfile::UnboundedProbeBudget;
     let dir = tempfile::tempdir()?;
     // 32 genuinely distinct objects.
     let mut keys = Vec::new();

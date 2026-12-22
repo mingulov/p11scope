@@ -594,7 +594,7 @@ fn overlay_pin(
     use crate::discovery::identity::test_fixture::real_scan_pin;
     use sha2::{Digest, Sha256};
     let bytes = std::fs::read(merged).map_err(|error| format!("overlay pin read: {error}"))?;
-    let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
     let pins = real_scan_pin(merged, Some(key), 0, &digest);
     let object = pins.pinned().next().expect("held-file pin").id;
     Ok((pins, object))

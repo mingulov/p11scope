@@ -7,11 +7,12 @@
 use crate::maps::{self, Device, MappedPath, ObjectKey};
 use libloading::Library;
 use p11scope_manifest::identity::{
-    self, KernelSelfMappingProbe, ObjectIdentity, ProbeBudget, SelfMappingProbe,
-    UnboundedProbeBudget, opened_file_matches_maps, self_mapped_fallback_key,
+    self, KernelSelfMappingProbe, ObjectIdentity, SelfMappingProbe, opened_file_matches_maps,
+    self_mapped_fallback_key,
 };
 use p11scope_manifest::manifest::*;
 use pkcs11_module::{RawInterface, Surface, TableSet, function_list, interface_list, tables_for};
+use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -285,7 +286,7 @@ fn discover_with_budget(
 
     let maps = read_self_maps()?;
     let map_index = validated_map_index(&maps)?;
-    let module_file = identity::open_object(module_path)
+    let module_file = scopekit_heldfile::open_object(module_path)
         .map_err(|e| format!("cannot open {} for reuse: {e}", module_path.display()))?;
     let module_map_key = loaded_module_key(
         raw_exports,
@@ -481,13 +482,13 @@ fn provenance_objects(
                     } => {
                         return Err(format!(
                             "executable mapping {} is unusable: {reason}",
-                            identity::hex(raw_path)
+                            scopekit_heldfile::hex(raw_path)
                         ));
                     }
                     _ => {
                         return Err(format!(
                             "file-backed executable mapping {} has no usable absolute path",
-                            identity::hex(raw_path)
+                            scopekit_heldfile::hex(raw_path)
                         ));
                     }
                 };
@@ -506,7 +507,7 @@ fn provenance_objects(
                         "executable provenance object cap {MAX_OBJECTS} reached"
                     ));
                 }
-                let file = identity::open_object(&path).map_err(|error| {
+                let file = scopekit_heldfile::open_object(&path).map_err(|error| {
                     format!("cannot open executable mapping {}: {error}", path.display())
                 })?;
                 // The discovery-wide byte allowance debits what identify

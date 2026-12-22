@@ -630,7 +630,7 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
     let replacement = dir.path().join("replacement.so");
     std::fs::copy("/bin/true", &replacement).unwrap();
     std::fs::rename(&replacement, &provider).unwrap();
-    let file = p11scope_manifest::identity::open_object(&provider).unwrap();
+    let file = scopekit_heldfile::open_object(&provider).unwrap();
     let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     let key = ObjectKey {
         device: p11scope_manifest::maps::Device {

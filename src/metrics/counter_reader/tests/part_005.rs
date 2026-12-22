@@ -60,7 +60,7 @@ impl NativeGrowthRun {
         assert!(unique.binary_search(&extra_offset).is_err());
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
-        let digest = p11scope_manifest::identity::hex(&sha2::Sha256::digest(&bytes));
+        let digest = scopekit_heldfile::hex(&sha2::Sha256::digest(&bytes));
         let pins = crate::discovery::identity::test_fixture::real_scan_pin(
             &provider, None, 1, &digest,
         );
@@ -836,7 +836,7 @@ fn engine_counter_fixture_from(
     assert!(unique.binary_search(&extra_offset).is_err());
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).unwrap();
-    let digest = p11scope_manifest::identity::hex(&sha2::Sha256::digest(&bytes));
+    let digest = scopekit_heldfile::hex(&sha2::Sha256::digest(&bytes));
     let pins =
         crate::discovery::identity::test_fixture::real_scan_pin(provider, None, 1, &digest);
     let object = pins.pinned().next().unwrap().id;

@@ -24,7 +24,7 @@ fn export_facts_mmap_matches_snapshot_on_valid_image() {
         charged <= file_len,
         "charged {charged} exceeds mapped {file_len}"
     );
-    let file = p11scope_manifest::identity::open_object(&provider).unwrap();
+    let file = scopekit_heldfile::open_object(&provider).unwrap();
     assert_eq!(
         metered(|m| read_export_facts_bounded(&file, REGISTRY, file_len, m)).unwrap(),
         (abi, sparse_exports, charged)
@@ -64,7 +64,7 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
         .unwrap();
     assert!(le_u64(&original, first_load + 32) >= (phoff + phsize * phnum) as u64);
     let loaded = metered(|m| {
-        ElfSnapshot::read(&p11scope_manifest::identity::open_object(&path).unwrap())
+        ElfSnapshot::read(&scopekit_heldfile::open_object(&path).unwrap())
             .unwrap()
             .raw_scan_facts(&[], m)
     })
@@ -84,7 +84,7 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
         let clipped = dir.join(format!("headers-{filesz}.so"));
         std::fs::write(&clipped, bytes).unwrap();
         let facts = metered(|m| {
-            ElfSnapshot::read(&p11scope_manifest::identity::open_object(&clipped).unwrap())
+            ElfSnapshot::read(&scopekit_heldfile::open_object(&clipped).unwrap())
                 .unwrap()
                 .raw_scan_facts(&[], m)
         })
@@ -144,7 +144,7 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
         0,
         "symbol metadata is not runtime storage"
     );
-    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let file = scopekit_heldfile::open_object(&path).unwrap();
     let facts = metered(|m| {
         ElfSnapshot::read(&file)
             .unwrap()
@@ -201,7 +201,7 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
     let alias_path = dir.join("metadata-alias.so");
     std::fs::write(&alias_path, &aliased).unwrap();
     let alias = metered(|m| {
-        ElfSnapshot::read(&p11scope_manifest::identity::open_object(&alias_path).unwrap())
+        ElfSnapshot::read(&scopekit_heldfile::open_object(&alias_path).unwrap())
             .unwrap()
             .raw_scan_facts(&["C_GetFunctionList"], m)
     })
@@ -257,7 +257,7 @@ int main(void) { return puts("metadata fixture"); }
         );
         let bytes = std::fs::read(&path).unwrap();
         let object = object::File::parse(bytes.as_slice()).unwrap();
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let file = scopekit_heldfile::open_object(&path).unwrap();
         let snapshot = ElfSnapshot::read(&file).unwrap();
         let facts = metered(|m| snapshot.raw_scan_facts(&["C_GetFunctionList"], m)).unwrap();
         let mapped = metered(|m| {
@@ -348,7 +348,7 @@ int main(void) { return puts("metadata fixture"); }
         let bare_path = dir.join(format!("raw-no-sections-{bits}"));
         std::fs::write(&bare_path, no_sections).unwrap();
         let bare =
-            ElfSnapshot::read(&p11scope_manifest::identity::open_object(&bare_path).unwrap())
+            ElfSnapshot::read(&scopekit_heldfile::open_object(&bare_path).unwrap())
                 .unwrap();
         assert_eq!(
             metered(|m| bare.raw_scan_facts(&[], m))
@@ -455,7 +455,7 @@ fn ifunc_getter_counts_as_export_with_presence_bit() {
         "C_Initialize",
         "C_GetFunctionList",
     ];
-    let file = p11scope_manifest::identity::open_object(&so).unwrap();
+    let file = scopekit_heldfile::open_object(&so).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
     let facts = metered(|m| snapshot.raw_scan_facts(&wanted, m)).unwrap();
     let names: Vec<&str> = facts
@@ -538,7 +538,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
     };
 
     let healthy = cc_so(&d, "healthy", source);
-    let file = p11scope_manifest::identity::open_object(&healthy).unwrap();
+    let file = scopekit_heldfile::open_object(&healthy).unwrap();
     let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert_eq!(facts.exports.len(), 2, "healthy control exports both");
     assert!(!facts.getter_present);
@@ -549,7 +549,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         let entry = dynsym_entry(bytes, "C_Initialize").expect("dynsym names it");
         bytes[entry..entry + 4].copy_from_slice(&0x00ff_ffff_u32.to_le_bytes());
     });
-    let file = p11scope_manifest::identity::open_object(&bad_name).unwrap();
+    let file = scopekit_heldfile::open_object(&bad_name).unwrap();
     let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert!(
         !facts.exports.iter().any(|(name, _)| name == "C_Initialize"),
@@ -575,7 +575,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         let entry = dynsym_entry(bytes, "C_GetFunctionList").expect("dynsym names it");
         bytes[entry + 8..entry + 16].copy_from_slice(&(u64::MAX - 4096).to_le_bytes());
     });
-    let file = p11scope_manifest::identity::open_object(&bad_address).unwrap();
+    let file = scopekit_heldfile::open_object(&bad_address).unwrap();
     let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert!(
         !facts
@@ -621,13 +621,13 @@ fn needed_libraries_lists_direct_dependencies_in_dynamic_order() {
             .unwrap()
             .success()
     );
-    let file = p11scope_manifest::identity::open_object(&user).unwrap();
+    let file = scopekit_heldfile::open_object(&user).unwrap();
     let needed = metered(|m| needed_libraries(&file, m)).unwrap();
     assert!(
         needed.contains(&"needed-dep.so".to_string()),
         "DT_NEEDED must name the linked sibling: {needed:?}"
     );
-    let dep_file = p11scope_manifest::identity::open_object(&dep).unwrap();
+    let dep_file = scopekit_heldfile::open_object(&dep).unwrap();
     let dep_needed = metered(|m| needed_libraries(&dep_file, m)).unwrap();
     assert!(
         !dep_needed.iter().any(|name| name == "needed-dep.so"),

@@ -794,7 +794,7 @@ impl super::SelfMappingProbe for FakeSelfMappingProbe {
     fn kernel_maps_key(
         &self,
         _file: &std::fs::File,
-        _budget: &mut dyn p11scope_manifest::identity::ProbeBudget,
+        _budget: &mut dyn scopekit_heldfile::ProbeBudget,
     ) -> Option<ObjectKey> {
         self.probes.set(self.probes.get() + 1);
         self.key

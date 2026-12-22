@@ -134,7 +134,7 @@ fn proc_root_path_opens_the_same_inode_the_mapping_names() {
         .expect("an executable file-backed mapping");
     let path = String::from_utf8(exe.raw_path.clone().unwrap()).unwrap();
     let via_root = format!("/proc/self/root{path}");
-    let file = p11scope_manifest::identity::open_object(std::path::Path::new(&via_root))
+    let file = scopekit_heldfile::open_object(std::path::Path::new(&via_root))
         .expect("open through /proc/self/root");
     let key = p11scope_manifest::identity::mapping_file_key(&file)
         .expect("an unavailable full mapping identity must fail closed, never fall back to inode");

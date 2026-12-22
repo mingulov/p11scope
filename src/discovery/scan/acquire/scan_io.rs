@@ -488,7 +488,7 @@ impl ScanIo for ProcScanIo {
         // for loop mounts — so they open here, never under the target's
         // root (a container cannot see its own lowerdirs).
         let _ = (view, budget);
-        open_object(candidate)
+        open_object(candidate).map_err(String::from)
     }
 
     fn note_cold_member(&mut self, pid: u32, member: RetainedGroupMember, minter: Arc<PidPin>) {

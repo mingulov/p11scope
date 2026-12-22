@@ -231,7 +231,7 @@
         );
         // Same path twice: the process shares one file, so pins merge.
         assert_eq!(path, test_fixture::small_owned_object());
-        let file = p11scope_manifest::identity::open_object(path).unwrap();
+        let file = scopekit_heldfile::open_object(path).unwrap();
         let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
         assert!(
             !inspected.executable_ranges.is_empty(),
@@ -382,7 +382,7 @@
             .expect("the lone twin files");
         assert!(insert_skipped.is_empty(), "{insert_skipped:?}");
         let second = std::sync::Arc::new(
-            p11scope_manifest::identity::open_object(Path::new(&entry_a.path)).unwrap(),
+            scopekit_heldfile::open_object(Path::new(&entry_a.path)).unwrap(),
         );
         reback(&mut other, &second);
         assert!(
@@ -525,10 +525,10 @@
     fn kernel_probe_bridges_fstat_key_to_maps_key() {
         use std::os::unix::fs::MetadataExt as _;
         let path = test_fixture::small_owned_object();
-        let file = p11scope_manifest::identity::open_object(path).unwrap();
+        let file = scopekit_heldfile::open_object(path).unwrap();
         let meta = file.metadata().unwrap();
         let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
-        let mut probe_budget = p11scope_manifest::identity::UnboundedProbeBudget;
+        let mut probe_budget = scopekit_heldfile::UnboundedProbeBudget;
         let maps_key = p11scope_manifest::identity::KernelSelfMappingProbe
             .kernel_maps_key(&file, &mut probe_budget)
             .expect("a mapped fixture renders a maps key");
@@ -573,7 +573,7 @@
         // Negative: a foreign fd never stands for this maps key.
         let foreign_dir = tempfile::tempdir().unwrap();
         let foreign_path = second_owned_object(&foreign_dir);
-        let foreign = p11scope_manifest::identity::open_object(&foreign_path).unwrap();
+        let foreign = scopekit_heldfile::open_object(&foreign_path).unwrap();
         assert!(
             !unresolved_fd_matches_maps(&foreign, split_fd_key, maps_key, &mut budget),
             "a foreign fd must refuse"
@@ -620,7 +620,7 @@
     /// rendering the mount-table key.
     fn assert_two_domain_merge_for(path: &str, first: ProcessViewId, second: ProcessViewId) {
         use std::os::unix::fs::MetadataExt as _;
-        let file = p11scope_manifest::identity::open_object(Path::new(path)).unwrap();
+        let file = scopekit_heldfile::open_object(Path::new(path)).unwrap();
         let meta = file.metadata().unwrap();
         let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         assert_ne!(
@@ -631,7 +631,7 @@
             (mapping.device_major, mapping.device_minor),
             "{path}: no btrfs device duality (fstat and mount table agree)"
         );
-        let mut probe_budget = p11scope_manifest::identity::UnboundedProbeBudget;
+        let mut probe_budget = scopekit_heldfile::UnboundedProbeBudget;
         let maps_key = p11scope_manifest::identity::KernelSelfMappingProbe
             .kernel_maps_key(&file, &mut probe_budget)
             .expect("a mapped file renders a maps key");
@@ -708,7 +708,7 @@
     /// path's own mount-table key so pinning it exercises the real
     /// open/identity path.
     fn module_over_path(view: &ProcessView, path: &std::path::Path) -> ScannedModule {
-        let file = p11scope_manifest::identity::open_object(path).unwrap();
+        let file = scopekit_heldfile::open_object(path).unwrap();
         let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         let key = ObjectKey {
             device: Device {

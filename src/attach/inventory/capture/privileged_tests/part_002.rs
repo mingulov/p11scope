@@ -123,7 +123,8 @@ struct LeaderExitFixture {
 impl LeaderExitFixture {
     fn build() -> Result<Self> {
         use p11scope_manifest::elf::ElfSnapshot;
-        use p11scope_manifest::identity::{inspect_file, open_object};
+        use p11scope_manifest::identity::inspect_file;
+        use scopekit_heldfile::open_object;
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("leader.c");
         let path = directory.path().join("leader-exit-provider");
@@ -440,7 +441,8 @@ fn fixture_provider_manifest(
     crate::discovery::caller_registry::ModuleKey,
 )> {
     use anyhow::Context as _;
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
     let file = open_object(&fixture.path).map_err(anyhow::Error::msg)?;
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;

@@ -667,7 +667,8 @@ fn live_manifest(
     names: &[&str],
     filename: &str,
 ) -> Result<PathBuf> {
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
     let path = Path::new(module);
     let file = open_object(path).map_err(anyhow::Error::msg)?;

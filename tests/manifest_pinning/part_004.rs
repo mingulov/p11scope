@@ -312,7 +312,7 @@ fn byte_identical_aliases_require_an_unambiguous_provenance_relation() {
     let d = tmpdir("manifest_pinning_ambiguous_provenance");
     let so = cc_so(&d, "provider", "int f(void){return 1;}\n");
     let identity = p11scope_manifest::identity::inspect_file(
-        &p11scope_manifest::identity::open_object(&so).unwrap(),
+        &scopekit_heldfile::open_object(&so).unwrap(),
     )
     .unwrap()
     .identity;

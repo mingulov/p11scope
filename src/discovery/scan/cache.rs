@@ -55,7 +55,7 @@ pub(super) fn read_elf_snapshot_with(
         // at a spent ceiling would latch a pass stop for a read that
         // already holds every byte. An exactly-spent allowance ends
         // the read here instead of refusing it as a shortfall.
-        if p11scope_manifest::identity::eof_at(file, offset)? {
+        if scopekit_heldfile::eof_at(file, offset)? {
             return Ok(0);
         }
         let allowed = budget.allowed_io(operation_bytes, bytes.len());

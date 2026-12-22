@@ -178,7 +178,7 @@ fn k1_sweep_witness_fresh_row(
         use sha2::{Digest, Sha256};
         let bytes =
             std::fs::read(&merged2).map_err(|error| format!("k1 fresh lib2 read: {error}"))?;
-        let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+        let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
         let skipped = pins.absorb(crate::discovery::identity::test_fixture::real_scan_pin(
             &merged2,
             Some(key2),
@@ -449,7 +449,7 @@ fn k1_sweep_witness_stale_row(
         use sha2::{Digest, Sha256};
         let bytes =
             std::fs::read(&merged2).map_err(|error| format!("k1 stale lib2 read: {error}"))?;
-        let digest = p11scope_manifest::identity::hex(&Sha256::digest(&bytes));
+        let digest = scopekit_heldfile::hex(&Sha256::digest(&bytes));
         let skipped = pins.absorb(crate::discovery::identity::test_fixture::real_scan_pin(
             &merged2,
             Some(key2),

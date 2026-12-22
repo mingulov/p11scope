@@ -208,7 +208,7 @@ pub(crate) fn manifest_attested_paths(manifest: &Path) -> Vec<PathBuf> {
     // the read consumes the same inode the open verified. No size
     // bound: this is a fail-closed conflict check, so even an
     // oversized (elsewhere unusable) manifest still names its paths.
-    let Ok(mut file) = p11scope_manifest::identity::open_regular(manifest) else {
+    let Ok(mut file) = scopekit_heldfile::open_regular(manifest) else {
         return Vec::new();
     };
     let mut text = String::new();

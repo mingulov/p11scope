@@ -352,7 +352,7 @@ fn compile_fixture(dir: &Path) -> anyhow::Result<PathBuf> {
         println!(
             "P11_BANK_PROOF_FIXTURE path={} sha256={}",
             output.display(),
-            p11scope_manifest::identity::hex(&digest)
+            scopekit_heldfile::hex(&digest)
         );
         return Ok(output);
     }
@@ -418,7 +418,7 @@ fn proof_object_bytes() -> anyhow::Result<Vec<u8>> {
     println!(
         "P11_BANK_PROOF_OBJECT path={} sha256={}",
         path.display(),
-        p11scope_manifest::identity::hex(&digest)
+        scopekit_heldfile::hex(&digest)
     );
     Ok(bytes)
 }

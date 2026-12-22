@@ -1711,7 +1711,7 @@ fn safe_archive_path(value: &str) -> bool {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    p11scope_manifest::identity::hex(&Sha256::digest(bytes))
+    scopekit_heldfile::hex(&Sha256::digest(bytes))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

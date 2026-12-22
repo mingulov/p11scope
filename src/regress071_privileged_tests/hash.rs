@@ -6,5 +6,5 @@ use super::*;
 pub(super) fn sha256_file(path: &Path) -> Result<String> {
     use sha2::{Digest as _, Sha256};
     let bytes = std::fs::read(path)?;
-    Ok(p11scope_manifest::identity::hex(&Sha256::digest(&bytes)))
+    Ok(scopekit_heldfile::hex(&Sha256::digest(&bytes)))
 }

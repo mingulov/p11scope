@@ -21,7 +21,6 @@ pub(crate) mod elf_snapshot;
 #[cfg(feature = "identify")]
 pub(crate) mod elf_tables;
 pub mod identity;
-pub mod io_capped;
 #[cfg(feature = "identify")]
 pub mod loader_view;
 pub mod manifest;

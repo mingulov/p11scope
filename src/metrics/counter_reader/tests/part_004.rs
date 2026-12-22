@@ -192,7 +192,7 @@ fn envelope_shape_slots(
     let path = dir.path().join("counter-growth-provider.so");
     let bytes = b"counter growth provider fixture";
     std::fs::write(&path, bytes).unwrap();
-    let digest = p11scope_manifest::identity::hex(&sha2::Sha256::digest(bytes));
+    let digest = scopekit_heldfile::hex(&sha2::Sha256::digest(bytes));
     let pins = real_scan_pin(&path, None, 1, &digest);
     let object = pins.pinned().next().unwrap().id;
     // Same length as the cell provider paths, so the per-slot path

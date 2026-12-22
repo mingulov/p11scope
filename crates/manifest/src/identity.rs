@@ -22,8 +22,6 @@ pub use self::bounded::*;
 #[cfg(feature = "identify")]
 mod bounded;
 #[cfg(feature = "identify")]
-use sha2::{Digest as _, Sha256};
-#[cfg(feature = "identify")]
 use std::os::unix::fs::FileExt as _;
 #[cfg(feature = "identify")]
 use std::path::Path;
@@ -38,11 +36,14 @@ use crate::elf::{
 #[cfg(feature = "identify")]
 use crate::elf_hash::ProofMeter;
 #[cfg(feature = "identify")]
-use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
-#[cfg(feature = "identify")]
 use crate::maps::ObjectKey;
 #[cfg(feature = "identify")]
 use crate::ranged::ranged_exports_authoritative;
+#[cfg(feature = "identify")]
+use scopekit_heldfile::{
+    CappedRead, ProbeBudget, hex, read_object_bytes_capped_with_digest,
+    read_object_bytes_with_digest,
+};
 
 #[cfg(feature = "identify")]
 mod mapping;
@@ -104,7 +105,10 @@ pub const MAX_BUILD_ID_BYTES: usize = 64;
 
 #[cfg(feature = "identify")]
 pub fn identify(path: &Path) -> ObjectIdentity {
-    match open_object(path).and_then(|file| inspect_file(&file)) {
+    match scopekit_heldfile::open_object(path)
+        .map_err(String::from)
+        .and_then(|file| inspect_file(&file))
+    {
         Ok(inspected) => inspected.identity,
         Err(note) => unavailable(note),
     }
@@ -156,36 +160,6 @@ impl InspectedObject {
             .iter()
             .any(|(start, end)| *start <= offset && offset < *end)
     }
-}
-
-/// An [`open_object`] failure with the open(2)-family errno preserved
-/// when the failure came from opening (fix6 A3): type refusals carry
-/// `None` and never classify as exhaustion.
-#[cfg(feature = "identify")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenObjectError {
-    pub reason: String,
-    pub errno: Option<i32>,
-}
-
-/// Opens a filesystem object for [`inspect_file`]: returns an open file
-/// description for exactly the object the identity refers to, or a
-/// `String` reason the caller reports. Forwarded to
-/// `scopekit_heldfile::open_object`; reasons are identical.
-#[cfg(feature = "identify")]
-pub fn open_object(path: &Path) -> Result<std::fs::File, String> {
-    scopekit_heldfile::open_object(path).map_err(|error| error.reason().to_owned())
-}
-
-/// [`open_object`] with the open errno preserved: identical reasons,
-/// plus the errno for handle-exhaustion classification. Forwarded to
-/// `scopekit_heldfile::open_object`; reasons and errnos are identical.
-#[cfg(feature = "identify")]
-pub fn open_object_errno(path: &Path) -> Result<std::fs::File, OpenObjectError> {
-    scopekit_heldfile::open_object(path).map_err(|error| OpenObjectError {
-        reason: error.reason().to_owned(),
-        errno: error.errno(),
-    })
 }
 
 /// Returns the device/inode tuple rendered for this fd's mappings in
@@ -265,26 +239,6 @@ pub fn mapping_file_key_in_mountinfo(
 #[cfg(feature = "identify")]
 pub fn is_missing_mount_id_error(error: &str) -> bool {
     error.contains("is missing from the mount table")
-}
-
-/// Pins the pathname without invoking device/FIFO open semantics, verifies
-/// the pinned inode is regular, then obtains a readable descriptor for that
-/// same inode. Normal provider symlinks remain supported safely.
-/// Forwarded to `scopekit_heldfile::open_regular`; reasons are identical.
-#[cfg(feature = "identify")]
-pub fn open_regular(path: &Path) -> Result<std::fs::File, String> {
-    scopekit_heldfile::open_regular(path).map_err(|error| error.reason().to_owned())
-}
-
-/// [`open_regular`] with the open errno preserved: identical reasons,
-/// plus the errno for handle-exhaustion classification. Forwarded to
-/// `scopekit_heldfile::open_regular`; reasons and errnos are identical.
-#[cfg(feature = "identify")]
-pub fn open_regular_errno(path: &Path) -> Result<std::fs::File, OpenObjectError> {
-    scopekit_heldfile::open_regular(path).map_err(|error| OpenObjectError {
-        reason: error.reason().to_owned(),
-        errno: error.errno(),
-    })
 }
 
 #[cfg(feature = "identify")]
@@ -388,255 +342,6 @@ pub fn inspect_file_with_reader_exporting(
     })
 }
 
-/// Reads the whole held object through positional reads. Forwarded to
-/// `scopekit_heldfile::read_object_bytes`; bytes and reasons are identical.
-#[cfg(feature = "identify")]
-pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String> {
-    scopekit_heldfile::read_object_bytes(file).map_err(|error| error.reason().to_owned())
-}
-
-/// Outcome of a length-capped object read: either the complete
-/// bytes (EOF at or under the cap, with a pre/post pin agreeing the
-/// file did not change under the read) or the retained capped prefix
-/// (the read reached past the cap, so the file exceeds it or grew
-/// past it mid-read). The digest is `Some` only when the caller
-/// asked for it ([`read_object_bytes_capped_with_digest`]) and the
-/// bytes are pin-stable; facts queries skip the hash and see `None`.
-/// The over-cap bytes never carry a digest: capped bytes are not
-/// the file's identity.
-#[cfg(feature = "identify")]
-pub(crate) enum CappedRead {
-    Complete {
-        data: Vec<u8>,
-        digest: Option<[u8; 32]>,
-    },
-    OverCap {
-        prefix: Vec<u8>,
-    },
-}
-
-/// Reads the object through `reader` with the byte bound enforced at
-/// the read call itself: at most `cap + 1` bytes are ever retained,
-/// and the `+1` only witnesses over-cap (it is not kept). No length
-/// comes from stat — the loop ends at EOF (`Ok(0)`), at a reader
-/// refusal, or past the cap — so a file that grows mid-read cannot
-/// grow the retention: growth surfaces as [`CappedRead::OverCap`],
-/// never as an unbounded `Vec`. A size/mtime/ctime pin taken before
-/// and after the read refuses torn reads by name. No identity digest
-/// is hashed: facts and snapshot queries parse these bytes without
-/// identifying the file, and hashing everything they touch costs a
-/// full extra pass (an 11 MiB library hashes for 280 ms in a debug
-/// build). Callers that identify the bytes use
-/// [`read_object_bytes_capped_with_digest`]. Interrupted reads retry
-/// up to [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive
-/// interrupts; past that the read fails instead of spinning.
-/// Short nonzero reads continue at the new offset; a reader reporting
-/// more than it was offered is clamped to what it was offered.
-#[cfg(feature = "identify")]
-pub(crate) fn read_object_bytes_capped(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    cap: u64,
-) -> Result<CappedRead, String> {
-    read_object_bytes_capped_inner(file, reader, cap, false)
-}
-
-/// The digesting capped read: same bound, pin and torn-read refusal
-/// as [`read_object_bytes_capped`], plus a SHA-256 over the retained
-/// bytes for the caller's file identity. Only pin-stable bytes earn
-/// a digest; over-cap bytes never do.
-#[cfg(feature = "identify")]
-pub(crate) fn read_object_bytes_capped_with_digest(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    cap: u64,
-) -> Result<CappedRead, String> {
-    read_object_bytes_capped_inner(file, reader, cap, true)
-}
-
-/// The size/timestamp pin bracketing a capped read: length plus
-/// mtime/ctime with nanoseconds.
-#[cfg(feature = "identify")]
-fn read_pin(metadata: &std::fs::Metadata) -> (u64, i64, i64, i64, i64) {
-    use std::os::unix::fs::MetadataExt as _;
-    (
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    )
-}
-
-/// Whether the retained over-cap head still matches the settled
-/// file: re-reads the head through the caller's reader and compares
-/// chunk by chunk (one megabyte of scratch, never a second full
-/// retention), then re-pins — a file that moves again under the
-/// re-read is torn, never intact. Only a proven-intact head keeps
-/// its prefix proof; anything else fails closed to torn.
-#[cfg(feature = "identify")]
-fn overcap_head_intact(
-    file: &std::fs::File,
-    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    head: &[u8],
-    pin_now: (u64, i64, i64, i64, i64),
-) -> Result<bool, String> {
-    let mut slot = vec![0u8; 1024 * 1024];
-    for (index, chunk) in head.chunks(1024 * 1024).enumerate() {
-        let at = (index as u64).saturating_mul(1024 * 1024);
-        let (moved, error) = loop_read_capped_at(&mut slot[..chunk.len()], at, |window, at| {
-            reader(file, window, at)
-        });
-        if error.is_some() || moved != chunk.len() || &slot[..chunk.len()] != chunk {
-            return Ok(false);
-        }
-    }
-    let again = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    Ok(read_pin(&again) == pin_now)
-}
-
-#[cfg(feature = "identify")]
-fn read_object_bytes_capped_inner(
-    file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    cap: u64,
-    want_digest: bool,
-) -> Result<CappedRead, String> {
-    // A capped read needs a real cap: u64::MAX would disable
-    // over-cap detection, so refuse it loudly rather than read
-    // unbounded.
-    debug_assert!(cap < u64::MAX, "a capped read needs a real cap");
-    let before = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    if !before.file_type().is_file() {
-        return Err("not a regular file".into());
-    }
-    let pin = read_pin(&before);
-    let mut interrupted = 0u32;
-    let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
-    let mut digest = want_digest.then(Sha256::new);
-    let mut data = Vec::new();
-    loop {
-        let done = data.len();
-        if done > cap_len {
-            data.truncate(cap_len);
-            // The closing pin runs before an over-cap return too: a
-            // prefix retained before a mid-read rewrite is torn proof
-            // input, never a prefix to parse. Growth that leaves the
-            // retained head intact still proves — but only after the
-            // head re-validates against the settled file, never on
-            // the pin mismatch alone.
-            let after = file
-                .metadata()
-                .map_err(|error| format!("metadata failed: {error}"))?;
-            let pin_now = read_pin(&after);
-            if pin_now != pin && !overcap_head_intact(file, &mut reader, &data, pin_now)? {
-                return Err("file changed during read; whole-file identity unproven".into());
-            }
-            return Ok(CappedRead::OverCap { prefix: data });
-        }
-        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
-        data.resize(done + want, 0);
-        let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => {
-                interrupted = 0;
-                read.min(want)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                data.truncate(done);
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(format!("read failed: {error}"));
-                }
-                continue;
-            }
-            Err(error) => {
-                data.truncate(done);
-                return Err(format!("read failed: {error}"));
-            }
-        };
-        if read == 0 {
-            data.truncate(done);
-            break;
-        }
-        data.truncate(done + read);
-        if let Some(running) = digest.as_mut() {
-            running.update(&data[done..done + read]);
-        }
-    }
-    let after = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    if read_pin(&after) != pin {
-        return Err("file changed during read; whole-file identity unproven".into());
-    }
-    Ok(CappedRead::Complete {
-        data,
-        digest: digest.map(|running| running.finalize().into()),
-    })
-}
-/// Whether `offset` is at end-of-file: one positioned byte read
-/// outside any allowance. A bounding reader whose allowance is
-/// exhausted uses this to tell a clean end from a shortfall: the
-/// whole-read loop terminates on a zero read, so an exactly-spent
-/// allowance must still return `Ok(0)` at EOF instead of refusing
-/// the terminating probe. I/O errors propagate. Forwarded to
-/// `scopekit_heldfile::eof_at`.
-#[cfg(feature = "identify")]
-pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
-    scopekit_heldfile::eof_at(file, offset)
-}
-
-/// Reads the whole object through `reader`, returning the bytes with
-/// the SHA-256 the same chunks streamed into. Callers that only need
-/// the bytes drop the digest.
-///
-/// No length comes from stat: the loop ends at end-of-file (a zero
-/// read), at a reader stop, or past the retained-bytes backstop (see
-/// `scopekit_heldfile::MAX_RETAINED_OBJECT_BYTES`) — the byte bound
-/// is enforced at the read call itself, so a reader that never
-/// reports end-of-file, or a file growing mid-read, fails the read
-/// instead of growing the retention. Caller readers still enforce
-/// their tighter spans first with their own messages (pin, scan and
-/// discover allowances refuse past their span at the read call; the
-/// reader is consulted before any byte is retained, so its refusal
-/// wins ties). A bounding reader that refuses an empty allowance
-/// must still let the terminating zero-read through: probe [`eof_at`]
-/// before spending allowance and return `Ok(0)` at end-of-file, so
-/// an exactly-spent allowance ends the read instead of refusing it
-/// as a shortfall (and, on budgets that latch stops, instead of
-/// latching a stop for a completed read). Interrupted reads retry up
-/// to [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
-/// short nonzero reads continue at the new offset; a reader
-/// reporting more than it was offered is clamped to what it was
-/// offered. Forwarded to `scopekit_heldfile::read_object_bytes_with`;
-/// bytes and reasons are identical.
-#[cfg(feature = "identify")]
-pub(crate) fn read_object_bytes_with(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<Vec<u8>, String> {
-    scopekit_heldfile::read_object_bytes_with(file, reader)
-        .map_err(|error| error.reason().to_owned())
-}
-
-/// The digesting whole-object read: same bound and reader contract
-/// as [`read_object_bytes_with`], plus a SHA-256 over the retained
-/// bytes for the caller's file identity. Forwarded to
-/// `scopekit_heldfile::read_object_bytes_with_digest`; bytes, digests
-/// and reasons are identical.
-#[cfg(feature = "identify")]
-pub(crate) fn read_object_bytes_with_digest(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<(Vec<u8>, [u8; 32]), String> {
-    scopekit_heldfile::read_object_bytes_with_digest(file, reader)
-        .map_err(|error| error.reason().to_owned())
-}
-
 #[cfg(feature = "identify")]
 fn unavailable(note: String) -> ObjectIdentity {
     ObjectIdentity {
@@ -646,12 +351,6 @@ fn unavailable(note: String) -> ObjectIdentity {
         reusable: false,
         note: Some(note),
     }
-}
-
-/// Renders bytes as lowercase hex. Forwarded to `scopekit_heldfile::hex`.
-#[cfg(feature = "identify")]
-pub fn hex(bytes: &[u8]) -> String {
-    scopekit_heldfile::hex(bytes)
 }
 
 /// The pre-6.8 overlayfs maps-identity split, and its exact fallback.
@@ -684,16 +383,6 @@ pub const OVERLAYFS_SUPER_MAGIC: u64 = 0x794c_7630;
 /// overlay split, so the same self-mapping proof applies.
 #[cfg(feature = "identify")]
 pub const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
-
-/// The accounting surface the probe's `/proc/self/maps` read charges,
-/// re-exported from the shared owner: the observer adapts
-/// `CaptureWorkBudget` 1:1 (deadline, per-chunk and per-line units,
-/// bytes); the helper has no budget and passes
-/// [`UnboundedProbeBudget`]. The 1 MiB single-line cap and stop-at-match
-/// bound apply in both. See `scopekit_heldfile::budget`, which re-exports
-/// `scopekit_credit::probe`.
-#[cfg(feature = "identify")]
-pub use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 
 #[cfg(feature = "identify")]
 pub trait SelfMappingProbe {

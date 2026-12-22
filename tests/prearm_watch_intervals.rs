@@ -591,7 +591,7 @@ fn inventory_prearm_section_empty_without_flag() {
 fn file_sha256(path: &Path) -> String {
     use sha2::Digest as _;
     let bytes = std::fs::read(path).unwrap();
-    p11scope_manifest::identity::hex(&sha2::Sha256::digest(bytes))
+    scopekit_heldfile::hex(&sha2::Sha256::digest(bytes))
 }
 
 /// Sorted key list of a JSON object: the exact-shape half of the

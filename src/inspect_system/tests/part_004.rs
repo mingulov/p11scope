@@ -262,7 +262,7 @@
         STARTS.get_or_init(|| {
             use crate::discovery::identity::test_fixture::large_owned_object;
             let path = large_owned_object();
-            let file = p11scope_manifest::identity::open_object(path)
+            let file = scopekit_heldfile::open_object(path)
                 .expect("the large owned fixture opens");
             let inspected = p11scope_manifest::identity::inspect_file(&file)
                 .expect("the large owned fixture inspects");

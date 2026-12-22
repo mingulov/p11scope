@@ -534,15 +534,17 @@ fn read_export_facts_inner(
     if len > retention {
         return export_facts_scattered(file, wanted, meter);
     }
-    match crate::identity::read_object_bytes_capped(
+    match scopekit_heldfile::read_object_bytes_capped(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         retention,
     )? {
-        crate::identity::CappedRead::Complete { data, .. } => {
+        scopekit_heldfile::CappedRead::Complete { data, .. } => {
             export_facts_from_bytes(&data, wanted, meter)
         }
-        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted, meter),
+        scopekit_heldfile::CappedRead::OverCap { .. } => {
+            export_facts_scattered(file, wanted, meter)
+        }
     }
 }
 

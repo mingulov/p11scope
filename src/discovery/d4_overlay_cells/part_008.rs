@@ -478,7 +478,7 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
         let bytes = std::fs::read(&merged).expect("merged read for the pin");
         let digest = {
             use sha2::{Digest as _, Sha256};
-            p11scope_manifest::identity::hex(&Sha256::digest(&bytes))
+            scopekit_heldfile::hex(&Sha256::digest(&bytes))
         };
         let pins =
             crate::discovery::identity::test_fixture::real_scan_pin(&merged, None, 0, &digest);
@@ -585,7 +585,7 @@ fn privileged_witness_pin_without_copyup_keeps_proof() {
         let bytes = std::fs::read(&merged).expect("merged read for the pin");
         let digest = {
             use sha2::{Digest as _, Sha256};
-            p11scope_manifest::identity::hex(&Sha256::digest(&bytes))
+            scopekit_heldfile::hex(&Sha256::digest(&bytes))
         };
         let pins =
             crate::discovery::identity::test_fixture::real_scan_pin(&merged, None, 0, &digest);

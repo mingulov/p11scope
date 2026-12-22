@@ -17,9 +17,9 @@ use crate::elf_tables::{
     ElfTableBounds, dyn_span_sizes, elf_header_layout, raw_scan_facts_from_bytes,
     read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
 };
-use crate::identity::{read_object_bytes, read_object_bytes_with};
 use object::read::elf::ProgramHeader as _;
 use object::{Architecture, BinaryFormat, Object as _, ObjectSegment as _, ObjectSymbol as _, elf};
+use scopekit_heldfile::{read_object_bytes, read_object_bytes_with};
 
 /// Table bounds for bytes already in memory (retained reads, snapshots):
 /// the ELF header prefix plus section 0 sliced from the same bytes,
@@ -251,8 +251,8 @@ impl ElfSnapshot {
         reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
         cap: u64,
     ) -> Result<Option<Self>, String> {
-        use crate::identity::CappedRead;
-        match crate::identity::read_object_bytes_capped(file, reader, cap)? {
+        use scopekit_heldfile::CappedRead;
+        match scopekit_heldfile::read_object_bytes_capped(file, reader, cap)? {
             CappedRead::Complete { data, .. } => Ok(Some(Self::from_data(data)?)),
             CappedRead::OverCap { .. } => Ok(None),
         }
@@ -333,7 +333,7 @@ impl ElfSnapshot {
     /// answers that never consult it (the entry translation), so no
     /// proof work is done only to be discarded.
     pub(crate) fn read_retained(file: &std::fs::File) -> Result<Self, String> {
-        use crate::identity::CappedRead;
+        use scopekit_heldfile::CappedRead;
         use std::os::unix::fs::FileExt as _;
         // Message/validation length only: the capped read below
         // enforces the retention at the read call however the file
@@ -355,7 +355,7 @@ impl ElfSnapshot {
         // The capped outcome — not any length — decides whole vs
         // prefix: a file that grew to exactly the retention still
         // proves from its prefix, never as whole bytes.
-        let snapshot = match crate::identity::read_object_bytes_capped(
+        let snapshot = match scopekit_heldfile::read_object_bytes_capped(
             file,
             |file, bytes, offset| file.read_at(bytes, offset),
             MAX_BOUNDED_PROOF_BYTES,

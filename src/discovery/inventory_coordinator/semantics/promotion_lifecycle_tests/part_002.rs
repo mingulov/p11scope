@@ -327,7 +327,8 @@ struct SelectedProviderFixture {
 
 impl SelectedProviderFixture {
     fn new() -> Self {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+        use scopekit_heldfile::open_object;
         use p11scope_manifest::manifest::*;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.so");

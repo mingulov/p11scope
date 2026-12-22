@@ -3,11 +3,12 @@
 use object::elf;
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::{
-    IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, UnboundedProbeBudget,
-    identify, inspect_file, inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
-    open_object, self_mapped_fallback_detailed,
+    IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, identify,
+    inspect_file, inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
+    self_mapped_fallback_detailed,
 };
 use p11scope_manifest::maps::{Device, ObjectKey, executable_file_keys, parse_maps};
+use scopekit_heldfile::{UnboundedProbeBudget, open_object};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::io::FromRawFd as _;
 use std::path::{Path, PathBuf};

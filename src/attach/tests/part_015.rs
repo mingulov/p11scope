@@ -91,7 +91,8 @@ impl CollectedSessionCell {
         offsets: &[u64],
     ) -> anyhow::Result<(super::PinnedObjects, super::AttachPlan)> {
         use anyhow::Context as _;
-        use p11scope_manifest::identity::{mapping_file_key, open_object};
+        use p11scope_manifest::identity::mapping_file_key;
+        use scopekit_heldfile::open_object;
         let view =
             crate::process::ProcessView::open(crate::process::ProcessViewId(0), self.child.id())
                 .map_err(anyhow::Error::msg)?;
@@ -162,7 +163,7 @@ impl CollectedSessionCell {
 
     fn provider_init_offset(&self) -> anyhow::Result<u64> {
         use anyhow::Context as _;
-        use p11scope_manifest::identity::open_object;
+        use scopekit_heldfile::open_object;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         let symbol = elf
@@ -743,7 +744,8 @@ impl DowngradeTightLoopCell {
         endpoints: &[(&str, u64)],
     ) -> anyhow::Result<(super::PinnedObjects, super::AttachPlan)> {
         use anyhow::Context as _;
-        use p11scope_manifest::identity::{mapping_file_key, open_object};
+        use p11scope_manifest::identity::mapping_file_key;
+        use scopekit_heldfile::open_object;
         let view =
             crate::process::ProcessView::open(crate::process::ProcessViewId(0), self.child.id())
                 .map_err(anyhow::Error::msg)?;
@@ -824,7 +826,7 @@ impl DowngradeTightLoopCell {
 
     fn provider_symbol_offset(&self, name: &str) -> anyhow::Result<u64> {
         use anyhow::Context as _;
-        use p11scope_manifest::identity::open_object;
+        use scopekit_heldfile::open_object;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         let symbol = elf

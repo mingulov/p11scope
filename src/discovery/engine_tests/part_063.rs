@@ -580,7 +580,7 @@ fn pin_as_manifest_object(object_path: &str) -> PinnedObjects {
 /// A manifest naming exactly the opened `object_path` (its real identity
 /// and provenance, no walked functions) and that manifest's own pins.
 fn manifest_and_pins_for(object_path: &str) -> (Manifest, PinnedObjects) {
-    let file = p11scope_manifest::identity::open_object(Path::new(object_path)).unwrap();
+    let file = scopekit_heldfile::open_object(Path::new(object_path)).unwrap();
     let found = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     let identity = p11scope_manifest::identity::inspect_file(&file)
         .unwrap()

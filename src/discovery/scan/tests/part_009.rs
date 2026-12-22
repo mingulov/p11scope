@@ -9,7 +9,8 @@
 /// decoding is covered synthetically.
 #[test]
 fn fedora_softhsm_copy_carries_a_mislabelled_68_slot_table() {
-    use p11scope_manifest::identity::{inspect_file_with_reader_exporting, open_object};
+    use p11scope_manifest::identity::inspect_file_with_reader_exporting;
+    use scopekit_heldfile::open_object;
     use std::os::unix::fs::FileExt as _;
     const LANE_COPY: &str = "/var/tmp/p11scope-ws-tmp/scan-1/libsofthsm2-fc44.so";
     const CONTROLLER_COPY: &str = "/var/tmp/p11scope-ws-tmp/fedora-inputs/libsofthsm2-fc44.so";

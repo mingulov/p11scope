@@ -32,7 +32,7 @@ pub(in crate::inspect_system) fn read_count_manifest_file(
     path: &Path,
     budget: &mut CaptureWorkBudget,
 ) -> Result<Manifest> {
-    let file = p11scope_manifest::identity::open_regular(path).map_err(anyhow::Error::msg)?;
+    let file = scopekit_heldfile::open_regular(path).map_err(anyhow::Error::msg)?;
     let length = file.metadata()?.len();
     let bytes = crate::manifest_input::read_bounded(
         CountManifestReader {
@@ -67,7 +67,7 @@ pub(in crate::inspect_system) fn count_manifest_objects_for_reservation(
     // FIFO, the regular-file check refuses one, and the fstat length
     // below names the same inode the bounded read consumes — no
     // pathname TOCTOU, no unbounded slurp on post-fstat growth.
-    let Ok(file) = p11scope_manifest::identity::open_regular(path) else {
+    let Ok(file) = scopekit_heldfile::open_regular(path) else {
         return 0;
     };
     let len = file

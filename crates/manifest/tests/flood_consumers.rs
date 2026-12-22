@@ -10,8 +10,9 @@
 use p11scope_manifest::elf::{read_export_facts, read_raw_scan_facts_bounded_with_reader};
 use p11scope_manifest::identity::{
     inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
-    inspect_scattered_with_reader, open_object,
+    inspect_scattered_with_reader,
 };
+use scopekit_heldfile::open_object;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;

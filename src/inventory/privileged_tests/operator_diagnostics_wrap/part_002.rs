@@ -558,7 +558,8 @@ fn native_target_files(
     targets: &[&serde_json::Value],
     dir: &Path,
 ) -> Result<Vec<p11scope_manifest::maps::ObjectKey>> {
-    use p11scope_manifest::identity::{UnboundedProbeBudget, kernel_maps_key_for};
+    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_heldfile::UnboundedProbeBudget;
     ensure!(targets.len() == 32, "need exactly32 native targets");
     let slots: BTreeSet<_> = targets
         .iter()
@@ -668,7 +669,8 @@ fn check_native_target_mapping(
 
 #[test]
 fn operator_diagnostics_native_target_mapping_uses_kernel_maps_key() -> Result<()> {
-    use p11scope_manifest::identity::{UnboundedProbeBudget, kernel_maps_key_for};
+    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_heldfile::UnboundedProbeBudget;
     use std::os::unix::fs::MetadataExt;
     let mut file = tempfile::tempfile()?;
     file.write_all(&[0u8; 64])?;

@@ -7,7 +7,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
     std::fs::write(&original_path, b"same-size provider bytes").unwrap();
     std::fs::copy(&original_path, &replacement_path).unwrap();
 
-    let original_file = p11scope_manifest::identity::open_object(&original_path).unwrap();
+    let original_file = scopekit_heldfile::open_object(&original_path).unwrap();
     let original_identity = p11scope_manifest::identity::mapping_file_key(&original_file).unwrap();
     let captured = ObjectKey {
         device: p11scope_manifest::maps::Device {
@@ -16,7 +16,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
         },
         inode: original_identity.inode,
     };
-    let replacement_file = p11scope_manifest::identity::open_object(&replacement_path).unwrap();
+    let replacement_file = scopekit_heldfile::open_object(&replacement_path).unwrap();
     let replacement_identity =
         p11scope_manifest::identity::mapping_file_key(&replacement_file).unwrap();
     assert_eq!(

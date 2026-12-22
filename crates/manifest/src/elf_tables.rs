@@ -8,9 +8,9 @@ use crate::elf::{
     ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts, parse,
     raw_scan_facts_from_bytes_with_names,
 };
-use crate::io_capped::loop_read_capped_at;
 use object::Object as _;
 use object::elf;
+use scopekit_heldfile::loop_read_capped_at;
 
 /// One ELF header's field layout: the header size, the section-table
 /// offset, the program/section entry-size and count offsets, the

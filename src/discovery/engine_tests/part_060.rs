@@ -588,7 +588,7 @@ impl ScanManifestFixture {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("scan-manifest.so");
         build_fixture_so(&path, FIXTURE_ORIGINAL);
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let file = scopekit_heldfile::open_object(&path).unwrap();
         let length = usize::try_from(file.metadata().unwrap().len()).unwrap();
         assert!(
             (1..=1 << 20).contains(&length),
@@ -815,7 +815,7 @@ fn fixture_bootstrap_offset(path: &Path) -> u64 {
 }
 
 fn object_facts(path: &Path) -> (ObjectKey, p11scope_manifest::identity::ObjectIdentity, u64) {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let file = scopekit_heldfile::open_object(path).unwrap();
     let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
     (

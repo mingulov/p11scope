@@ -765,8 +765,9 @@ pub(super) fn pin_scanned_object_inner(
     // from the target's table by construction).
     let (file, found) = match &pre_path {
         Some(candidate) => {
-            let file = open_object_errno(candidate)
-                .map_err(|error| PinOutcome::for_open_object_error(view, error))?;
+            let file = open_object(candidate).map_err(|error| {
+                PinOutcome::for_open_object_error(view, error.reason().to_owned(), error.errno())
+            })?;
             let found = identity_of(&file, budget).map_err(PinOutcome::for_mapping_unavailable)?;
             (file, found)
         }

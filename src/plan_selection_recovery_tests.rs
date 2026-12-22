@@ -348,7 +348,7 @@ fn selected_dependency_abi_mismatch_keeps_local_targets_and_an_explicit_gap() {
             .unwrap()
             .success()
     );
-    let file = p11scope_manifest::identity::open_object(&library).unwrap();
+    let file = scopekit_heldfile::open_object(&library).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
     let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
     let Resolution::Resolved { object, .. } =

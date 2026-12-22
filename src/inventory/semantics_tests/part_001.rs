@@ -8,5 +8,6 @@ use crate::inventory_semantics::{
     AttestedSubset, LaneDrainOutcome, SemanticCaptureStatus, SemanticCaptureSummary,
     SemanticRefusal, SemanticStopIo, SemanticStopQuiescence,
 };
-use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+use scopekit_heldfile::open_object;
 use p11scope_manifest::manifest::*;

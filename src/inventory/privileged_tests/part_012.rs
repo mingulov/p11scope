@@ -543,7 +543,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // Slot floors drop to zero (the equation pins the totals);
     // timing admission/receipt refusals are tolerated; the promotion
     // refusal pin stays exact (the mechanism, not attribution).
-    let mut exemptions = vec![
+    let base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -608,19 +608,12 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             max: Some(1),
         },
     ];
-    let unrouted = observed_callerless_gaps(
-        coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
-    );
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
+    // The fused gate (I14): one spec for the normal gate and the
+    // adverse tail below, so the member list and the base have one
+    // source, not literals that can rot apart.
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let member_a = controlled_member(coordinator, process_a.pid())?;
+    let member_b = controlled_member(coordinator, process_b.pid())?;
     // A's lane was stopped on purpose above (wind-down, joined detach,
     // retire), so its stop disclosure is expected on A's edge if qa saw
     // one; the strict stopped-edge verdict replaces the loss twins for
@@ -634,7 +627,15 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         })
         .into_iter()
         .collect();
-    assert_quiet_twins_except_stopped(coordinator, "r16c-qb", &exemptions, &stopped_a, &[])?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16c-qb",
+        base,
+        members: vec![member_a, member_b],
+        declared: Vec::new(),
+        stopped: stopped_a,
+        shed: Vec::new(),
+    };
+    let passed = joint_quiet_gate::assert(coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16c-qb polls={qb_polls} revision={revision} b_api={api_b} \
          promotion_refusal={promotion_reason:?}"
@@ -644,6 +645,17 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let mut stop_driver = joint_finish_driver(&mut *coordinator, lane_b);
     let _completion = finish_stop_take_mint(&mut stop_driver, "r16c-stop")?;
     drop(stop_driver);
+    // J8 adverse tail: the same spec, a planted member refusal,
+    // and the token the gate returned. Runs after the stop checks,
+    // so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        coordinator,
+        &spec,
+        passed,
+        caller_a,
+        AttributionLoss::ExecChanged,
+    )?;
+    eprintln!("adverse tail r16c-qb ok");
     drop(driver);
     drop(process_a);
     drop(process_b);

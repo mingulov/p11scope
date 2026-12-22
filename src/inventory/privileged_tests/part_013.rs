@@ -5,11 +5,12 @@ mod joint_ledger_parse_tests {
     //! population assertions rest on these, so their parsing is pinned
     //! here rather than trusted implicitly.
     use super::{
-        JOINT_SOFT_FUNCTIONS, QuietExemption, ShedEdge, StoppedEdge, assert_quiet_twins_except,
-        assert_quiet_twins_except_stopped, check_shed_edge, check_stopped_edge,
-        count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
-        joint_gaps_fingerprint, ledger_calls, ledger_semantic_split, ledger_stamp,
-        system_joint_coordinator,
+        JOINT_SOFT_FUNCTIONS,
+        QuietExemption, ShedEdge, StoppedEdge, assert_quiet_twins_except,
+        assert_quiet_twins_except_stopped, check_shed_edge,
+        check_stopped_edge, count_disclosed_gaps, disclosed_scope_reason,
+        exactness_diagnosis, joint_edges_fingerprint, joint_gaps_fingerprint,
+        ledger_calls, ledger_semantic_split, ledger_stamp, system_joint_coordinator,
     };
     use std::collections::BTreeMap;
 

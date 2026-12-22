@@ -506,6 +506,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 Ok(admitted) => admitted,
                 Err(loss) => {
                     *join_losses.entry(loss).or_default() += 1;
+                    #[cfg(test)]
+                    self.note_join_refusal_for_test(caller, process, loss);
                     // The collected mappings belong to another generation or
                     // image: they neither confirm nor refute this caller's.
                     self.registry.note_member_unscanned(caller);

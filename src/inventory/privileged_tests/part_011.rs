@@ -637,7 +637,7 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     // admission/receipt refusals are tolerated, and the observed
     // unrouted triples are excused (their counts live in the
     // equation, not here).
-    let mut exemptions = vec![
+    let base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -688,20 +688,21 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             max: None,
         },
     ];
-    let unrouted = observed_callerless_gaps(
-        &coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
-    );
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
-    assert_quiet_twins_except(&coordinator, "r16-q2", &exemptions)?;
+    // The fused gate (I14): one spec for the normal gate and the
+    // adverse tail below, so the member list and the base have one
+    // source, not literals that can rot apart.
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let member_a = controlled_member(&coordinator, process_a.pid())?;
+    let member_b = controlled_member(&coordinator, process_b.pid())?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16-q2",
+        base,
+        members: vec![member_a, member_b],
+        declared: Vec::new(),
+        stopped: Vec::new(),
+        shed: Vec::new(),
+    };
+    let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16-q2 polls={q2_polls} drives={q2_drives} revision={revision} feeds={} receipts={} key_aggs={} \
          key_rows={} a_api={:?} b_api={:?}",
@@ -718,6 +719,17 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16-stop")?;
     drop(driver);
+    // J8 adverse tail: the same spec, a planted member refusal,
+    // and the token the gate returned. Runs after the stop checks,
+    // so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        &mut coordinator,
+        &spec,
+        passed,
+        caller_a,
+        AttributionLoss::ExecChanged,
+    )?;
+    eprintln!("adverse tail r16-q2 ok");
     drop(process_a);
     drop(process_b);
     eprintln!(

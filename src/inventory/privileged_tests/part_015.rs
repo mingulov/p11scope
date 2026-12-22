@@ -1,4 +1,32 @@
 
+/// Joint publish pin, birth case: on a fresh registry (published 0,
+/// facts 1) the first single completion lands at receipt 2, not
+/// base + 1. The per-transaction pin must accept exactly that shape.
+/// Killing test for the birth arm (fails without it). Root BPF lane,
+/// serial.
+#[test]
+#[ignore = "privileged: joint publish pin tolerates the birth jump"]
+fn privileged_joint_publish_pin_tolerates_birth() -> Result<()> {
+    let workload = JointWorkload::build()?;
+    let mut coordinator =
+        system_joint_coordinator(&[workload.soft_copy.clone(), workload.held.clone()])?;
+    let manifest_soft = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.soft_copy,
+        JOINT_SOFT_FUNCTIONS,
+        "birth-pin-soft.dr37.json",
+    )?;
+    let manifest_held = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.held,
+        &["C_SignInit", "C_Sign"],
+        "birth-pin-held.dr37.json",
+    )?;
+    let mut lane = start_joint_lane(&mut coordinator, vec![manifest_soft, manifest_held])?;
+    service_to_published(&mut lane, &mut coordinator, false, "birth-pin")?;
+    Ok(())
+}
+
 /// Joint init latches the lane's journal linkage from its drain
 /// producers before any traffic or birth: a linked lane reads
 /// `bootstrap_unavailable` at first publication and stages no gap;

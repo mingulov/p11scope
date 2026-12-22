@@ -23,6 +23,7 @@ fn service_to_published(
         anyhow::anyhow!("{tag}: begin refused: {reason}")
     })?;
     let revision_before = coordinator.registry().published_revision();
+    let facts_before = coordinator.registry().facts_revision();
     let started = Instant::now();
     let mut polls = 0u64;
     loop {
@@ -71,7 +72,12 @@ fn service_to_published(
             // that is not this transaction publishing twice. Services
             // and take-polls strictly alternate here, so no service
             // re-samples the base between this demand's publish and
-            // its take.
+            // its take. A first-ever publish on a fresh registry is
+            // the one exception to the +1 shape: facts start at 1
+            // with published at 0, so the single completion lands at
+            // 2 (window 0->2). That birth jump is entrenched product
+            // behavior (published sequences depend on it), not a
+            // double publish: exactly one completion runs.
             let base = lane.joint_drive_state_for_test().7;
             let revision_after = coordinator.registry().published_revision();
             eprintln!(
@@ -79,7 +85,10 @@ fn service_to_published(
                 receipt.registry_published,
             );
             ensure!(
-                receipt.registry_published == base + 1,
+                receipt.registry_published == base + 1
+                    || (revision_before == 0
+                        && facts_before == 1
+                        && receipt.registry_published == 2),
                 "{tag}: this transaction published exactly once: base {base} -> \
                  receipt {} (window {revision_before}->{revision_after})",
                 receipt.registry_published,
@@ -368,26 +377,354 @@ fn assert_semantic_reconciled(
     Ok(())
 }
 
-/// Observed caller-less gaps with varying reasons (the unrouted shed
-/// embeds per-event counts and scan refusals embed refusal kinds, so
-/// no fixed reason can name them): each observed (subject, reason)
-/// triple for the quiet check to excuse. The reconciliation equation
-/// (not the quiet check) validates the shed counts.
-fn observed_callerless_gaps(
+/// Caller-less gap subjects ambient system churn may file under load:
+/// the closed-world quiet gates excuse exactly the observed rows (each
+/// exemption demands its gap), so member-pinned feed checks, reconcile
+/// equations and edge asserts stay strict while a busy host degrades
+/// honestly. The join-refused row is scope-aggregated with per-kind
+/// counts in its reason, so no fixed reason can name it.
+/// The caller-less join-refused aggregate subject: the quiet gates
+/// excuse it only through the fused `joint_quiet_gate::assert`,
+/// which fails when a controlled member contributed.
+const JOIN_REFUSED_SUBJECT: &str = "caller generation join refused";
+
+const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
+    "semantic calls unrouted",
+    "semantic scan refused",
+    JOIN_REFUSED_SUBJECT,
+];
+
+/// A controlled member keyed by process generation (I10): the pid
+/// plus the start time read from the live caller record at bind time.
+/// A per-incarnation `CallerId` would miss refusals filed against a
+/// retired incarnation of the same process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ControlledMember {
+    pid: u32,
+    start_time: Option<u64>,
+}
+
+/// Binds a member from the live caller record for `pid` (I10): the
+/// start time must be known or the cell fails its setup. No new
+/// /proc reader: the record already carries the admission read.
+fn controlled_member(
     coordinator: &InventoryCoordinator<OsProcessSource>,
-    subjects: &[&str],
-) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for gap in coordinator.registry().settled_gaps_for_test() {
-        if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
-            continue;
-        }
-        let key = (gap.subject.clone(), gap.reason.clone());
-        if !out.contains(&key) {
-            out.push(key);
+    pid: u32,
+) -> Result<ControlledMember> {
+    let caller = caller_of(coordinator, pid)?;
+    let record = coordinator
+        .adapter()
+        .record(caller)
+        .with_context(|| format!("member pid {pid} has no caller record"))?;
+    let start_time = record
+        .start_time
+        .with_context(|| format!("member pid {pid} start time unknown at bind"))?;
+    Ok(ControlledMember {
+        pid,
+        start_time: Some(start_time),
+    })
+}
+
+/// A declared member loss (I12): the member, the expected loss kind,
+/// and the incarnation set: every `CallerId` whose refusal counts as
+/// this member's (one live id, or pre- plus post-exec across a
+/// declared exec, since a stale scan can refuse against either).
+struct DeclaredLoss {
+    member: ControlledMember,
+    loss: crate::discovery::sweep_attribution::AttributionLoss,
+    incarnations: Vec<crate::discovery::caller_registry::CallerId>,
+}
+
+/// I11: a refusal touches member m unless it is proven ambient: a
+/// different pid, or both start times known and both different from
+/// the member's. Unknown is never ambient.
+fn join_refusal_touches_member(
+    pose: &crate::discovery::engine::inventory_coordinator::JoinRefusalPose,
+    member: &ControlledMember,
+) -> bool {
+    if pose.pid != member.pid {
+        return false;
+    }
+    !matches!(
+        (
+            pose.admitted_start_time,
+            pose.collected_start_time,
+            member.start_time,
+        ),
+        (Some(admitted), Some(collected), Some(expected))
+            if admitted != expected && collected != expected
+    )
+}
+
+/// Typed member-check failure (I12/I13): read by downcast, never by
+/// message text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuietGateRefusal {
+    MemberJoinRefusal {
+        pid: u32,
+        loss: crate::discovery::sweep_attribution::AttributionLoss,
+    },
+    UntypedJoinRefusal,
+}
+
+impl std::fmt::Display for QuietGateRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QuietGateRefusal::MemberJoinRefusal { pid, loss } => write!(
+                f,
+                "controlled member pid {pid} refused to join ({}): \
+                 the aggregate excuses ambient churn only",
+                loss.label(),
+            ),
+            QuietGateRefusal::UntypedJoinRefusal => write!(
+                f,
+                "join-refused aggregate observed with no typed per-caller evidence"
+            ),
         }
     }
-    out
+}
+
+impl std::error::Error for QuietGateRefusal {}
+
+/// I11-I12 over recorded poses: every pose that touches a member must
+/// match a declared loss exactly (same member, same kind, caller in
+/// the incarnation set), else `MemberJoinRefusal`. Poses that touch no
+/// member are ambient churn and pass.
+fn check_join_refusals_against_members(
+    poses: &[crate::discovery::engine::inventory_coordinator::JoinRefusalPose],
+    members: &[ControlledMember],
+    declared: &[DeclaredLoss],
+) -> Result<(), QuietGateRefusal> {
+    for pose in poses {
+        let touched = members
+            .iter()
+            .find(|member| join_refusal_touches_member(pose, member));
+        let Some(member) = touched else {
+            continue;
+        };
+        let excused = declared.iter().any(|entry| {
+            entry.member == *member
+                && entry.loss == pose.loss
+                && entry.incarnations.contains(&pose.caller)
+        });
+        if !excused {
+            return Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: pose.pid,
+                loss: pose.loss,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The fused joint quiet gate (I14): the member check (I11-I13),
+/// the caller-less exemption build, and the quiet-twins assert run as
+/// one function from one spec value, so the normal gate and its
+/// adverse tail cannot rot apart. The join-refused exemption can be
+/// built only in `assert`; the tail takes the token the normal gate
+/// returned. Member failures are the typed `QuietGateRefusal`, read
+/// by downcast, never by message text.
+mod joint_quiet_gate {
+    use super::{
+        CALLERLESS_AMBIENT_GAP_SUBJECTS, ControlledMember, DeclaredLoss, JOIN_REFUSED_SUBJECT,
+        QuietExemption, QuietGateRefusal, ShedEdge, StoppedEdge, assert_quiet_twins_except_stopped,
+        check_join_refusals_against_members,
+    };
+    use crate::discovery::caller_registry::{CallerId, OsProcessSource, RegistryGap};
+    use crate::discovery::engine::inventory_coordinator::InventoryCoordinator;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    use anyhow::{Result, bail, ensure};
+
+    /// One gate invocation: the cell tag, the cell's pre-built base
+    /// exemptions, the controlled members, the declared losses, and
+    /// the stopped/shed edge verdicts. The normal gate and its tails
+    /// share one spec value.
+    pub(super) struct QuietGateSpec<'a> {
+        pub(super) tag: &'static str,
+        pub(super) base: Vec<QuietExemption<'a>>,
+        pub(super) members: Vec<ControlledMember>,
+        pub(super) declared: Vec<DeclaredLoss>,
+        pub(super) stopped: Vec<StoppedEdge>,
+        pub(super) shed: Vec<ShedEdge>,
+    }
+
+    /// Proof the gate passed, handed to the tail so the tail cannot
+    /// run before (or without) the normal gate. Carries the
+    /// caller-less rows the gate excused, so unit twins keep their
+    /// exact row assertions.
+    #[derive(Debug)]
+    pub(super) struct QuietGatePassed {
+        pub(super) exemptions: Vec<(String, String)>,
+    }
+
+    /// Runs the member check (I11-I13), builds the caller-less
+    /// exemptions onto the spec's base, then runs the quiet twins.
+    /// The member failure surfaces as the typed `QuietGateRefusal`
+    /// inside the error (read it by downcast); quiet-twins failures
+    /// are plain assertion errors.
+    pub(super) fn assert(
+        coordinator: &InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+    ) -> Result<QuietGatePassed> {
+        let observed = checked_callerless_gap_exemptions(
+            coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &spec.members,
+            &spec.declared,
+        )?;
+        let mut exempt: Vec<QuietExemption<'_>> = spec
+            .base
+            .iter()
+            .map(|base| QuietExemption {
+                subject: base.subject,
+                reason: base.reason,
+                caller: base.caller,
+                min: base.min,
+                max: base.max,
+            })
+            .collect();
+        for (subject, reason) in &observed {
+            exempt.push(QuietExemption {
+                subject: subject.as_str(),
+                reason: reason.as_str(),
+                caller: None,
+                min: 1,
+                max: None,
+            });
+        }
+        assert_quiet_twins_except_stopped(
+            coordinator,
+            spec.tag,
+            &exempt,
+            &spec.stopped,
+            &spec.shed,
+        )?;
+        Ok(QuietGatePassed {
+            exemptions: observed,
+        })
+    }
+
+    /// The adverse tail (J8): plants the aggregate row plus one typed
+    /// refusal, then runs the SAME spec through `assert` and requires
+    /// `MemberJoinRefusal` for the planted pid. A pass, an untyped
+    /// refusal, or a quiet-twins error all fail: the tail proves the
+    /// live wiring fails on member input, not just the helper in
+    /// isolation.
+    pub(super) fn adverse_tail(
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+        _passed: QuietGatePassed,
+        plant: CallerId,
+        loss: AttributionLoss,
+    ) -> Result<()> {
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "adverse tail plant: a member contribution must fail the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(plant, loss);
+        coordinator.registry_mut().publish();
+        let planted_pid = coordinator
+            .join_refusals_for_test()
+            .last()
+            .expect("the tail plant recorded its pose")
+            .pid;
+        let error = match assert(coordinator, spec) {
+            Ok(_) => bail!("the gate passed a planted member refusal"),
+            Err(error) => error,
+        };
+        let expected = QuietGateRefusal::MemberJoinRefusal {
+            pid: planted_pid,
+            loss,
+        };
+        ensure!(
+            error.downcast_ref::<QuietGateRefusal>() == Some(&expected),
+            "the gate must fail with {expected:?}, got {error:#}"
+        );
+        Ok(())
+    }
+
+    /// The declared tail (J8, q3): plants the scenario's declared
+    /// loss on every declared incarnation and requires the member
+    /// check to pass. Member check only (not the quiet twins): the
+    /// tail proves the declared set excuses, under stop disclosures
+    /// the spec's pre-stop base no longer covers.
+    pub(super) fn declared_tail(
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+        _passed: &QuietGatePassed,
+    ) -> Result<()> {
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "declared tail plant: the declared losses pass the gate".into(),
+            budget: None,
+            units: None,
+        });
+        for entry in &spec.declared {
+            for incarnation in &entry.incarnations {
+                coordinator.record_join_refusal_for_test(*incarnation, entry.loss);
+            }
+        }
+        coordinator.registry_mut().publish();
+        checked_callerless_gap_exemptions(
+            coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &spec.members,
+            &spec.declared,
+        )
+        .map_err(|refusal| anyhow::anyhow!("the declared losses must pass: {refusal}"))?;
+        Ok(())
+    }
+
+    /// Observed caller-less gaps with varying reasons (the unrouted shed
+    /// embeds per-event counts and scan refusals embed refusal kinds, so
+    /// no fixed reason can name them): each observed (subject, reason)
+    /// triple for the quiet check to excuse. The reconciliation equation
+    /// (not the quiet check) validates the shed counts.
+    ///
+    /// F1: the join-refused aggregate is excused only when its typed
+    /// per-caller refusals touch no controlled member generation. A
+    /// member refusal hiding in the aggregate fails the gate, as does a
+    /// join-refused row with no typed evidence at all (fail-closed).
+    /// Declared member losses (the cell's expected-loss list) are excused
+    /// by exact match (same member, same kind, caller in the incarnation
+    /// set); any other member refusal fails.
+    fn checked_callerless_gap_exemptions(
+        coordinator: &InventoryCoordinator<OsProcessSource>,
+        subjects: &[&str],
+        members: &[ControlledMember],
+        declared: &[DeclaredLoss],
+    ) -> Result<Vec<(String, String)>, QuietGateRefusal> {
+        let mut out = Vec::new();
+        let mut join_refused_observed = false;
+        for gap in coordinator.registry().settled_gaps_for_test() {
+            if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
+                continue;
+            }
+            if gap.subject == JOIN_REFUSED_SUBJECT {
+                join_refused_observed = true;
+            }
+            let key = (gap.subject.clone(), gap.reason.clone());
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+        if join_refused_observed {
+            let refusals = coordinator.join_refusals_for_test();
+            if refusals.is_empty() {
+                return Err(QuietGateRefusal::UntypedJoinRefusal);
+            }
+            check_join_refusals_against_members(refusals, members, declared)?;
+        }
+        Ok(out)
+    }
 }
 
 /// Sorted fingerprint of every semantic edge's observable populations.
@@ -531,359 +868,4 @@ struct ShedEdge {
     /// The edge's attributed returns read at the checkpoint that proved
     /// the equation. Shed never attributes, so the count is pinned.
     api_returns: Option<u64>,
-}
-
-/// The shed-edge verdict over one edge's published state (pure, so the
-/// unprivileged twins pin it).
-fn check_shed_edge(
-    shed: &ShedEdge,
-    lossy: bool,
-    reasons: &BTreeSet<crate::discovery::caller_registry::instance_input::InstanceReason>,
-    api_returns: Option<u64>,
-    historical_only: u64,
-    saturated: bool,
-) -> Result<()> {
-    use crate::discovery::caller_registry::instance_input::InstanceReason;
-    let mut disclosed = BTreeSet::from([InstanceReason::SemanticLoss]);
-    if shed.api_returns.is_none() {
-        disclosed.insert(InstanceReason::NoCalls);
-    }
-    ensure!(
-        lossy && *reasons == disclosed,
-        "shed edge {:?}/{:?} must carry exactly the shed disclosure {disclosed:?}: \
-         lossy={lossy} reasons={reasons:?}",
-        shed.caller,
-        shed.module
-    );
-    ensure!(
-        api_returns == shed.api_returns && historical_only == 0 && !saturated,
-        "shed edge {:?}/{:?} keeps its checkpoint count {:?}: api={api_returns:?} \
-         historical_only={historical_only} saturated={saturated}",
-        shed.caller,
-        shed.module,
-        shed.api_returns
-    );
-    Ok(())
-}
-
-/// The quiet-path loss twins with disclosed exemptions. Anything else
-/// loss-ish still fails.
-fn assert_quiet_twins_except(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    tag: &str,
-    exempt: &[QuietExemption<'_>],
-) -> Result<()> {
-    assert_quiet_twins_except_stopped(coordinator, tag, exempt, &[], &[])
-}
-
-/// [`assert_quiet_twins_except`] plus edges whose lane the cell stopped on
-/// purpose ([`StoppedEdge`]) and edges whose calls shed through a
-/// disclosed fault-era shed the cell proved exact ([`ShedEdge`]): each
-/// must exist and pass its strict verdict instead of the loss twins;
-/// every other edge keeps the loss twins unchanged.
-fn assert_quiet_twins_except_stopped(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    tag: &str,
-    exempt: &[QuietExemption<'_>],
-    stopped: &[StoppedEdge],
-    shed: &[ShedEdge],
-) -> Result<()> {
-    for exemption in exempt {
-        let count = count_disclosed_gaps(
-            coordinator,
-            exemption.subject,
-            exemption.reason,
-            exemption.caller,
-        );
-        let within_max = exemption.max.is_none_or(|max| count <= max);
-        ensure!(
-            count >= exemption.min && within_max,
-            "{tag}: disclosed {:?}/{:?} gaps for {:?}: {count} (expected >={} {})",
-            exemption.subject,
-            exemption.reason,
-            exemption.caller,
-            exemption.min,
-            exemption
-                .max
-                .map_or("".to_string(), |max| format!("and <={max}")),
-        );
-    }
-    for (index, gap) in coordinator.registry().gaps().iter().enumerate() {
-        let excused = exempt.iter().any(|exemption| {
-            gap.subject == exemption.subject
-                && gap.reason == exemption.reason
-                && gap.caller == exemption.caller
-        });
-        if excused {
-            continue;
-        }
-        let subject = gap.subject.to_lowercase();
-        let reason = gap.reason.to_lowercase();
-        // Gap labels judge loss; a bare file-path subject (an absolute
-        // path, such as a hint gap's `.so` under TMPDIR) is not a
-        // label, so a temp dir containing "loss" must not fail a
-        // quiet cell. Labels with an embedded path still count, and
-        // the reason check applies to every gap.
-        let subject_is_path = gap.subject.starts_with('/');
-        let subject_quiet = subject_is_path
-            || (!subject.contains("loss")
-                && !subject.contains("lost")
-                && !subject.contains("refused")
-                && !subject.contains("shed")
-                && !subject.contains("unsettled"));
-        ensure!(
-            subject_quiet && !reason.contains("loss"),
-            "{tag}: unexpected gap {}: {} (caller={:?} pid={:?} module={:?} repeats={:?})",
-            gap.subject,
-            gap.reason,
-            gap.caller,
-            gap.pid,
-            gap.module,
-            coordinator.registry().gap_repeats().get(index),
-        );
-    }
-    for edge in stopped {
-        ensure!(
-            coordinator
-                .registry()
-                .instance_semantic_edges()
-                .any(|record| record.caller == edge.caller && record.module == edge.module),
-            "{tag}: the stopped edge {:?}/{:?} is missing",
-            edge.caller,
-            edge.module
-        );
-    }
-    for edge in shed {
-        ensure!(
-            coordinator
-                .registry()
-                .instance_semantic_edges()
-                .any(|record| record.caller == edge.caller && record.module == edge.module),
-            "{tag}: the shed edge {:?}/{:?} is missing",
-            edge.caller,
-            edge.module
-        );
-    }
-    for record in coordinator.registry().instance_semantic_edges() {
-        if let Some(edge) = stopped
-            .iter()
-            .find(|edge| edge.caller == record.caller && edge.module == record.module)
-        {
-            check_stopped_edge(
-                edge,
-                record.lossy,
-                &record.reasons,
-                record.api_returns,
-                record.historical_only_returns,
-                record.saturated,
-            )
-            .with_context(|| format!("{tag}: stopped edge"))?;
-            continue;
-        }
-        if let Some(edge) = shed
-            .iter()
-            .find(|edge| edge.caller == record.caller && edge.module == record.module)
-        {
-            check_shed_edge(
-                edge,
-                record.lossy,
-                &record.reasons,
-                record.api_returns,
-                record.historical_only_returns,
-                record.saturated,
-            )
-            .with_context(|| format!("{tag}: shed edge"))?;
-            continue;
-        }
-        ensure!(
-            !record.lossy,
-            "{tag}: edge {:?}/{:?} is lossy: reasons={:?} api={:?} historical_only={} saturated={}",
-            record.caller,
-            record.module,
-            record.reasons,
-            record.api_returns,
-            record.historical_only_returns,
-            record.saturated
-        );
-        for reason in &record.reasons {
-            let text = format!("{reason:?}");
-            ensure!(
-                ![
-                    "SemanticLoss",
-                    "OutOfOrderReturn",
-                    "AuthorityExhausted",
-                    "InstanceCapacity",
-                    "SemanticStateCapacity",
-                    "NegativeStateCapacity",
-                    "SemanticResourceCapacity",
-                    "BeforeSemanticBoundary",
-                    "CountOnly",
-                    "Unauthorized",
-                    "AmbiguousDescriptor",
-                    "CallerUnbound",
-                    "InstanceUnproven",
-                    "ProviderInstanceUnproven",
-                ]
-                .contains(&text.as_str()),
-                "{tag}: edge {:?}/{:?} carries {text}",
-                record.caller,
-                record.module
-            );
-        }
-    }
-    let (takes, pending) = coordinator.reference_h3_audit_state();
-    ensure!(!pending, "{tag}: H3 pending after publication");
-    eprintln!("JOINT_R16 {tag} h3_takes={takes}");
-    Ok(())
-}
-
-/// Failure-path diagnosis for an exactness mismatch: the caller's full
-/// edge record (or its absence), the binding/mapping state, every
-/// registry gap, the per-function ledger with each function's
-/// semantic/count-only verdict, and the lane counters. The cell prints
-/// these lines before bailing so the root log shows where missing
-/// calls went.
-fn exactness_diagnosis(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    pid: u32,
-    module_substr: &str,
-    per_function: &BTreeMap<String, u64>,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    let caller = coordinator.adapter().live_id(pid);
-    lines.push(format!(
-        "pid={pid} caller={caller:?} module~{module_substr:?}"
-    ));
-    match caller {
-        Some(id) => {
-            lines.push(format!(
-                "bound={} mapped={}",
-                coordinator.semantic_bindings().get(id).is_some(),
-                u8::from(has_mapped_edge(coordinator, pid)),
-            ));
-            let mut found = false;
-            for record in coordinator.registry().instance_semantic_edges() {
-                if record.caller != id {
-                    continue;
-                }
-                let path = coordinator
-                    .registry()
-                    .module(record.module)
-                    .map(|module| module.paths.iter().next().cloned().unwrap_or_default())
-                    .unwrap_or_default();
-                if !path.contains(module_substr) {
-                    continue;
-                }
-                found = true;
-                let reasons: Vec<&str> =
-                    record.reasons.iter().map(|reason| reason.label()).collect();
-                lines.push(format!(
-                    "edge api_returns={:?} historical_only={} saturated={} lossy={} \
-                     reasons={reasons:?} started={:?} completed={:?} orphans={:?} \
-                     joint={} reduced={}",
-                    record.api_returns,
-                    record.historical_only_returns,
-                    record.saturated,
-                    record.lossy,
-                    record.semantics.as_ref().map(|edge| edge.started()),
-                    record.semantics.as_ref().map(|edge| edge.completed()),
-                    record.semantics.as_ref().map(|edge| edge.orphans()),
-                    record.feed.mode() == crate::semantics_key_use::FeedMode::Joint,
-                    record.feed.reduced(),
-                ));
-            }
-            if !found {
-                lines.push("no semantic edge for this caller/module".to_string());
-            }
-        }
-        None => lines.push("caller never admitted".to_string()),
-    }
-    let registry = coordinator.registry();
-    for (gap, repeats) in registry.gaps().iter().zip(registry.gap_repeats().iter()) {
-        lines.push(format!(
-            "gap subject={:?} reason={:?} caller={:?} module={:?} repeats={repeats}",
-            gap.subject, gap.reason, gap.caller, gap.module
-        ));
-    }
-    let mut ledger: Vec<(&String, &u64)> = per_function.iter().collect();
-    ledger.sort();
-    for (function, entered) in ledger {
-        let verdict = match crate::kinds::descriptor(function) {
-            Some(descriptor) if descriptor != p11scope_ebpf_common::SlotSemantics::COUNT_ONLY => {
-                "semantic"
-            }
-            Some(_) => "count-only",
-            None => "unknown",
-        };
-        lines.push(format!("ledger fn={function} entered={entered} {verdict}"));
-    }
-    let (takes, pending) = coordinator.reference_h3_audit_state();
-    lines.push(format!(
-        "h3 takes={takes} pending={pending} feeds={} receipts={}",
-        coordinator.registry().joint_feeds(),
-        coordinator
-            .registry()
-            .pending_joint_receipts_for_test()
-            .len(),
-    ));
-    lines
-}
-
-/// A ClassicDriver seating the Joint lane, for the production finish
-/// path (mirrors the live joint-finish cell's driver over System scope).
-fn joint_finish_driver<'a>(
-    coordinator: &'a mut InventoryCoordinator<OsProcessSource>,
-    lane: crate::inventory_semantics::AttestedSemanticLane,
-) -> ClassicDriver<'a> {
-    ClassicDriver {
-        coordinator,
-        inventory_scope: Some(InventoryScope::System),
-        scope: InspectScope::System.into(),
-        seal_scope: Scope::System,
-        cgroup: None,
-        max_scan_pids: None,
-        guard: UnavailableImageGuard,
-        deadline: None,
-        attach_backend: crate::attach::BackendSelection::Auto,
-        display: None,
-        semantic: Some(lane),
-        scan_seal_pending: false,
-        scan_seal_settle: super::ScanSealSettle::default(),
-        semantic_staged: false,
-        seated_summary: None,
-        second_signal: None,
-        lifecycle: crate::inventory_promotion::lifecycle::SelectedLifecycleService::new(),
-        completion_source: None,
-        pending_install: None,
-        installed_promotion: None,
-        retiring: None,
-        identity: None,
-        joint_finish: JointFinishDriver::NotBegun,
-        stop_requested: false,
-        prearm_stop_probe: None,
-        prearm_probe_stop: None,
-        joint_first_error: None,
-        suspended: false,
-        joint_commit_pending: false,
-        joint_tick_refusal: None,
-        joint_commit_retries: 0,
-        #[cfg(test)]
-        terminal_seq_calls: 0,
-        #[cfg(test)]
-        reclaim_calls: Vec::new(),
-        #[cfg(test)]
-        joint_begin_calls: 0,
-        #[cfg(test)]
-        joint_step_calls: 0,
-        #[cfg(test)]
-        joint_commit_polls: 0,
-        #[cfg(test)]
-        take_promotion_work_calls: 0,
-        #[cfg(test)]
-        drive_pending_install_calls: 0,
-        #[cfg(test)]
-        service_caller_metadata_calls: 0,
-        #[cfg(test)]
-        commit_calls: 0,
-    }
 }

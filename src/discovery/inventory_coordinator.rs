@@ -242,7 +242,15 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     newcomers: newcomers::Newcomers,
     cgroup_pass: cgroup_pass::CgroupPass,
     diag: diagnostics::DiagnosticsState,
+    #[cfg(test)]
+    join_refusals: join_refusals::JoinRefusals,
 }
+
+#[cfg(test)]
+#[path = "inventory_coordinator/join_refusals.rs"]
+mod join_refusals;
+#[cfg(test)]
+pub(crate) use join_refusals::JoinRefusalPose;
 
 #[cfg(test)]
 #[path = "inventory_coordinator/scoped_commit_gate_test.rs"]

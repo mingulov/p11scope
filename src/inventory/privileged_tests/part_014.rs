@@ -860,7 +860,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // the totals. Timing admission/receipt refusals are tolerated;
     // E-post's named miss gaps, printed at q2, stay exempt so the miss
     // path passes disclosed.
-    let mut exemptions = vec![
+    let mut base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -959,7 +959,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         }
     }
     for (subject, reason) in &e_miss_gaps {
-        exemptions.push(QuietExemption {
+        base.push(QuietExemption {
             subject: subject.as_str(),
             reason: reason.as_str(),
             caller: Some(caller_e),
@@ -975,19 +975,37 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // later checks excuse by edge list, never by exact row count.
     coordinator.registry_mut().stage_settled_aggregates();
     coordinator.registry_mut().publish();
-    let unrouted = observed_callerless_gaps(
-        &coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
+    // E spawns mode "exec": its ExecChanged join refusal is the
+    // scenario's declared loss, excused by exact (member, loss,
+    // incarnations) match. Any other member refusal fails: the
+    // aggregate excuses ambient churn only. The fused gate (I14)
+    // below shares one spec with the declared/adverse tails, so the
+    // member list has one source, not three literals that can rot
+    // apart.
+    use crate::discovery::caller_registry::CallerId;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let member_s = controlled_member(&coordinator, process_s.pid())?;
+    let member_e = controlled_member(&coordinator, process_e.pid())?;
+    let member_c = controlled_member(&coordinator, process_c.pid())?;
+    let member_h = controlled_member(&coordinator, process_h.pid())?;
+    // E execs exactly once: pre- and post-exec incarnations are both
+    // legitimate refusal sides, since a stale scan can refuse against
+    // either. A third incarnation, or any other loss kind, fails.
+    let e_incarnations: Vec<CallerId> = coordinator
+        .adapter()
+        .records()
+        .filter(|record| record.pid == process_e.pid())
+        .map(|record| record.id)
+        .collect();
+    ensure!(
+        e_incarnations.len() == 2,
+        "E has exactly pre- and post-exec incarnations"
     );
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
+    let declared = vec![DeclaredLoss {
+        member: member_e,
+        loss: AttributionLoss::ExecChanged,
+        incarnations: e_incarnations,
+    }];
     // Fault-world shed edges: when a fault era moved and the q2 equation
     // balanced over disclosed fault-era shed, a lossy owner edge carries
     // exactly the shed disclosure (not a stop): excuse it under the
@@ -1030,7 +1048,15 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         "JOINT_R16 r16b-q3 fault_shed={fault_shed} shed_edges={}",
         shed_edges.len()
     );
-    assert_quiet_twins_except_stopped(&coordinator, "r16b-q3", &exemptions, &[], &shed_edges)?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16b-q3",
+        base,
+        members: vec![member_s, member_e, member_c, member_h],
+        declared,
+        stopped: Vec::new(),
+        shed: shed_edges,
+    };
+    let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16b-q3 polls={q3_polls} revision={revision} feeds={} receipts={} \
          unknown_key={unknown_before}->{unknown_after} s_refusals={s_refusals} \
@@ -1043,6 +1069,23 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16b-stop")?;
     drop(driver);
+    // J8 declared tail: the scenario's declared losses pass the
+    // member check on every declared incarnation. Runs before the
+    // adverse plant below (that refusal would fail this check too)
+    // and borrows the token the adverse tail then consumes.
+    joint_quiet_gate::declared_tail(&mut coordinator, &spec, &passed)?;
+    eprintln!("declared tail r16b-q3 ok");
+    // J8 adverse tail: the same spec, a planted undeclared member
+    // refusal, and the token the gate returned. Runs after the stop
+    // checks, so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        &mut coordinator,
+        &spec,
+        passed,
+        caller_s,
+        AttributionLoss::GenerationChanged,
+    )?;
+    eprintln!("adverse tail r16b-q3 ok");
     drop(process_e);
     drop(process_c);
     drop(process_s);

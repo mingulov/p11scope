@@ -605,6 +605,64 @@ mod c1b {
         assert!(reason.contains("2 generation_changed"), "{reason}");
         assert!(reason.contains("1 exec_changed"), "{reason}");
         assert!(reason.contains("1 confirm_unreadable"), "{reason}");
+        // The same pass keeps every refusal per caller, with the full
+        // generation both sides saw.
+        let refusals = harness.coordinator().join_refusals_for_test();
+        assert_eq!(refusals.len(), 4, "every refusal is recorded: {refusals:?}");
+        let mut kinds: Vec<AttributionLoss> = refusals.iter().map(|pose| pose.loss).collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            [
+                AttributionLoss::GenerationChanged,
+                AttributionLoss::GenerationChanged,
+                AttributionLoss::ExecChanged,
+                AttributionLoss::ConfirmUnreadable,
+            ],
+            "recorded kinds match the aggregate row"
+        );
+        let callers: BTreeSet<_> = refusals.iter().map(|pose| pose.caller).collect();
+        assert_eq!(callers.len(), 4, "refusals are per-caller: {refusals:?}");
+        for (pid, collected_start_time, loss) in [
+            (
+                REP + 1,
+                Some(start(REP + 1) + 1),
+                AttributionLoss::GenerationChanged,
+            ),
+            (REP + 2, Some(start(REP + 2)), AttributionLoss::ExecChanged),
+            (
+                REP + 3,
+                Some(start(REP + 3)),
+                AttributionLoss::ConfirmUnreadable,
+            ),
+            (
+                REP,
+                Some(start(REP) + 7),
+                AttributionLoss::GenerationChanged,
+            ),
+        ] {
+            let caller = harness
+                .coordinator()
+                .adapter()
+                .live_id(pid)
+                .expect("the refused pid stays live-admitted");
+            let pose = refusals
+                .iter()
+                .find(|pose| pose.caller == caller)
+                .expect("one pose per refused caller");
+            assert_eq!(
+                *pose,
+                JoinRefusalPose {
+                    caller,
+                    pid,
+                    admitted_start_time: Some(start(pid)),
+                    collected_start_time,
+                    incarnation: Some(0),
+                    loss,
+                },
+                "the producer pose carries the full generation"
+            );
+        }
     }
 
     fn join_refusal_reason(document: &serde_json::Value) -> String {

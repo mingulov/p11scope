@@ -118,6 +118,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             newcomers: newcomers::Newcomers::new(),
             cgroup_pass: cgroup_pass::CgroupPass::new(),
             diag: diagnostics::DiagnosticsState::new(),
+            #[cfg(test)]
+            join_refusals: Default::default(),
         })
     }
 

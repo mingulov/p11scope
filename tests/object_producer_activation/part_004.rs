@@ -594,6 +594,8 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// tail return handling and length relay alongside the INFO_START scrub.
 /// 165,754 B since the file is split: one comment line heads each of its
 /// 11 parts, and the lexer keeps that line's newline. Nothing else changed.
+/// 165,942 B with the single-word loader gate: a slot is acknowledged by its
+/// owner only, and each gate transition is one compare-and-swap.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -603,8 +605,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            165754,
-            "eacc80b073906e2254b50817bda739216c2556b6edcb5a32446984fa92b13ea3"
+            165942,
+            "2e68cb39924389e44e46816dbcc5ac871d67d3d13cde8f2c9987db4b7be32c00"
         ),
         "stripped BPF dump must stay byte-identical"
     );

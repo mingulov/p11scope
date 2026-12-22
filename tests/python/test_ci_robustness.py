@@ -46,7 +46,7 @@ EXPECTED_APT_SITES = {
     "docker-runtime.yml": 1,
     "kubernetes-runtime.yml": 1,
     "package-preview.yml": 4,
-    "privileged-tests.yml": 22,
+    "privileged-tests.yml": 23,
     "split-proof.yml": 1,
     "upgrade-cells.yml": 3,
 }

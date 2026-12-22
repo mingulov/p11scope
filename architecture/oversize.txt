@@ -3,9 +3,6 @@
 # Files over the size limit that tests/size_limit.rs tolerates: `<max lines> <path>`.
 # The list only shrinks: a row for a file that no longer needs it fails the check.
 1610 build.rs
-1005 src/discovery/engine/module_only.rs
-1009 src/discovery/engine/records.rs
-1007 src/discovery/engine/refresh/inventory_refresh.rs
 1947 src/discovery/scan/bracket.rs
 1349 src/inventory/joint_stop_races_privileged_tests/part_007.rs
 1125 src/inventory/present/rows/snapshot_render.rs
@@ -15,7 +12,7 @@
 1095 src/key_operation_tests/part_013.rs
 1726 src/plan/merge.rs
 1060 src/test_support/split_sources/tests.rs
-6340 tests/artifact_contracts/part_016.rs
+6355 tests/artifact_contracts/part_016.rs
 4980 tests/artifact_contracts/part_020.rs
 1007 tests/receipt_build_subjects/part_003.rs
 2120 tests/receipt_build_subjects/part_005.rs

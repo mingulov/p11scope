@@ -293,9 +293,12 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
         let started = Instant::now();
         let mut ticks = 0;
         let (mut armed, mut hooked) = (None, None);
-        // The storm goes on for a while after the provider is hooked.
-        while started.elapsed() < Duration::from_secs(120)
-            && hooked.is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20))
+        // The storm goes on for a while after the provider is hooked, and past
+        // the bound of the exit ledgers.
+        while started.elapsed() < Duration::from_secs(180)
+            && (engine.pid_descendant_gaps() <= MAX_SCAN_PIDS as u64 + 128
+                || hooked
+                    .is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20)))
         {
             live_tick(&mut engine, &mut session, WHAT);
             ticks += 1;
@@ -319,6 +322,10 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
             engine.stage_timings.ops_line(),
         );
         assert!(hooked.is_some(), "{WHAT}: the provider was never hooked");
+        assert!(
+            engine.pid_descendant_gaps() > MAX_SCAN_PIDS as u64,
+            "{WHAT}: too few processes for the exit ledgers' bound"
+        );
         program.end();
     });
     println!("{WHAT}: {} deep scans", engine.turnover.deep_scans);

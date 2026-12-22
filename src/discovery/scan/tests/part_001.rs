@@ -16,6 +16,7 @@ fn elf_export_facts(abi: ElfAbi, exports: Vec<(String, u64)>) -> ElfExportFacts 
         getter_present: false,
         witness_fault: false,
         excluded_anchor_ranges: Vec::new(),
+        plain: Plain::No,
     }
 }
 /// The scheduling latch match is exact membership, never a substring

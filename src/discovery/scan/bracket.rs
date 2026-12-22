@@ -6,10 +6,12 @@ use super::*;
 
 mod closing_generation;
 mod exclusion;
+mod known_plain;
 mod stop_reasons;
 mod view_entry;
 pub(in crate::discovery::scan) use self::closing_generation::*;
 pub(crate) use self::exclusion::*;
+use self::known_plain::{known_plain_files, note_plain_file};
 pub(crate) use self::stop_reasons::*;
 pub(crate) use self::view_entry::*;
 
@@ -275,6 +277,17 @@ pub(super) fn scan_view_examined_mode(
     let consult_same_mount_ns = preopen_same_mount_ns(view);
     let _ = budget.spend(1);
     let consult_same_root = preopen_same_root(view);
+    // Hinted, excluded and custody-held runs need every file open.
+    let known_plain = if custody.is_none()
+        && request.hints.is_empty()
+        && exclude_paths.is_empty()
+        && exclude_names.is_empty()
+        && !preopen_consult_forced()
+    {
+        known_plain_files(io, view, &ordered, request.hooks, budget)
+    } else {
+        BTreeMap::new()
+    };
     // A provider object the first read could not open, identify, guard
     // or read: its listing below is then incomplete.
     let mut first_read_lost = false;
@@ -425,6 +438,12 @@ pub(super) fn scan_view_examined_mode(
             }
             continue;
         };
+        if deleted_open.is_none()
+            && let Some(known) = known_plain.get(&key)
+        {
+            examined.push(*known);
+            continue;
+        }
         let path = usable.display().to_string();
         // Pre-open consult: reuse proven facts for this exact generation
         // without opening it. A hit on a non-provider file synthesizes
@@ -603,6 +622,7 @@ pub(super) fn scan_view_examined_mode(
         if request.hints.is_empty() && hook_exports.is_empty() && !getter_object {
             // Opened, identified, and read: examined, and not a provider.
             if let Some(held) = held {
+                note_plain_file(&file, key, &held, &facts, guarded, budget);
                 offer_examined_file(&mut examined, &mut custody, key, held, file, budget);
             }
             // Warm the pre-open consult: proven non-provider facts under
@@ -767,6 +787,7 @@ pub(super) fn scan_view_examined_mode(
             getter_present,
             witness_fault,
             excluded_anchor_ranges,
+            plain: _,
         } = facts;
         let layout = target_layout(abi);
         // The operator-named signal is the narrowing's own attribution: the

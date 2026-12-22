@@ -7,6 +7,9 @@
 use super::*;
 use scopekit_procfs::mountinfo::lower_candidates_from_mountinfo;
 
+/// One mapped file: its identity, its change pin and its `st_dev`.
+pub(crate) type RangeFile = (scopekit_identity::file::keys::StatFileId, Pin, u64);
+
 pub(crate) trait ScanIo {
     type Memory: ScanMemory;
     fn open_maps(
@@ -128,6 +131,17 @@ pub(crate) trait ScanIo {
             .iter()
             .map(|&(start, end)| self.range_identity(view, start, end, budget))
             .collect()
+    }
+    /// The file behind each range, read through the mapping: its identity,
+    /// its change pin and its `st_dev`, in input order. `None` for a file that
+    /// cannot be read this way; the caller then opens it.
+    fn mapped_files(
+        &mut self,
+        _view: &ProcessView,
+        ranges: &[(u64, u64)],
+        _budget: &mut CaptureWorkBudget,
+    ) -> Vec<Option<RangeFile>> {
+        vec![None; ranges.len()]
     }
     /// Whether the target's mount table reads kernel-empty: a read that
     /// succeeds with empty text (a sandboxed target's dangling root
@@ -401,6 +415,36 @@ impl ScanIo for ProcScanIo {
                 })
                 .collect())
         })
+    }
+
+    fn mapped_files(
+        &mut self,
+        view: &ProcessView,
+        ranges: &[(u64, u64)],
+        budget: &mut CaptureWorkBudget,
+    ) -> Vec<Option<RangeFile>> {
+        use std::os::unix::fs::MetadataExt as _;
+        let unknown = vec![None; ranges.len()];
+        if self.cold_member_for(view.pid()).is_some() {
+            return unknown;
+        }
+        view.with_filesystem(budget, |filesystem, budget| {
+            Ok(ranges
+                .iter()
+                .map(|&(start, end)| {
+                    let file = filesystem.mapped_file_metadata(start, end, budget).ok()?;
+                    Some((
+                        scopekit_identity::file::keys::StatFileId::from_word(
+                            file.dev(),
+                            file.ino(),
+                        ),
+                        scopekit_identity::file::change::pin_from_metadata(&file),
+                        file.dev(),
+                    ))
+                })
+                .collect())
+        })
+        .unwrap_or(unknown)
     }
 
     fn prove_original_file(

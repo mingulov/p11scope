@@ -219,6 +219,43 @@ impl CaptureWorkBudget {
         value
     }
 
+    /// Whether any file could be known as plain, so that a capture's first
+    /// scan asks for none.
+    pub(in crate::discovery::scan) fn knows_plain_files(&self) -> bool {
+        !self.elf_export_facts.is_empty()
+    }
+
+    /// The facts of a file that [`Self::note_plain_file`] marked and that is
+    /// no getter object.
+    pub(in crate::discovery::scan) fn plain_file_facts_for(
+        &mut self,
+        key: &InspectedFileKey,
+    ) -> Option<&ElfExportFacts> {
+        if self.getter_objects.contains(&(key.fd_dev, key.inode)) {
+            return None;
+        }
+        let facts = self
+            .elf_export_facts
+            .get(key)
+            .filter(|facts| facts.plain != Plain::No)?;
+        self.touched_inspected_files.insert(*key);
+        Some(facts)
+    }
+
+    /// Marks cached facts as those of a file that needs no second look while
+    /// it is unchanged. Facts that were not cached stay unmarked.
+    pub(in crate::discovery::scan) fn note_plain_file(
+        &mut self,
+        key: &InspectedFileKey,
+        plain: Plain,
+    ) {
+        if self.may_mutate_retained_state()
+            && let Some(facts) = self.elf_export_facts.get_mut(key)
+        {
+            facts.plain = plain;
+        }
+    }
+
     pub(crate) fn table_cap_refusal_for(&mut self, key: &InspectedFileKey) -> Option<String> {
         let value = self.table_cap_refusals.get(key).cloned();
         if value.is_some() {

@@ -147,6 +147,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         getter_present: facts.getter_present,
         witness_fault: facts.witness_fault,
         excluded_anchor_ranges: facts.excluded_anchor_ranges,
+        plain: Plain::No,
     })
 }
 

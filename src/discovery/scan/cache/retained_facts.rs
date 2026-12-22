@@ -20,6 +20,20 @@ pub(crate) struct ElfExportFacts {
     /// Sticky: the exports walk skipped a symbol (see `RawScanElfFacts`).
     pub(crate) witness_fault: bool,
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
+    /// Whether a later scan need not open the file.
+    pub(crate) plain: Plain,
+}
+
+/// Whether a scan proved a file to be the mapped one and to hold no hooked
+/// export, and how a later scan recognises it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Plain {
+    /// Not proven: every scan opens it.
+    No,
+    /// The key of its mappings names one file: one of them speaks for all.
+    ByKey,
+    /// Files of two btrfs subvolumes can share a key: each mapping is asked.
+    ByEveryRange,
 }
 
 /// Identity of one dynamic loader file whose ELF facts loader arming read: the

@@ -782,6 +782,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
         getter_present: false,
         witness_fault: false,
         excluded_anchor_ranges: Vec::new(),
+        plain: crate::discovery::scan::Plain::No,
     };
     let stored_ns = crate::attach::monotonic_ns().expect("monotonic clock reads");
     assert!(

@@ -52,5 +52,6 @@ include!("tests/part_027.rs");
 include!("tests/part_028.rs");
 include!("tests/part_029.rs");
 include!("tests/part_030.rs");
+include!("tests/part_031.rs");
 
 mod witness;

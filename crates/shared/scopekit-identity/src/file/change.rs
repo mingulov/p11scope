@@ -42,6 +42,21 @@ impl Pin {
         Self { ino, size, ctime }
     }
 
+    /// Whether every later change of the file gets another ctime.
+    ///
+    /// A filesystem stamps changes with a coarse clock: a file that changed a
+    /// moment ago can change again and keep its pin. `now` is a reading of the
+    /// same wall clock, taken after the file was read. Two seconds cover the
+    /// coarsest timestamps in use.
+    pub fn is_settled(self, now: std::time::SystemTime) -> bool {
+        const COARSEST_STAMP_SECONDS: i64 = 2;
+        now.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|now| i64::try_from(now.as_secs()).ok())
+            .and_then(|now| now.checked_sub(self.ctime.0))
+            .is_some_and(|age| age > COARSEST_STAMP_SECONDS)
+    }
+
     /// Read back the pinned `(ino, size, ctime)`.
     ///
     /// Additive, like [`Pin::from_parts`]: the in-tree field access is
@@ -112,6 +127,16 @@ mod tests {
     fn recorded_parts_round_trip() {
         let pin = Pin::from_parts(9, 1024, (1_700_000_000, 123));
         assert_eq!(pin.parts(), (9, 1024, (1_700_000_000, 123)));
+    }
+
+    #[test]
+    fn a_young_or_future_ctime_is_not_settled() {
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let settled = |ctime| Pin::from_parts(9, 1024, (ctime, 0)).is_settled(now);
+        assert!(settled(997));
+        for ctime in [998, 1_000, 1_001, i64::MAX] {
+            assert!(!settled(ctime), "{ctime}");
+        }
     }
 
     #[test]

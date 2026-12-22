@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Request/response dispatch of the syn query tool (the single copy: the
-//! `split-tool` binary and the `print_split_tool` test both call `run`).
+//! Request/response dispatch of the syn query tool (the `split-tool`
+//! binary calls `run`).
 //!
 //! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `read`,
 //! `read_ordered`, `production`, `production_ordered`, `item_body`,

@@ -18,8 +18,8 @@ publish = false
 # needs offline. Re-check that alignment after any `cargo update` of this
 # lockfile.
 #
-# Why a separate crate: `cargo test --test split_sources_tool` in the root
-# package first builds the whole product library and every dev-dependency
+# Why a separate crate: a test target in the root
+# package would first build the whole product library and every dev-dependency
 # (a cold build exceeds the 600 s tool timeout of splitsources.py). The
 # query needs only `src/test_support/split_sources.rs`, syn and serde_json.
 [workspace]

@@ -48,7 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 _TOOL_TIMEOUT_SECONDS = 600
 # Detached tool crate: builds syn + serde_json only, never the product
-# library (the old `cargo test --test split_sources_tool` cold-built it).
+# library.
 _TOOL_MANIFEST = ROOT / "crates" / "devtools" / "split-tool" / "Cargo.toml"
 _HEADER_SCAN_BYTES = 4096
 _HEADER_SCAN_LINES = 10
@@ -389,9 +389,8 @@ def read(path: str) -> str:
 def _run_rust_tool(op: str, path: str, item: str | None) -> str:
     """Answer one `production`/`item_body`/`validate` query from the Rust tool.
 
-    Runs the detached `crates/devtools/split-tool` binary (the same
-    dispatch as `tests/split_sources_tool.rs`) with the request in
-    the environment and the resolved source root
+    Runs the detached `crates/devtools/split-tool` binary with the
+    request in the environment and the resolved source root
     made explicit, then slices the length-delimited payload out of
     its stdout. Any failure (cargo errors, timeouts, missing or
     truncated payloads) raises `AssertionError`; a tool-reported

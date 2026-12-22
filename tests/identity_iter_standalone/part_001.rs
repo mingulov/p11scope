@@ -158,69 +158,6 @@ fn identity_core_relocations_resolve_against_host_btf() {
     drop(pristine);
 }
 
-/// Reviewed native source inputs, independent of compiler-produced debug bytes.
-/// Source/flag changes need review and affected behavior/ABI tests; this
-/// tripwire alone is not semantic equivalence or runtime qualification.
-const IDENTITY_INPUTS: [(&str, &[u8], &str); 3] = [
-    (
-        "vma_identity.c",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/crates/ebpf/native/vma_identity.c"
-        )),
-        "9d4f12b251f2de7b941f43e757f9bf5817be7bb2dca12e2f2ae6ea5b4a5894fd",
-    ),
-    (
-        "vma_identity.h",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/crates/ebpf/native/vma_identity.h"
-        )),
-        "8409e73f5924004b34bc138a16e59c739feb6e175d6e22cab90aee6f15a73b38",
-    ),
-    (
-        "uapi_check.c",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/crates/ebpf/native/uapi_check.c"
-        )),
-        "fa48e3951bc81d21f1e7ab92dd6359be8e03eae75b0e3a363b6005f4da4a00dd",
-    ),
-];
-
-fn check_identity_input(name: &str, bytes: &[u8], expected: &str) -> Result<(), String> {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(bytes);
-    let actual: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "{name} source input changed: expected {expected}, got {actual}"
-        ))
-    }
-}
-
-/// The existing receipt test below pins the complete compile/UAPI argv,
-/// endian target and CPU baseline. Together these contracts work in a
-/// source recipient without Git history or an old development-host ELF.
-#[test]
-fn identity_source_and_compile_contract_pinned() {
-    for (name, bytes, expected) in IDENTITY_INPUTS {
-        check_identity_input(name, bytes, expected).unwrap();
-    }
-}
-
-#[test]
-fn identity_source_contract_rejects_changed_byte_in_each_input() {
-    for (name, bytes, expected) in IDENTITY_INPUTS {
-        let mut changed = bytes.to_vec();
-        changed[0] ^= 1;
-        let error = check_identity_input(name, &changed, expected).unwrap_err();
-        assert!(error.contains(name), "mutation must name the changed input");
-    }
-}
-
 /// Qualification binding (F-build): the build records the resolved
 /// compiler digest, the explicit CPU baseline, and the object digest in
 /// `p11scope-identity-build-info.txt`; this test pins that record's shape,

@@ -2741,12 +2741,6 @@
       "path": "privileged_run_module_only_exact_counts",
       "reason": "privileged: module-only run cell (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
       "cell": "live-kernel"
-    },
-    {
-      "file": "tests/split_sources_tool.rs",
-      "path": "print_split_tool",
-      "reason": "manual: syn query tool behind splitsources.py production()/item_body(); run by hand with P11SCOPE_SPLIT_TOOL_OP/PATH/ITEM --exact --ignored --nocapture",
-      "cell": "manual"
     }
   ]
 }

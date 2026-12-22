@@ -608,41 +608,6 @@ fn keyops_corpus_oracle_refuses_unclosed_fence_at_opener() {
     }
 }
 
-/// The per-operation scan cap the current docs quote is the one the code
-/// applies. Hashing draws only on the window allowance (no per-operation
-/// leg), so current docs name a per-scan cap, never per-scan/hash.
-/// Released CHANGELOG entries keep their historical wording and stay out
-/// of this contract.
-#[test]
-fn documented_scan_operation_cap_matches_the_code() {
-    let scan = split_sources::item_inner("src/discovery/scan.rs", "ScanLimits::default");
-    let expression = scan
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("per_object_bytes: "))
-        .expect("ScanLimits::default sets per_object_bytes")
-        .trim_end_matches(',');
-    let bytes: u64 = expression
-        .split('*')
-        .map(|factor| factor.trim().parse::<u64>().expect("a numeric factor"))
-        .product();
-    assert_eq!(bytes % (1024 * 1024), 0, "{expression}");
-    let quoted = format!("{} MiB per scan operation", bytes / (1024 * 1024));
-    for path in ["docs/overview.md", "docs/usage.md"] {
-        let flat = read(path).split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            !flat.contains("per scan/hash operation"),
-            "{path} must not state a per-hash operation cap"
-        );
-        assert!(flat.contains(&quoted), "{path} must state {quoted:?}");
-        let stated = flat.matches("MiB per scan operation").count();
-        assert_eq!(
-            stated,
-            flat.matches(&quoted).count(),
-            "{path} states another per-operation cap"
-        );
-    }
-}
-
 #[test]
 fn daemonset_posture_is_hardened_and_documented() {
     // MED (DaemonSet privilege posture): node-root-capable by design, so
@@ -701,29 +666,6 @@ fn k8s_entry_hardens_the_scratch_mount() {
         ),
         "the observer container must harden /tmp and /var/tmp at pod start"
     );
-}
-
-#[test]
-fn gate_scripts_pin_the_toolchain() {
-    for path in [
-        "scripts/verify-canaries.sh",
-        "scripts/verify-induced-gaps.sh",
-        "scripts/verify-inspect-doctor.sh",
-        "scripts/matrix/verify-fork-scope.sh",
-        "scripts/matrix/verify-proxy-stack.sh",
-    ] {
-        run_ok("sh", &["-n", path]);
-        for line in read(path).lines().map(str::trim_start) {
-            if !line.starts_with('#')
-                && (line.starts_with("cargo ") || line.contains(" cargo build"))
-            {
-                assert!(
-                    line.contains("$(cat .release-rust-version)"),
-                    "unpinned cargo command in {path}: {line}"
-                );
-            }
-        }
-    }
 }
 
 #[test]

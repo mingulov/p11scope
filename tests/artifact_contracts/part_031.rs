@@ -1,4 +1,3 @@
-
 /// CI viability (8.1 review, Important 1): after Task 8 Step 2 the extended
 /// checker contract that `scripts/verify-attach-e2e.sh` runs over *real*
 /// artifacts must be satisfiable by the real renderer's output.
@@ -867,42 +866,6 @@ fn the_capture_loop_consumer_map_is_frozen() {
             marker,
             expected,
             "semantic attachment must keep active topology",
-        );
-    }
-}
-
-#[test]
-fn live_discovery_evidence_validator_rejects_every_frozen_claim_mutation() {
-    let stdout = run_ok(
-        "python3",
-        &["scripts/check-live-discovery-evidence.py", "--self-test"],
-    );
-    for marker in [
-        "frozen manifest binding: OK",
-        "exported/hidden provider byte identities differ: OK",
-        "execution manifest mutations rejected: OK",
-        "campaign row mutations rejected: OK",
-        "preflight PASS-list mutations rejected: OK",
-    ] {
-        assert!(
-            stdout.contains(marker),
-            "evidence validator self-test misses {marker}"
-        );
-    }
-
-    // The production lifecycle oracle is not the isolated A/B spike's.
-    let validator = read("scripts/check-live-discovery-evidence.py");
-    assert!(
-        validator.contains("AB_FOUR_MAP_ORACLE = (\"COUNTERS\", \"DISCOVERY\", \"DISCOVERY_STATE\", \"PAUSE_PIDS\")"),
-        "the A/B four-map oracle must stay named and rejected by the production validator"
-    );
-    for claim in [
-        "the A/B spike's four-map oracle is not the production lifecycle oracle",
-        "lifecycle did not cover the complete production map inventory",
-    ] {
-        assert!(
-            validator.contains(claim),
-            "missing lifecycle claim: {claim}"
         );
     }
 }

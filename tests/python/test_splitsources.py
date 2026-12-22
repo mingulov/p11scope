@@ -562,7 +562,7 @@ class SplitsourcesTests(unittest.TestCase):
 class ToolCostTests(unittest.TestCase):
     """The query tool must never cold-build the product library.
 
-    `cargo test --test split_sources_tool` compiled the whole p11scope
+    A test target of the root package compiles the whole p11scope
     library and every dev-dependency before the first query (a cold
     worktree exceeded the 600 s tool timeout). The tool is a detached
     crate that builds syn and serde only.

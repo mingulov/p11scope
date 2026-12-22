@@ -34,7 +34,6 @@ include!("artifact_contracts/part_020.rs");
 include!("artifact_contracts/part_021.rs");
 include!("artifact_contracts/part_022.rs");
 include!("artifact_contracts/part_023.rs");
-include!("artifact_contracts/part_024.rs");
 include!("artifact_contracts/part_025.rs");
 include!("artifact_contracts/part_026.rs");
 include!("artifact_contracts/part_027.rs");

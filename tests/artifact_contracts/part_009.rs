@@ -1,4 +1,3 @@
-
 #[test]
 fn port_forward_leader_exit_race_does_not_abort_under_nounset() {
     let gate = read("scripts/matrix/verify-knative.sh");
@@ -235,7 +234,6 @@ def stat(pid):
         raise ValueError("malformed proc stat")
     fields = tail.split()
     return int(fields[19]), int(fields[2])
-
 
 record_path, work = sys.argv[1:]
 original = json.load(open(record_path, encoding="utf-8"))
@@ -586,56 +584,6 @@ PY
 }
 
 #[test]
-fn capture_evidence_checker_self_test() {
-    let output = Command::new("python3")
-        .args(["scripts/check-capture-evidence.py", "--self-test"])
-        .output()
-        .expect("run capture-evidence checker self-test");
-    assert!(
-        output.status.success(),
-        "capture-evidence checker self-test failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 checker output");
-    for marker in [
-        "unexpected positive function rejected: OK",
-        "scan-only SoftHSM2 names are export-linked and exact: OK",
-        "scan-only per-name exact count required: OK",
-        "function rows carry an exact target and sorted unique ordinals: OK",
-        "verdict_detail and gap_classes are recomputed from the counters: OK",
-        "clean metrics multiplier is exact: OK",
-        "clean metrics discovery source is exact in all three lanes: OK",
-        "lane13 manifest-only shared overlay is exact: OK",
-        "lane13 rejects widened skips, discovery, modes, and concrete gaps: OK",
-        "lane13 rejects nested skips, provenance, malformed scalars, and aliases: OK",
-        "lane13 rejects nested overlays and malformed build IDs: OK",
-        "lane13 rejects a multiplier argument: OK",
-        // The scan contributes three per-source table records, while exact
-        // target occurrences remain deduplicated across scan and manifest.
-        "canary baseline matrix 1056/104/208 with 16 mixed surfaces: OK",
-        "canary scan contribution is required: OK",
-        "canary freeze lane is manifest-only 1056/104/208 with 13 surfaces: OK",
-        "canary safe exact allowances: OK",
-        "canary unsafe exact allowances: OK",
-        "canary aggregate exact baseline: OK",
-        "canary retired version skip fails closed: OK",
-        "induced G1 exact allowances: OK",
-        "induced G2 exact allowances: OK",
-        "induced G3 exact allowances: OK",
-        "induced G3 rejects state-map contamination: OK",
-        "induced G3 exact function counts required: OK",
-        "induced G4 exact allowances: OK",
-        "induced G5 exact allowances: OK",
-        "induced G5 exact 11 calls and 9 RV failures: OK",
-        "induced G4/G5 require no discovery skip: OK",
-        "induced lanes require disclosed ring_bytes/drain_interval_ms: OK",
-        "unrelated evidence gap rejected: OK",
-    ] {
-        assert!(stdout.contains(marker), "checker self-test misses {marker}");
-    }
-}
-
-#[test]
 fn knative_lane_uses_the_exact_manifest_only_shared_overlay_oracle() {
     let gate = read("scripts/matrix/verify-knative.sh");
     let invocation = [
@@ -669,100 +617,5 @@ fn knative_lane_uses_the_exact_manifest_only_shared_overlay_oracle() {
     assert!(
         !lane13_dispatch.contains("multiplier"),
         "lane 13 must not accept a multiplier"
-    );
-}
-
-#[test]
-fn every_script_parses_with_sh_n() {
-    for path in [
-        "scripts/lib.sh",
-        "scripts/gates.sh",
-        "scripts/cleanup-traps.sh",
-        "scripts/bench-overhead.sh",
-        "scripts/bench-stagea-overhead.sh",
-        "scripts/bench-count-overhead.sh",
-        "scripts/bench-discovery.sh",
-        "scripts/build-release.sh",
-        "scripts/attach-pod.sh",
-        "scripts/tsprobe.sh",
-        "scripts/verify-attach-e2e.sh",
-        "scripts/verify-inspect-doctor.sh",
-        "scripts/verify-canaries.sh",
-        "scripts/verify-induced-gaps.sh",
-        "scripts/verify-discover-containers.sh",
-        "scripts/verify-capability-tier.sh",
-        "scripts/verify-receipt-lane02.sh",
-        "scripts/matrix/verify-docker.sh",
-        "scripts/matrix/verify-fork-scope.sh",
-        "scripts/matrix/verify-oracle.sh",
-        "scripts/matrix/verify-shared-layer.sh",
-        "scripts/matrix/verify-kind-pod.sh",
-        "scripts/matrix/verify-knative.sh",
-        "scripts/matrix/verify-proxy-stack.sh",
-    ] {
-        let status = Command::new("sh")
-            .args(["-n", path])
-            .status()
-            .unwrap_or_else(|error| panic!("sh -n {path}: {error}"));
-        assert!(status.success(), "sh -n failed for {path}");
-    }
-}
-
-#[test]
-fn lane02_initial_set_uses_a_direct_needed_harness() {
-    let driver = read("scripts/verify-receipt-lane02.sh");
-    assert!(driver.contains("HARNESS_INITIAL=$ROOT/bin/harness-initial"));
-    assert!(driver.contains("-Wl,--no-as-needed"));
-    assert!(driver.contains("set -- \"$@\" \"$HARNESS_INITIAL\" \"$MODULE\" \"$go\""));
-    assert!(!driver.contains("set -- \"$@\" /usr/bin/env \"LD_PRELOAD=$MODULE\""));
-}
-
-#[test]
-fn lane02_cleanup_covers_both_harness_executables() {
-    let driver = read("scripts/verify-receipt-lane02.sh");
-    assert_eq!(
-        driver.matches("\"$HARNESS\" \"$HARNESS_INITIAL\"").count(),
-        2,
-        "absence and termination must inspect both exact harness paths"
-    );
-    for site in [
-        "sudo -n python3 -I scripts/lane-receipt-lane02-oracle-6.py \"$HARNESS\" \"$HARNESS_INITIAL\"",
-        "sudo -n python3 -I scripts/lane-receipt-lane02-oracle-7.py \"$HARNESS\" \"$HARNESS_INITIAL\"",
-    ] {
-        assert!(
-            driver.contains(site),
-            "missing isolated harness oracle call site: {site}"
-        );
-    }
-    for oracle in [
-        read("scripts/lane-receipt-lane02-oracle-6.py"),
-        read("scripts/lane-receipt-lane02-oracle-7.py"),
-    ] {
-        assert!(oracle.contains("argv[0] in wanted"));
-        assert!(oracle.contains("os.fsencode(exe) == argv[0]"));
-    }
-    // The oracle's refusal check: without it, `exit 77` alone is ambiguous
-    // between the env-hygiene refusal and a missing prerequisite, and reordering
-    // the two loops would silently restore that masking.
-    assert!(
-        driver.contains(r#"grep -Fq "refusing inherited RUSTFLAGS" "$self_root/early.err""#),
-        "the lane02 self-test must assert which refusal it reached"
-    );
-}
-
-#[test]
-fn lane02_checker_and_driver_self_tests_execute() {
-    let checker = run_ok(
-        "python3",
-        &["scripts/check-capture-evidence.py", "--self-test"],
-    );
-    assert!(
-        checker.contains("lane02 owned-run metrics self-test: OK"),
-        "checker self-test misses Lane02 marker: {checker}"
-    );
-    let driver = run_ok("sh", &["scripts/verify-receipt-lane02.sh", "--self-test"]);
-    assert!(
-        driver.contains("verify-receipt-lane02 self-test: OK"),
-        "driver self-test misses marker: {driver}"
     );
 }

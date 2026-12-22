@@ -255,8 +255,9 @@ impl AttachDebtState {
         }
     }
 
-    /// An export attach listed the view's hooks and left `hooks` untried
-    /// because additions were closed.
+    /// An export attach left `hooks` untried because additions were closed.
+    /// Only a pass over the whole view lists all its hooks: a loader record's
+    /// scan may have been cut short.
     pub(in crate::discovery::engine) fn note_export_pass(
         &mut self,
         view: ProcessViewId,
@@ -271,11 +272,13 @@ impl AttachDebtState {
             } => skipped.tail_request_owed = true,
             ExportPass::LoaderRecord {
                 closed_on_entry: false,
-            } => return self.note_listed(view, pass.kind()),
+            } => return,
         }
         skipped.exports_of(pass.kind()).hooks = hooks;
         self.owe(view, skipped);
-        self.note_listed(view, pass.kind());
+        if matches!(pass, ExportPass::View(_)) {
+            self.note_listed(view, pass.kind());
+        }
     }
 
     /// A closed apply behind a loader record of `view` blocked static work;

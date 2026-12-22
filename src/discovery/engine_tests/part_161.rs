@@ -70,3 +70,22 @@ fn a_stale_report_of_an_unpublished_new_process_leaves_no_row() {
         assert_eq!(engine.publish.counters.object_skips.len(), rows);
     }
 }
+
+/// The scan behind a loader record may have been cut short, so hooks nobody
+/// listed yet stay owed after it. A pass over the whole view lists them.
+#[test]
+fn only_a_whole_view_pass_settles_unlisted_hooks() {
+    let view = ProcessViewId(3);
+    let kind = ExportKind::ModuleExport;
+    let mut debts = AttachDebtState::empty();
+    debts.owe_unlisted(view, kind);
+    for closed_on_entry in [false, true] {
+        let pass = ExportPass::LoaderRecord { closed_on_entry };
+        debts.note_export_pass(view, pass, BTreeSet::new());
+        assert!(debts.closed_skip_debt[&view].exports.unlisted, "{pass:?}");
+    }
+    let mut debts = AttachDebtState::empty();
+    debts.owe_unlisted(view, kind);
+    debts.note_export_pass(view, ExportPass::View(kind), BTreeSet::new());
+    assert!(!debts.closed_skip_debt.contains_key(&view));
+}

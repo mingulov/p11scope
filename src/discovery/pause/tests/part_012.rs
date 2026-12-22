@@ -2,12 +2,7 @@
     /// A child that loads and unloads a library forty times, 200 ms apart,
     /// then exits 0. Every load runs the dynamic loader's hook, so it keeps
     /// meeting the pause; it finishes only if nothing leaves it stopped.
-    fn loader_loop(dir: &std::path::Path) -> std::path::PathBuf {
-        let source = dir.join("loader_loop.c");
-        let program = dir.join("loader_loop");
-        std::fs::write(
-            &source,
-            r#"
+    const LOADER_LOOP: &str = r#"
 #include <dlfcn.h>
 #include <unistd.h>
 int main(void) {
@@ -19,13 +14,38 @@ int main(void) {
     }
     return 0;
 }
-"#,
-        )
-        .unwrap();
+"#;
+
+    /// A child that loads the provider `PROVIDER` after two seconds, calls its
+    /// C_GetInfo a hundred times, 50 ms apart, and exits 0.
+    const LATE_PROVIDER: &str = r#"
+#include <dlfcn.h>
+#include <unistd.h>
+int main(void) {
+    sleep(2);
+    void *lib = dlopen(PROVIDER, RTLD_NOW);
+    if (!lib) return 3;
+    unsigned long (*get)(void ***) = dlsym(lib, "C_GetFunctionList");
+    void **table;
+    if (!get || get(&table)) return 4;
+    char info[256];
+    for (int i = 0; i < 100; i++) {
+        ((unsigned long (*)(void *))table[3])(info);
+        usleep(50000);
+    }
+    return 0;
+}
+"#;
+
+    fn build_child(dir: &std::path::Path, source: &str) -> std::path::PathBuf {
+        let file = dir.join("child.c");
+        let program = dir.join("child");
+        std::fs::write(&file, source).unwrap();
         let built = std::process::Command::new("cc")
             .args(["-O1", "-o"])
             .arg(&program)
-            .arg(&source)
+            .arg(format!("-DPROVIDER=\"{}\"", wrapper_softhsm_lib()))
+            .arg(&file)
             .arg("-ldl")
             .status()
             .expect("cc runs");
@@ -33,22 +53,25 @@ int main(void) {
         program
     }
 
-    /// `run --pause auto` over the loop. The duration is far past the loop's
-    /// end: a child left stopped reaches it still running. `prepare` runs
-    /// under the signal guard, and what it returns lives as long as the run.
-    fn run_loader_loop<T>(
+    /// `run --pause auto` over a child built from `source`. The duration is
+    /// far past the child's end: a child left stopped reaches it still
+    /// running. `prepare` runs under the signal guard, and what it returns
+    /// lives as long as the run.
+    fn run_child<T>(
         cell: &str,
+        source: &str,
         prepare: impl FnOnce() -> T,
-    ) -> (T, crate::run::OwnedRunOutcome) {
+    ) -> (T, crate::run::OwnedRunOutcome, serde_json::Value) {
         let _signal_guard = crate::run::ActualSignalTestGuard::hold();
         let dir = wrapper_work_dir(cell);
-        let program = loader_loop(&dir);
+        let program = build_child(&dir, source);
+        let report = dir.join("report.json");
         let argv: Vec<std::ffi::OsString> = vec![
             "run".into(),
             "--duration".into(),
             "60s".into(),
             "-o".into(),
-            dir.join("raced.json").into(),
+            report.clone().into(),
             "--".into(),
             program.into(),
         ];
@@ -64,12 +87,14 @@ int main(void) {
             Some(0),
             "the child ran to its own end"
         );
-        (prepared, outcome)
+        let text = std::fs::read_to_string(&report).expect("report exists");
+        let document = serde_json::from_str(&text).expect("valid JSON");
+        (prepared, outcome, document)
     }
 
     /// The loop with one map step raced by a real hook.
     fn raced_run(cell: &str, point: cell::race::Point) -> crate::run::OwnedRunOutcome {
-        let ((), outcome) = run_loader_loop(cell, || cell::race::hold(point));
+        let ((), outcome, _) = run_child(cell, LOADER_LOOP, || cell::race::hold(point));
         assert_eq!(cell::race::wins(), 1, "a real hook won inside the held step");
         outcome
     }
@@ -117,8 +142,10 @@ int main(void) {
     }
 
     /// Holds one SIGSTOP of the loop inside the kernel for 900 ms, between the
-    /// hook's exchange and the signal: a kprobe on `do_send_sig_info`, which
-    /// `bpf_send_signal` calls. Only signal 19 sent by an owned child is held:
+    /// hook's exchange and the signal: a kprobe on `group_send_sig_info`, which
+    /// `bpf_send_signal` calls from another source file, so no compiler can
+    /// inline it (`do_send_sig_info` below it is inlined in some kernels, and
+    /// a probe there never runs). Only signal 19 sent by an owned child is held:
     /// the child is executed by descriptor, so its name is that number.
     struct LateStop {
         counter: std::os::fd::OwnedFd,
@@ -224,7 +251,7 @@ int main(void) {
             let mut attr = [0u64; 16];
             attr[0] = u32s(kind, 128);
             attr[2] = 1;
-            attr[7] = c"do_send_sig_info".as_ptr() as u64;
+            attr[7] = c"group_send_sig_info".as_ptr() as u64;
             // SAFETY: a live perf_event_attr; the probe fires on every CPU.
             let event = unsafe {
                 libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), -1, 0, -1, 8)
@@ -265,11 +292,28 @@ int main(void) {
     #[test]
     #[ignore = "privileged: a real loader hook sends its stop after the pause cycle gave up, and the child still runs on (root, BPF, kprobe, cc)"]
     fn privileged_pause_late_stop_is_released_lp64() {
-        let (late, outcome) = run_loader_loop("late-stop", LateStop::install);
+        let (late, outcome, _) = run_child("late-stop", LOADER_LOOP, LateStop::install);
         let held = LateStop::HELD_STOP as u64;
         assert_eq!(late.hits(), held, "the last stop was held in the kernel");
         let evidence = &outcome.evidence;
         assert_eq!(evidence.pause, "partial");
         assert_eq!(evidence.pause_partial, 1);
         assert_eq!(evidence.pause_confirmed, held - 1);
+    }
+
+    /// The pause key is gone before the child loads its provider. The capture
+    /// goes on without the pause: ordinary discovery finds the provider at its
+    /// load and shows the calls that follow.
+    #[test]
+    #[ignore = "privileged: the pause key is lost before a provider loads, and its calls are still shown (root, BPF, SoftHSM, cc)"]
+    fn privileged_pause_lost_key_still_shows_a_later_provider_lp64() {
+        let ((), outcome, document) = run_child("lost-key", LATE_PROVIDER, || {
+            cell::race::hold(cell::race::Point::Lost)
+        });
+        assert!(!cell::race::loses_key(), "the armed key was deleted");
+        assert_eq!(outcome.evidence.pause, "partial");
+        assert_eq!(outcome.evidence.pause_partial, 1);
+        let calls = wrapper_total_calls(&document);
+        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
+        eprintln!("LOST_KEY calls shown: {calls} of 101");
     }

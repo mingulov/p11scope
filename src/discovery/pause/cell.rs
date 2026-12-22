@@ -234,6 +234,10 @@ impl PauseCell {
 
     pub(super) fn state(&mut self) -> Result<Authorization, String> {
         let (map, key) = self.bound()?;
+        #[cfg(test)]
+        if race::loses_key() && matches!(map.get(&key), Ok(PAUSE_ARMED)) {
+            race::key_lost(map.remove(&key).is_ok());
+        }
         read(map, &key)
     }
 
@@ -292,6 +296,8 @@ pub(super) mod race {
         Rearm,
         /// Between a removal's ARMED read and its delete.
         Removal,
+        /// The armed key vanishes from the map before a read.
+        Lost,
     }
 
     thread_local! {
@@ -304,6 +310,16 @@ pub(super) mod race {
     pub(crate) fn hold(point: Point) {
         WINS.set(0);
         HOLD.set(Some(point));
+    }
+
+    pub(crate) fn loses_key() -> bool {
+        HOLD.get() == Some(Point::Lost)
+    }
+
+    pub(super) fn key_lost(lost: bool) {
+        if lost {
+            HOLD.set(None);
+        }
     }
 
     /// Hooks that won inside a held step.

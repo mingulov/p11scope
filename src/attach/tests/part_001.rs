@@ -326,7 +326,7 @@ fn downgrade_entry_program_resolves_journal_aware() {
 #[test]
 fn downgrade_entry_program_resolves_each_flavor() {
     use p11scope_ebpf_common::{SlotSemantics, semantic_flags};
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     let count_only = SlotSemantics::COUNT_ONLY;
     let template_pair = SlotSemantics {
         template1_arg: 1,

@@ -20,13 +20,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_manifest::elf::ElfAbi;
 use p11scope_manifest::identity::{
     IdentityKind, InspectedObject, MappingFileKey, SelfMappedFallback, fd_mount_id,
     inspect_file_with_reader_exporting, is_missing_mount_id_error, mapping_file_key_in_mountinfo,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
 
 use super::handle_table::{AcquireOutcome, DeferredReason, Filing, HandleTable, Held, TableHandle};

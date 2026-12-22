@@ -796,7 +796,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     let (mut engine, objects) = fix5_seed_sixty_five_carriers();
     for module in engine.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
-            module.scanned.decoder_abi = Some(p11scope_manifest::elf::ElfAbi::Ilp32);
+            module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
     engine.newcomer_first_seen.insert(424312, None);

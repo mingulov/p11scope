@@ -97,7 +97,7 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
 
 #[test]
 fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let view = ProcessViewId(5);
     let module = overlay_module(overlay_key(105));
@@ -170,7 +170,7 @@ fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
 /// (the skip) and the replacement counting below are unchanged.
 #[test]
 fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let view = ProcessViewId(6);
     let mut engine = Engine::empty();

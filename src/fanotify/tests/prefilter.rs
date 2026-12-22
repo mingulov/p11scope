@@ -111,7 +111,7 @@ struct Image {
     /// The longest single read the check asked for.
     largest: std::cell::Cell<usize>,
     /// The last check's meter spend (bytes moved, steps walked).
-    spent: std::cell::Cell<p11scope_manifest::elf::ProofSpend>,
+    spent: std::cell::Cell<scopekit_elf::ProofSpend>,
     /// Bytes the last check's reader actually returned and span bytes
     /// its one scan inspected, counted here, independent of the meter.
     read: std::cell::Cell<u64>,
@@ -151,14 +151,13 @@ impl Image {
     /// As [`Self::confined`], with a load of `load` bytes (longer than
     /// the image: reads past its end come back short).
     fn confined_in(&self, load: u64, tables: super::SymbolTables, names: &[u8]) -> bool {
-        let loader =
-            p11scope_manifest::elf::LoaderView::new(vec![p11scope_manifest::elf::LoadSegment {
-                vaddr: 0,
-                offset: 0,
-                filesz: load,
-                memsz: load,
-                executable: false,
-            }]);
+        let loader = scopekit_elf::LoaderView::new(vec![scopekit_elf::LoadSegment {
+            vaddr: 0,
+            offset: 0,
+            filesz: load,
+            memsz: load,
+            executable: false,
+        }]);
         let file = tempfile::tempfile().unwrap();
         self.read.set(0);
         let mut reader = |_: &std::fs::File, bytes: &mut [u8], offset: u64| {
@@ -170,7 +169,7 @@ impl Image {
             Ok(len)
         };
         super::name_span::SCANNED.with(|scanned| scanned.set(0));
-        let (confined, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+        let (confined, spent) = scopekit_elf::ProofMeter::tallied(|meter| {
             let Some(span) = super::name_span::NameSpan::scan(names.to_vec(), meter) else {
                 return Ok(false);
             };
@@ -381,7 +380,7 @@ fn learn_prefilter_name_check_is_linear_in_symbols() {
     let words = 1 + u64::from(nchain);
     assert_eq!(
         image.spent.get(),
-        p11scope_manifest::elf::ProofSpend {
+        scopekit_elf::ProofSpend {
             bytes: 8 + words * 4 + u64::from(nchain) * 24,
             steps: words + 1 + u64::from(nchain),
             exhausted: false,
@@ -396,7 +395,7 @@ fn learn_prefilter_name_check_is_linear_in_symbols() {
 /// spending, so the open's meter is not exhausted by work never done.
 #[test]
 fn learn_prefilter_span_step_and_caps_come_before_work() {
-    let (span, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+    let (span, spent) = scopekit_elf::ProofMeter::tallied(|meter| {
         assert!(meter.spend_steps(1 << 20));
         super::name_span::SCANNED.with(|scanned| scanned.set(0));
         super::name_span::NameSpan::scan(NAMES.to_vec(), meter).is_some()
@@ -431,7 +430,7 @@ fn learn_prefilter_span_step_and_caps_come_before_work() {
         assert!(!case.confined(tables, NAMES), "{name} doubts");
         assert_eq!(
             case.spent.get(),
-            p11scope_manifest::elf::ProofSpend {
+            scopekit_elf::ProofSpend {
                 bytes,
                 steps,
                 exhausted: false,
@@ -476,7 +475,7 @@ fn learn_prefilter_doubts_on_a_refused_step() {
     assert!(fits.confined(tables, NAMES), "exactly the allowance");
     assert_eq!(
         fits.spent.get(),
-        p11scope_manifest::elf::ProofSpend {
+        scopekit_elf::ProofSpend {
             bytes: base + exact * 4 + 4 + 4 * 24,
             steps: ALLOWANCE,
             exhausted: false,
@@ -524,7 +523,7 @@ fn learn_prefilter_header_negatives_and_twins() {
         let path = dir.path().join(format!("hdr-{e_type}-{phdr:?}"));
         std::fs::write(&path, &bytes).unwrap();
         let file = std::fs::File::open(&path).unwrap();
-        let (verdict, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+        let (verdict, spent) = scopekit_elf::ProofMeter::tallied(|meter| {
             super::elf_may_export_entry_points_metered(&file, meter)
         });
         (verdict.unwrap(), spent.bytes)

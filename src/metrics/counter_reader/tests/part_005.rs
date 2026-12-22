@@ -27,8 +27,8 @@ impl NativeGrowthRun {
                 .expect("prebuild counter-bank-growth.c's LP64 dlopen/pthread driver"),
         );
         let mut file = std::fs::File::open(&provider).unwrap();
-        let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).unwrap();
-        assert_eq!(elf.abi(), p11scope_manifest::elf::ElfAbi::Lp64);
+        let elf = scopekit_elf::ElfSnapshot::read(&file).unwrap();
+        assert_eq!(elf.abi(), scopekit_elf::ElfAbi::Lp64);
         // One batch symbol walk/index, rather than 8192 defined_symbol parses.
         let wanted: Vec<_> = (0..GROWTH_ENDPOINTS)
             .map(|i| format!("counter_bank_growth_e{i:04x}"))
@@ -806,8 +806,8 @@ fn engine_counter_fixture_from(
         "counts-bank-growth-v2,timestamps-bank-growth-v2,latency-bank-growth-v2"
     );
     let mut file = std::fs::File::open(provider).unwrap();
-    let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).unwrap();
-    assert_eq!(elf.abi(), p11scope_manifest::elf::ElfAbi::Lp64);
+    let elf = scopekit_elf::ElfSnapshot::read(&file).unwrap();
+    assert_eq!(elf.abi(), scopekit_elf::ElfAbi::Lp64);
     let wanted: Vec<_> = (0..GROWTH_ENDPOINTS)
         .map(|i| format!("counter_bank_growth_e{i:04x}"))
         .collect();

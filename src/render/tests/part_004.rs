@@ -370,7 +370,7 @@ fn admitted_tables_carry_provenance_and_unlinked_tables_are_unknown() {
             path: "/opt/p11.so".into(),
             tables_scan_finished: false,
             tables_decode_stopped: false,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![
                 ScannedTable {
@@ -482,7 +482,7 @@ fn scan_only_count_only_event_keeps_aggregate_output_and_no_semantic_payload() {
             path: "/opt/p11.so".into(),
             tables_scan_finished: false,
             tables_decode_stopped: false,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
                 version: (2, 40),

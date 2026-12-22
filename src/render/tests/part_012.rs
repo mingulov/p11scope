@@ -537,7 +537,7 @@ fn observation_for_table(
     use crate::discovery::scan::ScannedModule;
     use crate::plan::build_from_reconciled_modules;
     use crate::process::{MountNamespaceId, ProcessViewId};
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     let key = table.entries[0].object;
     let object = PinnedObjectId(0);
     let entry_count = table.entries.len();

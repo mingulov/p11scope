@@ -804,7 +804,7 @@ fn softhsm_joint_manifest(workload: &Workload) -> Result<std::path::PathBuf> {
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = std::fs::File::open(path)?;
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
+    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
     let mut offsets = Vec::new();
     for name in ["C_SignInit", "C_Sign"] {
         let fact = snapshot

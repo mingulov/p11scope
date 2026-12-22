@@ -22,7 +22,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_manifest::elf::{ElfAbi, SymbolFact};
+use scopekit_elf::{ElfAbi, SymbolFact};
 
 use super::identity::PinnedObjectId;
 use crate::process::ProcessViewId;

@@ -840,18 +840,18 @@ pub(super) fn extend_singles_with<I: InventoryLinkIo>(
 }
 
 /// The entry program of `abi`, the same choice for both backends.
-pub(super) fn entry_program(abi: p11scope_manifest::elf::ElfAbi) -> &'static str {
+pub(super) fn entry_program(abi: scopekit_elf::ElfAbi) -> &'static str {
     match abi {
-        p11scope_manifest::elf::ElfAbi::Lp64 => "p11_usage_entry_lp64",
-        p11scope_manifest::elf::ElfAbi::Ilp32 => "p11_usage_entry_ia32",
+        scopekit_elf::ElfAbi::Lp64 => "p11_usage_entry_lp64",
+        scopekit_elf::ElfAbi::Ilp32 => "p11_usage_entry_ia32",
     }
 }
 
 /// Keymeta Task 7 (spec §17.4): the info entry program of `abi`.
-pub(super) fn info_entry_program(abi: p11scope_manifest::elf::ElfAbi) -> &'static str {
+pub(super) fn info_entry_program(abi: scopekit_elf::ElfAbi) -> &'static str {
     match abi {
-        p11scope_manifest::elf::ElfAbi::Lp64 => "p11_info_entry_lp64",
-        p11scope_manifest::elf::ElfAbi::Ilp32 => "p11_info_entry_ia32",
+        scopekit_elf::ElfAbi::Lp64 => "p11_info_entry_lp64",
+        scopekit_elf::ElfAbi::Ilp32 => "p11_info_entry_ia32",
     }
 }
 
@@ -859,10 +859,7 @@ pub(super) fn info_entry_program(abi: p11scope_manifest::elf::ElfAbi) -> &'stati
 /// info entry pair (per ABI); every other endpoint keeps its usage
 /// entry. Cold-only proof at selection time: no journal program
 /// links at an info endpoint in any mode.
-pub(super) fn entry_program_for(
-    abi: p11scope_manifest::elf::ElfAbi,
-    info_kind: Option<u8>,
-) -> &'static str {
+pub(super) fn entry_program_for(abi: scopekit_elf::ElfAbi, info_kind: Option<u8>) -> &'static str {
     if info_kind.is_some() {
         info_entry_program(abi)
     } else {

@@ -2,14 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Raw-scan facts from bytes, ranged reads, or one bounded
 //! positional pass: the exports witness plus the structural
-//! metadata the memory scan excludes. [`crate::elf`] re-exports the
+//! metadata the memory scan excludes. the crate root re-exports the
 //! entries so callers keep their paths.
 use std::os::unix::fs::FileExt as _;
 
-use crate::elf::{
-    DUPLICATE_FLOOD_REFUSAL, MAX_BOUNDED_PROOF_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts,
-    exports_proof_within_prefix, found_exports_resolve_within_prefix,
-};
 use crate::elf_exports::{export_table_bytes, exports_matching_in_object};
 use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::classified_validated_object;
@@ -17,6 +13,10 @@ use crate::elf_tables::{
     elf_header_layout, intersect_raw_metadata_ranges, merge_raw_metadata_ranges,
     parse_raw_scan_shdrs, raw_scan_spans_within, raw_scan_spans_within_prefix,
     subtract_raw_zero_fill_projections,
+};
+use crate::{
+    DUPLICATE_FLOOD_REFUSAL, MAX_BOUNDED_PROOF_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts,
+    exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use object::elf;
 use object::read::elf::{FileHeader as _, ProgramHeader as _, SectionHeader as _};
@@ -635,7 +635,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         {
             let proof = crate::ranged::RangedProof {
                 ranged,
-                walk: crate::elf::ExportWalk::default(),
+                walk: crate::ExportWalk::default(),
                 agree: true,
                 resolved: true,
             };

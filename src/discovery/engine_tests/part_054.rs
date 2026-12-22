@@ -327,7 +327,7 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
             inode: 7,
             raw_path: Some(b"/lib/ld.so".to_vec()),
         }),
-        hook: p11scope_manifest::elf::SymbolFact {
+        hook: scopekit_elf::SymbolFact {
             virtual_address: 0x2100,
             file_offset: 0x2100,
         },

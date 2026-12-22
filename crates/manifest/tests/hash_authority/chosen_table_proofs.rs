@@ -755,7 +755,7 @@ fn metered_rawscan_charges_hash_work_on_refusal() {
 }
 
 /// The one per-open allowance in steps.
-const CAP: u64 = p11scope_manifest::elf::MAX_HASH_CHAIN_SYMBOLS as u64;
+const CAP: u64 = scopekit_elf::MAX_HASH_CHAIN_SYMBOLS as u64;
 
 /// A real linked provider whose GNU chain is headed into a zero
 /// run past the step cap (sparse tail): the contiguous bounded

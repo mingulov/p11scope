@@ -742,7 +742,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
     // A fake loader id is fine here: the stale scan errors before any
     // candidate admission could consult it.
     let context = {
-        use p11scope_manifest::elf::SymbolFact;
+        use scopekit_elf::SymbolFact;
 
         let prepared = engine
             .loader_registry

@@ -42,10 +42,7 @@ pub(super) fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     // yields no sample — honest, never a negative.
     // No pass budget here: each open's own meter bounds its proof.
     let read = |file: &std::fs::File| {
-        p11scope_manifest::elf::ProofMeter::tallied(|m| {
-            p11scope_manifest::elf::ElfSnapshot::read_bounded(file, m)
-        })
-        .0
+        scopekit_elf::ProofMeter::tallied(|m| scopekit_elf::ElfSnapshot::read_bounded(file, m)).0
     };
     let Ok((snapshot, _)) = read(&file) else {
         return None;
@@ -70,8 +67,8 @@ pub(super) fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
         _ => return Some(unbound),
     };
     let state_bytes = match loader.abi() {
-        p11scope_manifest::elf::ElfAbi::Lp64 => 28,
-        p11scope_manifest::elf::ElfAbi::Ilp32 => 16,
+        scopekit_elf::ElfAbi::Lp64 => 28,
+        scopekit_elf::ElfAbi::Ilp32 => 16,
     };
     let state = match loader.defined_symbol_virtual_address("_r_debug", state_bytes) {
         Ok(Some(_)) => true,
@@ -187,8 +184,8 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
         // observer's own small libc (whole arm), and the unproven arm
         // below stays as loud doubt for any larger future shape.
         // One own-libc open, no pass budget: the meter's spend is tallied.
-        let (offset, authoritative) = p11scope_manifest::elf::ProofMeter::tallied(|m| {
-            p11scope_manifest::elf::symbol_file_offset_bounded(&file, "getpid", m)
+        let (offset, authoritative) = scopekit_elf::ProofMeter::tallied(|m| {
+            scopekit_elf::symbol_file_offset_bounded(&file, "getpid", m)
         })
         .0
         .map_err(anyhow::Error::msg)?;

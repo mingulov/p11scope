@@ -36,7 +36,7 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
 /// its settlement differs from the transient arm-not-landed race.
 #[test]
 fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();

@@ -487,7 +487,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
                 view,
                 loader: PinnedObjectId(9),
                 mapping: None,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: 0x2100,
                     file_offset: 0x2100,
                 },
@@ -506,7 +506,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
             view,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },
@@ -626,7 +626,7 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
                     view: ProcessViewId(0),
                     loader: PinnedObjectId(9),
                     mapping: None,
-                    hook: p11scope_manifest::elf::SymbolFact {
+                    hook: scopekit_elf::SymbolFact {
                         virtual_address: 0x2100,
                         file_offset: 0x2100,
                     },
@@ -745,7 +745,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
                 view: ProcessViewId(7),
                 loader,
                 mapping: None,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: 0x2100,
                     file_offset: 0x2100,
                 },

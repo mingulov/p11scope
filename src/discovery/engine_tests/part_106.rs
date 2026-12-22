@@ -297,7 +297,7 @@ fn collected_graph_closed_never_owes_recovery_frame() {
 
 #[test]
 fn collected_graph_consume_disposes_every_view_owner() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let mut case = graph_case_with_exit(true);
     let view = case.view;

@@ -30,7 +30,7 @@ use p11scope_ebpf_common::{
     TAIL_CALLS_INTERFACE_WORKER_SLOT, TAIL_CALLS_TEMPLATE_SECOND_SLOT, THREAD_OWNER_LIMIT,
     ThreadOwnerControl, attach_cookie,
 };
-use p11scope_manifest::elf::ElfAbi;
+use scopekit_elf::ElfAbi;
 use scopekit_uprobe_multi::{
     BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach,
 };

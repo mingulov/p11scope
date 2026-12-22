@@ -513,7 +513,7 @@ impl Loaded {
     fn exports_by_offset_for(&self, names: &[&str]) -> BTreeMap<u64, Vec<String>> {
         let file = std::fs::File::open(&self.path).unwrap();
         let mut by_offset: BTreeMap<u64, Vec<String>> = BTreeMap::new();
-        for (name, offset) in p11scope_manifest::elf::exports_matching(&file, names).unwrap() {
+        for (name, offset) in scopekit_elf::exports_matching(&file, names).unwrap() {
             by_offset.entry(offset).or_default().push(name);
         }
         for names in by_offset.values_mut() {
@@ -740,7 +740,7 @@ fn interposed_bootstrap_names_the_table_and_publishes_full_walk() {
     assert_eq!(exports.len(), LEGACY_ORDINALS, "every name is its own stub");
     let preload_file = std::fs::File::open(&preload).unwrap();
     let preload_offsets =
-        p11scope_manifest::elf::exports_matching(&preload_file, &["C_GetFunctionList"]).unwrap();
+        scopekit_elf::exports_matching(&preload_file, &["C_GetFunctionList"]).unwrap();
     assert_eq!(
         preload_offsets.len(),
         1,
@@ -829,7 +829,7 @@ fn interposed_bootstrap_names_the_table_and_publishes_full_walk() {
 fn forwarded_bootstrap_to_a_wrong_offset_stays_unnamed() {
     let (loaded, preload) = Loaded::build_misdirected();
     let preload_file = std::fs::File::open(&preload).unwrap();
-    let mut preload_offsets = p11scope_manifest::elf::exports_matching(
+    let mut preload_offsets = scopekit_elf::exports_matching(
         &preload_file,
         &["C_GetFunctionList", "p11scope_decoy"],
     )

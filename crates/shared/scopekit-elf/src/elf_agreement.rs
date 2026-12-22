@@ -3,9 +3,9 @@
 //! Section/dynamic agreement: the section view of the dynamic
 //! symbols must match the loader's `PT_DYNAMIC` view (same starts,
 //! ranges inside section spans, hash-established runtime extent
-//! covered), or an exports miss stays unproven. [`crate::elf`]
+//! covered), or an exports miss stays unproven. the crate root
 //! re-exports the verdicts so callers keep their paths.
-use crate::elf::MAX_DYNAMIC_ENTRIES_SCANNED;
+use crate::MAX_DYNAMIC_ENTRIES_SCANNED;
 use crate::elf_hash::{
     HashReads, ProofMeter, gnu_count_from_parsed, gnu_resolve_from_parsed, parse_gnu_table,
     parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
@@ -660,7 +660,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
 /// defined-symbol walk answers separately — see
 /// [`symbol_file_offset_bounded`]). The caller shares one
 /// [`ProofMeter`] across this and the resolution half. No I/O.
-pub(crate) fn exports_proof_within_prefix(data: &[u8], meter: &mut ProofMeter) -> bool {
+pub fn exports_proof_within_prefix(data: &[u8], meter: &mut ProofMeter) -> bool {
     match prefix_symbol_shape(data) {
         None => false,
         Some(PrefixSymbolShape::NoSectionView {
@@ -689,7 +689,7 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8], meter: &mut ProofMeter) -
 /// corrupt headers) a found name is never loader-resolvable. See
 /// [`found_names_resolve`]. Shares the proof's [`ProofMeter`]
 /// with the extent half. No I/O.
-pub(crate) fn found_exports_resolve_within_prefix(
+pub fn found_exports_resolve_within_prefix(
     data: &[u8],
     names: &[&str],
     meter: &mut ProofMeter,

@@ -279,8 +279,8 @@ fn old_return_survives_append_with_mode(mode: CounterMode) {
             .expect("prebuild the same fixture's dlopen/pthread driver"),
     );
     let mut file = std::fs::File::open(&provider).unwrap();
-    let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).unwrap();
-    assert_eq!(elf.abi(), p11scope_manifest::elf::ElfAbi::Lp64);
+    let elf = scopekit_elf::ElfSnapshot::read(&file).unwrap();
+    assert_eq!(elf.abi(), scopekit_elf::ElfAbi::Lp64);
     let old_offset = elf
         .defined_symbol("counter_bank_old")
         .unwrap()

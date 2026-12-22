@@ -122,7 +122,7 @@ struct LeaderExitFixture {
 
 impl LeaderExitFixture {
     fn build() -> Result<Self> {
-        use p11scope_manifest::elf::ElfSnapshot;
+        use scopekit_elf::ElfSnapshot;
         use p11scope_manifest::identity::inspect_file;
         use scopekit_heldfile::open_object;
         let directory = tempfile::tempdir()?;

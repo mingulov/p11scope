@@ -173,7 +173,7 @@ fn an_older_deferred_backlog_attaches_after_a_newer_delta() {
         id: 2,
         object: PinnedObjectId(0),
         file_offset: 0,
-        abi: p11scope_manifest::elf::ElfAbi::Lp64,
+        abi: scopekit_elf::ElfAbi::Lp64,
         info_kind: None,
     };
     let error = harness.targets.record_entry(again).unwrap_err();

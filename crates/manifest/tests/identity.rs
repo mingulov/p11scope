@@ -1,13 +1,13 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
-use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::{
     IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, identify,
     inspect_file, inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
     self_mapped_fallback_detailed,
 };
 use p11scope_manifest::maps::{Device, ObjectKey, executable_file_keys, parse_maps};
+use scopekit_elf::{ElfAbi, ElfSnapshot};
 use scopekit_heldfile::{UnboundedProbeBudget, open_object};
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::io::FromRawFd as _;
@@ -18,8 +18,8 @@ use std::process::Command;
 mod bounded_races;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 fn cc_shared(dir: &Path, out: &str, extra: &[&str]) -> PathBuf {

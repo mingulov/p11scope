@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/loader_ack.rs
 
-use p11scope_manifest::elf::{ElfAbi, SymbolFact};
+use scopekit_elf::{ElfAbi, SymbolFact};
 
 use super::super::identity::PinnedObjectId;
 use super::super::loader::LoaderContextSpec;

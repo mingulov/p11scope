@@ -479,7 +479,7 @@ fn symbol_table_flood_refuses_loudly() {
         "a symbol table past the total starts bound refuses instead of keeping a silent prefix"
     );
     assert!(
-        p11scope_manifest::elf::is_gate_refusal_reason(&error),
+        scopekit_elf::is_gate_refusal_reason(&error),
         "the scan caches the starts refusal: {error}"
     );
 }

@@ -488,7 +488,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
             view,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },
@@ -679,7 +679,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
             view,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },

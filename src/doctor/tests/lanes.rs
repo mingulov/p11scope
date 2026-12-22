@@ -204,7 +204,7 @@ fn a_static_executable_offers_no_loader_sample() {
     let dir = tempfile::tempdir().expect("a fixture directory");
     let fixture = static_exe_fixture(dir.path());
     let file = std::fs::File::open(&fixture).expect("the fixture opens");
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&file).expect("the fixture parses");
+    let snapshot = scopekit_elf::ElfSnapshot::read(&file).expect("the fixture parses");
     assert_eq!(snapshot.interpreter(), None);
     assert_eq!(
         loader_sample_at(&fixture.to_string_lossy()),

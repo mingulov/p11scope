@@ -3,16 +3,16 @@
 //! Over-cap reads against a moving file: a rewrite refuses as torn,
 //! growth that settles keeps its prefix proof, perpetual motion
 //! refuses — the closing pin re-validates the retained head.
-use p11scope_manifest::elf::MAX_BOUNDED_PROOF_BYTES;
 use p11scope_manifest::identity::{ProofGapReason, inspect_file_with_reader_bounded};
+use scopekit_elf::MAX_BOUNDED_PROOF_BYTES;
 use std::cell::Cell;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 const WANTED: &[&str] = &["C_GetFunctionList"];

@@ -10,7 +10,7 @@ use aya_obj::generated::{bpf_cmd, bpf_link_info};
 use p11scope_ebpf_common::{
     CallStart, EVIDENCE_CELLS, Event, ImageIdentity, RvKey, SlotStats, StartKey, event_type,
 };
-use p11scope_manifest::elf::ElfSnapshot;
+use scopekit_elf::ElfSnapshot;
 use p11scope_manifest::identity::mapping_file_key;
 use scopekit_heldfile::open_object;
 use p11scope_manifest::maps::{Device, ObjectKey};

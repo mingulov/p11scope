@@ -351,7 +351,7 @@ fn retiring_one_shared_namespace_view_keeps_only_the_stable_views_claims() {
         path: provider.display().to_string(),
         tables_scan_finished: false,
         tables_decode_stopped: false,
-        decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+        decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![ScannedTable {
             version: (2, 40),
@@ -442,7 +442,7 @@ fn retiring_a_rejected_provider_view_removes_its_unplanned_pins_and_raw_aliases(
         path: provider.display().to_string(),
         tables_scan_finished: false,
         tables_decode_stopped: false,
-        decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+        decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![ScannedTable {
             version: (2, 40),

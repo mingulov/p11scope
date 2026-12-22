@@ -803,7 +803,7 @@ fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
     }
 }
 fn prepared_loader_registry() -> (LoaderRegistry, LoaderContextId) {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
     let mut registry = LoaderRegistry::default();
     let prepared = registry
         .preflight(LoaderContextSpec {

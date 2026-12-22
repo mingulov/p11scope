@@ -611,6 +611,7 @@ dependencies = [
  "proc-macro2",
  "scopekit-cgroup",
  "scopekit-credit",
+ "scopekit-elf",
  "scopekit-heldfile",
  "scopekit-hostenv",
  "scopekit-procfs",
@@ -634,6 +635,7 @@ dependencies = [
  "libloading 0.9.0",
  "p11scope-manifest",
  "pkcs11-module",
+ "scopekit-elf",
  "scopekit-heldfile",
  "serde",
  "serde_json",
@@ -656,6 +658,7 @@ dependencies = [
  "memmap2",
  "object",
  "pkcs11-module",
+ "scopekit-elf",
  "scopekit-heldfile",
  "serde",
  "serde_json",
@@ -908,9 +911,7 @@ name = "scopekit-elf"
 version = "0.0.0"
 dependencies = [
  "object",
- "p11scope-manifest",
- "sha2",
- "tempfile",
+ "scopekit-heldfile",
 ]
 
 [[package]]

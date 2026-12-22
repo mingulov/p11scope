@@ -156,7 +156,7 @@ pub(super) fn exported_owner_case() -> ExportedOwnerCase {
     std::fs::write(&path, &bytes).unwrap();
     let file = File::open(&path).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
-    let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).unwrap();
+    let elf = scopekit_elf::ElfSnapshot::read(&file).unwrap();
     assert_eq!(
         elf.exports_matching(&["C_Sign", "C_Encrypt"])
             .unwrap()

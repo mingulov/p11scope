@@ -263,7 +263,7 @@ pub(in crate::discovery::scan) fn provider_facts_for(
                     // refusal (ceilings, deadlines, corrupt bytes)
                     // re-reads.
                     if cacheable
-                        && p11scope_manifest::elf::is_gate_refusal_reason(&reason)
+                        && scopekit_elf::is_gate_refusal_reason(&reason)
                         && check_pin_after_read(pin_of(file), &before).is_ok()
                     {
                         budget.note_table_cap_refusal(cache_key, reason.clone());

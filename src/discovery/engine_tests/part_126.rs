@@ -392,7 +392,7 @@ fn export_attach_with_unmarked_queued_refresh_files_the_gap() {
 /// (stale or raced) deferred mark — the count wins, the gap still files.
 #[test]
 fn export_attach_with_two_attached_contexts_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -444,7 +444,7 @@ fn export_attach_with_two_attached_contexts_still_files_the_gap() {
 /// are not a deferred re-arm, so even a marked queued refresh files.
 #[test]
 fn export_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -521,7 +521,7 @@ fn export_attach_with_foreign_deferred_mark_files_the_gap() {
 /// PARTIAL skip beside exact counts (metrics-cgroup flake).
 #[test]
 fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -595,7 +595,7 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
 /// attaches keeps its row.
 #[test]
 fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -663,7 +663,7 @@ fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
 /// the keep-row turns every assertion below RED.
 #[test]
 fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     const LATE_REASON: &str = "a refreshed provider attached late under its loader context; calls made before the attach were not counted";
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();

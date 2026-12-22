@@ -17,7 +17,7 @@ use aya::programs::links::FdLink;
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink, UProbeScope};
 use aya::programs::{RawTracePoint, UProbe};
 use p11scope_ebpf_common::{DiscoveryRecord, ThreadOwnerControl};
-use p11scope_manifest::elf::ElfAbi;
+use scopekit_elf::ElfAbi;
 use scopekit_uprobe_multi::BisectHalt;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

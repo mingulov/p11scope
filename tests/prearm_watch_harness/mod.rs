@@ -131,7 +131,7 @@ pub(crate) fn proved_export_offsets(provider: &Path, manifest: &Path) -> BTreeSe
     );
     let wanted_refs: Vec<&str> = wanted.iter().map(String::as_str).collect();
     let file = std::fs::File::open(provider).unwrap();
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&file).unwrap();
+    let snapshot = scopekit_elf::ElfSnapshot::read(&file).unwrap();
     let exports = snapshot.exports_matching(&wanted_refs).unwrap();
     exports
         .into_iter()

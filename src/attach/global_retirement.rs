@@ -75,7 +75,7 @@ enum PhysicalIdentity {
 #[derive(Clone)]
 struct PointEvidence {
     file_offset: u64,
-    abi: p11scope_manifest::elf::ElfAbi,
+    abi: scopekit_elf::ElfAbi,
     valid: bool,
     lease: Option<Arc<std::fs::File>>,
     content: Option<PinnedContentKey>,

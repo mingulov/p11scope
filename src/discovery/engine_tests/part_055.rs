@@ -1,7 +1,7 @@
 
 #[test]
 fn attached_context_is_processed_and_removed_before_same_view_rearm() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
     use p11scope_manifest::maps::Device;
 
     let mapping = MapEntry {
@@ -147,7 +147,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
 
 #[test]
 fn serial_terminal_drain_never_claims_another_attached_context() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
     use p11scope_manifest::maps::Device;
 
     let mapping = MapEntry {

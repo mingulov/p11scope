@@ -211,7 +211,7 @@ fn manifest_for(module: &Path, out: &Path) -> Result<()> {
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = std::fs::File::open(module)?;
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
+    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
     let spans = match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
         version: cryptoki_sys::CK_VERSION {
             major: 2,

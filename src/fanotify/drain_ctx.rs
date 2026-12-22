@@ -173,10 +173,10 @@ pub(super) struct DrainStats {
     pub(super) unreadable: u64,
     pub(super) doubted: u64,
     pub(super) doubted_hits: u64,
-    /// Every open's proof spend, charged by [`p11scope_manifest::elf::ProofMeter::run`] on
+    /// Every open's proof spend, charged by [`scopekit_elf::ProofMeter::run`] on
     /// each outcome and printed with the telemetry. Each open's own
     /// meter bounds its proof; the drain has no pass budget to stop.
-    pub(super) proof: p11scope_manifest::elf::ProofSpend,
+    pub(super) proof: scopekit_elf::ProofSpend,
 }
 
 /// The drain's per-event state: the decision cache, the counters and
@@ -543,7 +543,7 @@ impl DrainCtx<'_> {
             Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
             None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
         };
-        let (proved, _) = p11scope_manifest::elf::ProofMeter::run(&mut self.stats.proof, |m| {
+        let (proved, _) = scopekit_elf::ProofMeter::run(&mut self.stats.proof, |m| {
             prove_with_loader(&file, naming, m)
         });
         if let Some(hook) = proved_hook {

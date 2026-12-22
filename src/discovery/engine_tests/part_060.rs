@@ -807,7 +807,7 @@ fn build_fixture_so_with_bootstrap(path: &Path, marker: &str) {
 /// the same export walk bind verifies a forwarded bootstrap against.
 fn fixture_bootstrap_offset(path: &Path) -> u64 {
     let file = std::fs::File::open(path).unwrap();
-    p11scope_manifest::elf::exports_matching(&file, &["C_GetFunctionList"])
+    scopekit_elf::exports_matching(&file, &["C_GetFunctionList"])
         .unwrap()
         .into_iter()
         .find_map(|(name, offset)| (name == "C_GetFunctionList").then_some(offset))

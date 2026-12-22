@@ -14,7 +14,7 @@ use p11scope_ebpf_common::{
     EventRecord, ImageIdentity, InstanceRecord, JournalAdmissionControl, SlotSemantics, event_type,
     instance, journal_marker,
 };
-use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
+use scopekit_elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::mapping_file_key;
 use scopekit_heldfile::open_object;
 use p11scope_manifest::maps::{Device, ObjectKey};

@@ -7,19 +7,19 @@
 //! both raw-scan arms, and all three inspect arms. The snapshot
 //! path and the ranged raw-scan arm are pinned in `elf.rs`; the
 //! DT_NEEDED caps are pinned in `ranged.rs`.
-use p11scope_manifest::elf::{read_export_facts, read_raw_scan_facts_bounded_with_reader};
 use p11scope_manifest::identity::{
     inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
     inspect_scattered_with_reader,
 };
+use scopekit_elf::{read_export_facts, read_raw_scan_facts_bounded_with_reader};
 use scopekit_heldfile::open_object;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 const DUPLICATE_FLOOD_REFUSAL: &str =
@@ -153,7 +153,7 @@ fn export_facts_whole_arm_refuses_duplicate_flood() {
     let error = metered(|m| read_export_facts(&file, &wanted, m)).unwrap_err();
     assert_eq!(error, DUPLICATE_FLOOD_REFUSAL);
     assert!(
-        p11scope_manifest::elf::is_gate_refusal_reason(&error),
+        scopekit_elf::is_gate_refusal_reason(&error),
         "the scan caches the flood refusal: {error}"
     );
 }

@@ -1,4 +1,4 @@
-use p11scope_manifest::elf::{
+use scopekit_elf::{
     ElfAbi, ElfSnapshot, RawScanElfFacts, entry_file_offset, exports_matching,
     exports_matching_bounded, needed_libraries, read_export_facts, read_export_facts_bounded,
     read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader, read_table_bounds_with,
@@ -9,6 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }

@@ -396,7 +396,7 @@ fn unnamed_rows_carry_their_target_and_ordinals() {
             path: "/opt/p11.so".into(),
             tables_scan_finished: false,
             tables_decode_stopped: false,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
                 version: (2, 40),

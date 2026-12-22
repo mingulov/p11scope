@@ -165,7 +165,7 @@ impl Engine {
     /// view is already queued for retirement, i.e. the state a terminal drain
     /// starts from.
     pub(crate) fn retiring_loader_context(pid: u32) -> (Self, LoaderContextId) {
-        use p11scope_manifest::elf::SymbolFact;
+        use scopekit_elf::SymbolFact;
 
         let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
         let view_id = view.id();

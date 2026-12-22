@@ -134,7 +134,7 @@ fn write_many_phdr_elf32(path: &Path, phnum: u16) {
 
 #[test]
 fn program_table_over_64kib_refuses_on_every_entry_point() {
-    use p11scope_manifest::elf::{needed_libraries, read_raw_scan_facts_bounded};
+    use scopekit_elf::{needed_libraries, read_raw_scan_facts_bounded};
     let d = tmp("elf-table-cap-phdr");
     let path = d.join("many-phdr.so");
     write_many_phdr_elf(&path, 2048);
@@ -157,7 +157,7 @@ fn program_table_over_64kib_refuses_on_every_entry_point() {
 
 #[test]
 fn program_table_at_64kib_parses_and_one_entry_over_refuses() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-phdr-edge");
     // 1170 * 56 = 65520: the largest table at or under the cap.
     let admitted = d.join("phdr-edge-ok.so");
@@ -177,7 +177,7 @@ fn program_table_at_64kib_parses_and_one_entry_over_refuses() {
 
 #[test]
 fn section_table_over_1mib_refuses_on_every_entry_point() {
-    use p11scope_manifest::elf::{needed_libraries, read_raw_scan_facts_bounded};
+    use scopekit_elf::{needed_libraries, read_raw_scan_facts_bounded};
     let d = tmp("elf-table-cap-shdr");
     let path = d.join("many-shdr.so");
     write_many_shdr_elf(&path, 16385);
@@ -200,7 +200,7 @@ fn section_table_over_1mib_refuses_on_every_entry_point() {
 
 #[test]
 fn section_table_at_1mib_parses_and_one_entry_over_refuses() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-shdr-edge");
     // 16384 * 64 = 1048576: exactly the cap, admitted.
     let admitted = d.join("shdr-edge-ok.so");
@@ -219,7 +219,7 @@ fn section_table_at_1mib_parses_and_one_entry_over_refuses() {
 
 #[test]
 fn extended_program_count_in_section0_is_gated() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-pnxum");
     let path = d.join("pnxnum.so");
     write_extended_phnum_elf(&path, 100_000);
@@ -232,7 +232,7 @@ fn extended_program_count_in_section0_is_gated() {
 
 #[test]
 fn extended_section_count_in_section0_is_gated() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-shnum0");
     let path = d.join("shnum0.so");
     write_extended_shnum_elf(&path, 100_000);
@@ -248,7 +248,7 @@ fn extended_section_count_in_section0_is_gated() {
 /// real sections (null, string table, null).
 #[test]
 fn extended_section_count_small_parses() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-shnum0-ok");
     let path = d.join("shnum0-ok.so");
     let mut header = [0u8; 64];
@@ -281,7 +281,7 @@ fn extended_section_count_small_parses() {
 /// two real program headers plus the section-0 count carrier.
 #[test]
 fn extended_program_count_small_parses() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-pnxnum-ok");
     let path = d.join("pnxnum-ok.so");
     let mut header = [0u8; 64];
@@ -315,7 +315,7 @@ fn extended_program_count_small_parses() {
 
 #[test]
 fn elf32_program_table_is_gated() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-32");
     let path = d.join("many-phdr32.so");
     write_many_phdr_elf32(&path, 3000);
@@ -355,7 +355,7 @@ fn write_zero_phentsize_xnum_elf(path: &Path, real_phnum: u32) {
 
 #[test]
 fn zero_phentsize_with_pn_xnum_charges_no_program_entries() {
-    use p11scope_manifest::elf::{read_raw_scan_facts_bounded, read_table_bounds};
+    use scopekit_elf::{read_raw_scan_facts_bounded, read_table_bounds};
     let d = tmp("elf-table-cap-zero-phentsize");
     let path = d.join("zero-phentsize.so");
     write_zero_phentsize_xnum_elf(&path, u32::MAX);
@@ -369,14 +369,14 @@ fn zero_phentsize_with_pn_xnum_charges_no_program_entries() {
     // over-cap table and never with a pass-stopping charge.
     let refused = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err();
     assert!(
-        !p11scope_manifest::elf::is_table_cap_reason(&refused),
+        !scopekit_elf::is_table_cap_reason(&refused),
         "zero-size tables are a corrupt file, not an over-cap table: {refused}"
     );
 }
 
 #[test]
 fn zero_shentsize_charges_no_section_entries() {
-    use p11scope_manifest::elf::read_table_bounds;
+    use scopekit_elf::read_table_bounds;
     let d = tmp("elf-table-cap-zero-shentsize");
     let path = d.join("zero-shentsize.so");
     let mut header = [0u8; 64];
@@ -405,7 +405,7 @@ fn zero_shentsize_charges_no_section_entries() {
 /// are used. Both the actual reads and the reported charge basis.
 #[test]
 fn table_probe_reads_only_the_header_and_section0() {
-    use p11scope_manifest::elf::read_table_bounds_with;
+    use scopekit_elf::read_table_bounds_with;
     use std::os::unix::fs::FileExt as _;
     let d = tmp("elf-table-cap-probe");
     let direct = d.join("direct.so");
@@ -450,7 +450,7 @@ fn table_probe_reads_only_the_header_and_section0() {
 
 #[test]
 fn corrupt_headers_keep_their_legacy_refusals() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-table-cap-legacy");
     // Zeroes: not parseable, never a table refusal.
     let zeros = d.join("zeros.so");
@@ -566,7 +566,7 @@ fn write_sparse_bigendian_elf(path: &Path, real_shnum: u64) {
 /// never reaching the section-list parse. Keeps the legacy text.
 #[test]
 fn sparse_macho_refuses_before_parse_with_header_only_reads() {
-    use p11scope_manifest::elf::read_table_bounds_with;
+    use scopekit_elf::read_table_bounds_with;
     let d = tmp("elf-c1-macho");
     let path = d.join("sparse-macho");
     write_sparse_macho(&path, 2_000_000);
@@ -599,7 +599,7 @@ fn sparse_macho_refuses_before_parse_with_header_only_reads() {
 /// never match, so only the header moves. Keeps the legacy text.
 #[test]
 fn sparse_bigendian_elf_refuses_before_parse_with_header_only_reads() {
-    use p11scope_manifest::elf::read_table_bounds_with;
+    use scopekit_elf::read_table_bounds_with;
     let d = tmp("elf-c1-bigendian");
     let path = d.join("sparse-bigendian.so");
     write_sparse_bigendian_elf(&path, 10_000_000);
@@ -736,7 +736,7 @@ fn write_sparse_huge_shstrtab_elf(path: &Path) {
 /// 11.5 MB / 43.7 MB spans instead of refusing them for size.
 #[test]
 fn pandoc_sized_spans_admit_on_snapshot_pin_and_mmap() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-pandoc-spans");
     let path = d.join("pandoc-sized.so");
     write_pandoc_sized_dynsym_elf(&path);
@@ -753,7 +753,7 @@ fn pandoc_sized_spans_admit_on_snapshot_pin_and_mmap() {
 /// 1 MiB for a 2 GiB file.
 #[test]
 fn huge_shstrtab_charges_only_examined_name_bytes() {
-    use p11scope_manifest::elf::read_raw_scan_facts_bounded;
+    use scopekit_elf::read_raw_scan_facts_bounded;
     let d = tmp("elf-huge-shstrtab-charge");
     let path = d.join("huge-shstrtab.so");
     write_sparse_huge_shstrtab_elf(&path);
@@ -771,7 +771,7 @@ fn huge_shstrtab_charges_only_examined_name_bytes() {
 /// 64-byte gate, byte-exact with the full parser.
 #[test]
 fn pe_file_keeps_the_legacy_not_an_elf_refusal() {
-    use p11scope_manifest::elf::table_bounds_from_header;
+    use scopekit_elf::table_bounds_from_header;
     let mut header = [0u8; 64];
     header[0..2].copy_from_slice(b"MZ");
     header[60..64].copy_from_slice(&128u32.to_le_bytes());

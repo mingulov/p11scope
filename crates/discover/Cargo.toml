@@ -17,6 +17,7 @@ libloading = "0.9"
 libc = "0.2"
 p11scope-manifest = { version = "0.0.0", path = "../manifest", features = ["identify"] }
 pkcs11-module = "0.2.3"
+scopekit-elf = { version = "0.0.0", path = "../shared/scopekit-elf" }
 scopekit-heldfile = { version = "0.0.0", path = "../shared/scopekit-heldfile" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

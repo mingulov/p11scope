@@ -675,7 +675,7 @@ fn live_manifest(
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = std::fs::File::open(path)?;
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
+    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
     let mut offsets = std::collections::BTreeMap::new();
     for name in names {
         let fact = snapshot

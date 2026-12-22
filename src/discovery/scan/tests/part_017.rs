@@ -577,7 +577,7 @@ fn inventory_table_precharge_spends_work_before_parsing() {
     let fixture = ElfExportFactsFixture::new_provider();
     let file = File::open(&fixture.path).unwrap();
     let key = object_key_of(&file);
-    let (gated, _) = p11scope_manifest::elf::read_table_bounds(&file);
+    let (gated, _) = scopekit_elf::read_table_bounds(&file);
     let tables = gated.expect("the fixture parses").table_bytes();
     let mut budget =
         CaptureWorkBudget::for_inventory(inventory_limits(8 << 20, 1, 4096, 32768, 4096, 512));

@@ -89,7 +89,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
 /// remaining dynamic exports stay unattached.
 #[test]
 fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
@@ -181,7 +181,7 @@ fn skipped_export_requests() -> Vec<(ProcessViewId, SkipOrigin)> {
 /// revisited (A's own request is the dropped pass's business).
 #[test]
 fn stride_export_skipped_is_requested_when_the_tick_drops() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let a = SettledChild::spawn();
     let b = SettledChild::spawn();
@@ -271,7 +271,7 @@ fn bind_view_with_skipped_stride_export(
     view: ProcessViewId,
     loader: PinnedObjectId,
 ) {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     retain_provider_module_for(view, engine, "/opt/p.so");
     let prepared = engine
@@ -451,7 +451,7 @@ fn stride_export_retry_has_one_caller_gated_on_the_tail() {
 #[test]
 fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
     use crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST;
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
     use std::os::fd::AsRawFd as _;
 
     let fixture = ScanManifestFixture::new();
@@ -575,7 +575,7 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
 #[test]
 fn startup_getter_maps_refusal_is_requested_open_and_closed() {
     use crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST;
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     for additions_open in [true, false] {
         let fixture = ScanManifestFixture::new();

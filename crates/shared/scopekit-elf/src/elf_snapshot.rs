@@ -2,20 +2,20 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! One bounded read of an already-opened ELF, retained for every
 //! later query: parse, classify, translate, and the snapshot type's
-//! constructors and walks. [`crate::elf`] re-exports the shared
+//! constructors and walks. the crate root re-exports the shared
 //! surface so callers keep their paths.
 use std::ops::Range;
 
-use crate::elf::{
-    DUPLICATE_FLOOD_REFUSAL, ElfAbi, ElfSnapshot, MAX_BOUNDED_PROOF_BYTES, MAX_INTERPRETER_BYTES,
-    RawScanElfFacts, SymbolFact,
-};
 use crate::elf_agreement::exports_proof_within_prefix;
 use crate::elf_exports::{ExportWalk, exports_matching_in_object};
 use crate::elf_hash::ProofMeter;
 use crate::elf_tables::{
     ElfTableBounds, dyn_span_sizes, elf_header_layout, raw_scan_facts_from_bytes,
     read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
+};
+use crate::{
+    DUPLICATE_FLOOD_REFUSAL, ElfAbi, ElfSnapshot, MAX_BOUNDED_PROOF_BYTES, MAX_INTERPRETER_BYTES,
+    RawScanElfFacts, SymbolFact,
 };
 use object::read::elf::ProgramHeader as _;
 use object::{Architecture, BinaryFormat, Object as _, ObjectSegment as _, ObjectSymbol as _, elf};
@@ -103,7 +103,7 @@ pub(crate) fn parse(data: &[u8]) -> Result<object::File<'_>, String> {
 /// range must lie within the `data_len` bytes actually present. Returns the
 /// executable file ranges for the snapshot's attachability index. Both
 /// query paths refuse corrupt headers here, before any address translation.
-pub(crate) fn validated_segment_ranges(
+pub fn validated_segment_ranges(
     object: &object::File<'_>,
     data_len: u64,
 ) -> Result<Vec<(u64, u64)>, String> {
@@ -139,7 +139,7 @@ pub(crate) fn validated_segment_ranges(
 // The tuple return matches the file's existing export-facts tuples; no alias
 // without a new shared type.
 #[allow(clippy::type_complexity)]
-pub(crate) fn classified_validated_object(
+pub fn classified_validated_object(
     data: &[u8],
 ) -> Result<(object::File<'_>, ElfAbi, Vec<(u64, u64)>), String> {
     let (object, abi) = classified_object(data)?;
@@ -311,7 +311,7 @@ impl ElfSnapshot {
     /// unproven, never a negative, but found exports are NOT sound
     /// positives yet — a blind hash table fits any extent while
     /// resolving nothing, so each found name must additionally
-    /// resolve (see [`crate::elf::found_names_resolve`]). Callers
+    /// resolve (see [`crate::found_names_resolve`]). Callers
     /// needing an exports verdict use
     /// [`crate::elf_exports::exports_matching_bounded`], which adds
     /// the resolution conjunct; this bit alone never clears a
@@ -481,3 +481,7 @@ impl ElfSnapshot {
         raw_scan_facts_from_bytes(&self.data, wanted, meter)
     }
 }
+
+#[cfg(test)]
+#[path = "elf_snapshot_tests.rs"]
+mod tests;

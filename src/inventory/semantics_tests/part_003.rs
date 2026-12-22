@@ -88,7 +88,7 @@ pub(crate) fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModul
             path: fixture.manifest.module_path.clone(),
             tables_scan_finished: true,
             tables_decode_stopped: false,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
                 version: (2, 40),

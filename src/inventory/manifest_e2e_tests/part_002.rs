@@ -446,7 +446,7 @@ fn full_surface_manifest(module: &str, out: &Path) -> Result<usize> {
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = std::fs::File::open(path)?;
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
+    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
     let spans = match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
         version: cryptoki_sys::CK_VERSION {
             major: 2,
@@ -614,7 +614,7 @@ fn build_capacity_tail(directory: &Path, endpoints: usize) -> Result<(PathBuf, P
 fn scale_tail_helper_manifest_admits_thirty_two_unique_lp64_targets() -> Result<()> {
     use crate::discovery::identity::pin_manifest_objects;
     use crate::plan::{AdmissionPolicy, AdmissionScope, build_from_sources_for_policy_scoped};
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     use p11scope_manifest::manifest::Manifest;
 
     let directory = tempfile::tempdir()?;

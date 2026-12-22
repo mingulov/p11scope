@@ -3,7 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
-use {p11scope_manifest::elf::ProofMeter, scopekit_procfs::metered};
+use {scopekit_elf::ProofMeter, scopekit_procfs::metered};
 
 mod preopen;
 mod resume_cursors;
@@ -100,7 +100,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         // under a drained window would skip a real file later). The
         // refusal charges only the probe and caches per object, so a
         // later object in the same pass still scans.
-        let (gated, probe_bytes) = p11scope_manifest::elf::read_table_bounds(file);
+        let (gated, probe_bytes) = scopekit_elf::read_table_bounds(file);
         let bounds = match gated {
             Ok(bounds) => bounds,
             Err(reason) => {
@@ -128,7 +128,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         // refusal); `run` charges it below on every outcome, and the
         // proof's own reason wins over a drained window.
         let (result, charged) = ProofMeter::run(budget, |m| {
-            p11scope_manifest::elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX, m)
+            scopekit_elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX, m)
         });
         let facts = result?;
         charged?;

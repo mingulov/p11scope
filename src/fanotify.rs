@@ -200,10 +200,7 @@ mod name_span {
         /// Spends one step, then scans `names` forward once for an
         /// entry name and backward once for its last NUL. `None` when
         /// the step is refused (doubt).
-        pub(super) fn scan(
-            names: Vec<u8>,
-            meter: &mut p11scope_manifest::elf::ProofMeter,
-        ) -> Option<Self> {
+        pub(super) fn scan(names: Vec<u8>, meter: &mut scopekit_elf::ProofMeter) -> Option<Self> {
             if !meter.spend_steps(1) {
                 return None;
             }

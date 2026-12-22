@@ -86,7 +86,6 @@ use p11scope_ebpf_common::{
     DISCOVERY_VERSION_V3_1, DISCOVERY_VERSION_V3_2, DiscoveryRecord, export_attach_cookie,
     valid_discovery_record,
 };
-use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::SelfMappedFallback;
 #[cfg(test)]
 use p11scope_manifest::manifest::WalkOutcome;
@@ -96,6 +95,7 @@ use p11scope_manifest::manifest::{
 };
 use p11scope_manifest::maps::{Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
+use scopekit_elf::{ElfAbi, ElfSnapshot};
 use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;

@@ -2137,7 +2137,7 @@ fn validate_gate_provenance(
         "spike_get_interface_list",
         "spike_pointer_target",
     ] {
-        let offset = p11scope_manifest::elf::symbol_file_offset(&fixture, symbol)
+        let offset = scopekit_elf::symbol_file_offset(&fixture, symbol)
             .map_err(|_| "fixture ELF")?
             .ok_or("fixture symbol")?;
         offsets.insert(symbol.to_owned(), offset);
@@ -2174,7 +2174,7 @@ fn validate_gate_b_provenance(
         "spike_late_target",
         "spike_late_target_b",
     ] {
-        let offset = p11scope_manifest::elf::symbol_file_offset(&fixture, symbol)
+        let offset = scopekit_elf::symbol_file_offset(&fixture, symbol)
             .map_err(|_| "fixture ELF")?
             .ok_or("fixture symbol")?;
         offsets.insert(symbol.to_owned(), offset);

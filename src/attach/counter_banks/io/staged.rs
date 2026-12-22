@@ -118,7 +118,7 @@ impl NativeCustody {
                 .providers
                 .get(slot.index as usize)
                 .is_none_or(Option::is_some)
-                || objects.abi_for(slot.object) != Some(p11scope_manifest::elf::ElfAbi::Lp64)
+                || objects.abi_for(slot.object) != Some(scopekit_elf::ElfAbi::Lp64)
                 || objects.object_unchanged(slot.object) != Ok(true)
             {
                 return Err(BankRefusal::Ownership);

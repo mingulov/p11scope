@@ -8,26 +8,22 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 
-use crate::ElfError;
-use crate::bytes::{le_u16, le_u32, le_u64};
-use crate::classify::ElfAbi;
+use crate::ElfAbi;
 
 const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
-use crate::owner::elf::MAX_INTERPRETER_BYTES;
+use crate::MAX_INTERPRETER_BYTES;
 
-fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<(), ElfError> {
+fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<(), String> {
     let mut done = 0usize;
     while done < bytes.len() {
         let at = offset
             .checked_add(done as u64)
-            .ok_or(ElfError::BoundedPreadOffsetOverflow)?;
-        let read =
-            file.read_at(&mut bytes[done..], at)
-                .map_err(|error| ElfError::BoundedPreadFailed {
-                    detail: error.to_string(),
-                })?;
+            .ok_or_else(|| "bounded ELF read offset overflowed".to_string())?;
+        let read = file
+            .read_at(&mut bytes[done..], at)
+            .map_err(|error| format!("bounded ELF pread failed: {error}"))?;
         if read == 0 {
-            return Err(ElfError::BoundedPreadShort);
+            return Err("bounded ELF pread ended before the requested bytes".to_string());
         }
         done += read;
     }
@@ -43,13 +39,13 @@ fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<
 pub fn read_bounded_interpreter(
     file: &std::fs::File,
     size: u64,
-) -> Result<(Option<PathBuf>, ElfAbi), ElfError> {
+) -> Result<(Option<PathBuf>, ElfAbi), String> {
     let mut ident = [0u8; 16];
     read_exact_at(file, &mut ident, 0)?;
     let (abi, header_bytes, program_bytes, machine) = match ident[4] {
         1 => (ElfAbi::Ilp32, 52, 32, 3),
         2 => (ElfAbi::Lp64, 64, 56, 62),
-        _ => return Err(ElfError::RetainedUnsupportedClass),
+        _ => return Err("retained executable has an unsupported ELF class".to_string()),
     };
     let mut header = vec![0u8; header_bytes];
     read_exact_at(file, &mut header, 0)?;
@@ -60,7 +56,7 @@ pub fn read_bounded_interpreter(
         || le_u16(&header[18..20]) != machine
         || le_u32(&header[20..24]) != 1
     {
-        return Err(ElfError::RetainedUnsupportedElf);
+        return Err("retained executable is not a supported conventional x86 ELF".to_string());
     }
     let (table_offset, ehsize_at, phentsize_at, phnum_at) = match abi {
         ElfAbi::Lp64 => (le_u64(&header[32..40]), 52, 54, 56),
@@ -69,20 +65,20 @@ pub fn read_bounded_interpreter(
     if le_u16(&header[ehsize_at..ehsize_at + 2]) as usize != header_bytes
         || le_u16(&header[phentsize_at..phentsize_at + 2]) as usize != program_bytes
     {
-        return Err(ElfError::RetainedNoncanonicalLayout);
+        return Err("retained executable has a noncanonical program-header layout".to_string());
     }
     let count = le_u16(&header[phnum_at..phnum_at + 2]);
     if count == 0 || count == 0xffff {
-        return Err(ElfError::RetainedNoPhdrTable);
+        return Err("retained executable has no bounded ordinary program-header table".to_string());
     }
     let table_len = usize::from(count)
         .checked_mul(program_bytes)
         .filter(|length| *length <= MAX_PROGRAM_HEADER_TABLE_BYTES)
-        .ok_or(ElfError::RetainedPhdrTooLarge)?;
+        .ok_or_else(|| "retained executable program-header table is too large".to_string())?;
     table_offset
         .checked_add(table_len as u64)
         .filter(|end| *end <= size)
-        .ok_or(ElfError::RetainedPhdrOutOfBounds)?;
+        .ok_or_else(|| "retained executable program-header table is out of bounds".to_string())?;
     let mut table = vec![0u8; table_len];
     read_exact_at(file, &mut table, table_offset)?;
 
@@ -92,14 +88,14 @@ pub fn read_bounded_interpreter(
             continue;
         }
         if interpreter.is_some() {
-            return Err(ElfError::RetainedMultipleInterp);
+            return Err("retained executable has more than one PT_INTERP".to_string());
         }
         let (offset, length) = match abi {
             ElfAbi::Lp64 => (
                 le_u64(&program[8..16]),
                 le_u64(&program[32..40])
                     .try_into()
-                    .map_err(|_| ElfError::InterpLengthTooBig)?,
+                    .map_err(|_| "PT_INTERP length does not fit usize".to_string())?,
             ),
             ElfAbi::Ilp32 => (
                 u64::from(le_u32(&program[4..8])),
@@ -107,23 +103,36 @@ pub fn read_bounded_interpreter(
             ),
         };
         if !(2..=MAX_INTERPRETER_BYTES).contains(&length) {
-            return Err(ElfError::RetainedInterpLength);
+            return Err("PT_INTERP length is outside the bounded range".to_string());
         }
         offset
             .checked_add(length as u64)
             .filter(|end| *end <= size)
-            .ok_or(ElfError::RetainedInterpOutOfBounds)?;
+            .ok_or_else(|| "PT_INTERP range is out of bounds".to_string())?;
         let mut bytes = vec![0u8; length];
         read_exact_at(file, &mut bytes, offset)?;
         let Some(path) = bytes.strip_suffix(&[0]) else {
-            return Err(ElfError::InterpUnterminated);
+            return Err("PT_INTERP is not terminated by one trailing NUL".to_string());
         };
         if path.is_empty() || path.contains(&0) || path[0] != b'/' {
-            return Err(ElfError::RetainedInterpNotAbsolute);
+            return Err("PT_INTERP is not one nonempty absolute path".to_string());
         }
         interpreter = Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)));
     }
     Ok((interpreter, abi))
+}
+
+/// Little-endian fields of exactly-sized slices.
+fn le_u16(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))
+}
+
+fn le_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.try_into().expect("a four-byte ELF field"))
+}
+
+fn le_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(bytes.try_into().expect("an eight-byte ELF field"))
 }
 
 #[cfg(test)]
@@ -131,7 +140,7 @@ mod tests {
     use super::*;
     use crate::fixture;
 
-    fn read(bytes: &[u8], size: Option<u64>) -> Result<(Option<PathBuf>, ElfAbi), ElfError> {
+    fn read(bytes: &[u8], size: Option<u64>) -> Result<(Option<PathBuf>, ElfAbi), String> {
         let dir = fixture::unique_dir("interp");
         let path = fixture::write_file(&dir, "case", bytes);
         let file = std::fs::File::open(&path).unwrap();
@@ -183,26 +192,62 @@ mod tests {
         fixture::put_u16(&mut xnum, 56, 0xffff);
         let mut too_big = good.clone();
         fixture::put_u16(&mut too_big, 56, 2000); // 2000 * 56 > 64 KiB
-        let cases: Vec<(&str, Vec<u8>, ElfError)> = vec![
-            ("bad-class", bad_class, ElfError::RetainedUnsupportedClass),
-            ("bad-magic", bad_magic, ElfError::RetainedUnsupportedElf),
-            ("big-endian", big_endian, ElfError::RetainedUnsupportedElf),
-            ("bad-version", bad_version, ElfError::RetainedUnsupportedElf),
-            ("bad-type", bad_type, ElfError::RetainedUnsupportedElf),
-            ("bad-machine", bad_machine, ElfError::RetainedUnsupportedElf),
+        let cases: Vec<(&str, Vec<u8>, String)> = vec![
+            (
+                "bad-class",
+                bad_class,
+                "retained executable has an unsupported ELF class".to_string(),
+            ),
+            (
+                "bad-magic",
+                bad_magic,
+                "retained executable is not a supported conventional x86 ELF".to_string(),
+            ),
+            (
+                "big-endian",
+                big_endian,
+                "retained executable is not a supported conventional x86 ELF".to_string(),
+            ),
+            (
+                "bad-version",
+                bad_version,
+                "retained executable is not a supported conventional x86 ELF".to_string(),
+            ),
+            (
+                "bad-type",
+                bad_type,
+                "retained executable is not a supported conventional x86 ELF".to_string(),
+            ),
+            (
+                "bad-machine",
+                bad_machine,
+                "retained executable is not a supported conventional x86 ELF".to_string(),
+            ),
             (
                 "bad-ehsize",
                 bad_ehsize,
-                ElfError::RetainedNoncanonicalLayout,
+                "retained executable has a noncanonical program-header layout".to_string(),
             ),
             (
                 "bad-phentsize",
                 bad_phentsize,
-                ElfError::RetainedNoncanonicalLayout,
+                "retained executable has a noncanonical program-header layout".to_string(),
             ),
-            ("no-table", no_table, ElfError::RetainedNoPhdrTable),
-            ("xnum", xnum, ElfError::RetainedNoPhdrTable),
-            ("too-big", too_big, ElfError::RetainedPhdrTooLarge),
+            (
+                "no-table",
+                no_table,
+                "retained executable has no bounded ordinary program-header table".to_string(),
+            ),
+            (
+                "xnum",
+                xnum,
+                "retained executable has no bounded ordinary program-header table".to_string(),
+            ),
+            (
+                "too-big",
+                too_big,
+                "retained executable program-header table is too large".to_string(),
+            ),
         ];
         for (case, bytes, expected) in cases {
             assert_eq!(read(&bytes, None).unwrap_err(), expected, "{case}");
@@ -219,7 +264,7 @@ mod tests {
         let file = fixture::interp_fixture(b"\0");
         assert_eq!(
             read(&file, None).unwrap_err(),
-            ElfError::RetainedInterpLength
+            "PT_INTERP length is outside the bounded range".to_string()
         );
         // Length 2 ("/" + NUL) is the smallest accepted path.
         let file = fixture::interp_fixture(b"/\0");
@@ -237,7 +282,7 @@ mod tests {
         let file = fixture::interp_fixture(&path4097);
         assert_eq!(
             read(&file, None).unwrap_err(),
-            ElfError::RetainedInterpLength
+            "PT_INTERP length is outside the bounded range".to_string()
         );
     }
 
@@ -250,27 +295,27 @@ mod tests {
         let mut embedded = b"/lib\0/ld.so\0".to_vec();
         assert_eq!(
             read(&fixture::interp_fixture(&unterminated), None).unwrap_err(),
-            ElfError::InterpUnterminated
+            "PT_INTERP is not terminated by one trailing NUL".to_string()
         );
         // Empty and relative paths share one refusal.
         assert_eq!(
             read(&fixture::interp_fixture(&empty), None).unwrap_err(),
-            ElfError::RetainedInterpLength,
+            "PT_INTERP length is outside the bounded range".to_string(),
             "length 1 never reaches the path check"
         );
         assert_eq!(
             read(&fixture::interp_fixture(&relative), None).unwrap_err(),
-            ElfError::RetainedInterpNotAbsolute
+            "PT_INTERP is not one nonempty absolute path".to_string()
         );
         assert_eq!(
             read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
-            ElfError::RetainedInterpNotAbsolute
+            "PT_INTERP is not one nonempty absolute path".to_string()
         );
         assert!(read(&fixture::interp_fixture(&good), None).is_ok());
         embedded[0] = b'x';
         assert_eq!(
             read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
-            ElfError::RetainedInterpNotAbsolute
+            "PT_INTERP is not one nonempty absolute path".to_string()
         );
     }
 
@@ -331,25 +376,25 @@ mod tests {
         file[176..232].copy_from_slice(&interp);
         assert_eq!(
             read(&file, None).unwrap_err(),
-            ElfError::RetainedMultipleInterp
+            "retained executable has more than one PT_INTERP".to_string()
         );
         // Table past the known size.
         let file = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
         assert_eq!(
             read(&file, Some(100)).unwrap_err(),
-            ElfError::RetainedPhdrOutOfBounds
+            "retained executable program-header table is out of bounds".to_string()
         );
         // INTERP past the known size.
         assert_eq!(
             read(&file, Some(0x200)).unwrap_err(),
-            ElfError::RetainedInterpOutOfBounds
+            "PT_INTERP range is out of bounds".to_string()
         );
         // Truncated file under an admitting size: the positional read
         // ends early. (With the truncated size the span gate refuses
         // first — see the case above.)
         assert_eq!(
             read(&file[..100], Some(0x400)).unwrap_err(),
-            ElfError::BoundedPreadShort
+            "bounded ELF pread ended before the requested bytes".to_string()
         );
     }
 }

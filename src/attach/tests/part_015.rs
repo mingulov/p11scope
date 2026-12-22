@@ -98,7 +98,7 @@ impl CollectedSessionCell {
                 .map_err(anyhow::Error::msg)?;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
-        let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
+        let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(elf.abi() == super::ElfAbi::Lp64);
         let key = p11scope_manifest::maps::ObjectKey {
             device: p11scope_manifest::maps::Device {
@@ -165,7 +165,7 @@ impl CollectedSessionCell {
         use anyhow::Context as _;
         use scopekit_heldfile::open_object;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
-        let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
+        let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         let symbol = elf
             .defined_symbol("C_Initialize")
             .map_err(anyhow::Error::msg)?
@@ -751,7 +751,7 @@ impl DowngradeTightLoopCell {
                 .map_err(anyhow::Error::msg)?;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
-        let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
+        let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(elf.abi() == super::ElfAbi::Lp64);
         let key = p11scope_manifest::maps::ObjectKey {
             device: p11scope_manifest::maps::Device {
@@ -828,7 +828,7 @@ impl DowngradeTightLoopCell {
         use anyhow::Context as _;
         use scopekit_heldfile::open_object;
         let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
-        let elf = p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
+        let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         let symbol = elf
             .defined_symbol(name)
             .map_err(anyhow::Error::msg)?

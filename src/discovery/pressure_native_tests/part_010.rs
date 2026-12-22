@@ -121,7 +121,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
                 view: first_view,
                 loader: PinnedObjectId(9),
                 mapping: None,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: 0x2100,
                     file_offset: 0x2100,
                 },
@@ -189,7 +189,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
         view: first_view,
         loader: PinnedObjectId(9),
         mapping: None,
-        hook: p11scope_manifest::elf::SymbolFact {
+        hook: scopekit_elf::SymbolFact {
             virtual_address: 0x2100,
             file_offset: 0x2100,
         },
@@ -357,7 +357,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
     // shapes: first per pid = initial, same view = rearm, new view = readmit.
     let first_view = engine.views[live_position(&engine, owned_pids[0], WHAT)].id();
     let second_view = engine.views[live_position(&engine, owned_pids[1], WHAT)].id();
-    let hook = p11scope_manifest::elf::SymbolFact {
+    let hook = scopekit_elf::SymbolFact {
         virtual_address: 0x2100,
         file_offset: 0x2100,
     };
@@ -638,7 +638,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
                 view: first_view,
                 loader: PinnedObjectId(9),
                 mapping: None,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: 0x2100,
                     file_offset: 0x2100,
                 },

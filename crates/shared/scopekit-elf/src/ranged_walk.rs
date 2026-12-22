@@ -10,14 +10,14 @@
 // dispatch lands.
 #![allow(dead_code)]
 
-use crate::elf::{
-    MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
-    MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
-    SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
-};
 use crate::elf_hash::HashReads;
 use crate::ranged::{
     RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
+};
+use crate::{
+    MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
+    MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
+    SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
 };
 use object::elf;
 
@@ -157,7 +157,7 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// wanted definitions translate (untranslatable ones fault), and the
 /// match cap faults past it while the walk continues. Truncated
 /// spans fault up front: found positives stay sound, misses doubt.
-pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
+pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::ExportWalk {
     let loader = ranged.loader_view();
     let mut found = Vec::new();
     let mut definitions = Vec::new();
@@ -212,7 +212,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
     // Any uncovered occurrence of a wanted name doubts the answer,
     // even beside a counted twin: authority holds only in the exact
     // whitelisted plain case, never outside it.
-    crate::elf::ExportWalk {
+    crate::ExportWalk {
         exports: found,
         definition_exports: definitions,
         getter_present,
@@ -427,7 +427,7 @@ pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
 /// load), so the section-driven miss cannot clear — and without a
 /// section view there is nothing for agreement to check. Otherwise
 /// the section view must agree with the dynamic-segment view.
-pub(crate) fn ranged_exports_authoritative(
+pub fn ranged_exports_authoritative(
     ranged: &RangedElf,
     agree: bool,
     witness_fault: bool,

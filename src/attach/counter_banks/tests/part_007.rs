@@ -428,7 +428,7 @@ fn format2_partial_bank_retains_each_provider() {
     assert_eq!(custody.charges.len(), 2);
     for target in [&first, &second] {
         let retained = custody.providers[target.index as usize].as_ref().unwrap();
-        assert_eq!(retained.abi(), p11scope_manifest::elf::ElfAbi::Lp64);
+        assert_eq!(retained.abi(), scopekit_elf::ElfAbi::Lp64);
         assert_eq!(retained.check_unchanged(), Ok(true));
         assert!(retained.same_object_as(&pins, target.object));
         let (file, sha256) = retained.borrowed_file_and_digest();

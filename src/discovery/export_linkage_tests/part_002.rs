@@ -16,7 +16,7 @@ fn assert_3x_interface_forward_keeps_authority(getter: &str) {
     );
     let preload_file = std::fs::File::open(&preload).unwrap();
     let preload_offsets =
-        p11scope_manifest::elf::exports_matching(&preload_file, &[getter]).unwrap();
+        scopekit_elf::exports_matching(&preload_file, &[getter]).unwrap();
     assert_eq!(
         preload_offsets.len(),
         1,
@@ -107,7 +107,7 @@ fn assert_3x_interface_misdirected_stays_unnamed(getter: &str) {
     let (loaded, preload) = Loaded::build_3x_interposed(getter, true);
     let preload_file = std::fs::File::open(&preload).unwrap();
     let mut preload_offsets =
-        p11scope_manifest::elf::exports_matching(&preload_file, &[getter, "p11scope_decoy"])
+        scopekit_elf::exports_matching(&preload_file, &[getter, "p11scope_decoy"])
             .unwrap();
     preload_offsets.sort();
     assert_eq!(

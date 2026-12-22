@@ -38,7 +38,7 @@ impl GlobalSession {
             &slots,
             CapturePolicy::Allowlisted,
             false,
-            |_| Ok(p11scope_manifest::elf::ElfAbi::Lp64),
+            |_| Ok(scopekit_elf::ElfAbi::Lp64),
             |program, slot, _point| {
                 NativeAttempt::run(
                     || clocks.pop_front(),

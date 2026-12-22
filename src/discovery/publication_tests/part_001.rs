@@ -801,7 +801,7 @@ fn gi_binding(
     view: ProcessViewId,
     object: PinnedObjectId,
 ) -> SelectionBindingFact {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let spec = LoaderContextSpec {
         view,

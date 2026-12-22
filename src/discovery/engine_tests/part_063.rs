@@ -477,8 +477,8 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
         let file = std::fs::File::open(&exe).unwrap();
         let hooks = HookRegistry::builtin();
         let wanted = hooks.names();
-        let tables = p11scope_manifest::elf::ProofMeter::tallied(|m| {
-            p11scope_manifest::elf::read_export_facts(&file, &wanted, m)
+        let tables = scopekit_elf::ProofMeter::tallied(|m| {
+            scopekit_elf::read_export_facts(&file, &wanted, m)
         })
         .0
         .unwrap()

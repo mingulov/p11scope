@@ -2,13 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Scattered (ranged) inspections: tables past the prefix retention
 //! prove from positioned reads instead of refusing.
-use p11scope_manifest::elf::{
-    MAX_BOUNDED_PROOF_BYTES, ProofMeter, ProofSpend, is_gate_refusal_reason, needed_libraries,
-    read_export_facts, read_export_facts_bounded, read_raw_scan_facts_bounded,
-};
 use p11scope_manifest::identity::{
     IdentityKind, ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
     proof_gap_reason,
+};
+use scopekit_elf::{
+    MAX_BOUNDED_PROOF_BYTES, ProofMeter, ProofSpend, is_gate_refusal_reason, needed_libraries,
+    read_export_facts, read_export_facts_bounded, read_raw_scan_facts_bounded,
 };
 use scopekit_heldfile::open_object;
 use std::cell::Cell;
@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 const WANTED: &[&str] = &["C_GetFunctionList"];
@@ -602,7 +602,7 @@ fn sparse_two_gig_provider_proves_without_following_stat() {
         .unwrap();
     file.set_len(2 * 1024 * 1024 * 1024).unwrap();
     let (abi, exports, charged) = metered(|m| read_export_facts(&file, WANTED, m)).unwrap();
-    assert_eq!(abi, p11scope_manifest::elf::ElfAbi::Lp64);
+    assert_eq!(abi, scopekit_elf::ElfAbi::Lp64);
     assert!(
         exports.iter().any(|(name, _)| name == "C_GetFunctionList"),
         "exports prove: {exports:?}"
@@ -947,7 +947,7 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
     let meta = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let snapshot = metered(|m| {
-        p11scope_manifest::elf::ElfSnapshot::read(&file)
+        scopekit_elf::ElfSnapshot::read(&file)
             .unwrap()
             .raw_scan_facts(&[], m)
     })

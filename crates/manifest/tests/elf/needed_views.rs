@@ -453,7 +453,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
             // ambiguous mapping.
             assert_eq!(
                 metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
-                p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+                scopekit_elf::LOADER_LAYOUT_REFUSAL,
                 "{shape} ranged={ranged}"
             );
         }
@@ -472,7 +472,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
         metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
-        p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+        scopekit_elf::LOADER_LAYOUT_REFUSAL,
         "no dynamic segment"
     );
     let plain = write_needed_views(&d, "needed-overlap-control.so", "libsection.so", false);
@@ -514,7 +514,7 @@ fn a_second_dynamic_segment_refuses_on_both_arms() {
         }
         assert_eq!(
             metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
-            p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+            scopekit_elf::LOADER_LAYOUT_REFUSAL,
             "ranged={ranged}"
         );
     }

@@ -303,7 +303,7 @@ fn engine_with_exec_refreshed_loader_for(
     pid: u32,
     mapping: MapEntry,
 ) -> (Engine, LoaderContextId, ProcessViewId) {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
     let view_id = view.id();

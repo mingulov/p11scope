@@ -89,7 +89,7 @@ fn sole_table_module(
             path: OVERLAY_PATH.into(),
             tables_scan_finished: finished,
             tables_decode_stopped: !finished,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
                 version: (2, 40),

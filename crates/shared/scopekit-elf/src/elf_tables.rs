@@ -2,9 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Table bounds and spans: header-table sizes from one ELF header,
 //! raw-scan span checks within a retained prefix, and the defined
-//! symbol/entry file-offset queries. [`crate::elf`] re-exports the
+//! symbol/entry file-offset queries. the crate root re-exports the
 //! public surface so callers keep their paths.
-use crate::elf::{
+use crate::{
     ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts, parse,
     raw_scan_facts_from_bytes_with_names,
 };
@@ -891,7 +891,7 @@ fn has_section_headers(data: &[u8]) -> bool {
     shoff != 0 && shnum != 0
 }
 
-/// [`symbol_file_offset`] that retains at most [`crate::elf::MAX_BOUNDED_PROOF_BYTES`].
+/// [`symbol_file_offset`] that retains at most [`crate::MAX_BOUNDED_PROOF_BYTES`].
 /// Returns the offset plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, while a found offset
 /// stays a sound translation from validated headers. The defined walk

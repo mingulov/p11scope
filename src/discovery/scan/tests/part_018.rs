@@ -606,7 +606,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
         budget.note_preopen_facts(
             seed_key,
             PreopenEntry {
-                facts: elf_export_facts(p11scope_manifest::elf::ElfAbi::Lp64, Vec::new()),
+                facts: elf_export_facts(scopekit_elf::ElfAbi::Lp64, Vec::new()),
                 stored_ns: now_ns,
             },
         ),
@@ -699,7 +699,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
         budget.note_preopen_facts(
             seed_key,
             PreopenEntry {
-                facts: elf_export_facts(p11scope_manifest::elf::ElfAbi::Lp64, Vec::new()),
+                facts: elf_export_facts(scopekit_elf::ElfAbi::Lp64, Vec::new()),
                 stored_ns: now_ns,
             },
         ),

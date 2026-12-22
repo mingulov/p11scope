@@ -61,7 +61,7 @@ pub(super) fn validate_provider_slots<'a>(
     let mut endpoints = [None; BANKS];
     for (index, slot) in slots.iter().enumerate() {
         if slot.index as usize != index
-            || objects.abi_for(slot.object) != Some(p11scope_manifest::elf::ElfAbi::Lp64)
+            || objects.abi_for(slot.object) != Some(scopekit_elf::ElfAbi::Lp64)
             || objects.object_unchanged(slot.object) != Ok(true)
         {
             return Err(BankRefusal::Ownership);
@@ -91,7 +91,7 @@ pub(super) fn retained_binding(
     objects: Option<&PinnedObjects>,
     held: &RetainedInventoryTarget,
 ) -> Result<(u64, u64, u64), BankRefusal> {
-    if held.abi() != p11scope_manifest::elf::ElfAbi::Lp64 || held.check_unchanged() != Ok(true) {
+    if held.abi() != scopekit_elf::ElfAbi::Lp64 || held.check_unchanged() != Ok(true) {
         return Err(BankRefusal::Ownership);
     }
     let (file, digest) = held.borrowed_file_and_digest();
@@ -147,7 +147,7 @@ pub(super) fn validate_provider_union(
                 endpoints.push(retained_binding(slot, None, Some(objects), held)?);
                 continue;
             }
-            if objects.abi_for(slot.object) != Some(p11scope_manifest::elf::ElfAbi::Lp64)
+            if objects.abi_for(slot.object) != Some(scopekit_elf::ElfAbi::Lp64)
                 || objects.object_unchanged(slot.object) != Ok(true)
             {
                 return Err(BankRefusal::Ownership);

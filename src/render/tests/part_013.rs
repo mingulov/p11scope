@@ -112,7 +112,7 @@ fn genuine_104_slot_32_table_stays_full() {
     use crate::discovery::scan::{CaptureWorkBudget, ScannedModule, decode_exact_table};
     use crate::plan::build_from_reconciled_modules;
     use crate::process::{MountNamespaceId, ProcessViewId};
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     use p11scope_manifest::maps::MapIndex;
     let maps = fedora_fixture_maps();
     let map_index = MapIndex::new(&maps).unwrap();

@@ -89,7 +89,7 @@ fn facts_inject_pair1_rows(
         view,
         loader: survivor,
         mapping: None,
-        hook: p11scope_manifest::elf::SymbolFact {
+        hook: scopekit_elf::SymbolFact {
             virtual_address: 0,
             file_offset: 0,
         },

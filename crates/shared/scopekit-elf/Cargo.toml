@@ -13,8 +13,4 @@ publish = false
 
 [dependencies]
 object = { version = "0.39", default-features = false, features = ["read"] }
-sha2 = "=0.11.0"
-
-[dev-dependencies]
-p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }
-tempfile = "3"
+scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }

@@ -70,8 +70,8 @@ pub(crate) fn scan_skip_truncates(reason: &str) -> bool {
         || reason == NO_ABSOLUTE_PATHNAME_REASON
         || reason == "ambiguous \\012 pathname"
         || reason == "non-UTF-8 pathname"
-        || p11scope_manifest::elf::is_table_cap_reason(reason)
-        || p11scope_manifest::elf::is_flood_refusal_reason(reason))
+        || scopekit_elf::is_table_cap_reason(reason)
+        || scopekit_elf::is_flood_refusal_reason(reason))
 }
 
 /// A visited module left with no decoded table because a table-decode

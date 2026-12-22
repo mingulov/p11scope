@@ -408,7 +408,7 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
 /// typed mark on an empty registry does.
 #[test]
 fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -456,7 +456,7 @@ fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_t
 /// tick skipped its arms.
 #[test]
 fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
@@ -763,7 +763,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
 /// the control stamps. Each guard below is killed by dropping it.
 #[test]
 fn skipped_arm_stamp_guards_matrix() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let me_pid = std::process::id();

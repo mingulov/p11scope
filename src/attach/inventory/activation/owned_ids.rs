@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail, ensure};
 use aya::programs::ProgramError;
 use aya_obj::generated::{bpf_cmd, bpf_link_type};
-use p11scope_manifest::elf::ElfAbi;
+use scopekit_elf::ElfAbi;
 
 use super::super::{InventoryFlavor, PreparedInventory};
 use super::privileged_tests::{

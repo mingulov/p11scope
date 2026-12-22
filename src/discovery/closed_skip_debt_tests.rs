@@ -342,7 +342,7 @@ fn released_view_drops_its_skip_debt() {
 #[test]
 fn closed_startup_skip_is_owed_and_named_open_is_not() {
     use crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST;
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     for additions_open in [true, false] {
         let fixture = ScanManifestFixture::new();

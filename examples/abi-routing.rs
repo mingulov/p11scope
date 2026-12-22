@@ -17,8 +17,8 @@ use p11scope_ebpf_common::{
     SESSION_NONE, SlotSemantics, SlotStats, StartKey, USER_TYPE_NONE, attach_cookie, event_type,
     shape, valid_config,
 };
-use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::inspect_file;
+use scopekit_elf::{ElfAbi, ElfSnapshot};
 use scopekit_heldfile::{hex, open_regular};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;

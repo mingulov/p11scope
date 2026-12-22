@@ -3,7 +3,7 @@
 //! Ranged-walk tests: real-file parity with the object walk,
 //! flood bounds, and NEEDED agreement gates.
 use super::*;
-use crate::elf::ElfAbi;
+use crate::ElfAbi;
 use crate::ranged::*;
 use object::{Object as _, ObjectSymbol as _};
 use std::os::unix::fs::FileExt as _;
@@ -48,7 +48,7 @@ fn ranged_walks_match_object_on_real_files() {
     // and undefined dynamic symbols plus static ones.
     for path in ["/bin/true", "/bin/sh"] {
         let bytes = std::fs::read(path).unwrap();
-        let object = crate::elf::classified_object(&bytes).unwrap().0;
+        let object = crate::classified_object(&bytes).unwrap().0;
         let names: Vec<String> = object
             .dynamic_symbols()
             .chain(object.symbols())
@@ -58,7 +58,7 @@ fn ranged_walks_match_object_on_real_files() {
         let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
         let file = std::fs::File::open(path).unwrap();
         let ranged = fetch_ranged_elf(&file, plain_reader).unwrap();
-        let expected = crate::elf::exports_matching_in_object(&object, &wanted);
+        let expected = crate::exports_matching_in_object(&object, &wanted);
         let seen = ranged_export_walk(&ranged, &wanted);
         assert_eq!(seen.exports, expected.exports, "{path}: exports");
         assert_eq!(
@@ -69,7 +69,7 @@ fn ranged_walks_match_object_on_real_files() {
             seen.witness_fault, expected.witness_fault,
             "{path}: witness fault"
         );
-        let snapshot = crate::elf::ElfSnapshot::read(&file).unwrap();
+        let snapshot = crate::ElfSnapshot::read(&file).unwrap();
         for name in names.iter().take(50) {
             assert_eq!(
                 ranged_defined_symbol(&ranged, name).unwrap(),
@@ -88,8 +88,7 @@ fn ranged_walks_match_object_on_real_files() {
             None,
             "{path}: missing is None"
         );
-        let object_ranges =
-            crate::elf::validated_segment_ranges(&object, bytes.len() as u64).unwrap();
+        let object_ranges = crate::validated_segment_ranges(&object, bytes.len() as u64).unwrap();
         assert_eq!(ranged.executable_ranges, object_ranges, "{path}: ranges");
     }
 }
@@ -184,7 +183,7 @@ fn ranged_agreement_matches_the_verifier_on_real_files() {
                     &mut crate::elf_hash::ProofMeter::for_test()
                 )
             ),
-            crate::elf::exports_proof_within_prefix(
+            crate::exports_proof_within_prefix(
                 &bytes,
                 &mut crate::elf_hash::ProofMeter::for_test()
             ),
@@ -521,7 +520,7 @@ fn agreement_probe_returns_the_requested_bytes_or_none() {
 
 #[test]
 fn ranged_export_walk_floods_past_the_per_name_bound() {
-    fn walk_with_twins(twins: usize) -> crate::elf::ExportWalk {
+    fn walk_with_twins(twins: usize) -> crate::ExportWalk {
         let mut dynsym = Vec::new();
         for _ in 0..twins {
             // st_name = 1 ("x"), FUNC|GLOBAL, shndx 1, value 0x1000.

@@ -431,7 +431,7 @@ fn flood_refusals_are_terminal_and_cacheable() {
     ] {
         assert!(!scan_skip_truncates(reason), "{reason:?} must stay benign");
         assert!(
-            p11scope_manifest::elf::is_gate_refusal_reason(reason),
+            scopekit_elf::is_gate_refusal_reason(reason),
             "{reason:?} must cache"
         );
     }

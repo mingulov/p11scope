@@ -665,7 +665,7 @@ fn stop_without_backlog_stages_no_deferral_summary() {
 fn merge_tick_receipt_carries_every_field() {
     use crate::attach::capture::EndpointFailure;
     use crate::discovery::inventory_attach_set::{AttachObjectId, EndpointId};
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     let domain = NativeDomainId::mint();
     let endpoint = |id: u32| AttachEndpoint {
         id: EndpointId(id),

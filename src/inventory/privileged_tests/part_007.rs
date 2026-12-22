@@ -440,7 +440,7 @@ fn provider_joint_manifest(
     let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
     let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
     let elf = std::fs::File::open(provider)?;
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
+    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
     let mut offsets = Vec::new();
     for name in functions {
         let fact = snapshot

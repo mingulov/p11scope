@@ -702,7 +702,7 @@ fn twin_scan_native_reads_scale_linearly_per_pass() {
                     module_ids: vec![crate::plan::ModuleId(0)],
                 },
                 path: pins.attach_path_for(object).unwrap(),
-                abi: p11scope_manifest::elf::ElfAbi::Lp64,
+                abi: scopekit_elf::ElfAbi::Lp64,
                 held: Some(pins.retain_inventory_target(object).unwrap()),
             };
             stores.push(pins);

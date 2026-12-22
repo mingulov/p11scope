@@ -123,7 +123,7 @@ fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, Stri
     // One meter for the whole sibling parse (see `siblings`): once it
     // is spent no further sibling is parsed (the loads already queued
     // still retry, and the original loader diagnosis stands).
-    let siblings = |meter: &mut p11scope_manifest::elf::ProofMeter| loop {
+    let siblings = |meter: &mut scopekit_elf::ProofMeter| loop {
         siblings::parse_queued(&mut to_parse, &mut parsed, meter, |name| {
             let candidate = dir.join(name);
             let admitted = is_bare_library_name(name)
@@ -163,7 +163,7 @@ fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, Stri
             break Ok(());
         }
     };
-    p11scope_manifest::elf::ProofMeter::tallied(siblings).0?;
+    scopekit_elf::ProofMeter::tallied(siblings).0?;
     Ok(preloads)
 }
 

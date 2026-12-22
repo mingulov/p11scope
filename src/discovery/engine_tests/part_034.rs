@@ -67,7 +67,7 @@ fn run_learned_harvest_dirties_flag_only_union_changes() {
     let object = pins.pinned().next().expect("one pin").id;
     let mut module = engine.run_learned_modules[0].clone();
     module.view = ProcessViewId(11);
-    module.decoder_abi = Some(p11scope_manifest::elf::ElfAbi::Lp64);
+    module.decoder_abi = Some(scopekit_elf::ElfAbi::Lp64);
     let proofs = vec![OwnedLearnProof {
         view: ProcessViewId(11),
         path: path.clone(),
@@ -79,7 +79,7 @@ fn run_learned_harvest_dirties_flag_only_union_changes() {
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(
         engine.run_learned_modules[0].decoder_abi,
-        Some(p11scope_manifest::elf::ElfAbi::Lp64),
+        Some(scopekit_elf::ElfAbi::Lp64),
         "the union fills the ABI in"
     );
     assert!(
@@ -415,7 +415,7 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
                 view: ProcessViewId(0),
                 loader: crate::discovery::identity::PinnedObjectId(9),
                 mapping: None,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: 0x2100,
                     file_offset: 0x2100,
                 },

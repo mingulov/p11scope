@@ -5,7 +5,7 @@
 use super::*;
 use crate::discovery::identity::{PinnedObjectId, test_fixture};
 use p11scope_ebpf_common::SlotSemantics;
-use p11scope_manifest::elf::ElfAbi;
+use scopekit_elf::ElfAbi;
 use std::fs::File;
 
 pub(in crate::attach) fn fixture() -> (tempfile::TempDir, PinnedObjects, RetainedStaticTarget) {

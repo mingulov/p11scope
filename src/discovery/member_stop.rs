@@ -797,7 +797,7 @@ impl Engine {
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
             };
             let proved;
-            (proved, charged) = p11scope_manifest::elf::ProofMeter::run(&mut self.budget, |m| {
+            (proved, charged) = scopekit_elf::ProofMeter::run(&mut self.budget, |m| {
                 crate::fanotify::prove_with_loader(&file, naming, m)
             });
             match proved {

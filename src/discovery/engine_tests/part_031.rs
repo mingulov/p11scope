@@ -776,7 +776,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
     }
     let provider_key = provider_key.expect("the provider mapping names a key");
     let hook_facts = crate::discovery::scan::ElfExportFacts {
-        abi: p11scope_manifest::elf::ElfAbi::Lp64,
+        abi: scopekit_elf::ElfAbi::Lp64,
         exports: vec![("C_GetFunctionList".to_string(), 0x100)],
         definition_exports: Vec::new(),
         getter_present: false,

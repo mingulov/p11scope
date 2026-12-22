@@ -247,7 +247,7 @@ fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
 /// is the only site that can file.)
 #[test]
 fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
@@ -312,7 +312,7 @@ fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
 /// are not a deferred re-arm, so even a marked queued refresh files.
 #[test]
 fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
@@ -376,7 +376,7 @@ fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap(
 /// landed re-arm attaches the getter with no gap.
 #[test]
 fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
@@ -470,7 +470,7 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
 /// capture end, like the refreshed-export row.
 #[test]
 fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
@@ -587,7 +587,7 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
 /// proceed, but the row stays.
 #[test]
 fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();

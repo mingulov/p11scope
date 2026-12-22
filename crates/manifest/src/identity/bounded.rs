@@ -357,12 +357,12 @@ pub fn inspect_scattered_with_reader(
     file_len: u64,
     meter: &mut ProofMeter,
 ) -> Result<BoundedInspection, String> {
-    let crate::ranged::RangedProof {
+    let scopekit_elf::RangedProof {
         ranged,
         walk,
         agree,
         resolved,
-    } = crate::ranged::fetch_ranged_elf_with_proof(file, reader, wanted, meter)?;
+    } = scopekit_elf::fetch_ranged_elf_with_proof(file, reader, wanted, meter)?;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }

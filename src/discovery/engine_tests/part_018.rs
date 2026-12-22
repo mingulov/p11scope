@@ -174,7 +174,7 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
 /// arm recorded (loud paths still record) clears on the retry's bind.
 #[test]
 fn bound_loader_arm_replaces_a_stale_unbound_entry() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let view = ProcessViewId(6);
     let mut engine = Engine::empty();

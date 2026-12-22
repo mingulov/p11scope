@@ -598,7 +598,7 @@ fn resume_after_file_replacement_drops_and_rerequests() {
 /// without caps: the arm itself no-ops on the bound view.
 #[test]
 fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 47);

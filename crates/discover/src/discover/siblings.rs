@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The sibling parse queue of the provider-directory fallback.
-use p11scope_manifest::elf::ProofMeter;
+use scopekit_elf::ProofMeter;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -25,7 +25,7 @@ pub(super) fn parse_queued(
         let Ok(file) = std::fs::File::open(&next) else {
             continue;
         };
-        let Ok(needed) = p11scope_manifest::elf::needed_libraries(&file, meter) else {
+        let Ok(needed) = scopekit_elf::needed_libraries(&file, meter) else {
             continue;
         };
         to_parse.extend(needed.iter().filter_map(|name| admit(name)));

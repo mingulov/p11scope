@@ -4,18 +4,18 @@
 //! runtime extent behind an authoritative negative, and valid hash
 //! tables must prove the providers they describe.
 use object::elf;
-use p11scope_manifest::elf::{
-    ProofMeter, ProofSpend, needed_libraries, read_export_facts, read_raw_scan_facts_bounded,
-};
 use p11scope_manifest::identity::{
     ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
+};
+use scopekit_elf::{
+    ProofMeter, ProofSpend, needed_libraries, read_export_facts, read_raw_scan_facts_bounded,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 #[path = "hash_authority/chosen_table_proofs.rs"]

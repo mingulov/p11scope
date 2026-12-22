@@ -413,7 +413,7 @@ fn assert_all_distinct_exports_returned(path: &Path, count: usize) {
     let names: Vec<&str> = index.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, borrowed, "snapshot API returns all {count}");
     let file = scopekit_heldfile::open_object(path).unwrap();
-    let mut direct = p11scope_manifest::elf::exports_matching(&file, &borrowed).unwrap();
+    let mut direct = scopekit_elf::exports_matching(&file, &borrowed).unwrap();
     direct.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(direct, index, "file API agrees with the snapshot API");
 }
@@ -503,7 +503,7 @@ fn exports_matching_refuses_duplicate_floods_loudly() {
     let wanted = [&*name];
     let file = scopekit_heldfile::open_object(&path).unwrap();
     assert_eq!(
-        p11scope_manifest::elf::exports_matching(&file, &wanted).unwrap_err(),
+        scopekit_elf::exports_matching(&file, &wanted).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
     let file = scopekit_heldfile::open_object(&path).unwrap();
@@ -514,7 +514,7 @@ fn exports_matching_refuses_duplicate_floods_loudly() {
     );
     let file = scopekit_heldfile::open_object(&path).unwrap();
     assert_eq!(
-        metered(|m| p11scope_manifest::elf::exports_matching_bounded(&file, &wanted, m))
+        metered(|m| scopekit_elf::exports_matching_bounded(&file, &wanted, m))
             .unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );

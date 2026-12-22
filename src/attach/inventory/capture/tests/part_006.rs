@@ -339,7 +339,7 @@ fn absorb_named(
 /// entry. Cold-only proof at selection time.
 #[test]
 fn info_entry_selection_pins_the_cold_pair() {
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     assert_eq!(
         entry_program_for(ElfAbi::Lp64, None),
         "p11_usage_entry_lp64"

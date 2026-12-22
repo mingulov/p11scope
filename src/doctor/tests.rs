@@ -220,7 +220,7 @@ fn redirect_interp(bytes: &mut [u8], target: &str) {
 /// past the prefix retention. The loader resolves
 /// `C_GetFunctionList` from the far tables.
 fn write_scattered_provider(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    use p11scope_manifest::elf::MAX_BOUNDED_PROOF_BYTES;
+    use scopekit_elf::MAX_BOUNDED_PROOF_BYTES;
     use std::os::unix::fs::FileExt as _;
     const VBASE: u64 = 0x400_000;
     const CODE_OFF: u64 = 0x1000;

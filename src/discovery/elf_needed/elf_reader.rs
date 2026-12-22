@@ -136,7 +136,7 @@ pub(crate) fn read_elf_needed(
         };
         let (p_offset, p_vaddr, p_filesz) = (word(4, 8), word(8, 16), word(16, 32));
         if p_type == 1 {
-            loads.push(p11scope_manifest::elf::LoadSegment {
+            loads.push(scopekit_elf::LoadSegment {
                 vaddr: p_vaddr,
                 offset: p_offset,
                 filesz: p_filesz,
@@ -162,7 +162,7 @@ pub(crate) fn read_elf_needed(
     // Loader memory translates through the one loader view: a dynamic
     // array the loader does not read at `p_offset`, or an overlapping or
     // wrapping layout, is malformed here (never a wrong answer).
-    let loader = p11scope_manifest::elf::LoaderView::new(loads).dynamic_segments(dynamics);
+    let loader = scopekit_elf::LoaderView::new(loads).dynamic_segments(dynamics);
     if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {
         return Err(ElfReadFailure::Malformed);
     }

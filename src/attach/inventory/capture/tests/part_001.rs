@@ -696,7 +696,7 @@ fn an_id_outside_the_prepared_capacity_or_an_abi_mismatch_never_publishes() {
     // The capture was prepared with N = 2: endpoint 2 is out of range.
     let mut harness = Harness::new(2, None);
     let mut bad = delta.clone();
-    bad.endpoints[1].abi = p11scope_manifest::elf::ElfAbi::Ilp32;
+    bad.endpoints[1].abi = scopekit_elf::ElfAbi::Ilp32;
     let receipt = harness.extend(bad, &fixture.set);
     assert_eq!(ids(&receipt.attached), [0]);
     let reasons: Vec<&str> = receipt.failed.iter().map(|f| f.reason.as_str()).collect();

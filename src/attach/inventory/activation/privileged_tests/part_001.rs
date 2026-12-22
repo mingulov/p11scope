@@ -27,7 +27,7 @@ use p11scope_ebpf_common::{
     ImageIdentity, RvKey, SlotSemantics, SlotStats, StartKey, THREAD_OWNER_LIMIT,
     ThreadOwnerControl, event_type,
 };
-use p11scope_manifest::elf::ElfSnapshot;
+use scopekit_elf::ElfSnapshot;
 use p11scope_manifest::identity::{inspect_file, mapping_file_key};
 use scopekit_heldfile::open_object;
 use p11scope_manifest::maps::{Device, ObjectKey};

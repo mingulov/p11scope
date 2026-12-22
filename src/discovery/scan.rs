@@ -32,7 +32,6 @@ use crate::process::{ClosingProof, GenerationProof};
 use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
 };
-use p11scope_manifest::elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use p11scope_manifest::identity::InspectedObject;
 use p11scope_manifest::maps::{
     Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
@@ -41,6 +40,7 @@ use pkcs11_module::{
     LinuxLayout, Surface, TableSet, TableSpan, function_name, read_function_pointer, read_word_le,
     table_bytes, tables_for,
 };
+use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use scopekit_heldfile::open_object;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -147,9 +147,8 @@ fn read_export_facts_budgeted(
     if budget.retained_mapped_identity(file).is_some() {
         return read_retained_export_facts_budgeted(file, wanted, budget);
     }
-    let (result, charged_proof) = p11scope_manifest::elf::ProofMeter::run(budget, |m| {
-        p11scope_manifest::elf::read_export_facts(file, wanted, m)
-    });
+    let (result, charged_proof) =
+        scopekit_elf::ProofMeter::run(budget, |m| scopekit_elf::read_export_facts(file, wanted, m));
     let (abi, exports, charged) = result?;
     charged_proof?;
     let remaining = budget.remaining_window_io().unwrap_or(0);

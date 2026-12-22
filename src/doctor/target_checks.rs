@@ -88,8 +88,8 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
             // The charge's refusal is left to the budget's latch: this
             // proof is already complete, and the latched stop refuses the
             // next object's open, which ends the check as unavailable.
-            let (result, _) = p11scope_manifest::elf::ProofMeter::run(&mut budget, |m| {
-                p11scope_manifest::elf::read_export_facts(&file, &wanted, m)
+            let (result, _) = scopekit_elf::ProofMeter::run(&mut budget, |m| {
+                scopekit_elf::read_export_facts(&file, &wanted, m)
             });
             let (_, exports, charged) = result.map_err(|_| "executable identity unreadable")?;
             budget.record_io(usize::try_from(charged).unwrap_or(usize::MAX));

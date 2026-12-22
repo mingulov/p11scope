@@ -6,19 +6,19 @@
 //! allocation or reads, and a malformed image never yields attributed symbols
 //! outside its own bytes.
 
-use p11scope_manifest::elf::{
-    ElfAbi, ElfSnapshot, classified_object, entry_file_offset, exports_matching, read_export_facts,
-    read_export_facts_bounded, read_table_bounds_with, symbol_file_offset,
-};
 use p11scope_manifest::identity::{
     inspect_file_with_reader_exporting, inspect_scattered_with_reader,
+};
+use scopekit_elf::{
+    ElfAbi, ElfSnapshot, classified_object, entry_file_offset, exports_matching, read_export_facts,
+    read_export_facts_bounded, read_table_bounds_with, symbol_file_offset,
 };
 use std::path::PathBuf;
 use std::process::Command;
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).
-fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
-    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+fn metered<R>(proof: impl FnOnce(&mut scopekit_elf::ProofMeter) -> R) -> R {
+    scopekit_elf::ProofMeter::tallied(proof).0
 }
 
 const ANSWER: &str = "hostile_answer";

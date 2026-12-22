@@ -58,7 +58,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
             view: view_owned,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },

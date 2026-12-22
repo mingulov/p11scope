@@ -51,7 +51,7 @@ fn suffix_head_view_pins_service_without_tracking() {
             view: view_owned,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },
@@ -114,7 +114,7 @@ fn suffix_head_view_pins_service_without_tracking() {
             view: view_head,
             loader: PinnedObjectId(9),
             mapping: None,
-            hook: p11scope_manifest::elf::SymbolFact {
+            hook: scopekit_elf::SymbolFact {
                 virtual_address: 0x2100,
                 file_offset: 0x2100,
             },

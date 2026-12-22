@@ -535,7 +535,7 @@ fn getter_export_module() -> ReconciledModule {
             path: "/opt/p11-3x.so".into(),
             tables_scan_finished: true,
             tables_decode_stopped: false,
-            decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
+            decoder_abi: Some(scopekit_elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
                 version: (3, 0),

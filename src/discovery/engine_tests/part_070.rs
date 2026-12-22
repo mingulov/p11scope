@@ -345,7 +345,7 @@ fn e07_engine() -> Engine {
 /// binary): the loader id must resolve in every candidate's pins, so it is
 /// pinned once here and never rescanned.
 fn e07_loader_context(engine: &mut Engine, view: ProcessViewId) -> LoaderContextId {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let view_ref = engine
         .views

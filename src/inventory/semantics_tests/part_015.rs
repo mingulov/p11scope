@@ -605,8 +605,8 @@ fn attachment_site_seal_abi_mismatch_names_the_site() {
     let mut retained = sealed.retained.clone();
     let abi = &mut retained.get_mut(&index).unwrap().abi;
     *abi = match *abi {
-        p11scope_manifest::elf::ElfAbi::Lp64 => p11scope_manifest::elf::ElfAbi::Ilp32,
-        p11scope_manifest::elf::ElfAbi::Ilp32 => p11scope_manifest::elf::ElfAbi::Lp64,
+        scopekit_elf::ElfAbi::Lp64 => scopekit_elf::ElfAbi::Ilp32,
+        scopekit_elf::ElfAbi::Ilp32 => scopekit_elf::ElfAbi::Lp64,
     };
     assert_eq!(
         sealed.receipt.validate_with(

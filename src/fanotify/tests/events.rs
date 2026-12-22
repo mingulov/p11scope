@@ -398,7 +398,7 @@ fn learn_prefilter_falls_through_past_wide_program_entries() {
             max_end.set(max_end.get().max(offset + bytes.len() as u64));
             file.read_at(bytes, offset)
         };
-        let (outcome, _) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+        let (outcome, _) = scopekit_elf::ProofMeter::tallied(|meter| {
             super::elf_may_export_entry_points_with(&file, &mut reader, meter)
         });
         let outcome = outcome.unwrap();
@@ -698,10 +698,9 @@ fn learn_proof_doubts_a_section_only_decoy_positive() {
     );
     assert_ne!(ndx, 0, "the section view defines the entry point");
     let file = std::fs::File::open(&path).unwrap();
-    let proved = p11scope_manifest::elf::ProofMeter::tallied(|m| {
-        super::prove_with_loader(&file, || (None, None), m)
-    })
-    .0;
+    let proved =
+        scopekit_elf::ProofMeter::tallied(|m| super::prove_with_loader(&file, || (None, None), m))
+            .0;
     assert!(
         proved.is_err(),
         "a section-only decoy positive doubts, got {proved:?}"
@@ -916,11 +915,10 @@ fn learn_settled_doubt_files_its_named_gap() {
     // The classifier's verdict for the real error, computed on a
     // separately opened handle: the send must carry exactly this.
     let probe = std::fs::File::open(&stripped).unwrap();
-    let error = p11scope_manifest::elf::ProofMeter::tallied(|m| {
-        super::prove_with_loader(&probe, || (None, None), m)
-    })
-    .0
-    .expect_err("the section-less file proves no negative");
+    let error =
+        scopekit_elf::ProofMeter::tallied(|m| super::prove_with_loader(&probe, || (None, None), m))
+            .0
+            .expect_err("the section-less file proves no negative");
     let expected = p11scope_manifest::identity::proof_gap_reason(&error);
     let mut live = std::process::Command::new("sleep")
         .arg("30")

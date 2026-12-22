@@ -196,7 +196,7 @@ fn global_retirement_session_clock_and_abi_refusals_are_unknown() {
         let mut session = GlobalSession::default();
         session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
         if wrong_abi {
-            session.retained.get_mut(&0).unwrap().abi = p11scope_manifest::elf::ElfAbi::Ilp32;
+            session.retained.get_mut(&0).unwrap().abi = scopekit_elf::ElfAbi::Ilp32;
         }
         session.retirements.retire_selected(
             UProbeScope::AllProcesses,

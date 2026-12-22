@@ -4,7 +4,7 @@ use super::super::scan_pass::{
     SCAN_IN_PROGRESS_SUBJECT, decode_cursor_bytes, scan_in_progress_reason,
 };
 use super::*;
-use p11scope_manifest::elf::{ProofMeter, read_export_facts};
+use scopekit_elf::{ProofMeter, read_export_facts};
 
 /// Synthetic export facts for cache-accounting fixtures: no getter, no
 /// witness fault, no definitions beyond what the caller lists.

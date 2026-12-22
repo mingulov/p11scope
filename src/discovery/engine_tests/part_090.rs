@@ -574,7 +574,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
 /// test starts from. Unlike `Engine::retiring_loader_context`, ordinary
 /// passes never retire this view behind the test.
 fn attach_live_loader_context(engine: &mut Engine, pid: u32) -> (ProcessViewId, LoaderContextId) {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let id = ProcessViewId(engine.next_view_id);
     let view = ProcessView::open(id, pid).expect("a live process view");

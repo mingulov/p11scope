@@ -45,9 +45,7 @@ pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, St
 /// bounded, so a fifo or a stalled pseudo-file cannot wedge the drain.
 #[cfg(test)]
 pub(crate) fn check_elf_provider(file: &std::fs::File) -> Result<bool, String> {
-    let proved = p11scope_manifest::elf::ProofMeter::tallied(|m| {
-        prove_with_loader(file, || (None, None), m)
-    });
+    let proved = scopekit_elf::ProofMeter::tallied(|m| prove_with_loader(file, || (None, None), m));
     Ok(proved.0?.is_some())
 }
 
@@ -73,7 +71,7 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
-    meter: &mut p11scope_manifest::elf::ProofMeter,
+    meter: &mut scopekit_elf::ProofMeter,
 ) -> Result<Option<LoaderNaming>, String> {
     use std::os::unix::fs::FileExt;
     let file_type = file
@@ -152,7 +150,7 @@ pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
 /// through to the full authoritative parse, never a false negative.
 pub(super) fn elf_may_export_entry_points_metered(
     file: &std::fs::File,
-    meter: &mut p11scope_manifest::elf::ProofMeter,
+    meter: &mut scopekit_elf::ProofMeter,
 ) -> Result<bool, String> {
     use std::os::unix::fs::FileExt as _;
     let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset| file.read_at(bytes, offset);
@@ -162,17 +160,14 @@ pub(super) fn elf_may_export_entry_points_metered(
 /// [`elf_may_export_entry_points_metered`] on a fresh tally (tests).
 #[cfg(test)]
 pub(super) fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
-    p11scope_manifest::elf::ProofMeter::tallied(|meter| {
-        elf_may_export_entry_points_metered(file, meter)
-    })
-    .0
+    scopekit_elf::ProofMeter::tallied(|meter| elf_may_export_entry_points_metered(file, meter)).0
 }
 
 /// One pre-filter read through `reader`, its moved bytes charged.
 pub(super) fn metered_read(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    meter: &mut p11scope_manifest::elf::ProofMeter,
+    meter: &mut scopekit_elf::ProofMeter,
     bytes: &mut [u8],
     offset: u64,
 ) -> std::io::Result<usize> {
@@ -184,7 +179,7 @@ pub(super) fn metered_read(
 pub(super) fn elf_may_export_entry_points_with(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    meter: &mut p11scope_manifest::elf::ProofMeter,
+    meter: &mut scopekit_elf::ProofMeter,
 ) -> Result<bool, String> {
     const EHDR_64: usize = 64;
     const PHDR_64: usize = 56;
@@ -247,7 +242,7 @@ pub(super) fn elf_may_export_entry_points_with(
         };
         let tag = u32::from_le_bytes(phdr[0..4].try_into().unwrap_or([0; 4]));
         if tag == PT_LOAD {
-            segments.push(p11scope_manifest::elf::LoadSegment {
+            segments.push(scopekit_elf::LoadSegment {
                 vaddr: field(0x10),
                 offset: field(0x08),
                 filesz: field(0x20),
@@ -270,7 +265,7 @@ pub(super) fn elf_may_export_entry_points_with(
     // wrapping layout, a second `PT_DYNAMIC` (glibc keeps the last),
     // or a dynamic array the loader does not read at `p_offset`,
     // doubts (the full parse decides), never a certain negative.
-    let loader = p11scope_manifest::elf::LoaderView::new(segments).dynamic_segments(dynamics);
+    let loader = scopekit_elf::LoaderView::new(segments).dynamic_segments(dynamics);
     if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_offset, dyn_size) {
         return Ok(true);
     }
@@ -375,8 +370,8 @@ pub(super) struct SymbolTables {
 pub(super) fn names_confined(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    meter: &mut p11scope_manifest::elf::ProofMeter,
-    loader: &p11scope_manifest::elf::LoaderView,
+    meter: &mut scopekit_elf::ProofMeter,
+    loader: &scopekit_elf::LoaderView,
     tables: SymbolTables,
     span: &name_span::NameSpan,
 ) -> Result<bool, String> {
@@ -388,7 +383,7 @@ pub(super) fn names_confined(
     // spend is only made for a read that fits, so an oversized table
     // doubts without exhausting the meter.
     let fits = |len: u64| len <= MAX_SYMBOLS * SYMBOL;
-    let mut read = |meter: &mut p11scope_manifest::elf::ProofMeter,
+    let mut read = |meter: &mut scopekit_elf::ProofMeter,
                     vaddr: u64,
                     len: u64|
      -> Result<Option<Vec<u8>>, String> {

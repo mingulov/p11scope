@@ -617,7 +617,7 @@ fn fabricated_delta(count: u32) -> TargetDelta {
                 id: EndpointId(id),
                 object: AttachObjectId::scripted(0),
                 file_offset: 0x1000 + u64::from(id) * 16,
-                abi: p11scope_manifest::elf::ElfAbi::Lp64,
+                abi: scopekit_elf::ElfAbi::Lp64,
                 info_kind: None,
             })
             .collect(),
@@ -637,7 +637,7 @@ fn two_object_delta(per_object: u32) -> TargetDelta {
                 id: EndpointId(id),
                 object: AttachObjectId::scripted(id / per_object),
                 file_offset: 0x1000 + u64::from(id) * 16,
-                abi: p11scope_manifest::elf::ElfAbi::Lp64,
+                abi: scopekit_elf::ElfAbi::Lp64,
                 info_kind: None,
             })
             .collect(),

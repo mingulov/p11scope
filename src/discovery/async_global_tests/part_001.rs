@@ -124,7 +124,7 @@ impl Case {
                 view,
                 loader: object,
                 mapping,
-                hook: p11scope_manifest::elf::SymbolFact {
+                hook: scopekit_elf::SymbolFact {
                     virtual_address: offset,
                     file_offset: offset,
                 },

@@ -27,18 +27,18 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 #[cfg(feature = "identify")]
-use crate::elf::{
+use crate::maps::ObjectKey;
+#[cfg(feature = "identify")]
+use scopekit_elf::ProofMeter;
+#[cfg(feature = "identify")]
+use scopekit_elf::ranged_exports_authoritative;
+#[cfg(feature = "identify")]
+use scopekit_elf::{
     DUPLICATE_FLOOD_REFUSAL, ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object,
     classified_validated_object, exports_matching_in_object, exports_proof_within_prefix,
     found_exports_resolve_within_prefix, function_starts_in_object, read_table_bounds_with,
     validated_segment_ranges,
 };
-#[cfg(feature = "identify")]
-use crate::elf_hash::ProofMeter;
-#[cfg(feature = "identify")]
-use crate::maps::ObjectKey;
-#[cfg(feature = "identify")]
-use crate::ranged::ranged_exports_authoritative;
 #[cfg(feature = "identify")]
 use scopekit_heldfile::{
     CappedRead, ProbeBudget, hex, read_object_bytes_capped_with_digest,
@@ -122,7 +122,7 @@ pub struct InspectedObject {
     pub abi: ElfAbi,
     /// `.dynsym` exports of the names the caller asked for, as
     /// `(name, file offset)` in dynsym order — the same walk and the
-    /// export whitelist as [`crate::elf::exports_matching`] (defined
+    /// export whitelist as [`scopekit_elf::exports_matching`] (defined
     /// `STT_FUNC`/`STT_GNU_IFUNC`, global or weak, default or
     /// protected visibility, nonzero value). Read from the bytes
     /// already hashed, so it costs no I/O. Empty when nothing was

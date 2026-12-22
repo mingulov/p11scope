@@ -366,7 +366,7 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
 /// slow drain that is still moving.
 #[test]
 fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (mut engine, first) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
@@ -593,7 +593,7 @@ fn unarmed_target_alive_is_never_ended_by_the_bound() {
 /// stale arm snapshot and reset the clock on every later tick.
 #[test]
 fn cleanup_that_progresses_then_stalls_still_trips() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (mut engine, first) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
@@ -733,7 +733,7 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
 /// the clock once per cycle.
 #[test]
 fn cleanup_cycle_without_net_drain_still_trips() {
-    use p11scope_manifest::elf::SymbolFact;
+    use scopekit_elf::SymbolFact;
 
     let (mut engine, _first) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);

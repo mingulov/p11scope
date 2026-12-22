@@ -346,7 +346,7 @@ fn count_manifest_enters_the_collector_before_shared_admission() {
         delta
             .endpoints
             .iter()
-            .all(|entry| entry.abi == p11scope_manifest::elf::ElfAbi::Lp64)
+            .all(|entry| entry.abi == scopekit_elf::ElfAbi::Lp64)
     );
     assert!(coordinator.engine.selection_claims.is_empty());
     assert!(

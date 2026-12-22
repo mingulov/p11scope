@@ -5,7 +5,7 @@
 use super::*;
 use crate::discovery::scan::cache::proof_charge::snapshot_raw_scan_facts;
 
-const CAP: u64 = p11scope_manifest::elf::MAX_HASH_CHAIN_SYMBOLS as u64;
+const CAP: u64 = scopekit_elf::MAX_HASH_CHAIN_SYMBOLS as u64;
 const WANTED: &[&str] = &["C_GetFunctionList"];
 
 /// A real provider whose GNU chain is relocated past EOF under the
@@ -81,7 +81,7 @@ fn hostile_gnu_chain_provider() -> ElfExportFactsFixture {
 
 /// The meter's spend for one refused proof over `file` (exactly one
 /// allowance: the proof stops at the cap, never past it).
-fn refused_spend(file: &File) -> p11scope_manifest::elf::ProofSpend {
+fn refused_spend(file: &File) -> scopekit_elf::ProofSpend {
     let snapshot = ElfSnapshot::read(file).unwrap();
     let (result, spend) = ProofMeter::tallied(|m| snapshot.raw_scan_facts(WANTED, m));
     assert!(
@@ -170,7 +170,7 @@ fn scan_cache_snapshot_arm_refuses_a_work_ceiling_charge() {
 /// leg is still charged; a work refusal latches the stop.
 #[test]
 fn proof_charge_debits_both_legs_and_latches_a_refusal() {
-    use p11scope_manifest::elf::{ProofCharge as _, ProofSpend};
+    use scopekit_elf::{ProofCharge as _, ProofSpend};
     let spend = |bytes, steps| ProofSpend {
         bytes,
         steps,

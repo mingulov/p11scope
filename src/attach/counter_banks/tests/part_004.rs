@@ -563,7 +563,7 @@ fn fixed_counter_roots_resolve_abis_then_attach_returns_before_entries() {
     use crate::attach::{
         CapturePolicy, StaticRoots, attach_targets_observed_with_roots, pid_continuity,
     };
-    use p11scope_manifest::elf::ElfAbi;
+    use scopekit_elf::ElfAbi;
     use std::cell::RefCell;
 
     let slots = plan(2).slots;

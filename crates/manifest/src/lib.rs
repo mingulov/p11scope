@@ -4,32 +4,10 @@
 //! (writer) and `p11scope` (reader). Offsets are ELF object-file byte
 //! offsets; see docs/notes/aya-offset-semantics.md.
 
-#[cfg(feature = "identify")]
-pub mod elf;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_agreement;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_exports;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_hash;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_needed;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_rawscan;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_snapshot;
-#[cfg(feature = "identify")]
-pub(crate) mod elf_tables;
 pub mod identity;
-#[cfg(feature = "identify")]
-pub mod loader_view;
 pub mod manifest;
 #[cfg(feature = "identify")]
 pub mod maps;
-#[cfg(feature = "identify")]
-pub(crate) mod ranged;
-#[cfg(feature = "identify")]
-pub(crate) mod ranged_walk;
 pub mod validate;
 
 pub use identity::{IdentityKind, ObjectIdentity};

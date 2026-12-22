@@ -158,7 +158,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
 /// alive), the sleeper (a custody guard, closed or dropped by the
 /// caller), the engine, the proof's key and the provider path.
 fn learned_tables_engine_with(
-    decoder_abi: Option<p11scope_manifest::elf::ElfAbi>,
+    decoder_abi: Option<scopekit_elf::ElfAbi>,
 ) -> (tempfile::TempDir, ParkedSleep, Engine, ObjectKey, String) {
     use crate::discovery::identity::test_fixture::{module as fixture_module, real_scan_pin};
     let dir = tempfile::tempdir().expect("learned backing dir");
@@ -266,7 +266,7 @@ fn learned_candidate_module_count(engine: &mut Engine) -> usize {
 #[test]
 fn learned_tables_survive_proving_view_retirement() {
     let (_dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -354,7 +354,7 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
 fn learned_tables_survive_proving_view_reuse_and_retirement() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     let (dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -388,7 +388,7 @@ fn learned_tables_survive_proving_view_reuse_and_retirement() {
 #[test]
 fn learned_tables_survive_proving_view_refresh() {
     let (_dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -414,7 +414,7 @@ fn learned_tables_survive_proving_view_refresh() {
 #[test]
 fn learned_table_bind_loss_files_the_dedicated_counted_row() {
     let (_dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -471,7 +471,7 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
 #[test]
 fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
     let (_dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -484,7 +484,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
     );
     // The retained pins stay Lp64; only the module's scan-time
     // decoder ABI flips, as after a re-pinned or replaced object.
-    engine.run_learned_modules[0].decoder_abi = Some(p11scope_manifest::elf::ElfAbi::Ilp32);
+    engine.run_learned_modules[0].decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
     let candidate = engine
         .live_candidate_with_pending(
             engine.pinned.clone(),
@@ -535,7 +535,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
 fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
     use crate::discovery::identity::test_fixture::{module as fixture_module, real_scan_pin};
     let (dir, sleeper, mut engine, _key, _path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(engine.run_learned_modules.len(), 1);
     let cap = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
     for index in 1..cap {
@@ -774,7 +774,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
 fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     use crate::discovery::identity::test_fixture::{module as fixture_module, real_scan_pin};
     let (dir, sleeper, mut engine, key, path) =
-        learned_tables_engine_with(Some(p11scope_manifest::elf::ElfAbi::Lp64));
+        learned_tables_engine_with(Some(scopekit_elf::ElfAbi::Lp64));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
         1,
@@ -791,7 +791,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     let mut module = fixture_module(key);
     module.view = ProcessViewId(11);
     module.path = path.clone();
-    module.decoder_abi = Some(p11scope_manifest::elf::ElfAbi::Lp64);
+    module.decoder_abi = Some(scopekit_elf::ElfAbi::Lp64);
     module.tables = vec![ScannedTable {
         version: (2, 40),
         walk: "full",

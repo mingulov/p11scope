@@ -80,6 +80,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 )
                 .map_err(|_| SemanticRefusal::Unavailable)?;
             let drained = records.len() as u64 + malformed;
+            self.engine
+                .note_dropped_discovery_intake(records.len(), malformed);
             drop(records);
             self.finish_drain.promotion_records_discarded = self
                 .finish_drain
@@ -236,6 +238,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .collect_discovery_to_position(q.discovery_stop(), quantum)
                 .map_err(|_| SemanticRefusal::Unavailable)?;
             let drained = records.len() as u64 + malformed;
+            self.engine
+                .note_dropped_discovery_intake(records.len(), malformed);
             drop(records);
             self.finish_drain.promotion_records_discarded = self
                 .finish_drain

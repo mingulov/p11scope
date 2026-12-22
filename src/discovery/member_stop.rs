@@ -814,15 +814,19 @@ impl Engine {
                 crate::fanotify::prove_with_loader(&file, naming, m)
             });
             match proved {
-                Ok(None) => cleared.push(row.key),
+                Ok(crate::fanotify::Proof::NotElf | crate::fanotify::Proof::NoProvider) => {
+                    cleared.push(row.key)
+                }
                 // `--module` narrows discovery and `--exclude-module`
                 // removes a provider: outside the selection a provider
                 // is no provider for this capture, so it clears like a
                 // non-provider (no staging, no hold, no first-use row).
-                Ok(Some(_)) if self.outside_module_selection(&file, &row.path) => {
+                Ok(crate::fanotify::Proof::Provider(_))
+                    if self.outside_module_selection(&file, &row.path) =>
+                {
                     cleared.push(row.key);
                 }
-                Ok(Some((loader_exe, loader_unknown_reason))) => {
+                Ok(crate::fanotify::Proof::Provider((loader_exe, loader_unknown_reason))) => {
                     let (dev, ino) = (meta.dev(), meta.ino());
                     let display_path = crate::fanotify::display_path_for(&file)
                         .unwrap_or_else(|| String::from_utf8_lossy(&row.path).into_owned());

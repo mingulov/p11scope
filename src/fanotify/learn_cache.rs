@@ -104,6 +104,10 @@ pub(crate) struct LearnCache {
     pub(super) decided: HashMap<FileGeneration, bool>,
     pub(super) doubted: HashMap<FileGeneration, String>,
     pub(super) unstable: HashMap<(u64, u64), u8>,
+    /// Files a look admitted as a possible provider, whatever it then
+    /// concluded, by (dev, ino): a provider rewritten in place passes
+    /// through states with no ELF header, and that churn still counts.
+    pub(super) admitted: HashSet<(u64, u64)>,
 }
 
 impl LearnCache {
@@ -114,6 +118,17 @@ impl LearnCache {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.decided.len() + self.doubted.len()
+    }
+
+    pub(crate) fn note_admitted(&mut self, identity: (u64, u64)) {
+        if self.admitted.len() >= LEARN_CACHE_CAP {
+            self.admitted.clear();
+        }
+        self.admitted.insert(identity);
+    }
+
+    pub(crate) fn was_admitted(&self, identity: (u64, u64)) -> bool {
+        self.admitted.contains(&identity)
     }
 
     /// Whether this generation still needs its one check.

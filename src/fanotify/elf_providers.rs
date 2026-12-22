@@ -47,11 +47,27 @@ pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, St
 #[cfg(test)]
 pub(crate) fn check_elf_provider(file: &std::fs::File) -> Result<bool, String> {
     let proved = scopekit_elf::ProofMeter::tallied(|m| prove_with_loader(file, || (None, None), m));
-    Ok(proved.0.map_err(|refusal| refusal.detail)?.is_some())
+    let proof = proved.0.map_err(|refusal| refusal.detail)?;
+    Ok(matches!(proof, Proof::Provider(_)))
 }
 
 /// A loader's program, or the finite reason it is unknown.
 pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
+
+/// What one look at a file's held bytes established, short of a
+/// refusal.
+#[derive(Debug)]
+pub(crate) enum Proof {
+    /// A provider, with whatever `name_loader` returned.
+    Provider(LoaderNaming),
+    /// Not a regular file, or its start was read and is neither ELF
+    /// nor still unwritten.
+    NotElf,
+    /// No entry point, in a file that is ELF or whose start cannot say
+    /// yet (too short, or still zero): if it moved under the look, the
+    /// next bytes may hold a provider.
+    NoProvider,
+}
 
 /// The provider test with loader naming in the middle: the cheap byte
 /// tests (file type, ELF magic, the export-name prefilter) run first, so
@@ -61,9 +77,9 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 /// full export parse spends time a one-shot loader does not have.
 /// The full parse is bounded: files past the retention are proven
 /// from their leading prefix, and a found entry point stays a sound
-/// positive from real bytes. `Ok(None)` is a certain negative (whole
-/// proof, no entry point); `Ok(Some(loader))` a proved provider with
-/// whatever `name_loader` returned; `Err` an I/O failure or an
+/// positive from real bytes. [`Proof::NotElf`] and
+/// [`Proof::NoProvider`] are certain negatives about the bytes read
+/// (whole proof, no entry point); `Err` an I/O failure or an
 /// unproven partial proof, which the caller parks only when the file
 /// sat still under it (a racing file retries on the next open).
 /// The proof spends from the open's `meter` (its owner charges it on
@@ -73,7 +89,7 @@ pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
     meter: &mut scopekit_elf::ProofMeter,
-) -> Result<Option<LoaderNaming>, ProofRefusal> {
+) -> Result<Proof, ProofRefusal> {
     use std::os::unix::fs::FileExt;
     let file_type = file
         .metadata()
@@ -82,7 +98,7 @@ pub(crate) fn prove_with_loader(
         })?
         .file_type();
     if !file_type.is_file() {
-        return Ok(None);
+        return Ok(Proof::NotElf);
     }
     // SAFETY: fcntl on our own event fd; preserves existing flags.
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
@@ -95,13 +111,17 @@ pub(crate) fn prove_with_loader(
     let read = file.read_at(&mut magic, 0).map_err(|error| {
         ProofRefusal::refused(RefusalCause::Read, format!("magic read failed: {error}"))
     })?;
-    if read < 4 || magic[0..4] != [0x7f, b'E', b'L', b'F'] {
-        return Ok(None);
+    // A linker may write the header last: zeros are not yet a start.
+    if read < 4 || magic[0..4] == [0; 4] {
+        return Ok(Proof::NoProvider);
+    }
+    if magic[0..4] != [0x7f, b'E', b'L', b'F'] {
+        return Ok(Proof::NotElf);
     }
     if !elf_may_export_entry_points_metered(file, meter)
         .map_err(|detail| ProofRefusal::refused(RefusalCause::Read, detail))?
     {
-        return Ok(None);
+        return Ok(Proof::NoProvider);
     }
     let loader = name_loader();
     let bounded = p11scope_manifest::identity::inspect_file_with_reader_bounded(
@@ -119,9 +139,9 @@ pub(crate) fn prove_with_loader(
     // negative, never trust it before the agreement bit.
     if bounded.exports_authoritative {
         if exports_entry_point(&bounded.inspected.exports) {
-            return Ok(Some(loader));
+            return Ok(Proof::Provider(loader));
         }
-        return Ok(None);
+        return Ok(Proof::NoProvider);
     }
     // Not authoritative, so the proof names both halves of its doubt.
     let refusal = bounded.refusal().unwrap_or_else(|| {

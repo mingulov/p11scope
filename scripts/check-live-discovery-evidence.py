@@ -342,7 +342,6 @@ def loader_state_offsets(source, path):
 def source_constants(root, engine_source=None):
     common_path = root / "crates/ebpf-common/src/lib.rs"
     loader_path = root / "src/discovery/loader.rs"
-    ebpf_path = root / "crates/ebpf/src/main.rs"
     engine_path = root / "src/discovery/engine.rs"
     common = splitsources.read("crates/ebpf-common/src/lib.rs")
     loader = splitsources.read("src/discovery/loader.rs")

@@ -11,8 +11,8 @@ fn automatic_exec_completed_rearm_task_replaced_rejects_foreign_owner_and_renewa
 
 fn assert_completed_rearm_rejects_foreign_owner_and_renewal(recovered_class: u8) {
     let (_fixture, mut engine, mut session, record) = completed_rearm_route(recovered_class);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let request = engine.refresh_queue[&pid].clone();
     let candidate = carried_completed_rearm(&mut engine, &mut session);
     let fresh_view = ProcessView::open(view, pid).unwrap();
@@ -22,9 +22,9 @@ fn assert_completed_rearm_rejects_foreign_owner_and_renewal(recovered_class: u8)
                 request.exec_binding.as_ref().unwrap(),
                 &fresh_view,
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .is_none()
     );
@@ -32,32 +32,32 @@ fn assert_completed_rearm_rejects_foreign_owner_and_renewal(recovered_class: u8)
         session
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial + 1,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .is_none()
     );
-    let mut wrong = crate::attach::PidSessionFixture::new(&engine.views[0]);
+    let mut wrong = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
     wrong.observe(record);
-    wrong.attach(&engine.plan.slots, &engine.pinned).unwrap();
+    wrong.attach(&engine.publish.plan.slots, &engine.publish.pinned).unwrap();
     wrong.fresh_empty_started_ns();
     assert!(
         wrong
-            .bind(&engine.views[0], request.serial, &record)
+            .bind(&engine.view_table.views[0], request.serial, &record)
             .is_some()
     );
     assert!(
         wrong
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .is_none(),
         "matching numeric domain, key and pairs cannot borrow a Session allocation"
@@ -75,7 +75,7 @@ fn assert_completed_rearm_rejects_foreign_owner_and_renewal(recovered_class: u8)
         .unwrap();
     assert!(outcome.refused());
     assert_eq!(engine.refresh_queue[&pid], renewed);
-    assert_eq!(engine.exec_rearm_views[&view], Some(renewed.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(renewed.serial));
     assert_eq!(
         session
             .pid_continuity
@@ -109,7 +109,7 @@ fn assert_completed_rearm_new_exec_cannot_borrow_previous_recovery(recovered_cla
         // Encode this class before the production decoder/observer and binding.
         let newer = continuity_exec_class(&engine, &mut session, class);
         engine.dispatch_lifecycle_record(&mut session, &newer, &mut PendingViewRetirements::new());
-        let pid = engine.views[0].pid();
+        let pid = engine.view_table.views[0].pid();
         let request = engine.refresh_queue[&pid].clone();
         let before = session
             .pid_continuity
@@ -125,7 +125,7 @@ fn assert_completed_rearm_new_exec_cannot_borrow_previous_recovery(recovered_cla
         );
         assert_eq!(engine.refresh_queue[&pid], request);
         assert_eq!(
-            engine.exec_rearm_views[&engine.views[0].id()],
+            engine.view_table.exec_rearm_views[&engine.view_table.views[0].id()],
             Some(request.serial)
         );
         // Diagnostic message only (ruling WU1B-1): the condition is unchanged.
@@ -137,9 +137,9 @@ fn assert_completed_rearm_new_exec_cannot_borrow_previous_recovery(recovered_cla
             "completed-rearm borrow batch incomplete: batch={batch:?} class={class} \
              recovered_class={recovered_class} pid={pid} request={request:?} before={before:?} \
              views={} view_live={} refresh_after={:?}",
-            engine.views.len(),
+            engine.view_table.views.len(),
             engine
-                .views
+                .view_table.views
                 .first()
                 .is_some_and(|view| view.still_the_same()),
             engine.refresh_queue.get(&pid),
@@ -179,8 +179,8 @@ fn automatic_exec_completed_rearm_requires_accepted_publication_for_acknowledgem
         let (_fixture, mut engine, mut session, _record) =
             completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
         let candidate = carried_completed_rearm(&mut engine, &mut session);
-        let view = engine.views[0].id();
-        let pid = engine.views[0].pid();
+        let view = engine.view_table.views[0].id();
+        let pid = engine.view_table.views[0].pid();
         let request = engine.refresh_queue[&pid].clone();
         let completed = BTreeSet::from([(view, request.serial)]);
         let before = session
@@ -198,7 +198,7 @@ fn automatic_exec_completed_rearm_requires_accepted_publication_for_acknowledgem
         };
         engine.settle_applied_exec_rearms([(view, request.serial)], &completed, &outcome);
         assert_eq!(
-            !engine.exec_rearm_views.contains_key(&view),
+            !engine.view_table.exec_rearm_views.contains_key(&view),
             disposition == ApplyDisposition::Accepted
         );
         assert_eq!(engine.refresh_queue[&pid], request);
@@ -215,8 +215,8 @@ fn automatic_exec_completed_rearm_requires_accepted_publication_for_acknowledgem
     }
     let (_fixture, mut engine, _session, _record) =
         completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
-    let view = engine.views[0].id();
-    let serial = engine.refresh_queue[&engine.views[0].pid()].serial;
+    let view = engine.view_table.views[0].id();
+    let serial = engine.refresh_queue[&engine.view_table.views[0].pid()].serial;
     engine.settle_applied_exec_rearms(
         [(view, serial)],
         &BTreeSet::new(),
@@ -226,7 +226,7 @@ fn automatic_exec_completed_rearm_requires_accepted_publication_for_acknowledgem
         },
     );
     assert!(
-        !engine.exec_rearm_views.contains_key(&view),
+        !engine.view_table.exec_rearm_views.contains_key(&view),
         "existing destructive conservative settlement remains intact"
     );
 }
@@ -243,40 +243,40 @@ fn automatic_exec_completed_rearm_task_replaced_requires_every_requested_unique_
 
 fn assert_completed_rearm_requires_every_requested_unique_pair(recovered_class: u8) {
     let (_fixture, engine, mut session, _record) = completed_rearm_route(recovered_class);
-    let request = &engine.refresh_queue[&engine.views[0].pid()];
+    let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
     for slots in [
         Vec::new(),
-        vec![engine.plan.slots[0].clone(), engine.plan.slots[0].clone()],
+        vec![engine.publish.plan.slots[0].clone(), engine.publish.plan.slots[0].clone()],
     ] {
         assert!(
             session
                 .prepare_completed_rearm(
                     request.exec_binding.as_ref().unwrap(),
-                    &engine.views[0],
+                    &engine.view_table.views[0],
                     request.serial,
                     &slots,
                     &[],
-                    &engine.pinned,
+                    &engine.publish.pinned,
                 )
                 .is_none()
         );
     }
-    assert!(engine.plan.slots.len() > 1);
+    assert!(engine.publish.plan.slots.len() > 1);
     session
         .pid_continuity
         .as_ref()
         .unwrap()
         .borrow_mut()
-        .forget_retained_target(engine.plan.slots.last().unwrap().index);
+        .forget_retained_target(engine.publish.plan.slots.last().unwrap().index);
     assert!(
         session
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .is_none(),
         "the valid prefix cannot mint a successful subset receipt"
@@ -288,9 +288,9 @@ fn automatic_exec_completed_rearm_excludes_ordinary_targets_and_multi_siblings()
     for grouped in [false, true] {
         let (_fixture, engine, mut session, _record) =
             completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
-        let request = &engine.refresh_queue[&engine.views[0].pid()];
-        let selected = engine.plan.slots.last().unwrap().clone();
-        let spared = &engine.plan.slots[..engine.plan.slots.len() - 1];
+        let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
+        let selected = engine.publish.plan.slots.last().unwrap().clone();
+        let spared = &engine.publish.plan.slots[..engine.publish.plan.slots.len() - 1];
         if grouped {
             let mut state = session.pid_continuity.as_ref().unwrap().borrow_mut();
             state.group_all();
@@ -300,21 +300,21 @@ fn automatic_exec_completed_rearm_excludes_ordinary_targets_and_multi_siblings()
             session
                 .prepare_completed_rearm(
                     request.exec_binding.as_ref().unwrap(),
-                    &engine.views[0],
+                    &engine.view_table.views[0],
                     request.serial,
-                    &engine.plan.slots,
+                    &engine.publish.plan.slots,
                     std::slice::from_ref(&selected),
-                    &engine.pinned,
+                    &engine.publish.pinned,
                 )
                 .is_none()
         );
         let proof = session.prepare_completed_rearm(
             request.exec_binding.as_ref().unwrap(),
-            &engine.views[0],
+            &engine.view_table.views[0],
             request.serial,
             spared,
             std::slice::from_ref(&selected),
-            &engine.pinned,
+            &engine.publish.pinned,
         );
         assert_eq!(
             proof.is_none(),
@@ -339,12 +339,12 @@ fn automatic_exec_completed_rearm_task_replaced_clock_boundaries_and_unavailabil
 fn assert_completed_rearm_clock_boundaries_and_unavailability_refuse(recovered_class: u8) {
     for case in 0..7 {
         let (_fixture, mut engine, mut session, record) = completed_rearm_route(recovered_class);
-        let request = engine.refresh_queue[&engine.views[0].pid()].clone();
+        let request = engine.refresh_queue[&engine.view_table.views[0].pid()].clone();
         let mut recovery = engine
             .live_candidate(
-                engine.pinned.clone(),
+                engine.publish.pinned.clone(),
                 engine
-                    .modules
+                    .publish.modules
                     .iter()
                     .map(|module| module.scanned.clone())
                     .collect(),
@@ -373,7 +373,7 @@ fn assert_completed_rearm_clock_boundaries_and_unavailability_refuse(recovered_c
             let mut state = session.pid_continuity.as_ref().unwrap().borrow_mut();
             if case == 5 {
                 let latest = state
-                    .current_pair_times(&engine.plan.slots, &engine.pinned)
+                    .current_pair_times(&engine.publish.plan.slots, &engine.publish.pinned)
                     .into_iter()
                     .map(|(_, _, end)| end)
                     .max()
@@ -391,11 +391,11 @@ fn assert_completed_rearm_clock_boundaries_and_unavailability_refuse(recovered_c
             session
                 .prepare_completed_rearm(
                     request.exec_binding.as_ref().unwrap(),
-                    &engine.views[0],
+                    &engine.view_table.views[0],
                     request.serial,
-                    &engine.plan.slots,
+                    &engine.publish.plan.slots,
                     &[],
-                    &engine.pinned,
+                    &engine.publish.pinned,
                 )
                 .is_none(),
             "case {case}"
@@ -417,9 +417,9 @@ fn assert_completed_rearm_mixed_pre_and_post_exec_pairs_refuse(recovered_class: 
     let (_fixture, mut engine, mut session, record) = completed_rearm_route(recovered_class);
     let mut recovery = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -448,12 +448,12 @@ fn assert_completed_rearm_mixed_pre_and_post_exec_pairs_refuse(recovered_class: 
         .unwrap()
         .borrow_mut()
         .fresh_empty_started_ns();
-    let serial = engine.refresh_queue[&engine.views[0].pid()].serial;
+    let serial = engine.refresh_queue[&engine.view_table.views[0].pid()].serial;
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -461,7 +461,7 @@ fn assert_completed_rearm_mixed_pre_and_post_exec_pairs_refuse(recovered_class: 
         )
         .unwrap();
     let prepared = engine
-        .prepare_exec_rearm(&mut session, engine.views[0].id(), serial, &candidate)
+        .prepare_exec_rearm(&mut session, engine.view_table.views[0].id(), serial, &candidate)
         .unwrap();
     assert!(prepared.preservation.is_none());
     assert!(prepared.completed.is_none());
@@ -471,8 +471,8 @@ fn assert_completed_rearm_mixed_pre_and_post_exec_pairs_refuse(recovered_class: 
 fn automatic_exec_completed_rearm_unclassified_recovery_stays_conservative() {
     let (_fixture, mut engine, mut session, _record) =
         completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
-    let mut record = exec_record_for(engine.views[0].pid());
-    record.pid_tgid |= u64::from(engine.views[0].pid());
+    let mut record = exec_record_for(engine.view_table.views[0].pid());
+    record.pid_tgid |= u64::from(engine.view_table.views[0].pid());
     record.case_id = p11scope_ebpf_common::DISCOVERY_EXEC_UNKNOWN;
     session
         .pid_continuity
@@ -483,9 +483,9 @@ fn automatic_exec_completed_rearm_unclassified_recovery_stays_conservative() {
     engine.dispatch_lifecycle_record(&mut session, &record, &mut PendingViewRetirements::new());
     let mut recovery = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -505,16 +505,16 @@ fn automatic_exec_completed_rearm_unclassified_recovery_stays_conservative() {
         .unwrap()
         .borrow_mut()
         .fresh_empty_started_ns();
-    let request = &engine.refresh_queue[&engine.views[0].pid()];
+    let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
     assert!(
         session
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned
+                &engine.publish.pinned
             )
             .is_none()
     );
@@ -554,7 +554,7 @@ fn automatic_exec_completed_rearm_task_replaced_partial_native_success_cannot_mi
 
 fn assert_completed_rearm_partial_native_success_cannot_mint_subset(recovered_class: u8) {
     let (_fixture, mut engine, mut session, _record) = completed_rearm_route(recovered_class);
-    let failed = engine.plan.slots.last().unwrap().index;
+    let failed = engine.publish.plan.slots.last().unwrap().index;
     session
         .pid_continuity
         .as_ref()
@@ -564,9 +564,9 @@ fn assert_completed_rearm_partial_native_success_cannot_mint_subset(recovered_cl
         .insert((failed, "p11_entry"));
     let mut recovery = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -579,7 +579,7 @@ fn assert_completed_rearm_partial_native_success_cannot_mint_subset(recovered_cl
         .unwrap();
     assert!(outcome.accepted());
     assert!(!outcome.static_failures.is_empty());
-    assert!(!engine.plan.is_active(failed));
+    assert!(!engine.publish.plan.is_active(failed));
     let state = session.pid_continuity.as_ref().unwrap().borrow();
     assert!(
         !state
@@ -598,21 +598,21 @@ fn assert_completed_rearm_partial_native_success_cannot_mint_subset(recovered_cl
         .unwrap()
         .borrow_mut()
         .fresh_empty_started_ns();
-    let request = &engine.refresh_queue[&engine.views[0].pid()];
+    let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
     assert!(
         session
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned
+                &engine.publish.pinned
             )
             .is_none()
     );
     assert_eq!(
-        engine.exec_rearm_views[&engine.views[0].id()],
+        engine.view_table.exec_rearm_views[&engine.view_table.views[0].id()],
         Some(request.serial)
     );
 }
@@ -634,9 +634,9 @@ fn automatic_exec_completed_rearm_task_replaced_held_identity_changes_refuse_pre
 fn assert_completed_rearm_held_identity_changes_refuse_prepare_and_apply(recovered_class: u8) {
     let (fixture, mut engine, mut session, _record) = completed_rearm_route(recovered_class);
     let candidate = carried_completed_rearm(&mut engine, &mut session);
-    let request = &engine.refresh_queue[&engine.views[0].pid()];
+    let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
     for field in 0..2 {
-        let mut slots = engine.plan.slots.clone();
+        let mut slots = engine.publish.plan.slots.clone();
         if field == 0 {
             slots[0].file_offset += 1;
         } else {
@@ -646,11 +646,11 @@ fn assert_completed_rearm_held_identity_changes_refuse_prepare_and_apply(recover
             session
                 .prepare_completed_rearm(
                     request.exec_binding.as_ref().unwrap(),
-                    &engine.views[0],
+                    &engine.view_table.views[0],
                     request.serial,
                     &slots,
                     &[],
-                    &engine.pinned
+                    &engine.publish.pinned
                 )
                 .is_none()
         );
@@ -660,25 +660,25 @@ fn assert_completed_rearm_held_identity_changes_refuse_prepare_and_apply(recover
     let changed = file.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(1);
     file.set_times(std::fs::FileTimes::new().set_modified(changed))
         .unwrap();
-    assert!(engine.views[0].still_the_same());
+    assert!(engine.view_table.views[0].still_the_same());
     assert!(
         session
             .prepare_completed_rearm(
                 request.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 request.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned
+                &engine.publish.pinned
             )
             .is_none()
     );
     assert!(!session.validate_completed_rearm(
         &candidate.exec_completions[0].receipt,
         request.exec_binding.as_ref().unwrap(),
-        &engine.views[0],
+        &engine.view_table.views[0],
         request.serial,
-        &engine.pinned
+        &engine.publish.pinned
     ));
 }
 
@@ -687,7 +687,7 @@ fn automatic_exec_completed_rearm_changed_provider_keeps_ordinary_delta_authorit
     let (mut fixture, mut engine, mut session, _record) =
         completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
     let replacement = fixture.replace_mapped_provider();
-    engine.module_hints.push(replacement);
+    engine.inputs.module_hints.push(replacement);
     let before = session
         .pid_continuity
         .as_ref()
@@ -713,7 +713,7 @@ fn automatic_exec_completed_rearm_changed_provider_keeps_ordinary_delta_authorit
             .iter()
             .any(|(current, _, _)| slot == current)
     }));
-    assert_eq!(state.identities().len(), engine.plan.active_slot_count());
+    assert_eq!(state.identities().len(), engine.publish.plan.active_slot_count());
 }
 
 #[test]
@@ -721,7 +721,7 @@ fn automatic_exec_completed_rearm_health_read_follows_held_registry_validation()
     let (_fixture, mut engine, mut session, _record) =
         completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
     let candidate = carried_completed_rearm(&mut engine, &mut session);
-    let request = &engine.refresh_queue[&engine.views[0].pid()];
+    let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
     let reads = session
         .pid_continuity
         .as_ref()
@@ -731,9 +731,9 @@ fn automatic_exec_completed_rearm_health_read_follows_held_registry_validation()
     assert!(session.validate_completed_rearm(
         &candidate.exec_completions[0].receipt,
         request.exec_binding.as_ref().unwrap(),
-        &engine.views[0],
+        &engine.view_table.views[0],
         request.serial,
-        &engine.pinned
+        &engine.publish.pinned
     ));
     assert_eq!(
         session
@@ -749,13 +749,13 @@ fn automatic_exec_completed_rearm_health_read_follows_held_registry_validation()
         .as_ref()
         .unwrap()
         .borrow_mut()
-        .forget_retained_target(engine.plan.slots[0].index);
+        .forget_retained_target(engine.publish.plan.slots[0].index);
     assert!(!session.validate_completed_rearm(
         &candidate.exec_completions[0].receipt,
         request.exec_binding.as_ref().unwrap(),
-        &engine.views[0],
+        &engine.view_table.views[0],
         request.serial,
-        &engine.pinned
+        &engine.publish.pinned
     ));
     assert_eq!(
         session
@@ -789,8 +789,8 @@ fn assert_completed_rearm_final_clock_producer_advance_refuses_before_mutation(
 ) {
     let (_fixture, mut engine, mut session, _record) = completed_rearm_route(recovered_class);
     let candidate = carried_completed_rearm(&mut engine, &mut session);
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let request = engine.refresh_queue[&pid].clone();
     let (identities, calls, frontier) = {
         let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
@@ -832,7 +832,7 @@ fn assert_completed_rearm_final_clock_producer_advance_refuses_before_mutation(
     );
     assert_eq!(pairs.completed_health_frontiers, [moved]);
     assert_eq!(engine.refresh_queue[&pid], request);
-    assert_eq!(engine.exec_rearm_views[&view], Some(request.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(request.serial));
 }
 
 #[test]
@@ -852,8 +852,8 @@ fn automatic_exec_completed_rearm_final_clock_unknown_or_incomparable_refuses() 
         let (_fixture, mut engine, mut session, _record) =
             completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
         let candidate = carried_completed_rearm(&mut engine, &mut session);
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         let request = engine.refresh_queue[&pid].clone();
         let (identities, calls) = {
             let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
@@ -870,7 +870,7 @@ fn automatic_exec_completed_rearm_final_clock_unknown_or_incomparable_refuses() 
             .unwrap();
         assert!(outcome.refused(), "{active:?}/{children:?}/{offsets:?}");
         assert_eq!(engine.refresh_queue[&pid], request);
-        assert_eq!(engine.exec_rearm_views[&view], Some(request.serial));
+        assert_eq!(engine.view_table.exec_rearm_views[&view], Some(request.serial));
         let pairs = session.pid_continuity.as_ref().unwrap().borrow();
         assert_eq!(pairs.completed_clock_frontiers.len(), 1);
         assert_eq!(pairs.native_attach_calls, calls);

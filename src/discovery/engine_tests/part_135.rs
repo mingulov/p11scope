@@ -131,7 +131,7 @@ fn member_stop_bind_rejected_key_refuses_the_hold_without_a_commit() {
         "the staging lands"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -141,11 +141,11 @@ fn member_stop_bind_rejected_key_refuses_the_hold_without_a_commit() {
     );
     // Reject in a working copy only: the committed pins stay clean, so
     // only the bind observes the rejection (a dropped candidate).
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     working.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     assert!(working.rejects(staged_key), "the working copy rejects");
     assert!(
-        !engine.pinned.rejects(staged_key),
+        !engine.publish.pinned.rejects(staged_key),
         "committed stays clean: no commit"
     );
     let _candidate = engine.live_candidate_with_pending(
@@ -206,7 +206,7 @@ fn member_stop_superseded_staging_key_refuses_the_hold() {
         "generation 1 stages"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -227,7 +227,7 @@ fn member_stop_superseded_staging_key_refuses_the_hold() {
         "fresh scan pins file clean: {probe_skips:?}"
     );
     assert!(!probe.rejects(staged_key), "fresh scan pins reject nothing");
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     let absorbed = working.absorb(scan2);
     assert!(
         !working.rejects(staged_key),
@@ -240,11 +240,11 @@ fn member_stop_superseded_staging_key_refuses_the_hold() {
         "the key routes the fresh pin"
     );
     assert!(
-        !engine.pinned.rejects(staged_key),
+        !engine.publish.pinned.rejects(staged_key),
         "committed stays clean: no commit"
     );
     assert!(
-        !engine.pinned.supersedes(staged_key),
+        !engine.publish.pinned.supersedes(staged_key),
         "committed stays clean: no commit"
     );
     let _candidate = engine.live_candidate_with_pending(
@@ -296,7 +296,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     let mut engine = member_stop_engine();
     // A pause-owned batch defers the event-driven apply: the staging
     // stays unattached until the batch ends.
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(
@@ -306,7 +306,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     );
     assert!(engine.member_stops_held(), "intake holds the mapper");
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -317,7 +317,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     let (scan2, _scan_skips) =
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
     assert_eq!(scan2.pinned().count(), 1, "the scan observes generation 2");
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     let absorbed = working.absorb(scan2);
     assert!(
         !working.rejects(staged_key),
@@ -342,7 +342,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     // The batch ends: apply the staging directly (a service pass would
     // resolve the hold first) and stamp it attached — the supersede
     // must not override the proven attach.
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     engine.service_member_stops(&mut io, &mut session, Some(20));
@@ -353,7 +353,7 @@ fn member_stop_superseded_key_attaches_once_proven() {
     assert_eq!(stats.timed_out, 0, "{stats:?}");
     assert!(member_resumed_for_test(pid), "the member runs again");
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -382,12 +382,12 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -395,7 +395,7 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
     let mut budget = CaptureWorkBudget::default();
     let (scan2, _scan_skips) =
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     assert!(working.absorb(scan2).is_empty());
     assert!(working.supersedes(staged_key), "the rotation is recorded");
     let _candidate = engine.live_candidate_with_pending(
@@ -409,7 +409,7 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
         None,
     );
     assert!(engine.retire.pending_superseded_keys.contains(&staged_key));
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     // A learned retry of the same identity is still queued.
@@ -464,12 +464,12 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -477,7 +477,7 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
     let mut budget = CaptureWorkBudget::default();
     let (scan2, _scan_skips) =
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     assert!(working.absorb(scan2).is_empty());
     assert!(working.supersedes(staged_key), "the rotation is recorded");
     let _candidate = engine.live_candidate_with_pending(
@@ -491,7 +491,7 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
         None,
     );
     assert!(engine.retire.pending_superseded_keys.contains(&staged_key));
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     // An unrelated second provider: never staged, no slots.
@@ -553,7 +553,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
         "the retry stages generation 1"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -564,7 +564,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
     let (scan2, _scan_skips) =
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
     assert_eq!(scan2.pinned().count(), 1, "the scan observes generation 2");
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     assert!(working.absorb(scan2).is_empty());
     assert!(working.supersedes(staged_key), "the rotation is recorded");
     let candidate = engine
@@ -668,7 +668,7 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     let mut engine = member_stop_engine();
     // A pause-owned batch defers the event-driven apply, as a busy tick
     // does: the staging stays unattached while the file moves on.
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     session.preflight_checks_pins = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -679,7 +679,7 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     );
     assert!(engine.member_stops_held(), "intake holds the mapper");
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -687,16 +687,16 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     // history (`check_unchanged` on the committed set, as `run.rs` does).
     touch_for_test(&library, 2_000_000);
     assert_eq!(
-        engine.pinned.check_unchanged(),
+        engine.publish.pinned.check_unchanged(),
         Ok(false),
         "the sweep sees the change"
     );
     assert!(
-        engine.pinned.provider_changed(),
+        engine.publish.pinned.provider_changed(),
         "the committed history latches"
     );
     // Control: without a re-proof the stale staging cannot attach.
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.apply_learned_staging(&mut session);
     assert!(engine.learn.learned_unapplied, "a stale pin never attaches");
     // A scan observes generation 2 (same bytes) and joins the committed
@@ -705,15 +705,15 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     let (scan2, _scan_skips) =
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
     assert_eq!(scan2.pinned().count(), 1, "the scan observes generation 2");
-    assert!(engine.pinned.absorb(scan2).is_empty());
+    assert!(engine.publish.pinned.absorb(scan2).is_empty());
     assert!(
-        engine.pinned.supersedes(staged_key),
+        engine.publish.pinned.supersedes(staged_key),
         "the rotation is recorded"
     );
     engine.apply_learned_staging(&mut session);
     assert!(!engine.learn.learned_unapplied, "the re-proved staging attaches");
     let staged_objects: std::collections::BTreeSet<_> = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .filter(|pin| pin.key == staged_key)
         .map(|pin| pin.id)
@@ -721,14 +721,14 @@ fn staged_provider_attaches_after_a_latched_sweep_once_a_scan_reproves_it() {
     assert_eq!(staged_objects.len(), 1, "one file, one object");
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && staged_objects.contains(&slot.object)),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && staged_objects.contains(&slot.object)),
         "the plan holds an active slot for the re-proved file"
     );
     assert!(
-        engine.pinned.provider_changed(),
+        engine.publish.pinned.provider_changed(),
         "the history stays latched for the report"
     );
     engine.service_member_stops(&mut io, &mut session, Some(20));
@@ -757,13 +757,13 @@ fn member_stop_committed_supersede_refuses_the_hold() {
         .next()
         .map(|pin| pin.key)
         .expect("scan pins its file");
-    let setup_skips = engine.pinned.absorb(pins);
+    let setup_skips = engine.publish.pinned.absorb(pins);
     assert!(
         setup_skips.is_empty(),
         "the scan files clean: {setup_skips:?}"
     );
     assert!(
-        engine.pinned.sweep_match_keys().contains_key(&scan_key),
+        engine.publish.pinned.sweep_match_keys().contains_key(&scan_key),
         "the scan routes its pin"
     );
     // Generation 2: metadata only (bytes identical, ctime stepped). No
@@ -791,22 +791,22 @@ fn member_stop_committed_supersede_refuses_the_hold() {
         "scan-covered staging counts nothing"
     );
     assert!(
-        !engine.pinned.rejects(scan_key),
+        !engine.publish.pinned.rejects(scan_key),
         "a touched file is not a collision"
     );
     assert!(
-        engine.pinned.supersedes(scan_key),
+        engine.publish.pinned.supersedes(scan_key),
         "the rotation is recorded"
     );
     // In-place rotation keeps the scan entry (and its alias) under the
     // same id with the fresh pin: the key routes and the pin is live.
     assert!(
-        engine.pinned.sweep_match_keys().contains_key(&scan_key),
+        engine.publish.pinned.sweep_match_keys().contains_key(&scan_key),
         "the key routes the fresh pin"
     );
-    assert_eq!(engine.pinned.pinned().count(), 1, "one generation routes");
-    let kept_id = engine.pinned.pinned().next().expect("one pin").id;
-    let kept_pin = engine.pinned.pin_for(kept_id).expect("the kept pin");
+    assert_eq!(engine.publish.pinned.pinned().count(), 1, "one generation routes");
+    let kept_id = engine.publish.pinned.pinned().next().expect("one pin").id;
+    let kept_pin = engine.publish.pinned.pin_for(kept_id).expect("the kept pin");
     let live_pin =
         crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_eq!(kept_pin, live_pin, "generation 2 is kept");

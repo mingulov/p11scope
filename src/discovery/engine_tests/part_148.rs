@@ -13,7 +13,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
     {
         let key = overlay_key(786);
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
         let view_r = ProcessView::open(id_r, me).unwrap();
         let mut module = overlay_module(key);
@@ -30,12 +30,12 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
                 &empty,
             )
             .unwrap();
-        engine.plan = seed.plan;
-        engine.pinned = seed.pinned;
-        engine.modules = seed.modules;
-        engine.views.push(ProcessView::open(id_r, me).unwrap());
+        engine.publish.plan = seed.plan;
+        engine.publish.pinned = seed.pinned;
+        engine.publish.modules = seed.modules;
+        engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
         let object = engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == id_r)
             .expect("the seed row commits")
@@ -44,13 +44,13 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         let removed = engine
             .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = removed.plan;
-        engine.pinned = removed.pinned;
-        engine.modules = removed.modules;
-        engine.views.retain(|view| view.id() != id_r);
+        engine.publish.plan = removed.plan;
+        engine.publish.pinned = removed.pinned;
+        engine.publish.modules = removed.modules;
+        engine.view_table.views.retain(|view| view.id() != id_r);
         engine.release_view_id(id_r);
         assert!(
-            engine.modules.iter().any(|module| {
+            engine.publish.modules.iter().any(|module| {
                 module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
             }),
             "the carrier commits under the pending mark"
@@ -104,18 +104,18 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.inputs.scope = Scope::System;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         let view_r = ProcessViewId(MO_VIEW_R);
@@ -123,13 +123,13 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = exited.plan;
-        engine.pinned = exited.pinned;
-        engine.modules = exited.modules;
-        engine.views.retain(|view| view.id() != view_r);
+        engine.publish.plan = exited.plan;
+        engine.publish.pinned = exited.pinned;
+        engine.publish.modules = exited.modules;
+        engine.view_table.views.retain(|view| view.id() != view_r);
         engine.release_view_id(view_r);
         assert!(
-            engine.modules.iter().any(|module| {
+            engine.publish.modules.iter().any(|module| {
                 module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
             }),
             "the exit tick carries R's row"
@@ -194,7 +194,7 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
     let key = overlay_key(784);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -212,12 +212,12 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -226,13 +226,13 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -245,7 +245,7 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
     assert!(engine.refresh_queue.is_empty(), "no refresh request waits");
     assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
     assert!(
-        engine.views.len() < engine.turnover.max_scan_pids,
+        engine.view_table.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     // The last selection left a member outside the desired set.
@@ -504,9 +504,9 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
                 .into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&row),
+        engine.publish.counters.object_skips.contains(&row),
         "the dropped heap table refuses loudly: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -591,19 +591,19 @@ fn run_learned_repeated_unaliasable_proof_does_not_duplicate_pins() {
         .expect("the re-proof unions into the stored module");
     assert!(
         !engine
-            .pinned
+            .publish.pinned
             .module_aliased_under(stored, Engine::RUN_LEARNED_VIEW_ID),
         "the unresolvable dependency keeps the module unaliased"
     );
     let claims_after_first = engine
-        .pinned
+        .publish.pinned
         .view_claims(ProcessViewId(9))
         .map(|claims| claims.pins.len())
         .unwrap_or(0);
     let mut pins2 = pins_before_second;
     engine.learn_owned_proofs(&mut pins2, &[proof()]);
     let claims_after_second = engine
-        .pinned
+        .publish.pinned
         .view_claims(ProcessViewId(9))
         .map(|claims| claims.pins.len())
         .unwrap_or(0);
@@ -674,17 +674,17 @@ fn run_learned_repeated_proof_skips_its_absorb() {
         module: unaliasable.clone(),
     };
     engine.learn_owned_proofs(&mut pins.clone(), &[proof()]);
-    let skips_after_first = engine.counters.object_skips.len();
+    let skips_after_first = engine.publish.counters.object_skips.len();
     engine.learn_owned_proofs(&mut pins.clone(), &[unaliasable_proof()]);
     assert!(
-        engine.pinned.rejects(badkey),
+        engine.publish.pinned.rejects(badkey),
         "the unaliasable proof still absorbs its carried rejection"
     );
-    let skips_after_second = engine.counters.object_skips.len();
-    let revision_after_second = engine.pinned.revision();
+    let skips_after_second = engine.publish.counters.object_skips.len();
+    let revision_after_second = engine.publish.pinned.revision();
     engine.learn_owned_proofs(&mut pins.clone(), &[unaliasable_proof()]);
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_after_second,
         "an identical re-proof files no fresh ambiguity row"
     );
@@ -694,7 +694,7 @@ fn run_learned_repeated_proof_skips_its_absorb() {
     // Both absorb and the capped alias bump unconditionally, so a
     // re-absorb would move it twice.
     assert_eq!(
-        engine.pinned.revision(),
+        engine.publish.pinned.revision(),
         revision_after_second.saturating_add(1),
         "an identical re-proof absorbs nothing: revision moves only by the alias re-run"
     );
@@ -730,10 +730,10 @@ fn run_learned_reproof_of_aliased_module_keeps_pinned_revision() {
     // The module already aliases complete from the fixture harvest,
     // so both learns below are re-proofs.
     engine.learn_owned_proofs(&mut pins.clone(), &[proof()]);
-    let revision = engine.pinned.revision();
+    let revision = engine.publish.pinned.revision();
     engine.learn_owned_proofs(&mut pins.clone(), &[proof()]);
     assert_eq!(
-        engine.pinned.revision(),
+        engine.publish.pinned.revision(),
         revision,
         "a re-proof of an aliased module leaves pinned revision unchanged"
     );

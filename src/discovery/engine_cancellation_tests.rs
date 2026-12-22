@@ -7,9 +7,9 @@ use super::*;
 #[test]
 fn named_contradicted_loss_report_defers_without_bail() {
     let (_fixture, mut engine, mut session) = continuity_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "precondition: the fixture child is a live current generation"
     );
     // E17 midfinal correction: a loss report the retained pin contradicts
@@ -29,10 +29,10 @@ fn named_contradicted_loss_report_defers_without_bail() {
         engine.retire.retirement_intents
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.reason
+        engine.publish.counters.object_skips.iter().any(|skip| skip.reason
             == "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred"),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine.set_cancel_flag(crate::run::mint_test_stop_token(true));
     session
@@ -53,7 +53,11 @@ fn named_contradicted_loss_report_defers_without_bail() {
         "no loss is invented: {:?}",
         engine.retire.retirement_intents
     );
-    assert_eq!(engine.views.len(), 1, "the live view stays retained");
+    assert_eq!(
+        engine.view_table.views.len(),
+        1,
+        "the live view stays retained"
+    );
     assert!(!engine.expected_target_exit());
 }
 
@@ -79,7 +83,7 @@ fn engine_observes_a_stop_after_the_token_is_set() {
 #[test]
 fn recorded_named_loss_still_fails_closed() {
     let (_fixture, mut engine, mut session) = continuity_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     // Defense in depth: if a loss intent is ever recorded (no production
     // queue path records one without positive evidence anymore), the
     // named capture still fails closed instead of publishing over it.
@@ -110,7 +114,7 @@ fn named_cancellation_with_current_original_does_not_invent_generation_loss() {
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
         .unwrap();
-    assert!(engine.views[0].still_the_same());
+    assert!(engine.view_table.views[0].still_the_same());
     assert!(
         !engine
             .retire

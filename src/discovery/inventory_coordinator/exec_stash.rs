@@ -491,7 +491,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // still pending at the stop are post-pass newcomers the
             // terminal disclosure names. Cgroup scope stays out
             // (transaction coverage, not scan passes).
-            if !matches!(self.engine.scope, Scope::Cgroup { .. }) {
+            if !matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
                 self.newcomers.started_after_pass(pid, original_ticket);
                 self.track_exec_newcomer(pid);
             }
@@ -500,7 +500,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.binder.holds_image(domain, caller) {
             return Vec::new();
         }
-        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             self.cgroup_pass.invalidate_fence();
         }
         self.cgroup_pass.invalidate_member(pid);
@@ -665,7 +665,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // lack their pin. Refuse rather than double-mint.
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
-        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             // An out-of-scope exec ends the old image but cannot admit its
             // successor: re-entry needs a new current-scope transaction,
             // which commits the held handoff.
@@ -731,7 +731,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Vec<CallerEvent> {
         let caller = transition.caller();
         let transition_pid = transition.pid();
-        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             self.cgroup_pass.invalidate_fence();
         }
         self.cgroup_pass.invalidate_member(transition_pid);
@@ -786,7 +786,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // lack their pin. Refuse rather than double-mint.
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
-        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             // An out-of-scope exec ends the old image but cannot admit its
             // successor: re-entry needs a new current-scope transaction,
             // which commits the held handoff.

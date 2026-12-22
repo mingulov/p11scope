@@ -68,7 +68,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let aggregate_start = crate::attach::monotonic_ns();
     let mut counters = discovered.cgroup.base_counters().clone();
     let mut scan_modules = Vec::new();
-    for input in discovered.scan_inputs.values() {
+    for input in discovered.view_table.scan_inputs.values() {
         counters.scan_unavailable = counters
             .scan_unavailable
             .or(input.counters.scan_unavailable);
@@ -79,8 +79,13 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         counters.noise.merge(&input.counters.noise);
         scan_modules.extend(input.modules.clone());
     }
-    let (mut pinned, aggregation_skips) =
-        PinnedObjects::aggregate_views(discovered.scan_inputs.values().map(|input| &input.pins));
+    let (mut pinned, aggregation_skips) = PinnedObjects::aggregate_views(
+        discovered
+            .view_table
+            .scan_inputs
+            .values()
+            .map(|input| &input.pins),
+    );
     attribution::note_all(&aggregation_skips);
     counters.object_skips.extend(aggregation_skips);
     let (collapsed, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
@@ -98,7 +103,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let mut pending_fallbacks = Vec::new();
     let mut pending_outcomes = Vec::new();
     let mut identity_mismatches = 0usize;
-    for (manifest_index, input) in discovered.manifest_inputs.iter().enumerate() {
+    for (manifest_index, input) in discovered.inputs.manifest_inputs.iter().enumerate() {
         let mut manifest = input.manifest.clone();
         let manifest_pins = &input.pins;
         let mut stale_ids = BTreeSet::new();
@@ -337,7 +342,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // Pre-arm pins join the capture set like manifest pins: one pinned
     // object however many of pre-arm/manifest/scan name it, sources
     // gaining the `"prearm"` label on merge.
-    if let Some(prearm) = discovered.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
         let absorbed = pinned.absorb(prearm.pins.clone());
         attribution::note_all(&absorbed);
         counters.object_skips.extend(absorbed);
@@ -353,7 +358,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // first: a manifest alias may share the fd-keyed entry, and moving the
     // pre-arm alias first leaves the manifest alias owning alone for its own
     // re-filing below. Exact captures never move an alias.
-    if let Some(prearm) = discovered.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
         for input in &prearm.inputs {
             pinned.refile_split_prearm_alias(&input.path);
         }
@@ -407,7 +412,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // named the object, so outcome labels stay one-per-manifest plus at
     // most one pre-arm agreement (two operator inputs never manufacture
     // independent scan corroboration on their own).
-    if let Some(prearm) = discovered.prearm_input.as_ref() {
+    if let Some(prearm) = discovered.inputs.prearm_input.as_ref() {
         let manifest_objects: BTreeSet<PinnedObjectId> = accepted
             .iter()
             .filter_map(|manifest| manifest_module_object(manifest, &pinned))
@@ -483,15 +488,16 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // Host-sized Detailed ceiling, once per capture: the first rebuild
     // computes it and later rebuilds reuse it, so the plan, the loaded
     // STATS map and the disclosure cannot disagree mid-capture.
-    if discovered.slot_sizing.is_none() {
-        discovered.slot_sizing =
+    if discovered.publish.slot_sizing.is_none() {
+        discovered.publish.slot_sizing =
             Some(crate::capacity::sizing_for_host().map_err(|error| anyhow!("{error}"))?);
     }
     let detailed_slots = discovered
+        .publish
         .slot_sizing
         .map(|sizing| sizing.effective_slots)
         .expect("sized above");
-    let prearm_pieces = resolve_prearm_pieces(discovered.prearm_input.as_ref(), &pinned);
+    let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input.as_ref(), &pinned);
     let mut plan = build_current_plan(
         &modules,
         &accepted,
@@ -499,6 +505,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         &pinned,
         &mut counters,
         &mut discovered
+            .publish
             .capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
@@ -511,7 +518,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         detailed_slots,
     )
     .inspect_err(|_| counters.report_notes())?;
-    if !discovered.module_only.is_empty() {
+    if !discovered.inputs.module_only.is_empty() {
         // The module-only carve, at the rebuild site that owns the
         // mode: pure-prearm modules do not count as uncorroborated
         // because no scan ran to corroborate them; terminal proof
@@ -524,6 +531,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         );
     }
     let binding_losses = discovered
+        .publish
         .capture_facts
         .bind_plan_module_ids(&mut plan, &modules, &accepted, &pinned)?;
     for loss in &binding_losses {
@@ -551,6 +559,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         &mut plan,
         &counters.object_skips,
         &mut discovered
+            .publish
             .capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
@@ -593,7 +602,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     );
     for gap in pin_gaps {
         if let Some(provenance) = gap.provenance {
-            discovered.capture_facts.record_pin_omission(
+            discovered.publish.capture_facts.record_pin_omission(
                 &plan,
                 provenance,
                 &gap.skip,
@@ -602,6 +611,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             );
         }
         discovered
+            .publish
             .capture_facts
             .visible_history_mut()
             .losses
@@ -614,14 +624,14 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         evidence_start,
         crate::attach::monotonic_ns(),
     );
-    discovered.plan = plan;
-    discovered.pinned = pinned;
-    discovered.discovery = discovery;
-    discovered.modules = modules;
-    discovered.manifests = accepted;
-    discovered.manifest_ordinals = accepted_ordinals;
-    discovered.counters = counters;
-    discovered.identity_mismatches = identity_mismatches;
+    discovered.publish.plan = plan;
+    discovered.publish.pinned = pinned;
+    discovered.publish.discovery = discovery;
+    discovered.publish.modules = modules;
+    discovered.inputs.manifests = accepted;
+    discovered.inputs.manifest_ordinals = accepted_ordinals;
+    discovered.publish.counters = counters;
+    discovered.publish.identity_mismatches = identity_mismatches;
     // Initial discovery bypasses the rebuild: the first tick's full build
     // re-establishes stability when it commits.
     discovered.publish.note_plan_moved();

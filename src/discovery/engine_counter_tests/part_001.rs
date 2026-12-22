@@ -107,9 +107,9 @@ fn counter_start_budget_follows_the_affordable_ceiling_per_mode() {
 #[test]
 fn counter_preflight_refuses_before_session_start_with_zero_links() {
     let mut engine = Engine::empty_for_test();
-    engine.plan = detailed_plan(1);
-    engine.counter_cpus_override = Some(490);
-    let baseline = engine.counter_pool.snapshot().charged_bytes;
+    engine.publish.plan = detailed_plan(1);
+    engine.inputs.counter_cpus_override = Some(490);
+    let baseline = engine.inputs.counter_pool.snapshot().charged_bytes;
     let error = match engine.start_session_with(
         CapturePolicy::Counter(CounterMode::Latency),
         None,
@@ -136,13 +136,13 @@ fn counter_preflight_refuses_before_session_start_with_zero_links() {
         assert!(text.contains(word), "refusal names {word}: {text}");
     }
     assert_eq!(
-        engine.counter_pool.snapshot().charged_bytes,
+        engine.inputs.counter_pool.snapshot().charged_bytes,
         baseline,
         "preflight refusal charges nothing"
     );
     assert!(
         matches!(
-            engine.plan.admission_policy(),
+            engine.publish.plan.admission_policy(),
             plan::AdmissionPolicy::Detailed(_)
         ),
         "refusal happens before plan conversion and session start (zero links)"
@@ -152,8 +152,8 @@ fn counter_preflight_refuses_before_session_start_with_zero_links() {
 #[test]
 fn counter_preflight_passes_under_ceiling_into_session_start() {
     let mut engine = Engine::empty_for_test();
-    engine.plan = detailed_plan(1);
-    engine.counter_cpus_override = Some(12);
+    engine.publish.plan = detailed_plan(1);
+    engine.inputs.counter_cpus_override = Some(12);
     // Fake pins fail the start later; the preflight itself must pass.
     let error = match engine.start_session_with(
         CapturePolicy::Counter(CounterMode::Counts),
@@ -179,7 +179,7 @@ fn counter_pool_covers_terminal_keepalive_and_read() {
         counter_terminal_reserve_bytes,
     };
     let engine = Engine::empty_for_test();
-    let limit = engine.counter_pool.snapshot().limit_bytes;
+    let limit = engine.inputs.counter_pool.snapshot().limit_bytes;
     assert_eq!(limit, super::COUNTER_POOL_BYTES);
     let cpus = aya::util::nr_cpus().expect("possible CPUs");
     let terminal = counter_terminal_reserve_bytes(CounterMode::Latency, cpus).unwrap();
@@ -198,12 +198,12 @@ fn counter_pool_covers_terminal_keepalive_and_read() {
         engine.graph.collected_graph_pool.snapshot().charged_bytes,
         graph_before
     );
-    let counter_before = engine.counter_pool.snapshot().charged_bytes;
+    let counter_before = engine.inputs.counter_pool.snapshot().charged_bytes;
     let _hold = engine
         .collected_graph_reserver()
         .reserve(1024 * 1024)
         .unwrap();
-    assert_eq!(engine.counter_pool.snapshot().charged_bytes, counter_before);
+    assert_eq!(engine.inputs.counter_pool.snapshot().charged_bytes, counter_before);
 }
 
 fn growth_candidate(
@@ -240,9 +240,9 @@ fn growth_candidate(
 fn counter_growth_stages_fresh_tail_through_apply() {
     let mut engine = Engine::empty_for_test();
     let (pins, object) = counter_pins();
-    engine.plan = counters_plan_on(2, object);
+    engine.publish.plan = counters_plan_on(2, object);
     engine
-        .plan
+        .publish.plan
         .consume_counter_extent(0, 2)
         .expect("staged prefix");
     let mut session = ScriptedSession::default();
@@ -269,8 +269,8 @@ fn counter_growth_stages_fresh_tail_through_apply() {
     assert_eq!(outcome.static_completions.len(), 1);
     assert!(outcome.static_failures.is_empty());
     assert!(additions_allowed);
-    assert_eq!(engine.plan.counter_consumed_end(), 3);
-    assert_eq!(engine.plan.slots.len(), 3);
+    assert_eq!(engine.publish.plan.counter_consumed_end(), 3);
+    assert_eq!(engine.publish.plan.slots.len(), 3);
     assert!(
         session.replaced_slot_indices.is_empty(),
         "append-only growth never replaces"
@@ -294,7 +294,7 @@ fn committed_pins_with_loader_context(
     let ids: Vec<_> = committed.pinned().map(|entry| entry.id).collect();
     let provider = ids.first().copied().expect("provider pin");
     let loader = ids.get(1).copied().expect("loader pin");
-    engine.pinned = committed.clone();
+    engine.publish.pinned = committed.clone();
     let spec = crate::discovery::loader::LoaderContextSpec {
         view: crate::process::ProcessViewId(7),
         loader,
@@ -321,9 +321,9 @@ fn counter_growth_bare_pins_hit_missing_loader_context_identity() {
     use crate::discovery::identity::test_fixture as fixture;
     let mut engine = Engine::empty_for_test();
     let (_committed, provider, _loader) = committed_pins_with_loader_context(&mut engine);
-    engine.plan = counters_plan_on(2, provider);
+    engine.publish.plan = counters_plan_on(2, provider);
     engine
-        .plan
+        .publish.plan
         .consume_counter_extent(0, 2)
         .expect("staged prefix");
     let mut session = ScriptedSession::default();
@@ -361,7 +361,7 @@ fn counter_growth_bare_pins_hit_missing_loader_context_identity() {
         "staging is never attempted"
     );
     let identity = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "live discovery identity")
@@ -381,9 +381,9 @@ fn counter_growth_seam_absorbs_committed_loader_identity() {
     use crate::discovery::identity::test_fixture as fixture;
     let mut engine = Engine::empty_for_test();
     let (_committed, provider, _loader) = committed_pins_with_loader_context(&mut engine);
-    engine.plan = counters_plan_on(2, provider);
+    engine.publish.plan = counters_plan_on(2, provider);
     engine
-        .plan
+        .publish.plan
         .consume_counter_extent(0, 2)
         .expect("staged prefix");
     let mut session = ScriptedSession::default();
@@ -413,9 +413,9 @@ fn counter_growth_seam_absorbs_committed_loader_identity() {
 fn counter_growth_refusal_partials_with_plan_intact() {
     let mut engine = Engine::empty_for_test();
     let (pins, object) = counter_pins();
-    engine.plan = counters_plan_on(2, object);
+    engine.publish.plan = counters_plan_on(2, object);
     engine
-        .plan
+        .publish.plan
         .consume_counter_extent(0, 2)
         .expect("staged prefix");
     let mut session = ScriptedSession::default();
@@ -442,14 +442,14 @@ fn counter_growth_refusal_partials_with_plan_intact() {
     );
     assert!(outcome.static_completions.is_empty());
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject.contains("counter") && skip.reason.contains("counter-memory-limit")
         }),
         "refused growth reports PARTIAL honestly"
     );
-    assert_eq!(engine.plan.counter_consumed_end(), 2);
+    assert_eq!(engine.publish.plan.counter_consumed_end(), 2);
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "the refused tail withdraws, leaving the staged prefix"
     );
@@ -459,7 +459,7 @@ fn counter_growth_refusal_partials_with_plan_intact() {
 fn detailed_candidates_skip_counter_staging() {
     let mut engine = Engine::empty_for_test();
     let (pins, object) = counter_pins();
-    engine.plan = detailed_plan_on(2, object);
+    engine.publish.plan = detailed_plan_on(2, object);
     let mut session = ScriptedSession::default();
     session.capture_policy = Some(CapturePolicy::Allowlisted);
     let plan = detailed_plan_on(3, object);
@@ -661,18 +661,18 @@ fn counter_start_state_with_owning_modules_survives_loader_arming() {
         vec![8],
         "arming must stage the full retained plan"
     );
-    assert_eq!(engine.plan.slots.len(), 8);
+    assert_eq!(engine.publish.plan.slots.len(), 8);
     assert_eq!(
-        engine.plan.counter_consumed_end(),
+        engine.publish.plan.counter_consumed_end(),
         8,
         "the staged plan must be adopted consumed"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         8,
         "owned endpoints must survive the arming rebuild"
     );
-    for (index, slot) in engine.plan.slots.iter().enumerate() {
+    for (index, slot) in engine.publish.plan.slots.iter().enumerate() {
         assert_eq!(slot.index as usize, index);
         assert_eq!(slot.file_offset, 4096 + index as u64);
     }
@@ -697,9 +697,9 @@ fn counter_start_state_rejects_plan_without_owning_modules() {
 fn counter_growth_without_fresh_tail_stages_nothing() {
     let mut engine = Engine::empty_for_test();
     let (pins, object) = counter_pins();
-    engine.plan = counters_plan_on(2, object);
+    engine.publish.plan = counters_plan_on(2, object);
     engine
-        .plan
+        .publish.plan
         .consume_counter_extent(0, 2)
         .expect("staged prefix");
     let mut session = ScriptedSession::default();
@@ -718,7 +718,7 @@ fn counter_growth_without_fresh_tail_stages_nothing() {
     assert!(outcome.static_completions.is_empty());
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject.contains("counter") || skip.reason.contains("counter") }),
@@ -849,8 +849,8 @@ fn counter_start_wiring_readmits_the_retained_plan_after_the_retain_loop() {
 #[test]
 fn counter_retain_restore_refuses_an_over_budget_plan_with_its_named_reason() {
     let mut engine = Engine::empty_for_test();
-    engine.plan = detailed_plan(3);
-    let before = engine.plan.clone();
+    engine.publish.plan = detailed_plan(3);
+    let before = engine.publish.plan.clone();
     let budget = crate::capacity::CounterBudget::new(2).unwrap();
     let error = engine
         .restore_counters_policy_after_retain(budget)
@@ -862,13 +862,13 @@ fn counter_retain_restore_refuses_an_over_budget_plan_with_its_named_reason() {
     );
     assert!(
         matches!(
-            engine.plan.admission_policy(),
+            engine.publish.plan.admission_policy(),
             plan::AdmissionPolicy::Detailed(_)
         ),
         "refusal leaves the Detailed plan untouched"
     );
     assert_eq!(
-        engine.plan.slots, before.slots,
+        engine.publish.plan.slots, before.slots,
         "slots untouched on refusal"
     );
 }

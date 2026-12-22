@@ -21,9 +21,10 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[child.id()]);
     let view = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, child.id()).unwrap());
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     // A provider-owning view: multi-process scopes gate provider-free
     // views before the arm counts, so the attempt below is observable.
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
@@ -98,12 +99,13 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     let view = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, pid).expect("sleeper view opens"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -191,12 +193,14 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[a.id(), b.id()]);
     let (view_a, view_b) = (ProcessViewId(0), ProcessViewId(1));
     engine
+        .view_table
         .views
         .push(ProcessView::open(view_a, a.id()).unwrap());
     engine
+        .view_table
         .views
         .push(ProcessView::open(view_b, b.id()).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     retain_provider_module_for(view_b, &mut engine, "/opt/p.so");
     let prepared = engine
         .loader_registry
@@ -254,11 +258,11 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
     );
     assert!(!additions, "the dropped tick closed additions");
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("dropped") && skip.reason.contains("test-forced candidate")
         }),
         "the pass took the dropped-tick return: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&b.id()),
@@ -341,28 +345,38 @@ fn stride_export_skipped_is_requested_when_the_target_preflight_refuses() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let view = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     // The loader object is pinned, so the candidate misses no loader
     // context and the refusal takes the first-preflight return.
     let (_seed, _seed_view, _scanned, pins) = loaded_seed_provider();
     let loader = pins.pinned().next().expect("the seed pins one file").id;
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     bind_view_with_skipped_stride_export(&mut engine, view, loader);
     let mut session = ScriptedSession::refusing_preflight();
     let additions = tick_with_skipped_stride_export(&mut engine, &mut session);
     assert!(!additions, "the skipped export closed additions");
     assert!(
-        engine.views.iter().all(|v| v.pid() != newcomer.pid()),
+        engine
+            .view_table
+            .views
+            .iter()
+            .all(|v| v.pid() != newcomer.pid()),
         "refused: not admitted"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.reason
-            == "candidate preflight failed; canonical identity, plan, and links were unchanged"
-            && skip.subject == "live inventory transaction"),
+        engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason
+                == "candidate preflight failed; canonical identity, plan, and links were unchanged"
+                && skip.subject == "live inventory transaction"),
         "the pass took the refusal return: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.resume_arm.resume_arms.queue.is_empty(),
@@ -386,9 +400,10 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let view = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     bind_view_with_skipped_stride_export(&mut engine, view, PinnedObjectId(10));
     let mut session = ScriptedSession::default();
     session.lose_generations_at_preflight([Some(newcomer.pid())]);
@@ -396,12 +411,13 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
     assert!(!additions, "the skipped export closed additions");
     assert!(
         engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live inventory generation"),
         "the pass took the stale-newcomer return: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.resume_arm.resume_arms.queue.is_empty(),
@@ -462,7 +478,7 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
     input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
     let (id, pid) = (view.id(), view.pid());
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    let loader = engine.modules[0].object;
+    let loader = engine.publish.modules[0].object;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -502,13 +518,14 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
     assert!(!REFUSE_GETTER_MAPS_READ_FOR_TEST.with(std::cell::Cell::get));
     assert!(
         engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live manifest getter hook"
                 && skip.reason == "maps read refused (test-forced)"),
         "the getter maps read was refused: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(additions, "a refused maps read leaves additions open");
     assert!(incomplete.contains(&id), "booked incomplete");
@@ -592,7 +609,7 @@ fn startup_getter_maps_refusal_is_requested_open_and_closed() {
         input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
         let (id, pid) = (view.id(), view.pid());
         let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-        let loader = engine.modules[0].object;
+        let loader = engine.publish.modules[0].object;
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {
@@ -662,7 +679,10 @@ fn refused_getter_scope(
     let (mut engine, scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let (view, pid) = (engine.views[0].id(), engine.views[0].pid());
+    let (view, pid) = (
+        engine.view_table.views[0].id(),
+        engine.view_table.views[0].pid(),
+    );
     engine.refresh_queue.clear_for_test();
     // A getter manifest on the sleep's own executable mapping, pinned
     // and with its source ordinal, so the tick's candidate merges it.
@@ -670,9 +690,9 @@ fn refused_getter_scope(
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     assert!(engine.getter.getter_pass_owed.is_empty());
     assert!(!engine.getter.getter_sites_settled.contains(&view));
     let _ = skipped_export_requests();
@@ -698,7 +718,11 @@ fn tick_export_getter_maps_refusal_with_additions_open_stays_requested() {
             .with(std::cell::Cell::get),
         "the tick's export attach read the maps"
     );
-    assert_eq!(engine.views[0].id(), view, "the refresh kept the view");
+    assert_eq!(
+        engine.view_table.views[0].id(),
+        view,
+        "the refresh kept the view"
+    );
     assert!(!engine.getter.getter_sites_settled.contains(&view));
     assert_eq!(
         skipped_export_requests(),
@@ -766,7 +790,7 @@ fn export_attach_outcomes_book_through_one_helper() {
         "src/discovery/engine/refresh.rs",
         "src/discovery/engine/resume_arm.rs",
         "src/discovery/engine/frame.rs",
-        "src/discovery/engine/view_ids.rs",
+        "src/discovery/engine/view_table.rs",
     ];
     let table = |name: &str| {
         // Built at run time so this guard does not count itself.

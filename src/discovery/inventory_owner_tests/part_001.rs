@@ -69,15 +69,15 @@ fn explicit_constructor_sets_both_policies_before_any_owner_or_io() {
     let cfg = config(512, 2);
     assert_eq!(engine.budget.policy(), DiscoveryPolicy::Inventory(cfg.work));
     assert_eq!(
-        engine.plan.admission_policy(),
+        engine.publish.plan.admission_policy(),
         plan::AdmissionPolicy::Inventory(cfg.admission)
     );
-    assert!(engine.views.is_empty() && engine.modules.is_empty());
-    assert!(engine.plan.slots.is_empty());
+    assert!(engine.view_table.views.is_empty() && engine.publish.modules.is_empty());
+    assert!(engine.publish.plan.slots.is_empty());
     let detailed = Engine::empty();
     assert_eq!(detailed.budget.policy(), DiscoveryPolicy::DetailedLegacy);
     assert_eq!(
-        detailed.plan.admission_policy(),
+        detailed.publish.plan.admission_policy(),
         plan::AdmissionPolicy::detailed()
     );
     assert!(detailed.inventory.is_none());
@@ -91,7 +91,7 @@ fn unavailable_image_guard_releases_reservation_but_never_reuses_id() {
             .open_inventory_owner(std::process::id(), expected(), &mut UnavailableImageGuard)
             .is_err()
     );
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
     assert_eq!(open(&mut engine), ProcessViewId(1));
     assert!(
@@ -122,11 +122,11 @@ fn pre_window_owner_refuses_a_cold_group_without_reading_a_default_census() {
         )
         .expect_err("a pre-window owner cannot buy cold metadata with a new default budget");
     assert!(error.to_string().contains("warm-only"), "{error:#}");
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.inventory_state().unwrap().owners.is_empty());
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
-    assert_eq!(engine.view_ids.next_view_id, 1, "the refused ID is still burned");
+    assert_eq!(engine.view_table.next_view_id, 1, "the refused ID is still burned");
     group.call_three();
 }
 
@@ -134,9 +134,9 @@ fn pre_window_owner_refuses_a_cold_group_without_reading_a_default_census() {
 fn pre_window_warm_owner_keeps_original_inactive_inventory_operation() {
     let mut engine = engine(2, 1);
     let owner = open(&mut engine);
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].id(), owner);
-    assert!(engine.views[0].still_the_same());
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].id(), owner);
+    assert!(engine.view_table.views[0].still_the_same());
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
     assert!(engine.budget.remaining_window_io().is_err());
     assert!(
@@ -163,8 +163,8 @@ fn absent_cookie_or_wrong_pid_scope_cannot_admit_an_owner() {
             )
             .is_err()
     );
-    assert!(engine.views.is_empty());
-    assert_eq!(engine.view_ids.next_view_id, 0);
+    assert!(engine.view_table.views.is_empty());
+    assert_eq!(engine.view_table.next_view_id, 0);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn leases_are_unique_nonreplayable_and_capture_local() {
 fn policy_mismatch_refuses_before_work_or_owner_mutation() {
     let mut engine = engine(2, 1);
     let owner = open(&mut engine);
-    engine.plan = plan::AttachPlan::from_slots(Vec::new());
+    engine.publish.plan = plan::AttachPlan::from_slots(Vec::new());
     assert!(engine.acquire_inventory_scan(owner).is_err());
     assert!(
         engine
@@ -204,9 +204,9 @@ fn policy_mismatch_refuses_before_work_or_owner_mutation() {
 #[test]
 fn owner_id_exhaustion_does_not_wrap_or_create_reservation() {
     let mut engine = engine(2, 1);
-    engine.view_ids.next_view_id = u32::MAX;
+    engine.view_table.next_view_id = u32::MAX;
     assert!(engine.allocate_view_id().is_err());
-    assert_eq!(engine.view_ids.next_view_id, u32::MAX);
+    assert_eq!(engine.view_table.next_view_id, u32::MAX);
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
 }
 
@@ -226,7 +226,7 @@ fn unavailable_image_refuses_before_scanner_is_called() {
         engine.inventory_state().unwrap().owners[&owner].image_state,
         ImageCheck::Unavailable
     );
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     assert!(engine.retire.retirement_intents.is_empty());
     engine.release_inventory_scan(&lease).unwrap();
 }
@@ -277,7 +277,7 @@ fn proved_image_change_cannot_be_revived_by_a_later_stale_exact_reply() {
         engine.inventory_state().unwrap().owners[&owner].image_state,
         ImageCheck::Changed
     );
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     assert!(engine.retire.retirement_intents.is_empty());
 }
 
@@ -353,7 +353,7 @@ fn expired_window() -> ReadWindow {
 }
 
 fn assert_no_owner(engine: &Engine) {
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     let state = engine.inventory_state().unwrap();
     assert!(state.owners.is_empty());
     assert!(state.reservations.is_empty());
@@ -506,7 +506,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
             engine.inventory_owner_epochs(owner).unwrap().image_state,
             ImageCheck::Unavailable
         );
-        assert_eq!(engine.views.len(), 1);
+        assert_eq!(engine.view_table.views.len(), 1);
         assert!(engine.retire.retirement_intents.is_empty());
         engine.release_inventory_scan(&lease).unwrap();
         guard.release();
@@ -602,13 +602,13 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
             .unwrap();
         assert!(commit.complete);
         assert_eq!(engine.inventory_last_complete(owner).unwrap(), Some(0));
-        let modules_before = engine.modules.clone();
+        let modules_before = engine.publish.modules.clone();
         engine
             .request_inventory_refresh(owner, RefreshCause::Periodic)
             .unwrap();
         assert!(scan_empty(&mut engine, owner, &mut guard, 1).is_err());
         assert_eq!(engine.inventory_last_complete(owner).unwrap(), Some(0));
-        assert_eq!(engine.modules, modules_before);
+        assert_eq!(engine.publish.modules, modules_before);
         assert_eq!(
             engine.inventory_owner_epochs(owner).unwrap().image_state,
             ImageCheck::Unavailable
@@ -637,7 +637,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
             .commit_inventory_reconciliation(prepared, &mut guard)
             .unwrap();
         assert!(commit.complete);
-        let modules_before = engine.modules.clone();
+        let modules_before = engine.publish.modules.clone();
         engine
             .request_inventory_refresh(owner, RefreshCause::Periodic)
             .unwrap();
@@ -648,7 +648,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
                 .is_err()
         );
         assert_eq!(engine.inventory_last_complete(owner).unwrap(), Some(0));
-        assert_eq!(engine.modules, modules_before);
+        assert_eq!(engine.publish.modules, modules_before);
         assert_eq!(
             engine.inventory_owner_epochs(owner).unwrap().image_state,
             ImageCheck::Unavailable
@@ -677,7 +677,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
             .commit_inventory_reconciliation(prepared, &mut guard)
             .unwrap();
         assert!(commit.complete);
-        let modules_before = engine.modules.clone();
+        let modules_before = engine.publish.modules.clone();
         engine
             .request_inventory_refresh(owner, RefreshCause::Periodic)
             .unwrap();
@@ -691,7 +691,7 @@ fn fresh_guard_unavailable_never_scans_or_consumes_owner_capacity() {
                 .is_err()
         );
         assert_eq!(engine.inventory_last_complete(owner).unwrap(), Some(0));
-        assert_eq!(engine.modules, modules_before);
+        assert_eq!(engine.publish.modules, modules_before);
         assert_eq!(
             engine.inventory_owner_epochs(owner).unwrap().image_state,
             ImageCheck::Unavailable
@@ -832,7 +832,7 @@ fn stale_reconciliation_refusal_preserves_newer_committed_facts() {
     assert_eq!(new_commit.complete, new_complete);
     assert_eq!(new_commit.serviced_epoch, 2);
     assert!(!new_commit.refresh_pending);
-    assert_actual_provider_facts(&engine.modules, fixture.provider_path(), "newer committed");
+    assert_actual_provider_facts(&engine.publish.modules, fixture.provider_path(), "newer committed");
     let committed_epochs = engine.inventory_owner_epochs(owner).unwrap();
     assert_eq!(committed_epochs.requested, 2);
     assert_eq!(committed_epochs.serviced, 2);
@@ -843,11 +843,11 @@ fn stale_reconciliation_refusal_preserves_newer_committed_facts() {
     );
 
     // Snapshot every committed fact the stale refusal must preserve.
-    let pins = engine.pinned.view_claims(owner).unwrap().clone();
-    let pin_revision = engine.pinned.revision();
-    let pin_debug = format!("{:?}", engine.pinned);
-    let modules = engine.modules.clone();
-    let plan = engine.plan.clone();
+    let pins = engine.publish.pinned.view_claims(owner).unwrap().clone();
+    let pin_revision = engine.publish.pinned.revision();
+    let pin_debug = format!("{:?}", engine.publish.pinned);
+    let modules = engine.publish.modules.clone();
+    let plan = engine.publish.plan.clone();
     let bindings = engine.selection.selection_bindings.clone();
     let claims = engine.selection.selection_claims.clone();
     let tables = engine.selection.selection_tables.clone();
@@ -865,11 +865,11 @@ fn stale_reconciliation_refusal_preserves_newer_committed_facts() {
     );
 
     // The refusal preserves every newer committed fact.
-    assert_eq!(engine.pinned.view_claims(owner), Some(&pins));
-    assert_eq!(engine.pinned.revision(), pin_revision);
-    assert_eq!(format!("{:?}", engine.pinned), pin_debug);
-    assert_eq!(engine.modules, modules);
-    assert_eq!(engine.plan, plan);
+    assert_eq!(engine.publish.pinned.view_claims(owner), Some(&pins));
+    assert_eq!(engine.publish.pinned.revision(), pin_revision);
+    assert_eq!(format!("{:?}", engine.publish.pinned), pin_debug);
+    assert_eq!(engine.publish.modules, modules);
+    assert_eq!(engine.publish.plan, plan);
     assert_eq!(engine.selection.selection_bindings, bindings);
     assert_eq!(engine.selection.selection_claims, claims);
     assert_eq!(engine.selection.selection_tables, tables);

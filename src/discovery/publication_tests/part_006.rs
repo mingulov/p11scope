@@ -41,7 +41,7 @@ fn f_e15_partial_tables_retain_valid_targets() {
         );
         let mut gi_engine = engine_over_pids(&[stage.pid]);
         let gi_baseline = slot_targets(&gi_engine);
-        let view = gi_engine.views[0].id();
+        let view = gi_engine.view_table.views[0].id();
         let object = gi_provider_object(&gi_engine);
         let binding = gi_binding(&mut gi_engine, view, object);
         drain_records(
@@ -82,7 +82,7 @@ fn f_e15_partial_tables_retain_valid_targets() {
                 skip_reasons(engine),
             );
             let table = engine
-                .modules
+                .publish.modules
                 .iter()
                 .flat_map(|module| &module.scanned.tables)
                 .find(|table| table.address == heap17.addr)
@@ -123,7 +123,7 @@ fn f_e15_partial_tables_retain_valid_targets() {
         vec![element_record(stage.pid, heap17.addr, 0, 2, &hooks)],
     );
     let mut gi_engine = engine_over_pids(&[stage.pid]);
-    let view = gi_engine.views[0].id();
+    let view = gi_engine.view_table.views[0].id();
     let object = gi_provider_object(&gi_engine);
     let binding = gi_binding(&mut gi_engine, view, object);
     drain_records(
@@ -183,7 +183,7 @@ fn f_e15_forged_exact_name_stays_count_only() {
         vec![element_record(stage.pid, heap17.addr, 0, 2, &hooks)],
     );
     let mut gi_engine = engine_over_pids(&[stage.pid]);
-    let view = gi_engine.views[0].id();
+    let view = gi_engine.view_table.views[0].id();
     let object = gi_provider_object(&gi_engine);
     let binding = gi_binding(&mut gi_engine, view, object);
     drain_records(
@@ -227,7 +227,7 @@ fn f_e15_forged_exact_name_stays_count_only() {
         gi_engine.selection.selection_claims.is_empty(),
         "no selection claim from a forged name class"
     );
-    let tuples = &gi_engine.capture_facts.visible_history().selections;
+    let tuples = &gi_engine.publish.capture_facts.visible_history().selections;
     assert_eq!(tuples.len(), 1);
     assert_ne!(
         tuples[0].authority,
@@ -352,7 +352,7 @@ fn f_e21_gi_public_output_carries_no_raw_pointers() {
     assert_eq!(iface.table, heap17.addr);
 
     let mut gi_engine = engine_over_pids(&[stage.pid]);
-    let view = gi_engine.views[0].id();
+    let view = gi_engine.view_table.views[0].id();
     let object = gi_provider_object(&gi_engine);
     let binding = gi_binding(&mut gi_engine, view, object);
     drain_records(
@@ -525,7 +525,7 @@ int main(int argc, char **argv) {
         );
     }
     let observations: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .filter(|observed| observed.address == values[0])

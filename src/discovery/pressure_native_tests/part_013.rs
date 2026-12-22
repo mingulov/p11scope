@@ -185,7 +185,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         engine.turnover.deep_scans
     );
     assert!(
-        engine.exec_rearm_views.is_empty(),
+        engine.view_table.exec_rearm_views.is_empty(),
         "{WHAT}: no rearm markers before the deferral"
     );
     assert!(
@@ -193,12 +193,12 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: arming queues no retirements"
     );
     let armed_views = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| owned.contains(&view.pid()))
         .count();
     assert_eq!(armed_views, 256, "{WHAT}: 256 live armed views");
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         if owned.contains(&view.pid()) {
             assert!(
                 view.still_the_same(),
@@ -208,7 +208,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         }
     }
     let contexts_before: BTreeMap<u32, Vec<u16>> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| owned.contains(&view.pid()))
         .map(|view| {
@@ -244,9 +244,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         .service_backlog_quantum(&mut session)
         .unwrap_or_else(|error| panic!("{WHAT}: lag service failed: {error:#}"));
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: REFUSED: fresh loss in the seam window (truncated={}); refuses the cell as a scope leak",
-        engine.discovery_truncated
+        engine.intake.discovery_truncated
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -362,12 +362,12 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // it. The negative control below pins that the deferral is neither
     // silent admission nor silent loss.
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: the all-blocked head defers without truncation"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -387,13 +387,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
                 && skip.reason.contains("exceeded the bounded pending queue")),
         "{WHAT}: the deferral publishes one unfinished row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Negative control: deferral is neither silent admission nor silent
     // loss. At dispatch (no service has run yet) the head holds no view
@@ -428,7 +428,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: all 256 contexts survive"
     );
     let contexts_after: BTreeMap<u32, Vec<u16>> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| owned.contains(&view.pid()))
         .map(|view| {
@@ -448,7 +448,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: all 256 live contexts survive the deferral identical"
     );
     assert_no_ambient_arms(&engine, &owned2, WHAT);
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         if owned.contains(&view.pid()) {
             assert!(
                 view.still_the_same(),
@@ -534,7 +534,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // suffix must file none (deferred and unarmable outcomes file
     // nothing and stay allowed).
     let arming_skips_before_suffix = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live loader arming")
@@ -608,7 +608,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         println!(
             "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} head_arms={} admit={} scans={} truncated={} dropped={} head_pid={head_pid}",
             engine.refresh_queue.len(),
-            engine.views.len(),
+            engine.view_table.views.len(),
             census.minted_after,
             engine.loader.loader_arms,
             census.prepares_ok,
@@ -623,7 +623,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 HeadLatch::Serviced => "S",
             },
             engine.turnover.deep_scans,
-            engine.discovery_truncated,
+            engine.intake.discovery_truncated,
             engine.newcomer.newcomer_ages.dropped_unknown
         );
     }
@@ -642,7 +642,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // persists. The exact-once pin stands above, taken before the suffix
     // ran.
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: later service files no truncation"
     );
     assert_eq!(
@@ -651,7 +651,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -663,7 +663,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live loader arming")
@@ -724,7 +724,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: no probationary completion without a queued request"
     );
     assert_no_ambient_arms(&engine, &owned2, WHAT);
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         if owned2.contains(&view.pid()) {
             assert!(
                 view.still_the_same(),
@@ -790,7 +790,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // the ledgers so the sacrificed child emitted both bursts; it is
     // removed from the population so the final teardown neither reaps
     // it twice nor waits on its gate.
-    let truncated_before_kill = engine.discovery_truncated;
+    let truncated_before_kill = engine.intake.discovery_truncated;
     let exit_ended_before_kill = engine.loader.exit_ended_truncations;
     assert_ne!(
         population.children[0].role, "head",
@@ -915,11 +915,11 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         println!(
             "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} freed={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
             engine.refresh_queue.len(),
-            engine.views.len(),
+            engine.view_table.views.len(),
             engine.refresh_queue.contains_key(&head_pid),
             freed_slot,
             minted_ids(&engine).len(),
-            engine.discovery_truncated,
+            engine.intake.discovery_truncated,
             waits,
         );
         match phase {
@@ -930,7 +930,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                     .service_backlog_quantum(&mut session)
                     .unwrap_or_else(|error| panic!("{WHAT}: refusal service failed: {error:#}"));
                 assert!(
-                    engine.counters.object_skips.iter().any(|skip| skip.subject
+                    engine.publish.counters.object_skips.iter().any(|skip| skip.subject
                         == "global native retirement"
                         && skip.reason
                             == "original static ownership remains uncertain; replacement admission is blocked"),
@@ -954,7 +954,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 );
                 assert!(
                     engine
-                        .discovery_truncated
+                        .intake.discovery_truncated
                         .saturating_sub(engine.loader.exit_ended_truncations)
                         <= truncated_before_kill.saturating_sub(exit_ended_before_kill),
                     "{WHAT}: worker-pending truncation growth stays exit-explained"
@@ -1043,13 +1043,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: the kill leg drops no age"
     );
     assert_eq!(
-        engine.discovery_truncated - truncated_before_kill,
+        engine.intake.discovery_truncated - truncated_before_kill,
         engine.loader.exit_ended_truncations - exit_ended_before_kill,
         "{WHAT}: any kill-leg truncation growth is exit-explained"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -1061,7 +1061,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live loader arming")

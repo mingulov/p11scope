@@ -8,10 +8,10 @@
 fn async_global_unattached_retire_opens_no_coverage_window() {
     let (_child, mut engine, modules) = engine_with_one_accepted_provider();
     let mut candidate = peer_candidate(&mut engine, &modules);
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     assert!(
-        engine.plan.is_active(engine.plan.slots[0].index),
+        engine.publish.plan.is_active(engine.publish.plan.slots[0].index),
         "premise: the retired slot is plan-active"
     );
     let mut session = ScriptedSession::default();
@@ -30,12 +30,12 @@ fn async_global_unattached_retire_opens_no_coverage_window() {
     assert_eq!(engine.coverage_retired_slots(), 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT }),
         "a never-attached retire files no gap row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -58,23 +58,23 @@ fn async_global_retire_of_later_slot_snapshots_that_slot_by_index() {
         )
         .unwrap();
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "premise: both providers hold a slot"
     );
-    let first = engine.plan.slots[0].index;
-    let second = engine.plan.slots[1].index;
+    let first = engine.publish.plan.slots[0].index;
+    let second = engine.publish.plan.slots[1].index;
     assert_ne!(first, second, "premise: distinct slot indices");
     let kept_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[1].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[1].module_ids.iter().copied().collect();
     assert_ne!(
         kept_modules, retired_modules,
         "premise: the retired slot's owner differs from the survivor's"
     );
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules));
     let mut retire = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .expect("the intact pins offer a candidate");
@@ -82,7 +82,7 @@ fn async_global_retire_of_later_slot_snapshots_that_slot_by_index() {
         retire.delta.new.is_empty() && retire.delta.replace.is_empty(),
         "premise: the retire is pure (no same-apply reattach)"
     );
-    retire.delta.retire.push(engine.plan.slots[1].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[1].clone());
     retire.plan.deactivate(second);
     let mut session = ScriptedSession::default();
     session.scripted_stamps.insert(second, 1);
@@ -114,12 +114,12 @@ fn async_global_retire_of_later_slot_snapshots_that_slot_by_index() {
     assert_eq!(window.end_ns, None, "nothing revived it yet");
     assert_eq!(engine.coverage_retired_slots(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -134,7 +134,7 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
         .unwrap()
         .borrow_mut()
         .group_all();
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     assert!(
         slots.len() >= 2,
         "the route needs a kept and a retired slot"
@@ -151,17 +151,17 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
     );
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let owner = engine.views.remove(0);
+    let owner = engine.view_table.views.remove(0);
     let proof = session
         .prepare_ended_pid_retirement(&owner, &slots)
         .unwrap();
     let ended = PendingEndedPidRetirement { owner, proof };
-    let mut plan = engine.plan.clone();
+    let mut plan = engine.publish.plan.clone();
     for slot in &retired {
         plan.deactivate(slot.index);
     }
     let candidate = LiveCandidate {
-        pinned: engine.pinned.clone(),
+        pinned: engine.publish.pinned.clone(),
         modules: Vec::new(),
         plan,
         delta: crate::plan::AttachDelta {
@@ -210,13 +210,13 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
 #[test]
 fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    engine.owned_run_pid = Some(child.pid());
+    engine.owned_run.owned_run_pid = Some(child.pid());
     assert!(
-        !engine.pause_owned_batch,
+        !engine.owned_run.pause_owned_batch,
         "premise: the owned child runs (no pause held)"
     );
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[..1]));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[..1]));
     let mut candidate = engine
         .live_candidate(pins, vec![modules[0].clone()], skipped)
         .expect("the intact pins offer a candidate");
@@ -224,14 +224,14 @@ fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
         candidate.delta.new.is_empty() && candidate.delta.replace.is_empty(),
         "premise: the retire is pure (no same-apply reattach)"
     );
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     let outcome = engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
@@ -255,12 +255,12 @@ fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
     assert_eq!(window.slots, 1);
     assert_eq!(engine.coverage_retired_slots(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -271,9 +271,9 @@ fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
 #[test]
 fn async_global_owned_retire_with_reattach_stays_silent() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    engine.owned_run_pid = Some(child.pid());
+    engine.owned_run.owned_run_pid = Some(child.pid());
     let mut candidate = peer_candidate(&mut engine, &modules);
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     assert!(
         !candidate.delta.new.is_empty() || !candidate.delta.replace.is_empty(),
@@ -283,7 +283,7 @@ fn async_global_owned_retire_with_reattach_stays_silent() {
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     let outcome = engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
@@ -299,12 +299,12 @@ fn async_global_owned_retire_with_reattach_stays_silent() {
     assert_eq!(engine.coverage_retired_slots(), 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT }),
         "an owned turnover retire files no gap row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -320,14 +320,14 @@ fn async_global_owned_retire_with_reattach_stays_silent() {
 #[test]
 fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_silent() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    engine.owned_run_pid = Some(child.pid());
+    engine.owned_run.owned_run_pid = Some(child.pid());
     engine.set_pause_owned_batch(true);
     assert!(
-        engine.pause_owned_batch,
+        engine.owned_run.pause_owned_batch,
         "premise: the turnover runs under pause"
     );
     assert_eq!(
-        engine.views[0].pid(),
+        engine.view_table.views[0].pid(),
         child.pid(),
         "premise: the provider cover maps the owned child"
     );
@@ -338,9 +338,9 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
         object_path: second.path.clone(),
         file_offset: 0x2000,
     });
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(
-        &engine.views[0],
+        &engine.view_table.views[0],
         std::slice::from_ref(&second),
     ));
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&second));
@@ -356,13 +356,13 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
         candidate.delta.replace.is_empty(),
         "premise: nothing replaces"
     );
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
-    let retired_key = crate::plan::AttachKey::of(&engine.plan.slots[0]);
+    let retired_key = crate::plan::AttachKey::of(&engine.publish.plan.slots[0]);
     let fresh_key = crate::plan::AttachKey::of(&candidate.delta.new[0]);
     assert_ne!(retired_key, fresh_key, "premise: distinct endpoints");
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     assert_eq!(
         candidate.delta.new[0]
             .module_ids
@@ -373,12 +373,12 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
         "premise: the renewed cover shares the retired slot's module"
     );
     let fresh_index = candidate.delta.new[0].index;
-    let retired_index = engine.plan.slots[0].index;
+    let retired_index = engine.publish.plan.slots[0].index;
     let fresh_slot = candidate.delta.new[0].clone();
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     // Fresh attaches stamp + link like the real session's per-slot
     // completion (2 keeps the fresh stamp distinct from the old one).
     session.stamp_attached_slots = Some(2);
@@ -391,7 +391,7 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
         "premise: the scripted detach commits"
     );
     assert!(
-        engine.plan.is_active(fresh_index),
+        engine.publish.plan.is_active(fresh_index),
         "premise: the renewed endpoint re-attached"
     );
     assert!(
@@ -426,12 +426,12 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
     assert_eq!(engine.coverage_retired_slots(), 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT }),
         "a paused owned turnover files no gap row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -444,11 +444,11 @@ fn async_global_paused_owned_generation_turnover_with_running_reattach_stays_sil
 #[test]
 fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverage_window() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    engine.owned_run_pid = Some(child.pid());
+    engine.owned_run.owned_run_pid = Some(child.pid());
     let peers = e06_spawn_sleeps(1);
     let descendant_view = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
-    engine.views.push(descendant_view);
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.views.push(descendant_view);
+    engine.view_table.next_view_id = 5;
     let peer = peer_candidate(&mut engine, &modules);
     let mut additions = true;
     engine
@@ -461,14 +461,14 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
         )
         .unwrap();
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "premise: both providers hold a slot"
     );
-    let first = engine.plan.slots[0].index;
-    let second = engine.plan.slots[1].index;
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules));
+    let first = engine.publish.plan.slots[0].index;
+    let second = engine.publish.plan.slots[1].index;
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules));
     let mut retire = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .expect("the intact pins offer a candidate");
@@ -476,12 +476,12 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
         retire.delta.new.is_empty() && retire.delta.replace.is_empty(),
         "premise: the retire is pure (no same-apply reattach)"
     );
-    retire.delta.retire.push(engine.plan.slots[0].clone());
-    retire.delta.retire.push(engine.plan.slots[1].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[0].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[1].clone());
     retire.plan.deactivate(first);
     retire.plan.deactivate(second);
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .flat_map(|slot| slot.module_ids.iter().copied())
@@ -534,11 +534,11 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     let owned_view = ProcessView::open(ProcessViewId(3), owned).unwrap();
     let modules = snapshot_two_provider_modules(&owned_view);
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(owned);
-    engine.view_ids.next_view_id = 4;
-    engine.views.push(owned_view);
-    engine.owned_run_pid = Some(owned);
-    let pins = pin_test_modules(&engine.views[0], &modules[..1]);
+    engine.inputs.scope = Scope::Pid(owned);
+    engine.view_table.next_view_id = 4;
+    engine.view_table.views.push(owned_view);
+    engine.owned_run.owned_run_pid = Some(owned);
+    let pins = pin_test_modules(&engine.view_table.views[0], &modules[..1]);
     let candidate = engine
         .live_candidate(pins, vec![modules[0].clone()], Vec::new())
         .unwrap();
@@ -557,7 +557,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
         "premise: the first candidate is accepted whole"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "premise: the owned cover holds one slot"
     );
@@ -576,10 +576,10 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
         "premise: the added view is a true descendant of the owned leader"
     );
     let descendant_view = ProcessView::open(ProcessViewId(4), descendant_pid).unwrap();
-    engine.views.push(descendant_view);
-    engine.view_ids.next_view_id = 5;
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[..1]));
+    engine.view_table.views.push(descendant_view);
+    engine.view_table.next_view_id = 5;
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[..1]));
     let mut retire = engine
         .live_candidate(pins, vec![modules[0].clone()], skipped)
         .expect("the intact pins offer a candidate");
@@ -587,14 +587,14 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
         retire.delta.new.is_empty() && retire.delta.replace.is_empty(),
         "premise: the retire is pure (no same-apply reattach)"
     );
-    retire.delta.retire.push(engine.plan.slots[0].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[0].clone());
     retire.plan.deactivate(0);
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     let outcome = engine
         .apply_candidate(&mut session, retire, &mut additions, false, &[])
@@ -614,12 +614,12 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     assert_eq!(window.slots, 1);
     assert_eq!(engine.coverage_retired_slots(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let facts = engine.capture_facts();
     let record = facts
@@ -656,9 +656,9 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
         object_path: second.path.clone(),
         file_offset: 0x2000,
     });
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(
-        &engine.views[0],
+        &engine.view_table.views[0],
         std::slice::from_ref(&second),
     ));
     // Absorb drops incoming entry proofs (fail-closed): re-prove the grown
@@ -677,13 +677,13 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
         candidate.delta.replace.is_empty(),
         "premise: nothing replaces"
     );
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
-    let retired_key = crate::plan::AttachKey::of(&engine.plan.slots[0]);
+    let retired_key = crate::plan::AttachKey::of(&engine.publish.plan.slots[0]);
     let fresh_key = crate::plan::AttachKey::of(&candidate.delta.new[0]);
     assert_ne!(retired_key, fresh_key, "premise: distinct endpoints");
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     assert_eq!(
         candidate.delta.new[0]
             .module_ids
@@ -697,7 +697,7 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     let outcome = engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
@@ -707,7 +707,7 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
         "premise: the scripted detach commits"
     );
     assert!(
-        engine.plan.is_active(fresh_index),
+        engine.publish.plan.is_active(fresh_index),
         "premise: the sibling endpoint re-attached"
     );
     assert_eq!(
@@ -728,12 +728,12 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
         "the closed window keeps sane bounds"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -749,8 +749,8 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
 #[test]
 fn async_global_precheck_failed_replacement_discloses_the_stranded_endpoint() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[..1]));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[..1]));
     let mut candidate = engine
         .live_candidate(pins, vec![modules[0].clone()], skipped)
         .expect("the intact pins offer a candidate");
@@ -758,21 +758,21 @@ fn async_global_precheck_failed_replacement_discloses_the_stranded_endpoint() {
         candidate.delta.new.is_empty() && candidate.delta.replace.is_empty(),
         "premise: nothing is left to attach"
     );
-    let mut replacement = engine.plan.slots[0].clone();
+    let mut replacement = engine.publish.plan.slots[0].clone();
     replacement.module_ids = vec![crate::plan::ModuleId(1)];
     assert_ne!(
-        replacement.module_ids, engine.plan.slots[0].module_ids,
+        replacement.module_ids, engine.publish.plan.slots[0].module_ids,
         "premise: the proposal names a rival owner for the same endpoint"
     );
     assert_eq!(
         crate::plan::AttachKey::of(&replacement),
-        crate::plan::AttachKey::of(&engine.plan.slots[0]),
+        crate::plan::AttachKey::of(&engine.publish.plan.slots[0]),
         "premise: the rival reuses the same endpoint and index"
     );
     candidate.delta.replace.push(replacement);
-    let retired_index = engine.plan.slots[0].index;
+    let retired_index = engine.publish.plan.slots[0].index;
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     let mut session = ScriptedSession::default();
     session.scripted_stamps.insert(retired_index, 1);
     // The child exits inside the apply's second detach — after the
@@ -795,16 +795,16 @@ fn async_global_precheck_failed_replacement_discloses_the_stranded_endpoint() {
         "premise: the old links detached with selected"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery replacement"
                 && skip.reason
                     == "a process generation changed before downgraded exact targets were replaced; they were deactivated"
         }),
         "premise: the precheck skipped the replacement: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.plan.is_active(retired_index),
+        !engine.publish.plan.is_active(retired_index),
         "premise: the stranded slot deactivates"
     );
     assert_eq!(
@@ -819,12 +819,12 @@ fn async_global_precheck_failed_replacement_discloses_the_stranded_endpoint() {
     assert_eq!(window.end_ns, None, "nothing revived it yet");
     assert_eq!(engine.coverage_retired_slots(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let facts = engine.capture_facts();
     let record = facts

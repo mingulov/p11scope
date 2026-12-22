@@ -33,7 +33,7 @@ fn automatic_exec_physical_gap_public_terminal_only_cannot_publish_recovered_his
 
     // Cleanup can detach original registered pairs, but cannot attach/seal
     // fresh pairs. Even projecting that real cleanup summary cannot claim recovery.
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     session
         .pid_continuity
         .as_mut()
@@ -61,10 +61,10 @@ fn automatic_exec_physical_gap_public_terminal_only_cannot_publish_recovered_his
     );
     engine.sync_physical_gap(&session);
     record_object_skips(
-        &mut engine.plan,
-        &engine.counters.object_skips,
+        &mut engine.publish.plan,
+        &engine.publish.counters.object_skips,
         &mut engine
-            .capture_facts
+            .publish.capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
     );
@@ -91,8 +91,8 @@ fn settle_cold_leader_exit(engine: &mut Engine) {
 fn automatic_exec_cold_leader_exit_unknown_equal_later_order_refuses() {
     for condition in 0..5 {
         let (_fixture, mut engine, session, exec) = cold_leader_exit_bound_route();
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         let extra = match condition {
             0 => None,
             1 => Some(0),
@@ -135,8 +135,8 @@ fn automatic_exec_cold_leader_exit_unknown_equal_later_order_refuses() {
 fn automatic_exec_cold_leader_exit_changed_request_refuses() {
     for condition in 0..9 {
         let (_fixture, mut engine, mut session, exec) = cold_leader_exit_bound_route();
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         let original = engine.refresh_queue[&pid].clone();
         match condition {
             0 => engine.refresh_queue.get_mut(&pid).unwrap().exec_binding = None,
@@ -146,10 +146,10 @@ fn automatic_exec_cold_leader_exit_changed_request_refuses() {
                 engine.refresh_queue.get_mut(&pid).unwrap().owner = Some(ProcessViewId(view.0 + 1))
             }
             4 => {
-                engine.exec_rearm_views.remove(&view);
+                engine.view_table.exec_rearm_views.remove(&view);
             }
             5 => {
-                engine.exec_rearm_views.insert(view, None);
+                engine.view_table.exec_rearm_views.insert(view, None);
             }
             6 => {
                 assert!(engine.request_refresh_consumed(pid, Some(u64::MAX)));
@@ -216,8 +216,8 @@ fn automatic_exec_cold_leader_exit_changed_request_refuses() {
 #[test]
 fn automatic_exec_cold_leader_exit_all_older_exits_recover_once() {
     let (_fixture, mut engine, mut session, exec) = cold_leader_exit_bound_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let original = engine.refresh_queue[&pid].clone();
     let first_exit = engine.leader_exit.pending_leader_exit_order[&view].unwrap();
     assert!(first_exit < exec.hook_ts_ns - 1);
@@ -240,7 +240,7 @@ fn automatic_exec_cold_leader_exit_all_older_exits_recover_once() {
         "all older EXITs still owe one physical recovery"
     );
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.exec_rearm_views.contains_key(&view));
+    assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
     engine.queue_leader_exit_assessment(view, Some(first_exit));
     settle_cold_leader_exit(&mut engine);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
@@ -345,8 +345,8 @@ fn automatic_exec_cold_leader_exit_stop_terminal_cancel_never_mutates() {
 #[test]
 fn automatic_exec_cold_leader_exit_ended_original_prunes_order() {
     let (mut fixture, mut engine, mut session, _exec) = cold_leader_exit_bound_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let native_before = session
         .pid_continuity
         .as_ref()
@@ -355,11 +355,11 @@ fn automatic_exec_cold_leader_exit_ended_original_prunes_order() {
         .native_attach_calls;
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.exec_rearm_views.contains_key(&view));
+    assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
     assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert_eq!(
         engine.leader_exit.task_uprobe_link_losses, 0,
@@ -379,18 +379,18 @@ fn automatic_exec_cold_leader_exit_ended_original_prunes_order() {
 #[test]
 fn automatic_exec_cold_leader_exit_unavailable_view_defers_and_terminal_prunes() {
     let (_fixture, mut engine, session, _exec) = cold_leader_exit_bound_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let request = engine.refresh_queue[&pid].clone();
     let order = engine.leader_exit.pending_leader_exit_order[&view];
-    let retained = std::mem::take(&mut engine.views);
+    let retained = std::mem::take(&mut engine.view_table.views);
     settle_cold_leader_exit(&mut engine);
     assert_eq!(engine.refresh_queue[&pid], request);
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
     assert_eq!(engine.leader_exit.pending_leader_exit_order[&view], order);
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
-    engine.views = retained;
-    assert!(engine.views[0].still_the_same());
+    engine.view_table.views = retained;
+    assert!(engine.view_table.views[0].still_the_same());
     engine.settle_terminal_drain();
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
@@ -404,10 +404,10 @@ fn automatic_exec_cold_leader_exit_unavailable_view_defers_and_terminal_prunes()
 fn automatic_exec_cold_leader_exit_system_cgroup_keep_prior_policy() {
     for system in [true, false] {
         let (_fixture, mut engine, session, _exec) = cold_leader_exit_bound_route();
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         let (cgroup, _dir) = engine_over_cgroup_naming(&[pid]);
-        engine.scope = if system { Scope::System } else { cgroup.scope };
+        engine.inputs.scope = if system { Scope::System } else { cgroup.inputs.scope };
         assert!(!engine.pid_exec_after_leader_exit(
             view,
             pid,
@@ -421,9 +421,9 @@ fn automatic_exec_cold_leader_exit_system_cgroup_keep_prior_policy() {
 }
 
 fn observed_candidate_exec(engine: &Engine, session: &mut ScriptedSession) -> DiscoveryRecord {
-    let mut record = exec_record_for(engine.views[0].pid());
+    let mut record = exec_record_for(engine.view_table.views[0].pid());
     record.case_id = p11scope_ebpf_common::DISCOVERY_EXEC_SAME_TASK_CANDIDATE;
-    record.pid_tgid |= u64::from(engine.views[0].pid());
+    record.pid_tgid |= u64::from(engine.view_table.views[0].pid());
     assert!(valid_discovery_record(&record));
     session
         .pid_continuity
@@ -442,16 +442,16 @@ fn automatic_exec_provider_mapped_before_loader_rearm_is_caught_without_loader_h
     use std::rc::Rc;
 
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
-    let original_admission = engine.views[0].view_admission();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let original_admission = engine.view_table.views[0].view_admission();
     let additional = compile_tabled_provider(fixture.dir.path(), "tabled-replacement");
-    engine.module_hints.push(additional.clone());
+    engine.inputs.module_hints.push(additional.clone());
     fixture.reexec(false);
     let exec = observed_candidate_exec(&engine, &mut session);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.path != additional)
     );
@@ -487,7 +487,7 @@ fn automatic_exec_provider_mapped_before_loader_rearm_is_caught_without_loader_h
     assert!(engine.refresh_queue.is_empty());
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.path != additional)
     );
@@ -498,7 +498,7 @@ fn automatic_exec_provider_mapped_before_loader_rearm_is_caught_without_loader_h
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
         .unwrap();
     let provider = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view && module.scanned.path == additional)
         .expect(
@@ -506,23 +506,23 @@ fn automatic_exec_provider_mapped_before_loader_rearm_is_caught_without_loader_h
         );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { slot.object == provider.object && engine.plan.is_active(slot.index) })
+            .any(|slot| { slot.object == provider.object && engine.publish.plan.is_active(slot.index) })
     );
     assert_eq!(engine.loader_registry.ids_for_view(view), armed);
     assert_eq!(session.dynamic_loader_attach_calls, loader_attaches);
     assert_eq!(session.detached, retired_contexts);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
     assert!(
-        engine.views[0]
+        engine.view_table.views[0]
             .view_admission()
             .same_allocation(&original_admission)
     );
-    assert!(engine.views[0].still_the_same());
+    assert!(engine.view_table.views[0].still_the_same());
     assert_eq!(engine.capture_facts().attach_gap_ms, None);
-    assert_eq!(engine.counters.object_skips.iter().filter(|skip| skip.reason == "a provider was first observed after loader rearm; calls across the unarmed window and before attachment are unknown").count(), 1);
+    assert_eq!(engine.publish.counters.object_skips.iter().filter(|skip| skip.reason == "a provider was first observed after loader rearm; calls across the unarmed window and before attachment are unknown").count(), 1);
     let scans = engine.loader.loader_memory_scan_attempts;
     engine
         .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
@@ -615,7 +615,7 @@ fn automatic_exec_loader_arm_catchup_empty_scan_preserves_timing_and_never_churn
 fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not_fatal() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let pid = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == key.view)
         .expect("key view")
@@ -633,7 +633,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         }],
         ..DiscoveryCounters::default()
     });
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     let outcome = engine
         .with_live_frame(|engine| {
             engine
@@ -652,7 +652,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -661,20 +661,20 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
         "no live-loss gap for a proven exit"
     );
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(9),
         "the completed scan's telemetry seals before the silent settle"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "repin race marker row" })
             .count(),
         1,
         "the completed scan's rows seal before the silent settle: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Production retires the reaped victim before later work proceeds;
     // drive that here so the peer arm meets a clean candidate.
@@ -687,10 +687,10 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
     // Later live catch-up still attaches and counts.
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -709,7 +709,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
     };
     engine.loader.pending_loader_arm_scans.insert(peer_key);
     let gaps_before = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -730,7 +730,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -750,7 +750,7 @@ fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_silent_not
 fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let pid = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == key.view)
         .expect("key view")
@@ -774,7 +774,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -791,10 +791,10 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -813,7 +813,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     };
     engine.loader.pending_loader_arm_scans.insert(peer_key);
     let gaps_before = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -834,7 +834,7 @@ fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")

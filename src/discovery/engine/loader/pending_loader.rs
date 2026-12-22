@@ -114,7 +114,11 @@ impl Engine {
                 .context(key.context)
                 .is_some_and(|context| context.spec.view == key.view)
                 && !self.loader_registry.is_tombstoned(key.context);
-            let position = self.views.iter().position(|view| view.id() == key.view);
+            let position = self
+                .view_table
+                .views
+                .iter()
+                .position(|view| view.id() == key.view);
             let Some(position) = position.filter(|_| context_current) else {
                 self.record_pending_loader_scan_loss(
                     "a deferred loader memory scan was unresolved at loader context retirement",
@@ -122,7 +126,7 @@ impl Engine {
                 required_complete = false;
                 continue;
             };
-            if !self.pause_owned_batch {
+            if !self.owned_run.pause_owned_batch {
                 self.loader.unpaused_loader_views.insert(key.view);
             }
             // An early fallback scan is interim: the record's own scan at

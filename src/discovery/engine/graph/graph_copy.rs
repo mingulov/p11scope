@@ -21,7 +21,7 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.raw_measure.is_none() {
-            match ScannedInputMeasure::new(self.modules.len()) {
+            match ScannedInputMeasure::new(self.publish.modules.len()) {
                 Ok(measure) => {
                     graph.raw_measure = Some(measure);
                     graph.raw_index = 0;
@@ -36,7 +36,7 @@ impl Engine {
         if graph.raw_storage.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.modules.get(graph.raw_index) else {
+                let Some(source) = self.publish.modules.get(graph.raw_index) else {
                     break;
                 };
                 if Self::graph_module_retained(graph, &source.scanned) {
@@ -61,7 +61,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.raw_index < self.modules.len() {
+            if graph.raw_index < self.publish.modules.len() {
                 return Self::graph_idle(true);
             }
             let bytes = graph
@@ -85,7 +85,7 @@ impl Engine {
         if graph.raw.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.modules.get(graph.raw_index) else {
+                let Some(source) = self.publish.modules.get(graph.raw_index) else {
                     break;
                 };
                 if Self::graph_module_retained(graph, &source.scanned) {
@@ -98,7 +98,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.raw_index < self.modules.len() {
+            if graph.raw_index < self.publish.modules.len() {
                 return Self::graph_idle(true);
             }
             let rows = std::mem::take(&mut graph.raw_rows);
@@ -147,7 +147,7 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.auth_storage.is_none() {
-            let storage = ClaimAuthority::storage_bound(self.views.len())
+            let storage = ClaimAuthority::storage_bound(self.view_table.views.len())
                 .and_then(|bytes| reserve.reserve(bytes).ok());
             let Some(storage) = storage else {
                 self.refuse_graph_before_native(graph);
@@ -161,13 +161,14 @@ impl Engine {
         // Insert pass: up to one stride of live views per credit. The
         // epoch fence freezes the live list while this runs: any
         // view-set mutation refuses the next credit before it reads.
-        if graph.auth_index < self.views.len() {
+        if graph.auth_index < self.view_table.views.len() {
             let until = self
+                .view_table
                 .views
                 .len()
                 .min(graph.auth_index.saturating_add(GRAPH_STRIDE));
             for position in graph.auth_index..until {
-                graph.auth_set.insert(self.views[position].id());
+                graph.auth_set.insert(self.view_table.views[position].id());
                 #[cfg(test)]
                 {
                     self.graph.graph_authority_visits =

@@ -146,20 +146,20 @@ fn ordinary_selection_records_survive_honest_exit_through_exact_terminal_handoff
     fixture.child.wait().unwrap();
     let outcome = apply_ordinary_batch(&mut engine, &mut session, records).unwrap();
 
-    assert_eq!(engine.capture_facts.history.selections.len(), 3);
-    assert!(engine.capture_facts.history.selections.iter().all(|tuple| {
+    assert_eq!(engine.publish.capture_facts.history.selections.len(), 3);
+    assert!(engine.publish.capture_facts.history.selections.iter().all(|tuple| {
         tuple.result.is_some()
             && tuple.inventory_matches.is_empty()
             && tuple.authority == SelectionAuthority::None
             && tuple.count == 1
     }));
-    assert!(engine.capture_facts.history.losses.values().any(|loss| {
+    assert!(engine.publish.capture_facts.history.losses.values().any(|loss| {
         loss.reason == "a terminal selection result had no stable live table assessment"
     }));
     assert!(engine.selection.selection_claims.is_empty());
     assert!(engine.selection.selection_tables.is_empty());
     assert_eq!(session.detached, [binding.context]);
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.terminal.terminal_batch.is_none());
     assert!(engine.terminal.terminal_journal.is_none());
     assert!(
@@ -179,13 +179,13 @@ fn ordinary_selection_records_survive_honest_exit_through_exact_terminal_handoff
 fn ordinary_selection_record_refuses_pid_reuse_without_terminal_handoff() {
     let (_fixture, mut engine, mut session, binding) = attached_selection_route();
     let pid = std::process::id();
-    engine.scope = Scope::Pid(pid);
-    engine.views = vec![
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.views = vec![
         crate::process::reused_process_view_for_test(binding.view, pid)
             .expect("a deterministic reused-pid view"),
     ];
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "the fixture independently retains a different /proc start time"
     );
     engine
@@ -208,14 +208,14 @@ fn ordinary_selection_record_refuses_pid_reuse_without_terminal_handoff() {
     )
     .unwrap();
 
-    assert!(engine.capture_facts.history.selections.is_empty());
+    assert!(engine.publish.capture_facts.history.selections.is_empty());
     assert!(engine.terminal.terminal_batch.is_none());
     assert!(engine.terminal.terminal_journal.is_none());
     assert_eq!(
         engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::Uncovered
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.reason
             == "a selection record failed binding, context, or process-generation attribution"
     }));
@@ -248,12 +248,12 @@ fn exited_selection_handoff_refuses_mismatched_detached_identity() {
         fixture.child.wait().unwrap();
         let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
-        assert!(engine.capture_facts.history.selections.is_empty(), "{case}");
+        assert!(engine.publish.capture_facts.history.selections.is_empty(), "{case}");
         assert_eq!(session.detached, [binding.context], "{case}");
         assert!(engine.terminal.terminal_batch.is_none(), "{case}");
         assert!(engine.terminal.terminal_journal.is_none(), "{case}");
         assert!(
-            engine.counters.object_skips.iter().any(|skip| {
+            engine.publish.counters.object_skips.iter().any(|skip| {
                 skip.reason
                     == "a selection record failed binding, context, or process-generation attribution"
             }),
@@ -299,10 +299,10 @@ fn exited_selection_handoff_requires_every_ordinary_attribution_guard() {
             }
             "context view disagreement" => {
                 let other = ProcessView::open(ProcessViewId(77), pid).unwrap();
-                engine.views.push(other);
+                engine.view_table.views.push(other);
                 engine.selection.selection_bindings.get_mut(&binding.id).unwrap().view = ProcessViewId(77);
             }
-            "missing retained view" => engine.views.clear(),
+            "missing retained view" => engine.view_table.views.clear(),
             "wrong record pid" => record.pid_tgid = u64::from(std::process::id()) << 32,
             "hook abi mismatch" => {
                 engine.selection.selection_bindings.get_mut(&binding.id).unwrap().abi = HookAbi::FunctionList;
@@ -321,7 +321,7 @@ fn exited_selection_handoff_requires_every_ordinary_attribution_guard() {
             DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed),
             "{case}"
         );
-        assert!(engine.capture_facts.history.selections.is_empty(), "{case}");
+        assert!(engine.publish.capture_facts.history.selections.is_empty(), "{case}");
     }
 }
 
@@ -336,20 +336,20 @@ fn terminal_selection_authority_refuses_the_wrong_owner() {
     };
     let wrong_owner = LoaderContextId::from_case_id(200);
     assert_ne!(wrong_owner, binding.context);
-    let record = successful_selection_record(engine.views[0].pid(), binding.id, 0);
+    let record = successful_selection_record(engine.view_table.views[0].pid(), binding.id, 0);
 
     assert_eq!(
         engine.process_selection_record(&tagged_by_authority(wrong_owner, &[identity], record,)),
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
     );
-    assert!(engine.capture_facts.history.selections.is_empty());
+    assert!(engine.publish.capture_facts.history.selections.is_empty());
 }
 
 #[test]
 fn ordinary_selection_record_refuses_an_unprovable_generation() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
     let pid = std::process::id();
-    engine.views = vec![
+    engine.view_table.views = vec![
         crate::process::unprovable_process_view_for_test(binding.view, pid)
             .expect("a view with no retained start time or pidfd"),
     ];
@@ -363,8 +363,8 @@ fn ordinary_selection_record_refuses_an_unprovable_generation() {
         }),
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
     );
-    assert!(engine.capture_facts.history.selections.is_empty());
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.capture_facts.history.selections.is_empty());
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.reason
             == "a selection record failed binding, context, or process-generation attribution"
     }));
@@ -397,12 +397,12 @@ fn exited_selection_handoff_survives_predispatch_retry_without_recharge() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
     assert_eq!(session.counter_reads(), 3);
-    assert_eq!(engine.capture_facts.history.selections.len(), 1);
-    assert_eq!(engine.capture_facts.history.selections[0].count, 1);
-    assert!(engine.capture_facts.history.losses.values().any(|loss| {
+    assert_eq!(engine.publish.capture_facts.history.selections.len(), 1);
+    assert_eq!(engine.publish.capture_facts.history.selections[0].count, 1);
+    assert!(engine.publish.capture_facts.history.losses.values().any(|loss| {
         loss.reason == "a terminal selection result had no stable live table assessment"
     }));
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.reason
             == "the post-detach producer snapshot could not be read; the exact terminal batch remains queued"
     }));
@@ -478,7 +478,7 @@ fn start_failed_terminal_drain(
 fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
     let view = ProcessView::open(ProcessViewId(29), std::process::id()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
     engine.selection.selection_bindings.insert(
         1,
@@ -511,7 +511,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|candidate| candidate.id() == ProcessViewId(29))
     );
@@ -590,8 +590,8 @@ fn rejected_terminal_cleanup_leaves_both_batch_owners_unchanged() {
         let journal = engine.terminal_journal_for_test();
         let engine_batch = batch_state(engine.terminal.terminal_batch.as_ref());
         let registry = engine.loader_context_state_for_test(owner);
-        let skips = engine.counters.object_skips.clone();
-        let plan = engine.plan.clone();
+        let skips = engine.publish.counters.object_skips.clone();
+        let plan = engine.publish.plan.clone();
         let truncated = engine.capture_facts().discovery_truncated;
         let dispatched = engine.dispatched_loader_records();
 
@@ -629,8 +629,8 @@ fn rejected_terminal_cleanup_leaves_both_batch_owners_unchanged() {
             registry,
             "{case}"
         );
-        assert_eq!(engine.counters.object_skips, skips, "{case}");
-        assert_eq!(engine.plan, plan, "{case}");
+        assert_eq!(engine.publish.counters.object_skips, skips, "{case}");
+        assert_eq!(engine.publish.plan, plan, "{case}");
         assert_eq!(
             engine.capture_facts().discovery_truncated,
             truncated,
@@ -663,7 +663,7 @@ fn terminal_cleanup_consumes_once_then_retries_only_registry_removal() {
         dispatch_started: false,
         retry_used: true,
     });
-    let plan = engine.plan.clone();
+    let plan = engine.publish.plan.clone();
     let truncated = engine.capture_facts().discovery_truncated;
     let malformed = engine.malformed_discovery_for_test();
     let pending = engine.pending_discovery_records_for_test();
@@ -685,30 +685,30 @@ fn terminal_cleanup_consumes_once_then_retries_only_registry_removal() {
     );
     assert_eq!(engine.loader_context_state_for_test(owner), Some("live"));
     assert_eq!(engine.dispatched_loader_records(), 0);
-    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
     assert_eq!(
-        engine.counters.object_skips[0].subject,
+        engine.publish.counters.object_skips[0].subject,
         TERMINAL_DRAIN_SUBJECT
     );
     assert_eq!(
-        engine.counters.object_skips[0].reason,
+        engine.publish.counters.object_skips[0].reason,
         "the bounded terminal cleanup retry failed; its undispatched batch was discarded without replay"
     );
-    assert_eq!(engine.plan, plan);
+    assert_eq!(engine.publish.plan, plan);
     assert_eq!(engine.capture_facts().discovery_truncated, truncated);
     assert_eq!(engine.malformed_discovery_for_test(), malformed);
     assert_eq!(engine.pending_discovery_records_for_test(), pending);
 
     engine.tombstone_loader_context_for_test(owner);
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     engine.cleanup_started_terminal_journal().unwrap();
 
     assert_eq!(engine.terminal_journal_for_test(), None);
     assert!(engine.terminal_batch_for_test().is_none());
     assert_eq!(engine.loader_context_state_for_test(owner), None);
     assert_eq!(engine.dispatched_loader_records(), 0);
-    assert_eq!(engine.counters.object_skips, skips);
-    assert_eq!(engine.plan, plan);
+    assert_eq!(engine.publish.counters.object_skips, skips);
+    assert_eq!(engine.publish.plan, plan);
     assert_eq!(engine.capture_facts().discovery_truncated, truncated);
     assert_eq!(engine.malformed_discovery_for_test(), malformed);
     assert_eq!(engine.pending_discovery_records_for_test(), pending);
@@ -718,7 +718,7 @@ fn terminal_cleanup_consumes_once_then_retries_only_registry_removal() {
 fn generic_apply_and_replay_never_consume_the_retained_terminal_authority() {
     let pid = std::process::id();
     let (mut engine, owner) = Engine::retiring_loader_context(pid);
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let unrelated = LoaderContextId::from_case_id(9);
     let mut session = ScriptedSession::with_records([], 16);
     session.detach_exports = vec![terminal_export()];
@@ -797,14 +797,14 @@ fn a_terminal_drain_the_capture_retried_is_not_a_published_loss() {
         "the published reason is unchanged"
     );
     assert!(
-        engine.plan.skipped.contains(&announced),
+        engine.publish.plan.skipped.contains(&announced),
         "a failed drain announces its retry: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 
     // Still owed at capture end: the announcement is true and stands.
     engine.settle_terminal_drain();
-    assert!(engine.plan.skipped.contains(&announced));
+    assert!(engine.publish.plan.skipped.contains(&announced));
 
     session.dequeues.extend(
         [
@@ -818,12 +818,12 @@ fn a_terminal_drain_the_capture_retried_is_not_a_published_loss() {
 
     engine.settle_terminal_drain();
     assert!(
-        !engine.plan.skipped.contains(&announced),
+        !engine.publish.plan.skipped.contains(&announced),
         "a retry the capture proved leaves nothing tombstoned: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
-        !engine.counters.object_skips.contains(&announced),
+        !engine.publish.counters.object_skips.contains(&announced),
         "and nothing to rebuild the record from"
     );
 }
@@ -857,7 +857,7 @@ fn an_incomplete_terminal_drain_is_continued_and_dispatched_exactly_once() {
 
     engine
         .retire.retirement_intents
-        .insert(engine.views[0].id(), RetirementCause::ExecRefresh);
+        .insert(engine.view_table.views[0].id(), RetirementCause::ExecRefresh);
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert_eq!(

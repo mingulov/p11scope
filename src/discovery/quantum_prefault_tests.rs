@@ -27,7 +27,7 @@ fn quantum_deferral_records_dedupe_across_deferred_counts() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         2,
         "the second view admits once unblocked"
     );
@@ -37,6 +37,7 @@ fn quantum_deferral_records_dedupe_across_deferred_counts() {
     engine.scheduler.set_tick_quantum_ns_for_test(0);
     refresh_inventory_once(&mut engine);
     let filed = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -49,9 +50,10 @@ fn quantum_deferral_records_dedupe_across_deferred_counts() {
     assert_eq!(
         filed, 1,
         "one deferral record across both ticks: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let counted_variants = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -65,7 +67,7 @@ fn quantum_deferral_records_dedupe_across_deferred_counts() {
     assert_eq!(
         counted_variants, 0,
         "no counted variant of the quantum deferral survives: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -880,6 +882,7 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
     ]);
     let newest = |subject: &str, shape: DeferralShape| -> String {
         let rows: Vec<&Skipped> = engine
+            .publish
             .counters
             .object_skips
             .iter()

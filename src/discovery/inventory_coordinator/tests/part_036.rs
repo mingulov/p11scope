@@ -253,7 +253,7 @@ fn a_system_scope_tick_only_pin_proves_no_lifetime() {
         native.scene.attach_all(100, ScopeCustody::System);
         native.scene.project(7, 120);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         retire_then_exits(&mut native, &[450]);
         native.scene.source.spawn(7, 601);
@@ -745,7 +745,7 @@ fn a_system_scope_readable_post_proof_image_observes_the_exec() {
         native.scene.attach_all(100, ScopeCustody::System);
         native.scene.project(7, 120);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let record = native.scene.coordinator.adapter.record(caller).unwrap();
         assert_eq!(

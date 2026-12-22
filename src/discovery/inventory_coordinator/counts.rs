@@ -224,6 +224,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         use std::collections::HashSet;
         let hooks: HashSet<String> = self
             .engine
+            .inputs
             .hooks
             .names()
             .into_iter()

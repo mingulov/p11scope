@@ -537,7 +537,7 @@ fn assert_slots_target(engine: &Engine, allowed: &[&str], what: &str) {
 /// exact allocated set, insensitive to the prepared/attached distinction.
 fn minted_ids(engine: &Engine) -> BTreeSet<u16> {
     let mut ids = BTreeSet::new();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         ids.extend(
             engine
                 .loader_registry
@@ -737,7 +737,7 @@ fn suffix_tick_snapshot(engine: &Engine, head_pid: Option<u32>) -> SuffixTickSta
     let mut views = BTreeSet::new();
     let mut per_view = BTreeMap::new();
     let mut tombstoned = BTreeMap::new();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         if Some(view.pid()) == head_pid {
             continue;
         }
@@ -786,7 +786,7 @@ fn arm_outcome_failed(kind: ArmOutcomeKind) -> bool {
 /// what deferral defers).
 fn head_view_ids(engine: &Engine, head_pid: u32) -> Vec<ProcessViewId> {
     engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == head_pid)
         .map(|view| view.id())
@@ -816,7 +816,7 @@ fn head_viewless(engine: &Engine, head_pid: u32) -> bool {
 /// exactly one row names the head's deferral for the episode.
 fn unfinished_rows(engine: &Engine) -> usize {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {

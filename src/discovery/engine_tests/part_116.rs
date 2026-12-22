@@ -8,21 +8,21 @@ fn candidate_build_with_dropped_owner_files_no_omission_gap() {
     let (mut engine, victim, _healthy, victim_reconciled) =
         committed_two_provider_engine_with_pin_loss();
     let victim_view = victim_reconciled.scanned.view;
-    engine.views.retain(|view| view.id() != victim_view);
+    engine.view_table.views.retain(|view| view.id() != victim_view);
     assert!(
-        engine.views.iter().all(|view| view.id() != victim_view),
+        engine.view_table.views.iter().all(|view| view.id() != victim_view),
         "the victim's view is gone"
     );
     let raw_b = overlay_module(overlay_key(87));
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw_b], Vec::new())
         .expect("construction admits the degraded candidate");
     assert!(
         candidate.pinned.summary(victim).is_none(),
         "the victim stays pinless in the candidate"
     );
     let gaps: Vec<&str> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()
@@ -153,31 +153,31 @@ fn candidate_carry_with_pin_loss_refuses() {
     let healthy_rec = vec![setup_rec[1].clone()];
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_v, std::process::id()).unwrap());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_h, std::process::id()).unwrap());
-    engine.plan = plan::build_from_reconciled_modules(&[victim_finished, healthy_rec[0].clone()]);
-    engine.pinned = pins;
-    engine.modules = healthy_rec.clone();
+    engine.publish.plan = plan::build_from_reconciled_modules(&[victim_finished, healthy_rec[0].clone()]);
+    engine.publish.pinned = pins;
+    engine.publish.modules = healthy_rec.clone();
     engine
-        .modules
+        .publish.modules
         .insert(0, sole_table_module(key_v, view_v, id_v, true));
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     let victim_module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|m| m.object == id_v)
         .expect("the victim is planned")
         .clone();
     let victim_slots: Vec<_> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .filter(|slot| slot.module_ids == vec![victim_module.id])
@@ -190,7 +190,7 @@ fn candidate_carry_with_pin_loss_refuses() {
     assert!(
         victim_slots.iter().all(|slot| {
             engine
-                .plan
+                .publish.plan
                 .standard_layout_slots_for_test()
                 .contains(&slot.index)
         }),
@@ -201,10 +201,10 @@ fn candidate_carry_with_pin_loss_refuses() {
     // planned. A pinless rescan could never bind, so carry plus a
     // missing pin is reachable only as post-build staleness — and the
     // carried module was freshly bound, so both predicates refuse it.
-    engine.modules.clear();
+    engine.publish.modules.clear();
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             vec![victim_unfinished.scanned.clone(), raw_h],
             Vec::new(),
         )
@@ -222,21 +222,21 @@ fn candidate_carry_with_pin_loss_refuses() {
         candidate.plan.modules.iter().any(|m| m.object == id_v),
         "the carried victim stays in the candidate plan"
     );
-    engine.pinned.remove_pin_for_test(id_v);
+    engine.publish.pinned.remove_pin_for_test(id_v);
     assert!(
-        !candidate_identity_is_complete(&candidate.plan, &candidate.modules, &engine.pinned),
+        !candidate_identity_is_complete(&candidate.plan, &candidate.modules, &engine.publish.pinned),
         "the whole-candidate predicate refuses the carried pinless module"
     );
     assert!(
         !candidate_mutation_inputs_are_complete(
             &candidate.modules,
             &candidate.delta,
-            &engine.pinned
+            &engine.publish.pinned
         ),
         "the mutation-input predicate refuses the freshly bound pinless module"
     );
     let stale = LiveCandidate {
-        pinned: engine.pinned.clone(),
+        pinned: engine.publish.pinned.clone(),
         modules: candidate.modules.clone(),
         plan: candidate.plan.clone(),
         delta: plan::AttachDelta {
@@ -266,11 +266,11 @@ fn candidate_carry_with_pin_loss_refuses() {
         "the refusal names identity: {err:#}"
     );
     let kept: Vec<_> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .filter(|slot| {
-            slot.module_ids == vec![victim_module.id] && engine.plan.is_active(slot.index)
+            slot.module_ids == vec![victim_module.id] && engine.publish.plan.is_active(slot.index)
         })
         .collect();
     assert_eq!(kept.len(), 68, "refusal preserves the committed slots");
@@ -291,26 +291,26 @@ fn candidate_build_with_retired_owner_files_fail_closed_gap() {
         committed_two_provider_engine_with_pin_loss();
     let victim_view = victim_reconciled.scanned.view;
     engine
-        .pinned
+        .publish.pinned
         .retire_view_only_if_proven_gone(victim_view, RetirementProof::OperatorRemoval);
-    engine.views.retain(|view| view.id() != victim_view);
+    engine.view_table.views.retain(|view| view.id() != victim_view);
     let victim_key = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|m| m.object == victim)
         .expect("the victim stays planned")
         .key;
     assert!(
-        engine.pinned.raw_owner_views(&victim_key).is_empty(),
+        engine.publish.pinned.raw_owner_views(&victim_key).is_empty(),
         "retirement drops the raw view link"
     );
     let raw_b = overlay_module(overlay_key(87));
     engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw_b], Vec::new())
         .expect("construction admits the degraded candidate");
     let gaps: Vec<&str> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()
@@ -331,9 +331,9 @@ fn candidate_build_with_retired_owner_files_fail_closed_gap() {
 fn preflight_passes_pinless_plan_module() {
     let (engine, victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
     let candidate = LiveCandidate {
-        pinned: engine.pinned.clone(),
+        pinned: engine.publish.pinned.clone(),
         modules: Vec::new(),
-        plan: engine.plan.clone(),
+        plan: engine.publish.plan.clone(),
         delta: plan::AttachDelta {
             new: Vec::new(),
             replace: Vec::new(),
@@ -368,9 +368,9 @@ fn preflight_passes_pinless_plan_module() {
 fn fresh_module_without_pin_still_refuses_candidate() {
     let (engine, victim, _, victim_reconciled) = committed_two_provider_engine_with_pin_loss();
     let candidate = LiveCandidate {
-        pinned: engine.pinned.clone(),
+        pinned: engine.publish.pinned.clone(),
         modules: vec![victim_reconciled],
-        plan: engine.plan.clone(),
+        plan: engine.publish.plan.clone(),
         delta: plan::AttachDelta {
             new: Vec::new(),
             replace: Vec::new(),
@@ -406,11 +406,11 @@ fn fresh_module_without_pin_still_refuses_candidate() {
 #[test]
 fn candidate_apply_publishes_healthy_rows_plus_victim_gap() {
     let (mut engine, victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
-    let victim_path = engine.plan.modules[0].path.clone();
-    let healthy_id = engine.plan.modules[1].id;
+    let victim_path = engine.publish.plan.modules[0].path.clone();
+    let healthy_id = engine.publish.plan.modules[1].id;
     let raw_b = overlay_module(overlay_key(87));
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw_b], Vec::new())
         .expect("construction admits the degraded candidate");
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -419,7 +419,7 @@ fn candidate_apply_publishes_healthy_rows_plus_victim_gap() {
         .expect("the degraded candidate applies");
     engine.publish_batch_tail(false).unwrap();
     let ids: Vec<_> = engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .map(|module| module.id)
@@ -433,7 +433,7 @@ fn candidate_apply_publishes_healthy_rows_plus_victim_gap() {
         victim_path
     );
     let gaps: Vec<(&str, &str)> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()
@@ -446,11 +446,11 @@ fn candidate_apply_publishes_healthy_rows_plus_victim_gap() {
         "one exact gap names the omitted victim"
     );
     assert!(
-        engine.pinned.summary(victim).is_none(),
+        engine.publish.pinned.summary(victim).is_none(),
         "the victim never regained a pin through the apply"
     );
     assert!(
-        engine.pinned.summary(healthy).is_some(),
+        engine.publish.pinned.summary(healthy).is_some(),
         "the healthy pin is untouched"
     );
 }
@@ -480,7 +480,7 @@ fn drop_one_more_pass(
 
 fn published_inventory_pass_gaps(engine: &Engine) -> Vec<&Skipped> {
     engine
-        .plan
+        .publish.plan
         .skipped
         .iter()
         .filter(|skip| skip.subject == "live inventory pass")
@@ -501,7 +501,7 @@ fn repeated_drops_publish_exactly_one_fixed_gap() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     drop_one_more_pass(&mut engine, &mut session, pid, ERROR, true);
     let first: Vec<Skipped> = published_inventory_pass_gaps(&engine)
@@ -532,14 +532,14 @@ fn repeated_drops_publish_exactly_one_fixed_gap() {
         published.len(),
         1,
         "one published gap however many passes drop: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert_eq!(
         *published[0], first[0],
         "the published reason is never rewritten"
     );
     let internal: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live inventory pass")
@@ -567,7 +567,7 @@ fn drops_with_different_errors_share_the_one_fixed_gap() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     drop_one_more_pass(&mut engine, &mut session, pid, APPLY, true);
     let first: Vec<Skipped> = published_inventory_pass_gaps(&engine)
@@ -586,7 +586,7 @@ fn drops_with_different_errors_share_the_one_fixed_gap() {
         published.len(),
         1,
         "one published gap across error texts: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert_eq!(*published[0], first[0], "the first drop's text stays");
     child.close();
@@ -664,26 +664,26 @@ fn healthy_tick_resets_the_consecutive_drop_chain() {
 fn dropped_tail_does_not_count_toward_the_tick_drop_chain() {
     let (mut engine, _raw) = retained_publication_engine(213, 1);
     engine.publish_batch_tail(false).unwrap();
-    engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
+    engine.inputs.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
     engine.note_facts_mutated(); // Force the merge attempt the drop needs.
     engine
         .publish_batch_tail(false)
         .expect("a dropped tail still returns Ok");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live inventory pass"),
         "the tail drop is recorded: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(engine.newcomer.consecutive_dropped_passes, 0);
 }
 
 fn admission_gaps(engine: &Engine) -> Vec<&Skipped> {
     engine
-        .plan
+        .publish.plan
         .skipped
         .iter()
         .filter(|skip| skip.subject == "live process admission")
@@ -703,7 +703,7 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
     let (mut engine, dir) = engine_over_cgroup_naming(&[kept_pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let poison = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_parked(poison.pid());
@@ -732,16 +732,16 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
     for _round in 0..12 {
         apply_ordinary_batch(&mut engine, &mut session, vec![])
             .expect("a broken newcomer never aborts the capture");
-        if engine.views.iter().any(|view| view.pid() == healthy_pid) {
+        if engine.view_table.views.iter().any(|view| view.pid() == healthy_pid) {
             admitted = true;
             break;
         }
     }
-    let pids: Vec<_> = engine.views.iter().map(ProcessView::pid).collect();
+    let pids: Vec<_> = engine.view_table.views.iter().map(ProcessView::pid).collect();
     assert!(
         admitted,
         "the healthy late process is admitted despite the broken one: {pids:?} {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(pids.contains(&kept_pid), "{pids:?}");
     assert!(
@@ -751,12 +751,12 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
     for _round in 0..3 {
         apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     }
-    assert!(!engine.views.iter().any(|view| view.pid() == poison_pid));
+    assert!(!engine.view_table.views.iter().any(|view| view.pid() == poison_pid));
     assert_eq!(
         admission_gaps(&engine).len(),
         1,
         "one named gap for held-back processes: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
         engine.held_back_count_for_test() >= 1,
@@ -765,7 +765,7 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
     assert!(
         published_inventory_pass_gaps(&engine).is_empty(),
         "an isolated failure commits the pass instead of dropping it: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     let projected: Vec<_> = admission_gaps(&engine)
         .into_iter()
@@ -789,13 +789,13 @@ fn settled_engine_over(kept: u32) -> (Engine, tempfile::TempDir, ScriptedSession
     let (mut engine, dir) = engine_over_cgroup_naming(&[kept]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     (engine, dir, session)
 }
 
 fn view_pids(engine: &Engine) -> Vec<u32> {
-    engine.views.iter().map(ProcessView::pid).collect()
+    engine.view_table.views.iter().map(ProcessView::pid).collect()
 }
 
 /// The isolation path proper: a healthy and a broken newcomer arrive in
@@ -815,7 +815,7 @@ fn same_pass_isolation_admits_the_healthy_newcomer_and_holds_the_broken_one() {
     assert!(
         pids.contains(&healthy_pid),
         "the healthy newcomer commits in the failing pass: {pids:?} {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(!pids.contains(&poison_pid), "{pids:?}");
     assert_eq!(engine.held_back_strikes_for_test(poison_pid), Some(1));
@@ -825,12 +825,12 @@ fn same_pass_isolation_admits_the_healthy_newcomer_and_holds_the_broken_one() {
         admission_gaps(&engine).len(),
         1,
         "{:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
         published_inventory_pass_gaps(&engine).is_empty(),
         "{:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -861,7 +861,7 @@ fn held_back_process_is_retried_and_admitted_once_healthy() {
         admission_gaps(&engine).len(),
         1,
         "{:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert_eq!(
         engine.held_back_total_for_test(),

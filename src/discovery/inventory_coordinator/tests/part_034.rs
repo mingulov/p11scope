@@ -503,7 +503,7 @@ fn a_system_scope_retained_row_stays_unbound() {
     // entry probes attach to all processes and a reused pid may have
     // fired them. Only the engine scope differs from the bound twin.
     let (mut native, caller) = watched_native();
-    native.scene.coordinator.engine.scope = Scope::System;
+    native.scene.coordinator.engine.inputs.scope = Scope::System;
     native.scene.source.kill(7);
     let observed: BTreeSet<u32> = BTreeSet::new();
     let events = native.scene.coordinator.adapter.reconcile(
@@ -580,7 +580,7 @@ fn proven_system_native_shaped(
     native.scene.attach_all(100, ScopeCustody::System);
     native.scene.project(7, 120);
     native.scene.coordinator.commit_batch(false).unwrap();
-    native.scene.coordinator.engine.scope = Scope::System;
+    native.scene.coordinator.engine.inputs.scope = Scope::System;
     native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     (native, caller)
 }
@@ -681,7 +681,7 @@ fn hot_pid_system_native(generations: usize) -> (NativeScene, Vec<CallerId>) {
     native.scene.attach_all(100, ScopeCustody::System);
     let holders = admit_hot_pid(&mut native.scene, 7, generations);
     native.scene.coordinator.commit_batch(false).unwrap();
-    native.scene.coordinator.engine.scope = Scope::System;
+    native.scene.coordinator.engine.inputs.scope = Scope::System;
     native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     (native, holders)
 }

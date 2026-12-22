@@ -8,13 +8,13 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
     let capacity = p11scope_ebpf_common::MAX_SLOTS;
     let (mut engine, raw) = engine_admitting_overlay(70, capacity - 100);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(raw.view, std::process::id()).unwrap());
-    let view_id = engine.views[0].id();
+    let view_id = engine.view_table.views[0].id();
     let mut kept = raw.clone();
     kept.tables[0].entries = overlay_entries(&raw, first_offsets(capacity - 100 - 68));
     let new = with_endpoints(overlay_module(overlay_key(71)), 101);
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let mut new_pins = overlay_pins(&[(new.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut new_pins);
     let skipped = pins.absorb(new_pins);
@@ -24,11 +24,11 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
     let mut rebuilt = plan::build_from_reconciled_modules(&modules);
     assert_eq!(rebuilt.slots.len(), 2045);
     let binding_losses = engine
-        .capture_facts
-        .bind_plan_module_ids(&mut rebuilt, &modules, &engine.manifests, &pins)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut rebuilt, &modules, &engine.inputs.manifests, &pins)
         .unwrap();
     assert!(binding_losses.is_empty(), "{binding_losses:?}");
-    let mut plan = engine.plan.clone();
+    let mut plan = engine.publish.plan.clone();
     let delta = plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap_or_else(|error| {
@@ -73,24 +73,24 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
         )
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Accepted);
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         capacity as usize - 100 - 68
     );
     let new_object = engine
-        .pinned
+        .publish.pinned
         .id_for_scanned(&new, new.key, &new.path)
         .expect("the new module is pinned");
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .all(|slot| slot.object != new_object),
         "the new object owns no cell"
     );
-    let refusals: Vec<_> = engine.plan.refused_modules_typed().collect();
+    let refusals: Vec<_> = engine.publish.plan.refused_modules_typed().collect();
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     let (object, refused, kind) = refusals[0];
     assert_eq!(object, new_object);
@@ -102,14 +102,14 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
         "the refusal carries its counted demand: {}",
         refused.reason
     );
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
-    assert_eq!(engine.plan.modules_skipped[0].subject, new.path);
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.plan.modules_skipped[0].subject, new.path);
 }
 
 #[test]
 fn post_mutation_generation_loss_never_owns_the_cell_it_allocated() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    let accepted_owner = engine.plan.module_of_slot(0);
+    let accepted_owner = engine.publish.plan.module_of_slot(0);
     let candidate = peer_candidate(&mut engine, &modules);
     let mut session = ScriptedSession::losing_generation_at_attach(child.pid());
     let mut additions = true;
@@ -120,29 +120,29 @@ fn post_mutation_generation_loss_never_owns_the_cell_it_allocated() {
 
     assert!(!outcome.stale_views.is_empty(), "the generation was lost");
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "an allocated endpoint is never given back"
     );
-    assert!(!engine.plan.is_active(0));
-    assert!(!engine.plan.is_active(1));
+    assert!(!engine.publish.plan.is_active(0));
+    assert!(!engine.publish.plan.is_active(1));
     assert_eq!(
-        engine.plan.module_of_slot(1),
+        engine.publish.plan.module_of_slot(1),
         None,
         "a cell this candidate allocated but never got accepted owns nothing"
     );
     assert_eq!(
-        engine.plan.module_of_slot(0),
+        engine.publish.plan.module_of_slot(0),
         accepted_owner,
         "an owner already accepted before the candidate stays valid"
     );
-    assert_eq!(engine.plan.module_ambiguous, 0);
+    assert_eq!(engine.publish.plan.module_ambiguous, 0);
     assert_eq!(
-        engine.pinned.pinned().count(),
+        engine.publish.pinned.pinned().count(),
         0,
         "the stale view's live pins are cleaned"
     );
-    assert!(engine.modules.is_empty());
+    assert!(engine.publish.modules.is_empty());
     assert!(!additions);
     assert!(!outcome.required_complete());
 }
@@ -191,12 +191,12 @@ fn rebuild_report_recompletions_record_reactivation_for_siblings() {
     assert!(outcome.static_failures.is_empty());
     assert_eq!(engine.multi_rebuild_gaps(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
+        engine.publish.counters.object_skips.iter().any(|skip| skip.subject
             == "multi group rebuild"
             && skip.reason
                 == "one or more groups rebuilt; calls in flight across the rebuild window may pair entry and return across attachment generations"),
         "the rebuild window publishes pairing uncertainty: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -236,11 +236,11 @@ fn rebuild_report_failures_deactivate_and_record_loss() {
     );
     assert_eq!(engine.multi_rebuild_gaps(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(
+        engine.publish.counters.object_skips.iter().any(
             |skip| skip.subject == "multi group rebuild" && skip.reason.contains("deactivated")
         ),
         "failed survivors deactivate with a published reason: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -271,12 +271,12 @@ fn rebuild_report_for_unknown_slot_publishes_defensive_partial() {
     assert_eq!(engine.multi_rebuild_gaps(), 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("no plan entry")),
         "an unrecordable reactivation is never silent: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -292,7 +292,7 @@ fn empty_rebuild_report_is_a_no_op() {
     assert!(outcome.static_completions.is_empty());
     assert!(outcome.static_failures.is_empty());
     assert_eq!(engine.multi_rebuild_gaps(), 0);
-    assert!(engine.counters.object_skips.is_empty());
+    assert!(engine.publish.counters.object_skips.is_empty());
     assert!(plan.is_active(0) && plan.is_active(1));
 }
 
@@ -320,8 +320,8 @@ fn failed_attach_rebuild_report_reactivates_surviving_sibling() {
         .unwrap();
 
     assert_eq!(session.detached_slots, vec![0, 1]);
-    assert!(engine.plan.is_active(sibling));
-    assert!(!engine.plan.is_active(failing));
+    assert!(engine.publish.plan.is_active(sibling));
+    assert!(!engine.publish.plan.is_active(failing));
     assert!(
         outcome
             .static_completions
@@ -342,12 +342,12 @@ fn retired_slot_rebuild_report_reactivates_surviving_sibling() {
     engine
         .apply_candidate(&mut session, peer, &mut additions, false, &[])
         .unwrap();
-    assert!(engine.plan.is_active(0));
-    assert!(engine.plan.is_active(1));
+    assert!(engine.publish.plan.is_active(0));
+    assert!(engine.publish.plan.is_active(1));
     // A candidate without the peer retires slot 1; the detach reports the
     // group rebuild that reattached slot 0.
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), modules[..1].to_vec(), Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), modules[..1].to_vec(), Vec::new())
         .unwrap();
     assert_eq!(candidate.delta.retire.len(), 1);
     let mut session = ScriptedSession::default();
@@ -362,8 +362,8 @@ fn retired_slot_rebuild_report_reactivates_surviving_sibling() {
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .unwrap();
 
-    assert!(engine.plan.is_active(0));
-    assert!(!engine.plan.is_active(1));
+    assert!(engine.publish.plan.is_active(0));
+    assert!(!engine.publish.plan.is_active(1));
     assert!(
         outcome
             .static_completions
@@ -377,7 +377,7 @@ fn retired_slot_rebuild_report_reactivates_surviving_sibling() {
 #[test]
 fn generation_loss_cleanup_finishes_after_one_failed_detach() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    let accepted_owner = engine.plan.module_of_slot(0);
+    let accepted_owner = engine.publish.plan.module_of_slot(0);
     let candidate = peer_candidate(&mut engine, &modules);
     let mut session = ScriptedSession::losing_generation_at_attach(child.pid());
     session.fail_slot_detaches([false, false, true]);
@@ -395,21 +395,21 @@ fn generation_loss_cleanup_finishes_after_one_failed_detach() {
     assert_eq!(session.detached_slots[2], 2, "both endpoints were retired");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery detach"),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    assert_eq!(engine.plan.module_of_slot(1), None);
-    assert_eq!(engine.plan.module_of_slot(0), accepted_owner);
+    assert_eq!(engine.publish.plan.module_of_slot(1), None);
+    assert_eq!(engine.publish.plan.module_of_slot(0), accepted_owner);
     assert_eq!(
-        engine.pinned.pinned().count(),
+        engine.publish.pinned.pinned().count(),
         0,
         "cleanup finished past the detach failure"
     );
-    assert!(engine.modules.is_empty());
+    assert!(engine.publish.modules.is_empty());
     assert!(!additions);
     assert!(!outcome.required_complete());
 }
@@ -418,11 +418,11 @@ fn generation_loss_cleanup_finishes_after_one_failed_detach() {
 fn a_history_preparation_failure_never_enters_the_link_mutation() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
     let candidate = peer_candidate(&mut engine, &modules);
-    let plan = engine.plan.clone();
-    let pins = engine.pinned.pinned().count();
+    let plan = engine.publish.plan.clone();
+    let pins = engine.publish.pinned.pinned().count();
     // The accepted manifest history lost its source ordinals, so no
     // candidate of this Engine can publish provider history.
-    engine.manifest_ordinals.push(0);
+    engine.inputs.manifest_ordinals.push(0);
     let mut session = ScriptedSession::default();
     let mut additions = true;
 
@@ -439,8 +439,8 @@ fn a_history_preparation_failure_never_enters_the_link_mutation() {
         session.detached_slots.is_empty() && session.attached_slots.is_empty(),
         "the link-mutation closure was never entered"
     );
-    assert_eq!(engine.plan, plan, "the accepted plan is unchanged");
-    assert_eq!(engine.pinned.pinned().count(), pins);
+    assert_eq!(engine.publish.plan, plan, "the accepted plan is unchanged");
+    assert_eq!(engine.publish.pinned.pinned().count(), pins);
     assert!(additions, "a pre-mutation refusal keeps the additions gate");
     child.close();
 }
@@ -448,7 +448,7 @@ fn a_history_preparation_failure_never_enters_the_link_mutation() {
 #[test]
 fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
     let (child, mut engine, modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let candidate = peer_candidate(&mut engine, &modules);
     let mut session = ScriptedSession::losing_generation_at_attach(child.pid());
     let mut additions = true;
@@ -483,7 +483,7 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
     );
 
     let refused_candidate = engine
-        .live_candidate(engine.pinned.clone(), Vec::new(), Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), Vec::new(), Vec::new())
         .unwrap();
     let mut refusing = ScriptedSession::refusing_preflight();
     let refused = engine
@@ -509,17 +509,17 @@ fn a_post_mutation_retirement_is_not_an_accepted_candidate() {
 fn a_failed_start_returns_its_own_error_after_restoring_publication() {
     let (mut engine, _, _, _) = engine_with_overlay(58);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    let owner = engine.plan.module_of_slot(0);
+    let owner = engine.publish.plan.module_of_slot(0);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
 
     // A post-link rebuild has to re-derive this registry; restoration must
     // not depend on it, and must never speak over the original failure.
     engine
-        .capture_facts
+        .publish.capture_facts
         .module_keys
         .insert(plan::ModuleId(0), timing_key(0));
 
@@ -531,9 +531,9 @@ fn a_failed_start_returns_its_own_error_after_restoring_publication() {
         "late loader failure",
         "restoration must not obscure the original start failure"
     );
-    assert_eq!(engine.plan.module_of_slot(0), owner);
-    assert!(engine.capture_facts.staged.is_none());
-    assert_eq!(engine.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.plan.module_of_slot(0), owner);
+    assert!(engine.publish.capture_facts.staged.is_none());
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
 }
 
 #[test]

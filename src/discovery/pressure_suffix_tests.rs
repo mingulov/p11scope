@@ -49,9 +49,10 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     let mut engine = Engine::empty();
     let view_owned = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -71,6 +72,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
         .expect("scripted prepare");
     let view_head = ProcessViewId(1);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
 

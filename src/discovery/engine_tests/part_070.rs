@@ -16,14 +16,14 @@ fn spill_history_engine() -> (Engine, ScannedModule) {
     let mut engine = Engine::empty();
     let mut spill_pins = overlay_pins(&[(raw.key, OVERLAY_SHA, 1), (sidecar.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut spill_pins);
-    engine.pinned = spill_pins;
-    let (modules, skipped) = bind_scanned_modules(&[raw.clone(), sidecar], &mut engine.pinned);
+    engine.publish.pinned = spill_pins;
+    let (modules, skipped) = bind_scanned_modules(&[raw.clone(), sidecar], &mut engine.publish.pinned);
     assert!(skipped.is_empty());
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     (engine, raw)
@@ -32,18 +32,18 @@ fn spill_history_engine() -> (Engine, ScannedModule) {
 fn publish_fifth_table_live(engine: &mut Engine, mut raw: ScannedModule) {
     raw.tables[4].live_return = true;
     let sidecar = overlay_module(overlay_key(58));
-    let (modules, skipped) = bind_scanned_modules(&[raw, sidecar], &mut engine.pinned);
+    let (modules, skipped) = bind_scanned_modules(&[raw, sidecar], &mut engine.publish.pinned);
     assert!(skipped.is_empty());
     let mut rebuilt = plan::build_from_reconciled_modules(&modules);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut rebuilt, &modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut rebuilt, &modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .plan
+        .publish.plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap();
-    engine.modules = modules;
+    engine.publish.modules = modules;
     engine.publish_current_capture_facts().unwrap();
 }
 
@@ -59,22 +59,22 @@ fn publish_fifth_table_live(engine: &mut Engine, mut raw: ScannedModule) {
 #[test]
 fn whole_closure_module_settles_live_publication_without_spill() {
     let (mut engine, raw) = spill_history_engine();
-    assert_eq!(engine.plan.uncorroborated_candidates, 0);
-    assert_eq!(engine.discovery.uncorroborated_candidates, 0);
-    assert_eq!(engine.plan.slots.len(), 6);
+    assert_eq!(engine.publish.plan.uncorroborated_candidates, 0);
+    assert_eq!(engine.publish.discovery.uncorroborated_candidates, 0);
+    assert_eq!(engine.publish.plan.slots.len(), 6);
     let offset = raw.tables[4].file_offset;
     publish_fifth_table_live(&mut engine, raw);
-    assert_eq!(engine.plan.slots.len(), 6);
+    assert_eq!(engine.publish.plan.slots.len(), 6);
     assert_eq!(
-        engine.plan.uncorroborated_candidates, 0,
+        engine.publish.plan.uncorroborated_candidates, 0,
         "the live merge settles with no spill"
     );
     assert_eq!(
-        engine.discovery.uncorroborated_candidates, 0,
+        engine.publish.discovery.uncorroborated_candidates, 0,
         "lifetime evidence carries no spill that never happened"
     );
     let current = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .flat_map(|module| &module.tables)
@@ -93,14 +93,14 @@ fn public_linkage_reflects_later_live_publication() {
     let offset = raw.tables[4].file_offset;
     publish_fifth_table_live(&mut engine, raw);
     let current = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .flat_map(|module| &module.tables)
         .find(|table| table.file_offset == offset)
         .unwrap();
     let public = engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .flat_map(|module| &module.tables)
@@ -122,7 +122,7 @@ fn public_linkage_never_downgrades_after_proof_retires() {
     let offset = raw.tables[4].file_offset;
     publish_fifth_table_live(&mut engine, raw.clone());
     let public = engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .flat_map(|module| &module.tables)
@@ -131,7 +131,7 @@ fn public_linkage_never_downgrades_after_proof_retires() {
     assert_eq!(public.linkage, "live_return");
     republish_all_heuristic(&mut engine, raw);
     let public = engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .flat_map(|module| &module.tables)
@@ -145,18 +145,18 @@ fn public_linkage_never_downgrades_after_proof_retires() {
 
 fn republish_all_heuristic(engine: &mut Engine, raw: ScannedModule) {
     let sidecar = overlay_module(overlay_key(58));
-    let (modules, skipped) = bind_scanned_modules(&[raw, sidecar], &mut engine.pinned);
+    let (modules, skipped) = bind_scanned_modules(&[raw, sidecar], &mut engine.publish.pinned);
     assert!(skipped.is_empty());
     let mut rebuilt = plan::build_from_reconciled_modules(&modules);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut rebuilt, &modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut rebuilt, &modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .plan
+        .publish.plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap();
-    engine.modules = modules;
+    engine.publish.modules = modules;
     engine.publish_current_capture_facts().unwrap();
 }
 
@@ -331,9 +331,9 @@ fn e07_engine() -> Engine {
     let pid = std::process::id();
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 1;
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,
@@ -348,7 +348,7 @@ fn e07_loader_context(engine: &mut Engine, view: ProcessViewId) -> LoaderContext
     use scopekit_elf::SymbolFact;
 
     let view_ref = engine
-        .views
+        .view_table.views
         .iter()
         .find(|retained| retained.id() == view)
         .expect("the engine retains the view");
@@ -357,10 +357,10 @@ fn e07_loader_context(engine: &mut Engine, view: ProcessViewId) -> LoaderContext
     // Preflight only needs the loader id to resolve in the engine's pins.
     let loader_module = crate::discovery::identity::test_fixture::small_owned_module(view_ref);
     let loader_pins = pin_test_module(view_ref, &loader_module);
-    let absorb_skips = engine.pinned.absorb(loader_pins);
+    let absorb_skips = engine.publish.pinned.absorb(loader_pins);
     assert!(absorb_skips.is_empty(), "{absorb_skips:?}");
     let loader = engine
-        .pinned
+        .publish.pinned
         .id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
         .expect("the loader pin resolves");
     let prepared = engine
@@ -473,10 +473,10 @@ fn e07_request_slots(request: &[(u32, PinnedObjectId, u64)]) -> Vec<(u32, Pinned
 
 fn e07_active_targets(engine: &Engine) -> BTreeSet<(PinnedObjectId, u64)> {
     engine
-        .plan
+        .publish.plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index))
+        .filter(|slot| engine.publish.plan.is_active(slot.index))
         .map(|slot| (slot.object, slot.file_offset))
         .collect()
 }
@@ -485,10 +485,10 @@ fn e07_active_targets(engine: &Engine) -> BTreeSet<(PinnedObjectId, u64)> {
 /// set an attach request must submit verbatim.
 fn e07_active_slots(engine: &Engine) -> Vec<(u32, PinnedObjectId, u64)> {
     let mut slots: Vec<_> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index))
+        .filter(|slot| engine.publish.plan.is_active(slot.index))
         .map(|slot| (slot.index, slot.object, slot.file_offset))
         .collect();
     slots.sort_unstable();
@@ -538,8 +538,8 @@ fn e07_unchanged_complete_loader_rescan_retires_nothing() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -559,9 +559,9 @@ fn e07_unchanged_complete_loader_rescan_retires_nothing() {
 
     // A direct scan of the unchanged view is complete: verified absence.
     let (scan_result, _) = Engine::scan_retained_view(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -609,8 +609,8 @@ fn e07_saturated_table_cap_unchanged_rescan_retires_nothing() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -682,12 +682,12 @@ fn e07_saturated_table_cap_unchanged_rescan_retires_nothing() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("table decode ceiling")),
         "repeats are recognized, never refused: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -703,8 +703,8 @@ fn e07_incomplete_loader_rescan_retains_validated_endpoints() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -748,11 +748,11 @@ fn e07_incomplete_loader_rescan_retains_validated_endpoints() {
         "retention attaches nothing new"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip
+        engine.publish.counters.object_skips.iter().any(|skip| skip
             .reason
             .contains("capture discovery work ceiling reached")),
         "the stop stays explicit evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -766,8 +766,8 @@ fn e07_genuine_unmap_retires_on_a_complete_rescan() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -813,8 +813,8 @@ fn e07_changed_table_bytes_retire_stale_targets() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -844,11 +844,11 @@ fn e07_changed_table_bytes_retire_stale_targets() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("no function table was found")),
         "verified absence stays explicit: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

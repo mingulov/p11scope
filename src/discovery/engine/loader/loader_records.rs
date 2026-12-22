@@ -69,7 +69,12 @@ impl Engine {
             ));
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
+        let Some(position) = self
+            .view_table
+            .views
+            .iter()
+            .position(|view| view.pid() == pid)
+        else {
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),
@@ -97,18 +102,20 @@ impl Engine {
             ));
         };
         let loader = context.spec.loader;
-        let view_id = self.views[position].id();
+        let view_id = self.view_table.views[position].id();
         // Dispatch-time scan preparation (maps read/index/charge): failures
         // propagate typed to the batch record arm (`dispatch_one_queued_record`),
         // which owns the per-record settle (fail + generation check + counted
         // gap) exactly as before; only the channel is typed now.
-        let maps = Self::read_maps(&self.views[position], &mut self.budget).map_err(|error| {
-            classify_loader_step_error(
-                LoaderStep::Scan,
-                LoaderHelper::TargetRead,
-                format!("{error:#}"),
-            )
-        })?;
+        let maps = Self::read_maps(&self.view_table.views[position], &mut self.budget).map_err(
+            |error| {
+                classify_loader_step_error(
+                    LoaderStep::Scan,
+                    LoaderHelper::TargetRead,
+                    format!("{error:#}"),
+                )
+            },
+        )?;
         let index = index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| {
             classify_loader_step_error(
                 LoaderStep::Scan,
@@ -183,8 +190,13 @@ impl Engine {
         }
         // Loader-scoped: this record validates its own loader identity;
         // an unrelated pinned object changing elsewhere does not reject it.
-        if !self.pinned.check_object_unchanged(loader).unwrap_or(false)
+        if !self
+            .publish
+            .pinned
+            .check_object_unchanged(loader)
+            .unwrap_or(false)
             || self
+                .publish
                 .pinned
                 .summary(loader)
                 .is_none_or(|summary| summary.key != ObjectKey::of(mapping))
@@ -200,7 +212,7 @@ impl Engine {
             &mut self.loader_registry,
             terminal_owner,
             record,
-            self.views[position].id(),
+            self.view_table.views[position].id(),
             loader,
             mapping,
         );
@@ -380,7 +392,8 @@ impl Engine {
         self.loader_registry
             .context(context)
             .and_then(|context| {
-                self.views
+                self.view_table
+                    .views
                     .iter()
                     .find(|view| view.id() == context.spec.view)
             })

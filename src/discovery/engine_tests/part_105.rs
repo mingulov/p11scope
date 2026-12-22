@@ -3,7 +3,7 @@
 fn scanned_module_copy_is_exact() {
     let (child, engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    let mut source = engine.modules[0].scanned.clone();
+    let mut source = engine.publish.modules[0].scanned.clone();
     source
         .exports
         .extend(["extra-a".to_string(), "extra-b".to_string()]);
@@ -69,7 +69,7 @@ fn scanned_module_copy_is_exact() {
     // One cursor over two modules: it resets between rows.
     let mut cursor = ScannedModuleCopy::new();
     let mut rows = Vec::with_capacity(2);
-    for module in [&source, &engine.modules[0].scanned] {
+    for module in [&source, &engine.publish.modules[0].scanned] {
         let mut done = false;
         for _ in 0..100_000 {
             if cursor.step(module, &mut rows) {
@@ -81,7 +81,7 @@ fn scanned_module_copy_is_exact() {
     }
     assert_eq!(rows.len(), 2);
     assert_scanned_module_copy_is_exact(&rows[0], &source);
-    assert_scanned_module_copy_is_exact(&rows[1], &engine.modules[0].scanned);
+    assert_scanned_module_copy_is_exact(&rows[1], &engine.publish.modules[0].scanned);
     // The 4096 null-entry chunk rule: 5000 nulls cost exactly one step more
     // than 10 nulls with everything else identical.
     let mut few = source.clone();
@@ -181,7 +181,7 @@ fn scanned_module_copy_preserves_the_decode_stopped() {
 fn graph_case_with_exit(release: bool) -> CollectedFinishGraphCase {
     let mut case = CollectedFinishGraphCase::new(false);
     case.child.reap().unwrap();
-    assert_eq!(case.engine.views[0].original_exited(), Ok(true));
+    assert_eq!(case.engine.view_table.views[0].original_exited(), Ok(true));
     case.engine.update_counter_snapshot(&case.session).unwrap();
     case.engine.dispatch_lifecycle_record(
         &mut case.session,
@@ -250,8 +250,8 @@ fn attach_nonblocking_native_carrier(
     let (entered_sender, entered) = std::sync::mpsc::channel();
     let (returned_sender, returned) = std::sync::mpsc::channel();
     let retirement = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                 entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -322,8 +322,8 @@ fn collected_graph_revalidate_mismatch_retains_native_debt() {
     );
     // The real mutation between NativePoll credits.
     case.engine.settle_frame_deferrals_at_capture_end();
-    let revision = case.engine.pinned.revision();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let slots = case.engine.publish.plan.slots.clone();
     let charged = case.engine.graph.collected_test_pool.snapshot().charged_bytes;
     let outcome = case.service(1);
     assert!(outcome.pending);
@@ -338,8 +338,8 @@ fn collected_graph_revalidate_mismatch_retains_native_debt() {
         Some("native ownership uncertain")
     );
     assert!(!graph.installed, "no Install after a revalidate mismatch");
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.plan.slots, slots);
     assert_eq!(
         case.engine.graph.collected_test_pool.snapshot().charged_bytes,
         charged,
@@ -390,8 +390,8 @@ fn collected_graph_install_refuses_a_stale_epoch() {
         std::thread::yield_now();
     }
     assert!(reached, "Install before its first credit");
-    let revision = case.engine.pinned.revision();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let slots = case.engine.publish.plan.slots.clone();
     case.engine.note_graph_inputs_mutated();
     assert!(case.service(1).pending);
     let graph = case.engine.graph.collected_graph.as_ref().expect("boxed");
@@ -401,8 +401,8 @@ fn collected_graph_install_refuses_a_stale_epoch() {
         "a stale epoch must not install"
     );
     assert!(!graph.installed);
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.plan.slots, slots);
 }
 
 #[test]
@@ -450,7 +450,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     );
     assert_eq!(
         case.engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected native retirement")
@@ -505,7 +505,7 @@ fn collected_graph_prepare_error_cancels_preflight_and_returns_input() {
     );
     assert_eq!(
         case.engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected native retirement")
@@ -596,18 +596,18 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     // spins thousands of polls while a healthy worker closes.
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let mut child = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    let admission = engine.views[0].view_admission();
-    let original_slot = engine.plan.slots[0].clone();
-    let original_owner = engine.plan.module_of_slot(original_slot.index).unwrap();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let admission = engine.view_table.views[0].view_admission();
+    let original_slot = engine.publish.plan.slots[0].clone();
+    let original_owner = engine.publish.plan.module_of_slot(original_slot.index).unwrap();
     let release = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let gate = std::sync::Arc::clone(&release);
     let (entered_sender, entered) = std::sync::mpsc::channel();
     let (returned_sender, returned) = std::sync::mpsc::channel();
     let retirement = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                 entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -627,7 +627,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     let mut session = ScriptedSession::default();
     session.global_retirement = Some(std::cell::RefCell::new(retirement));
     child.reap().unwrap();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     engine.update_counter_snapshot(&session).unwrap();
     engine.dispatch_lifecycle_record(
         &mut session,
@@ -719,7 +719,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -773,7 +773,7 @@ fn collected_graph_wedged_native_poll_reaches_finite_incomplete_stop() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -828,7 +828,7 @@ fn collected_graph_slow_native_poll_closes_without_disclosure() {
         "a slow worker closes with no refusal"
     );
     assert!(
-        !case.engine.counters.object_skips.iter().any(|skip| {
+        !case.engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "global native retirement"
                 && skip.reason
                     == "original static ownership remains uncertain; replacement admission is blocked"

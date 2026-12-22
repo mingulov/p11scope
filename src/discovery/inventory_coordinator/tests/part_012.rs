@@ -645,7 +645,7 @@ fn cgroup_review_movement_during_retention_prevents_admission_and_targets() {
 fn cgroup_review_mixed_retention_move_keeps_the_other_valid_member() {
     use crate::discovery::inventory_attach_set::provider_read_test;
     let (fixture, moved, mut coordinator) = cgroup_provider_scene();
-    let provider = &coordinator.engine.module_hints[0];
+    let provider = &coordinator.engine.inputs.module_hints[0];
     let kept = spawn_cgroup_provider_child(fixture.path(), provider, "ready-second");
     let membership = fixture.path().join("cgroup.procs");
     std::fs::write(&membership, format!("{}\n{}\n", moved.id(), kept.id())).unwrap();

@@ -8,7 +8,7 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
     let hint = directory.path().join("unmapped-provider.so");
     std::fs::copy(executable, &hint).unwrap();
     let mut stopped = Engine::empty();
-    stopped.module_hints = vec![hint.clone()];
+    stopped.inputs.module_hints = vec![hint.clone()];
     stopped.budget.set_deadline(Some(0));
     let (proven_free, skipped) = stopped.probe_newcomer_provider_free(pid);
     eprintln!(
@@ -29,7 +29,7 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
     // A separate fresh capture exercises the healthy side; the stopped
     // capture above never renews its sticky allowance.
     let mut healthy = Engine::empty();
-    healthy.module_hints = vec![hint];
+    healthy.inputs.module_hints = vec![hint];
     let (proven_free, skipped) = healthy.probe_newcomer_provider_free(pid);
     eprintln!(
         "R56 direct healthy probe: proven_free={proven_free}, scans={}, io={}, stop={:?}, skips={}",
@@ -49,7 +49,7 @@ fn probationary_constructor_refusal_does_not_run_a_deep_scan() {
 #[test]
 fn pressure_zero_quantum_service_defers_and_refuses_once() {
     let mut fixture = RefreshFairnessFixture::new();
-    let retained_pid = fixture.engine.views[0].pid();
+    let retained_pid = fixture.engine.view_table.views[0].pid();
     fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(0);
     assert!(
@@ -103,11 +103,11 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
         fixture.engine.turnover.deep_scans, scans_before,
         "a zero quantum attempts no scan"
     );
-    assert_eq!(fixture.engine.discovery_truncated, 1);
+    assert_eq!(fixture.engine.intake.discovery_truncated, 1);
     assert_eq!(
         fixture
             .engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -136,7 +136,7 @@ fn pressure_zero_quantum_service_defers_and_refuses_once() {
         .drain_discovery_from(&mut session)
         .expect("a later pass with a working clock services the head");
     assert_eq!(
-        fixture.engine.discovery_truncated, 1,
+        fixture.engine.intake.discovery_truncated, 1,
         "later service never erases the dropped row"
     );
     assert!(
@@ -179,10 +179,10 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         0,
         "pause-owned batches run no service pass"
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
@@ -193,7 +193,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
 
     let (_fixture, mut tick_engine, _armed, _record, mut tick_session) = armed_seed_route(1);
     tick_engine.frame.frame_work_budget_ns = u64::MAX;
-    let tick_pid = tick_engine.views[0].pid();
+    let tick_pid = tick_engine.view_table.views[0].pid();
     assert!(tick_engine.request_refresh_consumed(tick_pid, Some(1_000)));
     for offset in 0..255u32 {
         assert!(
@@ -222,10 +222,10 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         1,
         "a tick runs no nested service pass for its leftovers"
     );
-    assert_eq!(tick_engine.discovery_truncated, 1);
+    assert_eq!(tick_engine.intake.discovery_truncated, 1);
     assert!(
         tick_engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
@@ -253,20 +253,20 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         "a spent frame runs no tick at all"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         2,
         "a spent frame parks the whole prefix untouched"
     );
     assert_eq!(
-        engine.pending_discovery_records[0].record.pid_tgid >> 32,
+        engine.intake.pending_discovery_records[0].record.pid_tgid >> 32,
         6_000_002u32 as u64
     );
     assert_eq!(
-        engine.pending_discovery_records[1].record.pid_tgid >> 32,
+        engine.intake.pending_discovery_records[1].record.pid_tgid >> 32,
         (FAKE_PID_FLOOR + 1) as u64
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "only the earlier refusal's loss; the deferral refuses nothing new"
     );
     engine.frame.frame_work_budget_ns = u64::MAX;
@@ -274,7 +274,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         .drain_discovery_from(&mut session)
         .expect("the next frame dispatches the deferred prefix");
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "the deferred prefix dispatched in order"
     );
     assert!(
@@ -282,7 +282,7 @@ fn pressure_guards_skip_service_for_pause_refresh_and_spent_frames() {
         "the deferred prefix was serviced, not dropped"
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "deferral kept the full service opportunity"
     );
 }
@@ -299,7 +299,7 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
     fn run_side(pressure: bool) -> (Engine, ScriptedSession) {
         let (_fixture, mut engine, _armed, loader_record, mut session) = armed_seed_route(1);
         engine.frame.frame_work_budget_ns = u64::MAX;
-        let pid = engine.views[0].pid();
+        let pid = engine.view_table.views[0].pid();
         let journal_owner = LoaderContextId::from_case_id(250);
         engine
             .open_terminal_journal(journal_owner, Vec::new())
@@ -344,11 +344,11 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
     let (pressured, pressured_session) = run_side(true);
     let (oracle, oracle_session) = run_side(false);
     assert_eq!(
-        pressured.discovery_truncated, oracle.discovery_truncated,
+        pressured.intake.discovery_truncated, oracle.intake.discovery_truncated,
         "pressure and oracle agree on loss"
     );
     assert_eq!(
-        pressured.discovery_truncated, 0,
+        pressured.intake.discovery_truncated, 0,
         "the serviceable batch drops nothing on either side"
     );
     assert_eq!(
@@ -371,8 +371,8 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
     assert_eq!(
         pressured
             .loader_registry
-            .ids_for_view(pressured.views[0].id()),
-        oracle.loader_registry.ids_for_view(oracle.views[0].id()),
+            .ids_for_view(pressured.view_table.views[0].id()),
+        oracle.loader_registry.ids_for_view(oracle.view_table.views[0].id()),
         "both sides retire and rearm the same context sequence"
     );
     // Both sides continue the synthetic journal, dispatch its selection
@@ -413,15 +413,15 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
             "{label} retains exactly the live request"
         );
         assert!(
-            engine.refresh_queue.contains_key(&engine.views[0].pid()),
+            engine.refresh_queue.contains_key(&engine.view_table.views[0].pid()),
             "{label} retains the live view's request"
         );
     }
     // Both sides renew the live request twice after the head, in order; the
     // absolute serials differ by the one extra request the pressure side
     // seeds (the unprotected entry its service pass completes).
-    let pressured_live = &pressured.refresh_queue[&pressured.views[0].pid()];
-    let oracle_live = &oracle.refresh_queue[&oracle.views[0].pid()];
+    let pressured_live = &pressured.refresh_queue[&pressured.view_table.views[0].pid()];
+    let oracle_live = &oracle.refresh_queue[&oracle.view_table.views[0].pid()];
     assert_eq!(
         (pressured_live.serial, pressured_live.first_seen_ns),
         (259, Some(1_000)),
@@ -456,8 +456,8 @@ fn pressure_preserves_loader_exec_and_terminal_order() {
             .collect()
     }
     assert_eq!(
-        normalized(&pressured.counters.object_skips),
-        normalized(&oracle.counters.object_skips),
+        normalized(&pressured.publish.counters.object_skips),
+        normalized(&oracle.publish.counters.object_skips),
         "every rejection is identical on both sides"
     );
 }
@@ -502,7 +502,7 @@ fn discovery_retained_prefix_dispatches_before_fresh_within_one_allowance() {
         )
         .expect("a full allowance still advances");
     assert!(records.is_empty());
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     assert_eq!(
         engine.pressure.pressure_service_passes,
         4096 - 256,
@@ -537,7 +537,7 @@ fn discovery_frame_collects_fresh_only_within_shared_allowance() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .extend((0..4000u32).map(|offset| {
             let mut head = exec_record_for(1_000_000 + offset);
             head.hook_ts_ns = u64::MAX;
@@ -564,10 +564,10 @@ fn discovery_frame_collects_fresh_only_within_shared_allowance() {
         "excess stays unread past the shared allowance"
     );
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "the whole allowance dispatched"
     );
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     assert!(
         engine.refresh_queue.is_empty(),
         "service plus the ordinary tick drains every request"
@@ -598,7 +598,7 @@ fn discovery_frame_reports_capacity_blocked_not_empty() {
     // frame reports blocked, never empty.
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .extend((0..4096u32).map(|offset| QueuedDiscoveryRecord {
             record: exec_record_for(1_000_000 + offset),
             terminal_owner: None,
@@ -619,7 +619,7 @@ fn discovery_frame_reports_capacity_blocked_not_empty() {
     // stopped at the allowance without observing the empty read.
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .extend((0..4000u32).map(|offset| QueuedDiscoveryRecord {
             record: exec_record_for(1_000_000 + offset),
             terminal_owner: None,
@@ -667,7 +667,7 @@ fn discovery_frame_reports_capacity_blocked_not_empty() {
 fn discovery_terminal_progress_survives_bounded_frames() {
     let (_fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -700,21 +700,21 @@ fn discovery_terminal_progress_survives_bounded_frames() {
 #[test]
 fn quiesced_discovery_overflow_publishes_unfinished_terminal_work() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     engine.note_quiesced_discovery_overflow();
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "unfinished terminal work fails strict lossless"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "terminal discovery quiescence"
                 && skip.reason.contains("at least one record still unread")),
         "the overflow publishes explicit unfinished evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -724,15 +724,15 @@ fn quiesced_discovery_overflow_publishes_unfinished_terminal_work() {
 #[test]
 fn terminal_discovery_failure_publishes_unfinished_terminal_work() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     engine.note_terminal_discovery_failure();
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "unfinished terminal work fails strict lossless"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "terminal discovery drain"
@@ -740,7 +740,7 @@ fn terminal_discovery_failure_publishes_unfinished_terminal_work() {
                     .reason
                     .contains("terminal discovery batch could not be published")),
         "the failure publishes explicit unfinished evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -757,7 +757,7 @@ fn terminal_events_drain_failure_files_live_loss_without_causal_timing() {
     assert_eq!(engine.timings.gap_ns(&timing), Some(10));
     engine.note_terminal_events_drain_failure();
     let gaps: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "terminal events drain")
@@ -766,7 +766,7 @@ fn terminal_events_drain_failure_files_live_loss_without_causal_timing() {
         gaps.len(),
         1,
         "the failure publishes its named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         gaps[0].reason,
@@ -791,7 +791,7 @@ fn terminal_original_root_drain_failure_files_live_loss_without_causal_timing() 
     assert_eq!(engine.timings.gap_ns(&timing), Some(10));
     engine.note_terminal_original_root_drain_failure();
     let gaps: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "terminal original-root drain")
@@ -800,7 +800,7 @@ fn terminal_original_root_drain_failure_files_live_loss_without_causal_timing() 
         gaps.len(),
         1,
         "the failure publishes its named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         gaps[0].reason,
@@ -825,7 +825,7 @@ fn stdout_unavailable_files_partial_gap_with_causal_timing_intact() {
     assert_eq!(engine.timings.gap_ns(&timing), Some(10));
     engine.note_stdout_unavailable();
     let gaps: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "capture stdout")
@@ -834,7 +834,7 @@ fn stdout_unavailable_files_partial_gap_with_causal_timing_intact() {
         gaps.len(),
         1,
         "the degradation publishes its named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         gaps[0].reason,
@@ -871,7 +871,7 @@ fn terminal_identity_check_failed_latches_provider_changed_with_one_gap() {
     );
     engine.note_terminal_identity_check_failed();
     let gaps: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "provider identity revalidation")
@@ -880,7 +880,7 @@ fn terminal_identity_check_failed_latches_provider_changed_with_one_gap() {
         gaps.len(),
         1,
         "a repeated failure files no duplicate gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         gaps[0].reason,

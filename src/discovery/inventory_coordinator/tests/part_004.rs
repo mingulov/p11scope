@@ -415,14 +415,14 @@ fn commit_revalidates_after_prepare_and_refuses_changed_images() {
     // Asynchronous gap: the image changes after preparation. I3
     // revalidates at commit and refuses; existing claims are retained.
     guard.exact.set(false);
-    let modules_before = coordinator.engine.modules.len();
+    let modules_before = coordinator.engine.publish.modules.len();
     assert!(
         coordinator
             .engine
             .commit_inventory_reconciliation(prepared, &mut guard)
             .is_err()
     );
-    assert_eq!(coordinator.engine.modules.len(), modules_before);
+    assert_eq!(coordinator.engine.publish.modules.len(), modules_before);
     assert_eq!(
         coordinator
             .engine

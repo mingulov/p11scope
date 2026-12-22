@@ -11,8 +11,8 @@ fn e07_deleted_provider_file_retires_safely_with_evidence() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -41,7 +41,7 @@ fn e07_deleted_provider_file_retires_safely_with_evidence() {
         "unavailable identity retires"
     );
     assert!(
-        !engine.counters.object_skips.is_empty(),
+        !engine.publish.counters.object_skips.is_empty(),
         "the refusal stays explicit evidence"
     );
 }
@@ -58,8 +58,8 @@ fn e07_incomplete_rescan_over_replaced_files_does_not_retain() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -114,8 +114,8 @@ fn e07_same_files_with_changed_pins_replaces_stale_identity() {
 
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -138,7 +138,7 @@ fn e07_same_files_with_changed_pins_replaces_stale_identity() {
         "pins validate before the rewrite"
     );
     let key = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the provider module is retained before the rewrite")
@@ -174,7 +174,7 @@ fn e07_same_files_with_changed_pins_replaces_stale_identity() {
         &mut pending,
     );
     assert!(
-        engine.pinned.check_unchanged().unwrap(),
+        engine.publish.pinned.check_unchanged().unwrap(),
         "replaced pins validate; stale identity must retire, not be retained"
     );
     let after = e07_active_targets(&engine);
@@ -183,7 +183,7 @@ fn e07_same_files_with_changed_pins_replaces_stale_identity() {
         "no stale target stays active: before={before:?} after={after:?}"
     );
     assert!(
-        engine.pinned.rejects(key),
+        engine.publish.pinned.rejects(key),
         "the rewritten key fails closed through the collision path"
     );
 }
@@ -202,8 +202,8 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -222,7 +222,7 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
         "the provider is attached before the rename"
     );
     let key = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the provider module is retained before the rename")
@@ -231,7 +231,7 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
 
     let renamed = provider.path.with_extension("renamed.so");
     std::fs::rename(&provider.path, &renamed).unwrap();
-    engine.module_hints = vec![renamed.clone()];
+    engine.inputs.module_hints = vec![renamed.clone()];
     assert!(
         !engine.view_pins_unchanged(view_id),
         "a rename bumps ctime, so pins fail revalidation"
@@ -245,7 +245,7 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
         &mut pending,
     );
     let view_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view == view_id)
         .collect();
@@ -259,11 +259,11 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
         "no stale target stays active: before={before:?} after={after:?}"
     );
     assert!(
-        engine.pinned.rejects(key),
+        engine.publish.pinned.rejects(key),
         "the same-digest divergence fails closed through the collision path"
     );
     assert!(
-        engine.pinned.check_unchanged().unwrap(),
+        engine.publish.pinned.check_unchanged().unwrap(),
         "replaced pins validate; stale identity must retire, not be retained"
     );
 }
@@ -280,8 +280,8 @@ fn e07_complete_rescan_with_retargeted_table_retires_stale_targets() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -296,7 +296,7 @@ fn e07_complete_rescan_with_retargeted_table_retires_stale_targets() {
     );
     let before = e07_active_targets(&engine);
     assert!(!before.is_empty(), "the planted table is covered");
-    let indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
+    let indices: Vec<u32> = engine.publish.plan.slots.iter().map(|slot| slot.index).collect();
     let before_slots = e07_active_slots(&engine);
 
     provider.retarget_table(provider.second_bootstrap);
@@ -391,8 +391,8 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -408,7 +408,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     let before = e07_active_targets(&engine);
     assert!(!before.is_empty(), "the planted table is covered");
     let module_id = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the provider module is retained")
@@ -423,7 +423,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     // dependency's real file. Its own pins still validate (a distinct,
     // unchanged held file), but a fresh observation of the provider no
     // longer merges into it.
-    engine.pinned.overwrite_test_entry(module_id, dep_id);
+    engine.publish.pinned.overwrite_test_entry(module_id, dep_id);
     assert!(
         engine.view_pins_unchanged(view_id),
         "the spliced held files still validate"
@@ -432,9 +432,9 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     // The contradiction precondition, through the real proof: fresh pins
     // for the current observation do not reprove the retained identities.
     let (scan_result, _) = Engine::scan_retained_view(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -445,7 +445,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_module() {
     );
     let (found, fresh_pins, _) = scan_result.expect("the view still scans");
     assert!(
-        !engine.pinned.fresh_pins_reprove(&fresh_pins, &found),
+        !engine.publish.pinned.fresh_pins_reprove(&fresh_pins, &found),
         "the fresh observation disproves the retained module"
     );
 
@@ -486,8 +486,8 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -503,7 +503,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     let before = e07_active_targets(&engine);
     assert!(!before.is_empty(), "the planted table is covered");
     let module_id = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the provider module is retained")
@@ -517,16 +517,16 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     // Craft the dependency collision: the retained dependency ID now
     // holds the provider's real file, while the owning module is
     // untouched and still reproves.
-    engine.pinned.overwrite_test_entry(dep_id, module_id);
+    engine.publish.pinned.overwrite_test_entry(dep_id, module_id);
     assert!(
         engine.view_pins_unchanged(view_id),
         "the spliced held files still validate"
     );
 
     let (scan_result, _) = Engine::scan_retained_view(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -537,7 +537,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     );
     let (found, fresh_pins, _) = scan_result.expect("the view still scans");
     assert!(
-        !engine.pinned.fresh_pins_reprove(&fresh_pins, &found),
+        !engine.publish.pinned.fresh_pins_reprove(&fresh_pins, &found),
         "the fresh observation disproves the retained dependency"
     );
 
@@ -558,7 +558,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     let (_, retained_offset) = before.iter().next().copied().expect("one covered target");
     assert!(
         !engine
-            .pinned
+            .publish.pinned
             .exports_for(dep_id)
             .iter()
             .any(|(_, offset)| *offset == retained_offset),
@@ -566,7 +566,7 @@ fn e07_incomplete_rescan_refuses_facts_for_disproved_dependency() {
     );
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .function_starts_for(dep_id)
             .binary_search(&retained_offset)
             .is_err(),
@@ -591,8 +591,8 @@ fn e07_incomplete_rescan_with_agreeing_pins_retains() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -645,8 +645,8 @@ fn e07_incomplete_rescan_unions_agreed_fresh_facts() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -697,8 +697,8 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -714,14 +714,14 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
     let objects: Vec<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view == view_id)
         .map(|module| module.object)
         .collect();
-    let slots = engine.plan.slots.len();
+    let slots = engine.publish.plan.slots.len();
     assert!(slots > 0, "a late load must plan slots");
-    let indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
+    let indices: Vec<u32> = engine.publish.plan.slots.iter().map(|slot| slot.index).collect();
 
     e07_rescan_with_mode(
         &mut engine,
@@ -737,7 +737,7 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
         "a metadata announcement retires nothing"
     );
     let round_objects: Vec<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view == view_id)
         .map(|module| module.object)
@@ -747,11 +747,11 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
         "dependency IDs stay stable across metadata"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots,
         "no slot rows across a metadata announcement"
     );
-    let round_indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
+    let round_indices: Vec<u32> = engine.publish.plan.slots.iter().map(|slot| slot.index).collect();
     assert_eq!(round_indices, indices, "slot indices stay stable");
     assert!(
         session
@@ -777,7 +777,7 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
         "the follow-up memory scan finds the same coverage"
     );
     let round_objects: Vec<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view == view_id)
         .map(|module| module.object)
@@ -787,7 +787,7 @@ fn e07_metadata_only_rescan_preserves_validated_endpoints() {
         "dependency IDs stay stable across the round trip"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots,
         "no slot rows across the round trip"
     );

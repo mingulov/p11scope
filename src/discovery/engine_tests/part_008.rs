@@ -6,8 +6,8 @@
 fn stable_same_file_load_count_resolves_benignly() {
     let (_fixture, mut engine, _context, _record, session) = armed_seed_route(1);
     engine.update_counter_snapshot(&session).unwrap();
-    let view = engine.views[0].id();
-    let mount_namespace = engine.views[0].mount_namespace();
+    let view = engine.view_table.views[0].id();
+    let mount_namespace = engine.view_table.views[0].mount_namespace();
     let module = ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,
@@ -54,8 +54,8 @@ fn stable_same_file_load_count_resolves_benignly() {
 fn incomplete_loader_record_scan_keeps_its_hit_unresolved() {
     let (_fixture, mut engine, _context, _record, session) = armed_seed_route(1);
     engine.update_counter_snapshot(&session).unwrap();
-    let view = engine.views[0].id();
-    let mount_namespace = engine.views[0].mount_namespace();
+    let view = engine.view_table.views[0].id();
+    let mount_namespace = engine.view_table.views[0].mount_namespace();
     let module = ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,
@@ -110,7 +110,7 @@ fn incomplete_record_scan_keeps_its_hit_unresolved_through_dispatch() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "vacuous unless the scan still observes the retained provider"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -128,15 +128,15 @@ fn incomplete_record_scan_keeps_its_hit_unresolved_through_dispatch() {
 #[test]
 fn pause_owned_batch_loader_record_exonerates_through_real_marking() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
-    engine.modules.clear();
+    engine.publish.modules.clear();
     record.announced_count = 0;
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.set_pause_owned_batch(true);
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     engine.set_pause_owned_batch(false);
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert!(
@@ -158,13 +158,13 @@ fn pause_owned_batch_loader_record_exonerates_through_real_marking() {
 #[test]
 fn ordinary_batch_loader_record_marks_its_view_unpaused() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
-    engine.modules.clear();
+    engine.publish.modules.clear();
     record.announced_count = 0;
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert!(
@@ -196,19 +196,19 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     assert_eq!(engine.discovery_deferrals(), 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery frame"),
         "a deferral is not a loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery frame"),
@@ -236,12 +236,12 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery frame"),
         "terminal-completed deferred work lost nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Work still deferred when the capture ends — never completed by the
     // terminal drain — is a loss, published exactly once.
@@ -257,7 +257,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -266,7 +266,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
             .count(),
         1,
         "unfinished deferred work publishes exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -290,12 +290,12 @@ fn a_live_frame_defers_its_work_once_the_capture_is_interrupted() {
     assert_eq!(engine.discovery_deferrals(), 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery frame"),
         "an operator-stop deferral is not a loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -338,7 +338,7 @@ fn one_live_frame_applies_many_quanta_in_ring_order() {
         .collect();
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(session.dequeues.is_empty(), "the frame drained the backlog");
-    assert_eq!(engine.malformed_discovery, backlog as u64);
+    assert_eq!(engine.intake.malformed_discovery, backlog as u64);
     let mut session = ScriptedSession::default();
     let beyond = LIVE_DISCOVERY_FRAME_QUANTA * LIVE_DISCOVERY_DRAIN_QUANTUM + 5;
     session.dequeues = (0..beyond)
@@ -358,7 +358,7 @@ fn capture_start_stages_the_discovery_ring_between_armed_views() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();
     let (fatal, _) = engine.arm_initial_views(
         &mut session,
@@ -381,9 +381,9 @@ fn shared_scope_capture_starts_when_every_module_is_refused() {
     let (cgroup, _dir) = engine_over_cgroup_naming(&[]);
     assert_eq!(cgroup.admission_scope(), plan::AdmissionScope::Shared);
     let mut system = Engine::empty();
-    system.scope = Scope::System;
+    system.inputs.scope = Scope::System;
     assert_eq!(system.admission_scope(), plan::AdmissionScope::Shared);
-    system.module_hints = vec!["/usr/lib/softhsm/libsofthsm2.so".into()];
+    system.inputs.module_hints = vec!["/usr/lib/softhsm/libsofthsm2.so".into()];
     assert_eq!(system.admission_scope(), plan::AdmissionScope::Named);
     assert_eq!(
         Engine::empty().admission_scope(),
@@ -449,9 +449,9 @@ fn named_capture_starts_beside_an_unpublished_closure_alone() {
     let mut pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut pins);
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let closure_object = modules[0].object;
     let mut counters = DiscoveryCounters::default();
@@ -459,7 +459,7 @@ fn named_capture_starts_beside_an_unpublished_closure_alone() {
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -490,18 +490,18 @@ fn named_capture_starts_beside_an_unpublished_closure_alone() {
         gap.reason
     );
     assert_eq!(
-        evidence_verdict(&plan, &engine.pinned, &counters).completeness,
+        evidence_verdict(&plan, &engine.publish.pinned, &counters).completeness,
         "PARTIAL",
         "the named gap forces PARTIAL"
     );
-    engine.plan = plan;
-    engine.modules = modules;
-    engine.counters = counters;
+    engine.publish.plan = plan;
+    engine.publish.modules = modules;
+    engine.publish.counters = counters;
     // The process loads a provider below the proxy: a later live rebuild
     // admits it whole, and the closure stays at zero slots.
     let mut provider = overlay_module(overlay_key(58));
     provider.tables[0].entries = overlay_entries(&provider, first_offsets(68));
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let mut provider_pins = overlay_pins(&[(provider.key, "c3a91d07", 1)]);
     own_all_raws(&mut provider_pins);
     let skipped = candidate_pins.absorb(provider_pins);
@@ -615,18 +615,18 @@ fn capture_facts_keep_a_manifest_only_capacity_refusal() {
     let manifest_pins = pin_as_manifest_object(&path);
     retarget_to_pins(&mut manifest, &[], &PinnedObjects::empty(), &manifest_pins);
     let (mut engine, _, _, _) = engine_with_overlay(55);
-    assert!(engine.pinned.absorb(manifest_pins).is_empty());
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    assert!(engine.publish.pinned.absorb(manifest_pins).is_empty());
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     let mut counters = DiscoveryCounters::default();
-    engine.plan = build_current_plan(
-        &engine.modules,
-        &engine.manifests,
+    engine.publish.plan = build_current_plan(
+        &engine.publish.modules,
+        &engine.inputs.manifests,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut engine
-            .capture_facts
+            .publish.capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
         &BTreeSet::new(),
@@ -638,26 +638,26 @@ fn capture_facts_keep_a_manifest_only_capacity_refusal() {
         p11scope_ebpf_common::MAX_SLOTS,
     )
     .unwrap();
-    engine.counters = counters;
+    engine.publish.counters = counters;
     engine
-        .capture_facts
+        .publish.capture_facts
         .bind_plan_module_ids(
-            &mut engine.plan,
-            &engine.modules,
-            &engine.manifests,
-            &engine.pinned,
+            &mut engine.publish.plan,
+            &engine.publish.modules,
+            &engine.inputs.manifests,
+            &engine.publish.pinned,
         )
         .unwrap();
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.plan.entries_seen,
+        engine.publish.plan.entries_seen,
         p11scope_ebpf_common::MAX_SLOTS as usize + 2
     );
-    assert_eq!(engine.plan.slots.len(), 1);
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
-    assert_eq!(engine.discovery.modules_skipped.len(), 1);
-    assert_eq!(engine.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.plan.slots.len(), 1);
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.discovery.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
 }
 
 /// The overlay provider's table listing one `C_Sign` entry at each of
@@ -695,15 +695,15 @@ fn engine_admitting_overlay(minor: u64, admitted: u32) -> (Engine, ScannedModule
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&raw), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.active_slot_count(), admitted as usize);
+    assert_eq!(engine.publish.plan.active_slot_count(), admitted as usize);
     (engine, raw)
 }
 fn publication_operation_counts(engine: &Engine) -> (u64, u64) {
@@ -720,7 +720,7 @@ fn publication_operation_counts(engine: &Engine) -> (u64, u64) {
 fn retained_publication_engine(minor: u64, admitted: u32) -> (Engine, ScannedModule) {
     let (mut engine, raw) = engine_admitting_overlay(minor, admitted);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(raw.view, std::process::id()).unwrap());
     (engine, raw)
 }
@@ -728,10 +728,10 @@ fn apply_publication_candidate(engine: &mut Engine, raw: &ScannedModule) -> Appl
     // Synthetic entries use fake offsets; prove them so the strict live bind
     // accepts this candidate the way the test intends.
     engine
-        .pinned
+        .publish.pinned
         .prove_scanned_entries_for_test(std::slice::from_ref(raw));
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw.clone()], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw.clone()], Vec::new())
         .unwrap();
     let mut additions_allowed = true;
     let outcome = engine
@@ -759,21 +759,21 @@ fn candidate_publication_is_not_repeated_by_unchanged_batch_tail() {
         outcome.changed,
         "consumers still resynchronize after growth"
     );
-    assert_eq!(engine.discovery.modules.len(), 1);
-    assert_eq!(engine.plan.active_slot_count(), 2);
-    assert_eq!(engine.plan.entries_seen, 2);
-    assert_eq!(engine.capture_facts.history.decoded.len(), 2);
-    assert!(engine.plan.skipped.iter().any(|skip| {
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.plan.active_slot_count(), 2);
+    assert_eq!(engine.publish.plan.entries_seen, 2);
+    assert_eq!(engine.publish.capture_facts.history.decoded.len(), 2);
+    assert!(engine.publish.plan.skipped.iter().any(|skip| {
         skip.subject == "publication control" && skip.reason == "an earlier observed discovery gap"
     }));
     let published = publication_operation_counts(&engine);
     assert_eq!(published, (before.0 + 1, before.1 + 1));
-    let discovery = serde_json::to_value(&engine.discovery).unwrap();
-    let plan = engine.plan.clone();
+    let discovery = serde_json::to_value(&engine.publish.discovery).unwrap();
+    let plan = engine.publish.plan.clone();
     engine.publish_batch_tail(outcome.changed).unwrap();
     assert_eq!(publication_operation_counts(&engine), published);
-    assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
-    assert_eq!(engine.plan, plan);
+    assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), discovery);
+    assert_eq!(engine.publish.plan, plan);
     assert!(outcome.changed);
     assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 }
@@ -797,16 +797,16 @@ fn merge_assigns_occurrence_indices_in_sorted_key_order() {
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&raw), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     let targets: Vec<(String, u64, usize)> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .decoded
         .iter()

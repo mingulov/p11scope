@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let mut engine = Engine::empty();
-    engine.module_hints = providers[..CAP].to_vec();
+    engine.inputs.module_hints = providers[..CAP].to_vec();
     engine.set_table_cap_for_test(CAP);
     let tick_start = 1_000_000u64;
     engine
@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
     for (view, _modules, pins) in new_views {
         views.insert(view.id());
         engine.retain_view_id(view.id()).unwrap();
-        engine.views.push(view);
+        engine.view_table.views.push(view);
         staged_pins.push(pins);
     }
 
@@ -202,11 +202,11 @@ int main(int argc, char **argv) {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    engine.module_hints.push(providers[CAP].clone());
+    engine.inputs.module_hints.push(providers[CAP].clone());
     // The F1 shape: the view stays retained but its scan state is
     // dropped, so the rescan below faces a full candidate (including
     // the late provider) instead of revalidating retained modules.
-    engine.scan_inputs.clear();
+    engine.view_table.scan_inputs.clear();
     engine
         .scheduler
         .begin_deep_scan_tick(crate::attach::monotonic_ns());
@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
         "over-cap demand must defer or the cap assertions are vacuous"
     );
     let engine_gaps = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason.contains("library-handle budget exhausted"))
@@ -249,7 +249,7 @@ int main(int argc, char **argv) {
 #[test]
 fn loader_arm_failure_on_a_group_in_final_exit_files_no_loader_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.set_final_exit_for_test(view);
     engine.loader.fail_next_loader_locate_for_test = true;
     let mut additions_allowed = true;
@@ -266,17 +266,17 @@ fn loader_arm_failure_on_a_group_in_final_exit_files_no_loader_gap() {
     assert_eq!(
         aggregate.strategies.unavailable, 0,
         "an ending group files no unbound context: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(aggregate.dlopen_timing.none, 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live loader arming"),
         "an ending group files no arming gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -300,12 +300,12 @@ fn loader_arm_failure_on_a_live_group_still_files_the_loader_gap() {
     assert_eq!(aggregate.strategies.unavailable, 1);
     assert_eq!(aggregate.dlopen_timing.none, 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader arming"
                 && skip.reason == "No such file or directory (os error 2)"
         }),
         "a live group's failed arm keeps its gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -315,8 +315,8 @@ fn loader_arm_failure_on_a_live_group_still_files_the_loader_gap() {
 #[test]
 fn export_attach_without_context_on_a_group_in_final_exit_files_no_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     engine.set_final_exit_for_test(view);
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     child.close();
@@ -324,12 +324,12 @@ fn export_attach_without_context_on_a_group_in_final_exit_files_no_gap() {
     assert_eq!(outcome, (false, true, false, false));
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -338,19 +338,19 @@ fn export_attach_without_context_on_a_group_in_final_exit_files_no_gap() {
 #[test]
 fn export_attach_without_context_on_a_live_group_still_files_the_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     child.close();
 
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -360,9 +360,9 @@ fn export_attach_without_context_on_a_live_group_still_files_the_gap() {
 #[test]
 fn export_attach_with_unmarked_queued_refresh_files_the_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(engine.refresh_queue.is_empty());
     assert!(
         engine.request_refresh(pid, crate::attach::monotonic_ns()),
@@ -379,12 +379,12 @@ fn export_attach_with_unmarked_queued_refresh_files_the_gap() {
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -395,9 +395,9 @@ fn export_attach_with_two_attached_contexts_still_files_the_gap() {
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
             view,
@@ -431,12 +431,12 @@ fn export_attach_with_two_attached_contexts_still_files_the_gap() {
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -447,9 +447,9 @@ fn export_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let spec = LoaderContextSpec {
         view,
         loader: PinnedObjectId(9),
@@ -480,12 +480,12 @@ fn export_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -494,9 +494,9 @@ fn export_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
 #[test]
 fn export_attach_with_foreign_deferred_mark_files_the_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(
         engine.request_refresh(pid, crate::attach::monotonic_ns()),
         "a refresh queues"
@@ -507,12 +507,12 @@ fn export_attach_with_foreign_deferred_mark_files_the_gap() {
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -524,9 +524,9 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(
         engine.request_refresh(pid, crate::attach::monotonic_ns()),
         "the deferred arm's re-arm request queues"
@@ -536,12 +536,12 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
     assert_eq!(outcome, (false, false, true, false));
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "the retry files nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The re-arm lands next pass: one context attaches and the fresh arm
     // attempt consumes the mark.
@@ -578,12 +578,12 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
     // (Unrelated attach skips from the fake fixture pins, e.g. ELF
     // segment checks, are pinned by their own tests, not here.)
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "no no-context gap across retry plus attach: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -598,17 +598,17 @@ fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "precondition: the transient filed its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The arm lands on a later pass: one attached context, exports attach.
     let spec = LoaderContextSpec {
@@ -639,20 +639,20 @@ fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the landed retry withdraws its row at capture end: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.plan.skipped.iter().any(|skip| {
+        !engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the plan row withdraws with the counter row: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -667,8 +667,8 @@ fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
 
     const LATE_REASON: &str = "a refreshed provider attached late under its loader context; calls made before the attach were not counted";
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
     let spec = LoaderContextSpec {
@@ -697,44 +697,44 @@ fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
     child.close();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == "live export hook" && skip.reason == LATE_REASON }),
         "the landed retry keeps its late-attach counter row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| { skip.subject == "live export hook" && skip.reason == LATE_REASON }),
         "the plan row discloses the late attach: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .losses
             .contains_key(&("live export hook".to_string(), LATE_REASON.to_string())),
         "the history loss discloses the late attach: {:?}",
-        engine.capture_facts.history.losses
+        engine.publish.capture_facts.history.losses
     );
     // A second settle files nothing more: the keep-row is deduplicated
     // and the withdrawn row stays gone.
     engine.settle_terminal_drain();
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live export hook" && skip.reason == LATE_REASON)
             .count(),
         1,
         "one late-attach row after a second settle: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -745,7 +745,7 @@ fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
 fn no_context_ledger_landed_getter_keeps_its_typed_late_attach_row() {
     const LATE_REASON: &str = "a manifest getter's process attached late under its loader context; calls made before the attach were not counted";
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.note_loader_context_gap(
         view,
         LoaderContextGapCause::MissingContext,
@@ -759,33 +759,33 @@ fn no_context_ledger_landed_getter_keeps_its_typed_late_attach_row() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook" && skip.reason == LATE_REASON
         }),
         "the landed getter keeps its late-attach row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live manifest getter hook" && skip.reason == LATE_REASON
         }),
         "the plan row discloses the late getter attach: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
-        engine.capture_facts.history.losses.contains_key(&(
+        engine.publish.capture_facts.history.losses.contains_key(&(
             "live manifest getter hook".to_string(),
             LATE_REASON.to_string()
         )),
         "the history loss discloses the late getter attach: {:?}",
-        engine.capture_facts.history.losses
+        engine.publish.capture_facts.history.losses
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook" && skip.reason.contains("attached late")
         }),
         "the never-filed export subject keeps nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -795,7 +795,7 @@ fn no_context_ledger_landed_getter_keeps_its_typed_late_attach_row() {
 #[test]
 fn no_context_ledger_unlanded_filings_keep_no_late_attach_row() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.note_loader_context_gap(
         view,
         LoaderContextGapCause::Ambiguous,
@@ -817,39 +817,39 @@ fn no_context_ledger_unlanded_filings_keep_no_late_attach_row() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the ambiguity keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the unattached getter keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("attached late")),
         "no late-attach row without a landing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         !engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason.contains("attached late")),
         "no late-attach plan row without a landing: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -858,18 +858,18 @@ fn no_context_ledger_unlanded_filings_keep_no_late_attach_row() {
 #[test]
 fn no_context_row_stays_at_capture_end_when_the_view_never_attaches() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "an unlanded arm keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

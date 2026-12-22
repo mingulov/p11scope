@@ -12,7 +12,7 @@ fn cached_pid_filter_reclassifies_same_jiffy_reuse_user_to_kthread() {
         &[(101, "worker", 0, 3135074), (102, "worker", 0, 200)],
     );
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![101, 102]);
     // The new directory mtime is set explicitly distinct: no sleep,
@@ -52,7 +52,7 @@ fn cached_pid_filter_prunes_departed_pids() {
         ],
     );
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     assert_eq!(engine.cached_user_process_pids(&[101u32, 102]), vec![102]);
     assert_eq!(engine.pid_class_cache_len_for_test(), 2);
     assert_eq!(
@@ -71,7 +71,7 @@ fn cached_pid_filter_leaves_unreadable_pids_eligible_and_uncached() {
     let proc_root = std::env::temp_dir().join(format!("perf-pidfail-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&proc_root);
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     assert_eq!(
         engine.cached_user_process_pids(&[999999u32]),
         vec![999999],
@@ -116,7 +116,7 @@ fn cached_pid_filter_reclassifies_on_inode_change_with_same_mtime() {
     set_pid_dir_mtime(&proc_root.join("101"), generation_mtime);
     let old_ino = std::fs::metadata(proc_root.join("101")).unwrap().ino();
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![102]);
     let mut new_ino = old_ino;
@@ -173,7 +173,7 @@ fn cached_pid_filter_reclassifies_on_mtime_change_with_same_inode() {
     set_pid_dir_mtime(&proc_root.join("101"), mtime_before);
     let ino_before = std::fs::metadata(proc_root.join("101")).unwrap().ino();
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![102]);
     std::fs::write(
@@ -208,7 +208,7 @@ fn cached_pid_filter_leaves_unparsable_stats_eligible_and_uncached() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("stat"), "not a stat line\n").unwrap();
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     assert_eq!(
         engine.cached_user_process_pids(&[101u32]),
         vec![101],

@@ -5,7 +5,7 @@
 fn loader_pin_skip_is_silent_only_for_an_ending_group() {
     for ending in [true, false] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         if ending {
             engine.set_final_exit_for_test(view);
         }
@@ -23,14 +23,14 @@ fn loader_pin_skip_is_silent_only_for_an_ending_group() {
 
         let _ = armed;
         let injected = engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.ends_with("injected loader pin skip"));
         assert_eq!(
             injected, !ending,
             "ending {ending}: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         if ending {
             assert_eq!(engine.loader_discovery().strategies.unavailable, 0);
@@ -44,8 +44,8 @@ fn loader_pin_skip_is_silent_only_for_an_ending_group() {
 fn lost_generation_after_a_failed_arm_records_nothing_only_for_an_ending_group() {
     for ending in [true, false] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        engine.scope = Scope::System;
-        let view = engine.views[0].id();
+        engine.inputs.scope = Scope::System;
+        let view = engine.view_table.views[0].id();
         if ending {
             engine.set_final_exit_for_test(view);
         }
@@ -65,13 +65,13 @@ fn lost_generation_after_a_failed_arm_records_nothing_only_for_an_ending_group()
             aggregate.strategies.unavailable,
             u64::from(!ending),
             "ending {ending}: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         assert_eq!(
             arming_skips(&engine).is_empty(),
             ending,
             "{:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
     }
 }
@@ -82,14 +82,14 @@ fn lost_generation_after_a_failed_arm_records_nothing_only_for_an_ending_group()
 fn export_generation_change_is_silent_only_for_an_ending_group() {
     for ending in [true, false] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         if ending {
             engine.set_final_exit_for_test(view);
         }
         engine.mark_export_generation_change(view);
         child.close();
 
-        let filed = engine.counters.object_skips.iter().any(|skip| {
+        let filed = engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason
                     == "the process generation changed around a dynamic export attachment"
@@ -147,16 +147,16 @@ fn scan_refusal_on_a_group_ended_before_its_scan_files_no_gap() {
 #[test]
 fn folded_deferral_of_a_departed_view_keeps_the_records_standing() {
     let mut fixture = RefreshFairnessFixture::new();
-    let view = fixture.engine.views[0].id();
+    let view = fixture.engine.view_table.views[0].id();
     let defer = |engine: &mut Engine| {
         engine.scheduler.set_tick_quantum_ns_for_test(0);
         engine.scheduler.begin_deep_scan_tick(Some(0));
         let (_, _, _, skipped) =
             engine.scan_inventory_views(&BTreeSet::from([view]), "zero quantum", &mut || Some(0));
-        engine.counters.object_skips.extend(skipped);
+        engine.publish.counters.object_skips.extend(skipped);
     };
     defer(&mut fixture.engine);
-    fixture.engine.views[0] = ProcessView::open(view, fixture.children[1].pid()).unwrap();
+    fixture.engine.view_table.views[0] = ProcessView::open(view, fixture.children[1].pid()).unwrap();
     defer(&mut fixture.engine);
     assert_eq!(fixture.engine.tick.quantum_deferred_views.len(), 1, "bounded");
     assert!(fixture.engine.tick.quantum_deferral_unsettled);
@@ -175,7 +175,7 @@ fn folded_deferral_of_a_departed_view_keeps_the_records_standing() {
     assert!(
         fixture
             .engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("tick deep-scan quantum exhausted")),

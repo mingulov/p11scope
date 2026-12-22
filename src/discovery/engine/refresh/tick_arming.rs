@@ -42,7 +42,8 @@ impl Engine {
         // backlog. Membership is the unchanged refreshed-or-new set; the
         // snapshot also feeds the export loop below (ids, stable across
         // retirements during arming).
-        let tick_view_ids: Vec<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let tick_view_ids: Vec<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         let mut tick_arm_order =
             order_tick_arms_newcomers_first(&tick_view_ids, refreshed_ok, new_view_ids);
         // Owned runs arm the direct child first: its re-arm after exec
@@ -76,7 +77,7 @@ impl Engine {
                     && !self.view_owns_provider(tick_view_ids[position])
                 {
                     child_priority_deferred.insert(tick_view_ids[position]);
-                    let pid = self.views[position].pid();
+                    let pid = self.view_table.views[position].pid();
                     failed_refresh_pids.insert(pid);
                     self.request_refresh(pid, crate::attach::monotonic_ns());
                     return Ok(false);
@@ -110,7 +111,8 @@ impl Engine {
             tick_arm_order
                 .iter()
                 .filter_map(|position| {
-                    self.views
+                    self.view_table
+                        .views
                         .get(*position)
                         .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
                 })
@@ -186,6 +188,7 @@ impl Engine {
         *tail_settled = true;
         if !*additions_allowed {
             let unarmed: Vec<_> = self
+                .view_table
                 .views
                 .iter()
                 .filter(|view| {
@@ -216,7 +219,7 @@ impl Engine {
                 .collect();
             self.request_skipped_export_views(SkipOrigin::TailFrameDeferred, &export_retry);
         }
-        failed_refresh_pids.extend(self.views.iter().filter_map(|view| {
+        failed_refresh_pids.extend(self.view_table.views.iter().filter_map(|view| {
             (export_incomplete.contains(&view.id()) && !self.resume_arm.is_queued(view.id()))
                 .then_some(view.pid())
         }));

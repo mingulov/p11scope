@@ -49,7 +49,7 @@ fn prearm_unknown_first_stop_preserves_pre_stop_close() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");
@@ -86,7 +86,7 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert!(!engine.has_prearm_watches());
     assert!(
-        engine.discovery.modules.is_empty(),
+        engine.publish.discovery.modules.is_empty(),
         "scan-only pre-load admits nothing"
     );
     fixture.load();
@@ -94,14 +94,14 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
     refresh_inventory_once(&mut engine);
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.modules.iter().any(|module| module
+        engine.publish.modules.iter().any(|module| module
             .scanned
             .tables
             .iter()
             .any(|table| { table.entries.len() == 68 })),
         "the mapped provider is really admitted"
     );
-    assert_eq!(engine.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
     assert!(!engine.has_prearm_watches());
     let mut session = ScriptedSession::default();
     for slot in engine.plan().slots.iter() {
@@ -120,7 +120,7 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
         false,
         None,
     );
-    let record = &engine.discovery.modules[0];
+    let record = &engine.publish.discovery.modules[0];
     assert_eq!(record.attached_at_ns, Some(Some(900)));
     let windows = record
         .unobserved_windows
@@ -189,7 +189,7 @@ fn refresh_until_provider_mapped(engine: &mut Engine, pid: u32) {
     for _ in 1..=MAX_REFRESHES {
         engine.request_refresh(pid, None);
         refresh_inventory_once(engine);
-        if engine.modules.iter().any(|module| {
+        if engine.publish.modules.iter().any(|module| {
             module
                 .scanned
                 .tables
@@ -200,7 +200,7 @@ fn refresh_until_provider_mapped(engine: &mut Engine, pid: u32) {
         }
     }
     let tables: Vec<Vec<usize>> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| {
             module
@@ -212,7 +212,7 @@ fn refresh_until_provider_mapped(engine: &mut Engine, pid: u32) {
         })
         .collect();
     let quantum_exhausted = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .any(|skipped| skipped.reason.contains("tick deep-scan quantum exhausted"));
@@ -220,7 +220,7 @@ fn refresh_until_provider_mapped(engine: &mut Engine, pid: u32) {
         "post-load refresh never observed the provider mapping for pid {pid}: \
          engine.modules holds no 68-entry scanned table after {MAX_REFRESHES} refreshes \
          (modules={}, tables={tables:?}, refresh_pending={}, quantum_exhausted={quantum_exhausted})",
-        engine.modules.len(),
+        engine.publish.modules.len(),
         engine.refresh_queue.contains_key(&pid),
     );
 }
@@ -289,7 +289,7 @@ fn refresh_until_provider_mapped_fails_naming_the_unobserved_mapping() {
 /// The one watched pre-arm record after the terminal finish.
 pub(crate) fn watched_prearm_record(engine: &Engine) -> &crate::render::DiscoveredModule {
     let watched: Vec<_> = engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .filter(|module| module.watch.is_some())
@@ -299,7 +299,7 @@ pub(crate) fn watched_prearm_record(engine: &Engine) -> &crate::render::Discover
         1,
         "one watched pre-arm record: {:?}",
         engine
-            .discovery
+            .publish.discovery
             .modules
             .iter()
             .map(|module| (&module.sources, module.watch.is_some()))
@@ -814,13 +814,13 @@ fn lifecycle_scan_only_exit_reports_zero_active_slots() {
     engine.publish_current_capture_facts().unwrap();
 
     assert!(
-        engine.modules.iter().any(|module| module
+        engine.publish.modules.iter().any(|module| module
             .scanned
             .tables
             .iter()
             .any(|table| table.entries.len() == 68)),
         "a real complete table must have been acquired: {:?}",
-        engine.modules
+        engine.publish.modules
     );
     let before_exit = engine.capture_facts();
     assert!(
@@ -837,9 +837,9 @@ fn lifecycle_scan_only_exit_reports_zero_active_slots() {
     engine.publish_current_capture_facts().unwrap();
 
     assert!(engine.expected_target_exit());
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(
-        engine.modules.is_empty(),
+        engine.publish.modules.is_empty(),
         "the live scan view really retired"
     );
 
@@ -867,19 +867,19 @@ fn lifecycle_exit_before_discovery_service_stays_explicitly_uncorroborated() {
     engine.publish_current_capture_facts().unwrap();
 
     assert!(engine.expected_target_exit());
-    assert!(engine.views.is_empty());
-    assert!(engine.modules.is_empty());
-    assert_eq!(engine.discovery.uncorroborated, 1, "{:?}", engine.discovery);
-    assert_eq!(engine.discovery.conflicts, 0);
-    assert_eq!(engine.discovery.modules.len(), 1);
-    assert!(!engine.discovery.modules[0].corroborated);
+    assert!(engine.view_table.views.is_empty());
+    assert!(engine.publish.modules.is_empty());
+    assert_eq!(engine.publish.discovery.uncorroborated, 1, "{:?}", engine.publish.discovery);
+    assert_eq!(engine.publish.discovery.conflicts, 0);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    assert!(!engine.publish.discovery.modules[0].corroborated);
     assert_eq!(
-        engine.discovery.modules[0].corroboration,
+        engine.publish.discovery.modules[0].corroboration,
         ["uncorroborated"]
     );
     assert!(
-        engine.plan.skipped.is_empty(),
+        engine.publish.plan.skipped.is_empty(),
         "a proven owned exit is not discovery loss: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }

@@ -117,14 +117,14 @@ fn e06_unique_provider_reached_within_bounded_frames() {
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         2,
         "both provider-free views are retained"
     );
     assert!(
-        engine.plan.modules.is_empty(),
+        engine.publish.plan.modules.is_empty(),
         "no provider is mapped yet: {:?}",
-        engine.plan.modules
+        engine.publish.plan.modules
     );
 
     let child = system_scope_spawn_loaded(&driver, &provider);
@@ -137,13 +137,13 @@ fn e06_unique_provider_reached_within_bounded_frames() {
     for frame in 1..=8 {
         refresh_inventory_once(&mut engine);
         assert!(
-            engine.views.len() <= 2,
+            engine.view_table.views.len() <= 2,
             "frame {frame}: the cap still binds: {}",
-            engine.views.len()
+            engine.view_table.views.len()
         );
         if first_seen.is_none()
             && engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with("e06-unique.so"))
@@ -158,10 +158,10 @@ fn e06_unique_provider_reached_within_bounded_frames() {
         "one reconcile reaches it: first seen at frame {first_seen}"
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == newcomer),
+        engine.view_table.views.iter().any(|view| view.pid() == newcomer),
         "the newcomer generation is retained: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .collect::<Vec<_>>()
@@ -171,7 +171,7 @@ fn e06_unique_provider_reached_within_bounded_frames() {
         "admission produced attachable slots, not just a maps visit"
     );
     assert!(
-        engine.counters.scan_ms > 0,
+        engine.publish.counters.scan_ms > 0,
         "the refresh phase ran actual deep scans"
     );
 }
@@ -196,7 +196,7 @@ fn e06_shared_inode_control_stays_covered_across_rotation() {
     // Pin the wall tick quantum: the rotation pins below measure coverage
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
 
     let child_a = system_scope_spawn_loaded(&driver, &provider);
     let child_b = system_scope_spawn_loaded(&driver, &provider);
@@ -208,18 +208,18 @@ fn e06_shared_inode_control_stays_covered_across_rotation() {
     for frame in 1..=8 {
         refresh_inventory_once(&mut engine);
         assert!(
-            engine.views.len() <= 2,
+            engine.view_table.views.len() <= 2,
             "frame {frame}: the cap still binds: {}",
-            engine.views.len()
+            engine.view_table.views.len()
         );
     }
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         kept.contains(&child_a.pid()) && kept.contains(&child_b.pid()),
         "both shared-inode generations are retained: {kept:?}"
     );
     let provider_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.path.ends_with("e06-shared.so"))
         .collect();
@@ -263,9 +263,9 @@ fn exploratory_rotation_never_evicts_owned_views() {
     // Pin the wall tick quantum: the retention pins below measure rotation
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     let provider_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == provider_pid)
         .unwrap()
@@ -273,7 +273,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
     let slots_before = system_scope_slots_for(&engine, "owned-never.so");
     assert!(!slots_before.is_empty());
     let objects_before: BTreeSet<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.path.ends_with("owned-never.so"))
         .map(|module| module.object)
@@ -293,7 +293,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
     let mut sleep_b_seen = false;
     for frame in 1..=8 {
         refresh_inventory_once(&mut engine);
-        let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+        let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
         assert!(
             kept.contains(&provider_pid),
             "frame {frame}: the owned view is always retained: {kept:?}"
@@ -322,7 +322,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
         "owned slots are stable across refresh and rotation"
     );
     let objects_after: BTreeSet<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.path.ends_with("owned-never.so"))
         .map(|module| module.object)
@@ -333,7 +333,7 @@ fn exploratory_rotation_never_evicts_owned_views() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.pid() == provider_pid && view.id() == provider_view),
         "the owned view ID is stable"
@@ -373,13 +373,13 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
 
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     let provider_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == provider_pid)
         .unwrap()
         .id();
     let sleep_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == sleep_a)
         .unwrap()
@@ -410,7 +410,7 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
     e06_write_listing(scope_dir.path(), &[provider_pid, sleep_a, sleep_b]);
     for frame in 1..=8 {
         refresh_inventory_once(&mut engine);
-        let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+        let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
         assert!(
             kept.contains(&provider_pid) && kept.contains(&sleep_a),
             "frame {frame}: nothing rotates without an evictable view: {kept:?}"
@@ -425,12 +425,12 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
         "no evictable view means no eviction"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 .contains("live discovery selected 0 new candidates")
         }),
         "starvation stays explicit: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -448,7 +448,7 @@ fn refresh_tick_bounds_new_admissions_with_explicit_deferral() {
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
 
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_max_new_views_for_test(2);
@@ -462,35 +462,35 @@ fn refresh_tick_bounds_new_admissions_with_explicit_deferral() {
     engine.request_refresh(more[4], None);
 
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 3, "two of five newcomers drain first");
+    assert_eq!(engine.view_table.views.len(), 3, "two of five newcomers drain first");
     assert!(
         engine.refresh_queue.contains_key(&more[4]),
         "the deferred request is retained, not dropped"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
                     == "new processes pending beyond the tick admission limit; deferred to the next tick"
         }),
         "the deferral is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 5, "two more drain next");
+    assert_eq!(engine.view_table.views.len(), 5, "two more drain next");
     assert!(
         engine.refresh_queue.contains_key(&more[4]),
         "still retained after the second deferral"
     );
 
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 6, "the last newcomer drains third");
+    assert_eq!(engine.view_table.views.len(), 6, "the last newcomer drains third");
     assert!(
         !engine.refresh_queue.contains_key(&more[4]),
         "the served request clears"
     );
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     let mut expected = pids.clone();
     expected.sort_unstable();
@@ -524,14 +524,14 @@ fn failed_newcomer_does_not_starve_later_process_admission() {
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         1,
         "the first tick attempts only the failed PID"
     );
     assert!(engine.refresh_queue.contains_key(&later_pid));
 
     refresh_inventory_once(&mut engine);
-    let kept: BTreeSet<_> = engine.views.iter().map(ProcessView::pid).collect();
+    let kept: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::pid).collect();
     assert_eq!(
         kept,
         BTreeSet::from([first_pid, later_pid]),
@@ -541,7 +541,7 @@ fn failed_newcomer_does_not_starve_later_process_admission() {
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         2,
         "retrying the failed PID duplicates no view"
     );
@@ -572,33 +572,33 @@ fn refresh_tick_deep_scan_quantum_defers_with_evidence() {
         engine.turnover.deep_scans, scans_before,
         "an expired quantum scans nothing"
     );
-    assert_eq!(engine.views.len(), 1, "no admission runs past the quantum");
+    assert_eq!(engine.view_table.views.len(), 1, "no admission runs past the quantum");
     assert!(
         engine.refresh_queue.contains_key(&kept_pid),
         "the refreshed request is retained"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
                     == "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
         }),
         "the refreshed deferral is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
                     == "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
         }),
         "the admission deferral is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 3, "everything drains once unblocked");
+    assert_eq!(engine.view_table.views.len(), 3, "everything drains once unblocked");
     assert!(
         engine.refresh_queue.is_empty(),
         "served requests clear: {:?}",
@@ -629,7 +629,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     e06_write_listing(scope_dir.path(), &pids);
     engine.request_refresh(newcomer, None);
     let original_request = engine.refresh_queue[&newcomer].clone();
-    let next_view_id = engine.view_ids.next_view_id;
+    let next_view_id = engine.view_table.next_view_id;
     let dirty_before = engine.turnover.exploratory_dirty.clone();
     engine.budget.set_deadline(Some(0));
 
@@ -638,7 +638,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     // the frame-2 reconcile.
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.views.iter().any(|view| view.pid() == newcomer),
+        !engine.view_table.views.iter().any(|view| view.pid() == newcomer),
         "frame 1: no slot means no attempt yet"
     );
     assert!(
@@ -650,11 +650,11 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     let bytes_before = engine.budget.attempted_io_bytes();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.views.iter().any(|view| view.pid() == newcomer),
+        !engine.view_table.views.iter().any(|view| view.pid() == newcomer),
         "an expired budget cannot mint a newcomer view"
     );
     assert!(
-        engine.plan.modules.is_empty(),
+        engine.publish.plan.modules.is_empty(),
         "nothing was verified, so nothing is published"
     );
     assert_eq!(
@@ -664,7 +664,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -675,24 +675,24 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "the constructor refusal has one finite public evidence record"
     );
     assert_eq!(engine.budget.stopped_reason(), Some(SCAN_DEADLINE_REASON));
-    let noise = engine.counters.noise.lines();
+    let noise = engine.publish.counters.noise.lines();
     assert!(noise.contains(&format!(
         "p11scope: discovery: process-view: discovery skipped process view - the process generation could not be retained: {SCAN_DEADLINE_REASON}"
     )), "the scrubbed bounded diagnostic preserves the actual deadline: {noise:?}");
     assert_eq!(engine.refresh_queue.get(&newcomer), Some(&original_request));
     assert_eq!(engine.turnover.exploratory_dirty, dirty_before);
     assert!(engine.getter.loader_contexts.is_empty());
-    assert_eq!(engine.view_ids.next_view_id, next_view_id, "refusal burns no ID");
-    let released: BTreeSet<_> = engine.view_ids.retired_view_ids.iter().copied().collect();
+    assert_eq!(engine.view_table.next_view_id, next_view_id, "refusal burns no ID");
+    let released: BTreeSet<_> = engine.view_table.retired_view_ids.iter().copied().collect();
     assert_eq!(
         released.len(),
-        engine.view_ids.retired_view_ids.len(),
+        engine.view_table.retired_view_ids.len(),
         "no double release"
     );
     assert_eq!(released.len(), 1, "the unadmitted reservation returns once");
     let retry_id = ProcessViewId(*released.first().unwrap());
-    assert!(!engine.views.iter().any(|view| view.id() == retry_id));
-    let active: BTreeSet<_> = engine.views.iter().map(|view| view.id().0).collect();
+    assert!(!engine.view_table.views.iter().any(|view| view.id() == retry_id));
+    let active: BTreeSet<_> = engine.view_table.views.iter().map(|view| view.id().0).collect();
     assert!(active.is_disjoint(&released));
     assert_eq!(active.len() + released.len(), next_view_id as usize);
 
@@ -702,7 +702,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         refresh_inventory_once(&mut engine);
     }
     let newcomer_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == newcomer)
         .expect("the same child is admitted after cancellation")
@@ -713,7 +713,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == newcomer_view)
             .unwrap()
@@ -723,11 +723,11 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         !engine.refresh_queue.contains_key(&newcomer),
         "the original request completes"
     );
-    assert_eq!(engine.view_ids.next_view_id, next_view_id);
-    assert!(!engine.view_ids.retired_view_ids.contains(&newcomer_view.0));
+    assert_eq!(engine.view_table.next_view_id, next_view_id);
+    assert!(!engine.view_table.retired_view_ids.contains(&newcomer_view.0));
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.path.ends_with("cancel-unique.so")
                 && module.scanned.view == newcomer_view),
@@ -833,7 +833,7 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.ends_with("acct-unique.so")),
@@ -862,7 +862,7 @@ fn per_tick_accounting_measures_deep_scans_hooks_and_maps_separately() {
         "maps are re-read every reconcile"
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == newcomer),
+        engine.view_table.views.iter().any(|view| view.pid() == newcomer),
         "the owned newcomer stays retained throughout"
     );
 }

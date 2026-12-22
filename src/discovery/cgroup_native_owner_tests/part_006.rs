@@ -622,7 +622,7 @@ fn cgroup_native_owner_suspend_cycles_conserve_capacity() {
     let claims = scene
         .coordinator
         .engine
-        .pinned
+        .publish.pinned
         .view_claims(owner)
         .expect("the fresh owner retains pin claims");
     assert!(

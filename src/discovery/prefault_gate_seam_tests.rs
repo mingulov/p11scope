@@ -115,8 +115,8 @@ fn prefault_fixture_engine_len(
     )
     .expect("open the own-process view");
     let view_id = view.id();
-    engine.views.push(view);
-    engine.pinned = pins;
+    engine.view_table.views.push(view);
+    engine.publish.pinned = pins;
     (engine, view_id, object, start as usize, len, base)
 }
 
@@ -159,6 +159,7 @@ fn prefault_assert_privileged_custody(
     );
     let candidate = custody.expect("privileged custody: map_files identity must be readable");
     let expected = engine
+        .publish
         .pinned
         .object_mapped_identity(object)
         .expect("the pinned side proves its identity")
@@ -194,7 +195,7 @@ fn prefault_seam_faults_real_file_pages() {
     );
     let delta = engine.budget.attempted_io_bytes() - attempted_before;
     let baseline_before = engine.budget.attempted_io_bytes();
-    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let _ = Engine::read_maps(&engine.view_table.views[0], &mut engine.budget);
     let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     assert!(
         delta.saturating_sub(baseline) >= len as u64,
@@ -246,7 +247,11 @@ fn prefault_seam_refuses_without_custody() {
                 "the candidate side fails closed with EPERM: {error}"
             );
             assert!(
-                engine.pinned.object_mapped_identity(object).is_err(),
+                engine
+                    .publish
+                    .pinned
+                    .object_mapped_identity(object)
+                    .is_err(),
                 "the pinned side fails closed the same way"
             );
             assert_eq!(after, 0, "nothing was read without custody");
@@ -378,7 +383,7 @@ fn prefault_seam_frame_gate_stops_the_second_chunk() {
     // evidence of reads; the recorded bytes are the exact observable.
     let delta = engine.budget.attempted_io_bytes() - attempted_before;
     let baseline_before = engine.budget.attempted_io_bytes();
-    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let _ = Engine::read_maps(&engine.view_table.views[0], &mut engine.budget);
     let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     assert_eq!(
         delta.saturating_sub(baseline),
@@ -433,7 +438,7 @@ fn prefault_two_range_gate_run(
     );
     let delta = engine.budget.attempted_io_bytes() - attempted_before;
     let baseline_before = engine.budget.attempted_io_bytes();
-    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let _ = Engine::read_maps(&engine.view_table.views[0], &mut engine.budget);
     let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     let file_bytes = delta.saturating_sub(baseline);
     if addr < addr2 {
@@ -509,7 +514,7 @@ fn prefault_seam_budget_deadline_stops_the_second_chunk() {
     assert_eq!(resident_page_count(addr, 64 * 1024), 16, "first chunk read");
     let delta = engine.budget.attempted_io_bytes() - attempted_before;
     let baseline_before = engine.budget.attempted_io_bytes();
-    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let _ = Engine::read_maps(&engine.view_table.views[0], &mut engine.budget);
     let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     assert_eq!(
         delta.saturating_sub(baseline),
@@ -538,7 +543,7 @@ fn prefault_seam_spent_window_stops_the_pass() {
         .budget
         .remaining_window_io()
         .expect("detailed window");
-    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let _ = Engine::read_maps(&engine.view_table.views[0], &mut engine.budget);
     let after = engine
         .budget
         .remaining_window_io()

@@ -15,7 +15,7 @@ fn merge_ownership_e8_release_shared_pin_stays_claimless() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -23,7 +23,7 @@ fn merge_ownership_e8_release_shared_pin_stays_claimless() {
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_live)
             .expect("L's module seeded")
@@ -36,7 +36,7 @@ fn merge_ownership_e8_release_shared_pin_stays_claimless() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -44,28 +44,28 @@ fn merge_ownership_e8_release_shared_pin_stays_claimless() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.view_claims(fixture.view_r).is_none(),
+        fixture.engine.publish.pinned.view_claims(fixture.view_r).is_none(),
         "the retired view owns no claims (scoped release)"
     );
     mo_assert_owner_live(
-        &fixture.engine.pinned,
-        &fixture.engine.modules,
-        &fixture.engine.plan,
+        &fixture.engine.publish.pinned,
+        &fixture.engine.publish.modules,
+        &fixture.engine.publish.plan,
         fixture.view_live,
         "scoped release",
     );
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the shared pin stays resolvable (scoped release)"
     );
     assert!(
-        !fixture.engine.pinned.carried_ids().contains(&shared),
+        !fixture.engine.publish.pinned.carried_ids().contains(&shared),
         "a live-co-owned pin is owned, not carried (scoped release)"
     );
 }
@@ -85,7 +85,7 @@ fn merge_ownership_e8_release_carried_provider_stays_claimless() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let sole = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -95,7 +95,7 @@ fn merge_ownership_e8_release_carried_provider_stays_claimless() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -103,28 +103,28 @@ fn merge_ownership_e8_release_carried_provider_stays_claimless() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.view_claims(fixture.view_r).is_none(),
+        fixture.engine.publish.pinned.view_claims(fixture.view_r).is_none(),
         "the retired view owns no claims (scoped release)"
     );
     mo_assert_owner_live(
-        &fixture.engine.pinned,
-        &fixture.engine.modules,
-        &fixture.engine.plan,
+        &fixture.engine.publish.pinned,
+        &fixture.engine.publish.modules,
+        &fixture.engine.publish.plan,
         fixture.view_live,
         "scoped release",
     );
     assert!(
-        fixture.engine.pinned.summary(sole).is_some(),
+        fixture.engine.publish.pinned.summary(sole).is_some(),
         "the carried pin stays resolvable (scoped release)"
     );
     assert!(
-        fixture.engine.pinned.carried_ids().contains(&sole),
+        fixture.engine.publish.pinned.carried_ids().contains(&sole),
         "the sole-carried pin reads as carried coverage (scoped release)"
     );
 }
@@ -152,21 +152,21 @@ fn merge_ownership_e8_release_drains_released_owner_pins() {
     );
     let x_object = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_x)
         .expect("X's module seeded")
         .object;
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_live)
         .expect("L's module seeded")
         .object;
     assert_ne!(x_object, shared, "X owns a distinct pin");
     assert!(
-        fixture.engine.pinned.summary(x_object).is_some(),
+        fixture.engine.publish.pinned.summary(x_object).is_some(),
         "X's pin is resolvable before release"
     );
     mo_carry_r(&mut fixture);
@@ -174,7 +174,7 @@ fn merge_ownership_e8_release_drains_released_owner_pins() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -182,48 +182,48 @@ fn merge_ownership_e8_release_drains_released_owner_pins() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.view_claims(fixture.view_x).is_none(),
+        fixture.engine.publish.pinned.view_claims(fixture.view_x).is_none(),
         "the released owner files no claims"
     );
     assert!(
-        fixture.engine.pinned.summary(x_object).is_none(),
+        fixture.engine.publish.pinned.summary(x_object).is_none(),
         "the released owner's sole pin drains from the committed set"
     );
     assert!(
         !fixture
             .engine
-            .pinned
+            .publish.pinned
             .module_aliased_under(&module_x, fixture.view_x),
         "the released owner's module no longer routes"
     );
     assert!(
-        !fixture.engine.pinned.carried_ids().contains(&x_object),
+        !fixture.engine.publish.pinned.carried_ids().contains(&x_object),
         "the drained pin does not linger as carried coverage"
     );
     assert!(
         !fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == x_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == x_object }),
         "the drained pin keeps no active slots (retired rows may linger as tombstones)"
     );
     mo_assert_owner_live(
-        &fixture.engine.pinned,
-        &fixture.engine.modules,
-        &fixture.engine.plan,
+        &fixture.engine.publish.pinned,
+        &fixture.engine.publish.modules,
+        &fixture.engine.publish.plan,
         fixture.view_live,
         "scoped release drain",
     );
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the shared pin stays resolvable (scoped release drain)"
     );
 }
@@ -245,7 +245,7 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -253,7 +253,7 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_x)
             .expect("X's module seeded")
@@ -263,11 +263,11 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     );
     mo_carry_r(&mut fixture);
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the shared pin is resolvable before release"
     );
     assert!(
-        fixture.engine.modules.iter().any(|module| {
+        fixture.engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == shared
         }),
         "R's module rides before release"
@@ -275,17 +275,17 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == shared }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == shared }),
         "the shared object has an active slot before release"
     );
     fixture.engine.release_scoped_owner(fixture.view_x).unwrap();
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -293,17 +293,17 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the carried shared pin survives X's release"
     );
     assert!(
-        fixture.engine.modules.iter().any(|module| {
+        fixture.engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == shared
         }),
         "R's retained carried module still rides after X's release"
@@ -311,10 +311,10 @@ fn merge_ownership_e8_release_preserves_pin_shared_with_a_carried_view() {
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == shared }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == shared }),
         "the carried shared pin keeps an active slot after X's release"
     );
 }
@@ -334,7 +334,7 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -342,7 +342,7 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_x)
             .expect("X's module seeded")
@@ -353,7 +353,7 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_live)
             .expect("L's module seeded")
@@ -366,7 +366,7 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -374,17 +374,17 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the shared pin survives X's release"
     );
     assert!(
-        fixture.engine.modules.iter().any(|module| {
+        fixture.engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == shared
         }),
         "R's retained carried module still rides after X's release"
@@ -392,16 +392,16 @@ fn merge_ownership_e8_release_shared_pin_with_live_and_carried_riders_survives()
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == shared }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == shared }),
         "the shared pin keeps an active slot after X's release"
     );
     mo_assert_owner_live(
-        &fixture.engine.pinned,
-        &fixture.engine.modules,
-        &fixture.engine.plan,
+        &fixture.engine.publish.pinned,
+        &fixture.engine.publish.modules,
+        &fixture.engine.publish.plan,
         fixture.view_live,
         "scoped release riders",
     );
@@ -423,7 +423,7 @@ fn merge_ownership_e8_release_pin_shared_with_a_live_claimant_survives() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_x)
         .expect("X's module seeded")
@@ -431,7 +431,7 @@ fn merge_ownership_e8_release_pin_shared_with_a_live_claimant_survives() {
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_live)
             .expect("L's module seeded")
@@ -444,7 +444,7 @@ fn merge_ownership_e8_release_pin_shared_with_a_live_claimant_survives() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -452,19 +452,19 @@ fn merge_ownership_e8_release_pin_shared_with_a_live_claimant_survives() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the live-shared pin survives X's release"
     );
     mo_assert_owner_live(
-        &fixture.engine.pinned,
-        &fixture.engine.modules,
-        &fixture.engine.plan,
+        &fixture.engine.publish.pinned,
+        &fixture.engine.publish.modules,
+        &fixture.engine.publish.plan,
         fixture.view_live,
         "scoped release live-shared",
     );
@@ -496,14 +496,14 @@ fn merge_ownership_e8_release_preserves_dependency_pin_referenced_by_a_carried_v
     seed_claims(&mut fixture.engine, fixture.view_live, &[module_l]);
     let dep_object = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_x)
         .expect("X's module seeded")
         .object;
     let r_object = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -511,7 +511,7 @@ fn merge_ownership_e8_release_preserves_dependency_pin_referenced_by_a_carried_v
     assert_ne!(dep_object, r_object, "the dependency is a distinct object");
     let r_entries: Vec<_> = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -531,30 +531,30 @@ fn merge_ownership_e8_release_preserves_dependency_pin_referenced_by_a_carried_v
     assert!(
         fixture
             .engine
-            .pinned
+            .publish.pinned
             .view_claims(fixture.view_x)
             .is_some_and(|claims| claims.pins.contains(&dep_object)),
         "X claims the dependency before R is carried"
     );
     mo_carry_r(&mut fixture);
     assert!(
-        fixture.engine.pinned.summary(dep_object).is_some(),
+        fixture.engine.publish.pinned.summary(dep_object).is_some(),
         "the dependency is resolvable before release"
     );
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == dep_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == dep_object }),
         "the dependency has an active endpoint before release"
     );
     fixture.engine.release_scoped_owner(fixture.view_x).unwrap();
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -562,18 +562,18 @@ fn merge_ownership_e8_release_preserves_dependency_pin_referenced_by_a_carried_v
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the release dropped the owner's modules"
     );
     assert!(
-        fixture.engine.pinned.summary(dep_object).is_some(),
+        fixture.engine.publish.pinned.summary(dep_object).is_some(),
         "the carried module's dependency object survives X's release"
     );
     let r_entries_after: Vec<_> = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == r_object)
         .expect("R's retained carried module still rides after X's release")
@@ -589,10 +589,10 @@ fn merge_ownership_e8_release_preserves_dependency_pin_referenced_by_a_carried_v
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == dep_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == dep_object }),
         "the carried dependency keeps an active endpoint after X's release"
     );
 }
@@ -612,7 +612,7 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -620,7 +620,7 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_x)
             .expect("X's module seeded")
@@ -630,26 +630,26 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
     );
     mo_carry_r(&mut fixture);
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the shared pin is resolvable before restore"
     );
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == shared }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == shared }),
         "the shared object has an active slot before restore"
     );
     let snapshot = crate::discovery::engine::StartPublicationSnapshot {
-        plan: fixture.engine.plan.clone(),
-        pinned: fixture.engine.pinned.clone(),
-        discovery: fixture.engine.discovery.clone(),
-        modules: fixture.engine.modules.clone(),
-        corroboration: fixture.engine.counters.corroboration.clone(),
-        manifest_fallbacks: fixture.engine.counters.manifest_fallbacks.clone(),
-        views: fixture.engine.views.iter().map(|view| view.id()).collect(),
+        plan: fixture.engine.publish.plan.clone(),
+        pinned: fixture.engine.publish.pinned.clone(),
+        discovery: fixture.engine.publish.discovery.clone(),
+        modules: fixture.engine.publish.modules.clone(),
+        corroboration: fixture.engine.publish.counters.corroboration.clone(),
+        manifest_fallbacks: fixture.engine.publish.counters.manifest_fallbacks.clone(),
+        views: fixture.engine.view_table.views.iter().map(|view| view.id()).collect(),
         next_selection_binding_id: fixture.engine.selection.next_selection_binding_id,
         selection_bindings: fixture.engine.selection.selection_bindings.clone(),
         selection_claims: fixture.engine.selection.selection_claims.clone(),
@@ -657,15 +657,15 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
     };
     fixture
         .engine
-        .views
+        .view_table.views
         .retain(|view| view.id() != fixture.view_x);
     fixture.engine.restore_start_publication(snapshot);
     assert!(
-        fixture.engine.pinned.summary(shared).is_some(),
+        fixture.engine.publish.pinned.summary(shared).is_some(),
         "the carried shared pin survives the restore"
     );
     assert!(
-        fixture.engine.modules.iter().any(|module| {
+        fixture.engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == shared
         }),
         "R's retained carried module still rides after restore"
@@ -673,16 +673,16 @@ fn restore_start_publication_preserves_pin_shared_with_a_carried_view() {
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == shared }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == shared }),
         "the carried shared pin keeps an active slot after restore"
     );
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the restore dropped the removed view's modules"
@@ -719,21 +719,21 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     seed_claims(&mut fixture.engine, fixture.view_live, &[module_l]);
     let dep_object = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_x)
         .expect("X's module seeded")
         .object;
     mo_carry_r(&mut fixture);
     assert!(
-        fixture.engine.pinned.summary(dep_object).is_some(),
+        fixture.engine.publish.pinned.summary(dep_object).is_some(),
         "the dependency is resolvable before restore"
     );
     // The carry re-owns R's rows under the reserved carrier: the raw
     // route resolves through the carried module, not the stale view.
     let carried_r = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
         .expect("R's carried module rides before restore")
@@ -742,7 +742,7 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     assert_eq!(
         fixture
             .engine
-            .pinned
+            .publish.pinned
             .id_for_scanned(&carried_r, providers[2].key, &providers[2].path),
         Some(dep_object),
         "the dependency raw route resolves before restore"
@@ -750,20 +750,20 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == dep_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == dep_object }),
         "the dependency has an active endpoint before restore"
     );
     let snapshot = crate::discovery::engine::StartPublicationSnapshot {
-        plan: fixture.engine.plan.clone(),
-        pinned: fixture.engine.pinned.clone(),
-        discovery: fixture.engine.discovery.clone(),
-        modules: fixture.engine.modules.clone(),
-        corroboration: fixture.engine.counters.corroboration.clone(),
-        manifest_fallbacks: fixture.engine.counters.manifest_fallbacks.clone(),
-        views: fixture.engine.views.iter().map(|view| view.id()).collect(),
+        plan: fixture.engine.publish.plan.clone(),
+        pinned: fixture.engine.publish.pinned.clone(),
+        discovery: fixture.engine.publish.discovery.clone(),
+        modules: fixture.engine.publish.modules.clone(),
+        corroboration: fixture.engine.publish.counters.corroboration.clone(),
+        manifest_fallbacks: fixture.engine.publish.counters.manifest_fallbacks.clone(),
+        views: fixture.engine.view_table.views.iter().map(|view| view.id()).collect(),
         next_selection_binding_id: fixture.engine.selection.next_selection_binding_id,
         selection_bindings: fixture.engine.selection.selection_bindings.clone(),
         selection_claims: fixture.engine.selection.selection_claims.clone(),
@@ -771,16 +771,16 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     };
     fixture
         .engine
-        .views
+        .view_table.views
         .retain(|view| view.id() != fixture.view_x);
     fixture.engine.restore_start_publication(snapshot);
     assert!(
-        fixture.engine.pinned.summary(dep_object).is_some(),
+        fixture.engine.publish.pinned.summary(dep_object).is_some(),
         "the carried module's dependency object survives the restore"
     );
     let r_entries_after: Vec<_> = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
         .expect("R's retained carried module still rides after restore")
@@ -796,7 +796,7 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     assert_eq!(
         fixture
             .engine
-            .pinned
+            .publish.pinned
             .id_for_scanned(&carried_r, providers[2].key, &providers[2].path),
         Some(dep_object),
         "R's dependency raw route survives the restore"
@@ -804,16 +804,16 @@ fn restore_start_publication_preserves_dependency_pin_referenced_by_a_carried_vi
     assert!(
         fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == dep_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == dep_object }),
         "the carried dependency keeps an active endpoint after restore"
     );
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != fixture.view_x),
         "the restore dropped the removed view's modules"
@@ -835,7 +835,7 @@ fn merge_ownership_e8_release_drained_pin_keeps_no_active_slots() {
     seed_claims(&mut fixture.engine, fixture.view_x, &[module_x]);
     let x_object = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_x)
         .expect("X's module seeded")
@@ -844,10 +844,10 @@ fn merge_ownership_e8_release_drained_pin_keeps_no_active_slots() {
     assert!(
         !fixture
             .engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| { fixture.engine.plan.is_active(slot.index) && slot.object == x_object }),
+            .any(|slot| { fixture.engine.publish.plan.is_active(slot.index) && slot.object == x_object }),
         "the drained pin keeps no active slots"
     );
 }
@@ -862,14 +862,14 @@ fn merge_ownership_e8_release_owner_without_filed_custody_succeeds() {
     // separately by running it under an expect() probe (must panic).
     let mut fixture = mo_owners();
     assert!(
-        fixture.engine.pinned.view_claims(fixture.view_x).is_none(),
+        fixture.engine.publish.pinned.view_claims(fixture.view_x).is_none(),
         "X files no custody before release"
     );
     fixture.engine.release_scoped_owner(fixture.view_x).unwrap();
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_x),
         "the release dropped the owner's view"
@@ -877,7 +877,7 @@ fn merge_ownership_e8_release_owner_without_filed_custody_succeeds() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == fixture.view_live),
         "the live owner stays listed"
@@ -885,7 +885,7 @@ fn merge_ownership_e8_release_owner_without_filed_custody_succeeds() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == fixture.view_r),
         "the carried owner stays listed"

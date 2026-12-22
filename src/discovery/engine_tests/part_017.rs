@@ -164,10 +164,10 @@ fn expected_target_exit_drain_counts_shrink_only() {
 fn stalled_wait_with_cancellation_requested_does_not_trip() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
@@ -175,7 +175,7 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
             - std::time::Duration::from_secs(1),
     );
     engine.set_cancel_flag(crate::run::mint_test_stop_token(true));
-    let skips_before = engine.counters.object_skips.clone();
+    let skips_before = engine.publish.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
@@ -189,10 +189,10 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
         "the wait stays armed past cancellation"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before.len(),
         "no trip mark once cancellation is requested: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine
         .loader_registry
@@ -215,12 +215,12 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "no trip reason on the all-clear path: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -231,10 +231,10 @@ fn stalled_wait_with_cancellation_requested_does_not_trip() {
 fn stalled_wait_during_collected_finish_does_not_trip() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
@@ -242,7 +242,7 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
             - std::time::Duration::from_secs(1),
     );
     engine.graph.collected_finish_actions = Some(usize::MAX);
-    let skips_before = engine.counters.object_skips.clone();
+    let skips_before = engine.publish.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
@@ -256,10 +256,10 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
         "the wait stays armed through the finish"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before.len(),
         "no trip mark once the finish has started: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine
         .loader_registry
@@ -282,12 +282,12 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "no trip reason on the all-clear path: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -298,10 +298,10 @@ fn stalled_wait_during_collected_finish_does_not_trip() {
 fn unarmed_empty_views_still_fail_as_no_longer_retained() {
     let (mut engine, _context) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     assert!(engine.expected_exit.expected_target_exit_pending.is_none());
     let mut session = ScriptedSession::default();
     let error = engine
@@ -362,8 +362,8 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
     assert_eq!(ready, *b"R");
     let view = ProcessView::open(ProcessViewId(0), child.0.id()).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.0.id());
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(child.0.id());
+    engine.view_table.views.push(view);
 
     let mut session = ScriptedSession::default();
     let armed = engine.arm_loader_or_partial(
@@ -376,7 +376,7 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
     child.0.wait().unwrap();
     armed.expect("arming an ordinary dynamic target is not a failure");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     let aggregate = engine.loader_discovery();
     assert_eq!(
         aggregate.strategies.debug_state_every_hit, 1,
@@ -469,7 +469,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
     assert_eq!(view.original_exited(), Ok(!start_time_only));
 
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     if start_time_only {
         let armed = engine.arm_loader_or_partial(
@@ -480,7 +480,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         );
         assert!(!armed.unwrap(), "weak custody never arms the dead leader");
         assert_eq!(
-            engine.counters.object_skips,
+            engine.publish.counters.object_skips,
             [Skipped {
                 subject: "live loader arming".into(),
                 reason: "full-image custody requires the original pidfd".into(),
@@ -516,9 +516,9 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
     ));
 
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "NotArmable marks nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.getter.loader_contexts.is_empty(),
@@ -693,7 +693,7 @@ fn arming_a_static_executable_is_not_armable_not_partial() {
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
 
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     assert!(
         child.0.try_wait().unwrap().is_none(),
@@ -714,9 +714,9 @@ fn arming_a_static_executable_is_not_armable_not_partial() {
     assert!(!armed.unwrap(), "a static executable never arms");
 
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "NotArmable marks nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.getter.loader_contexts.is_empty(),
@@ -760,7 +760,7 @@ fn genuine_arm_failures_still_mark_partial() {
     let pid = child.0.id();
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: ScanLimits::default().per_object_bytes,
         total_bytes: 0,
@@ -778,13 +778,13 @@ fn genuine_arm_failures_still_mark_partial() {
     assert!(!armed.unwrap(), "a refused arm reports no change");
 
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader arming"
                 && skip.reason
                     == "capture attempted-I/O ceiling reached; remaining provider bytes were not read"
         }),
         "today's mark text is kept byte-for-byte: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.loader_discovery().strategies.unavailable,
@@ -835,8 +835,8 @@ fn arming_a_view_exited_mid_arm_is_silent_not_unavailable() {
         "the stale generation must prove the original exited"
     );
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.views.push(view);
 
     let mut session = ScriptedSession::default();
     let armed = engine.arm_loader_or_partial(
@@ -850,9 +850,9 @@ fn arming_a_view_exited_mid_arm_is_silent_not_unavailable() {
     armed.expect("an expected exit mid-arm is not an arm failure");
 
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "an expected exit marks nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.getter.loader_contexts.is_empty(),

@@ -34,7 +34,7 @@ impl Engine {
     /// Module-only mode is active exactly when the operator listed
     /// provider files: the stored list is the mode, never a stale flag.
     pub(crate) fn module_only_active(&self) -> bool {
-        !self.module_only.is_empty()
+        !self.inputs.module_only.is_empty()
     }
 }
 
@@ -83,11 +83,12 @@ pub(super) fn file_unproven_module_only_gaps(engine: &mut Engine) {
     }
     // Collect first: the filing mutates `discovery`/`plan` below.
     let mut subjects: Vec<(String, bool)> = Vec::new();
-    for module in &engine.plan.modules {
+    for module in &engine.publish.plan.modules {
         if module.source != "prearm" {
             continue;
         }
         let proven = engine
+            .publish
             .discovery
             .modules
             .iter()
@@ -107,19 +108,21 @@ pub(super) fn file_unproven_module_only_gaps(engine: &mut Engine) {
             subject: subject.clone(),
             reason: MODULE_ONLY_UNPROVEN_REASON.into(),
         };
-        if !engine.plan.modules_skipped.contains(&gap) {
-            engine.plan.modules_skipped.push(gap.clone());
+        if !engine.publish.plan.modules_skipped.contains(&gap) {
+            engine.publish.plan.modules_skipped.push(gap.clone());
             if restore_uncorroborated {
-                engine.counters.uncorroborated = engine.counters.uncorroborated.saturating_add(1);
-                engine.discovery.uncorroborated = engine.discovery.uncorroborated.saturating_add(1);
+                engine.publish.counters.uncorroborated =
+                    engine.publish.counters.uncorroborated.saturating_add(1);
+                engine.publish.discovery.uncorroborated =
+                    engine.publish.discovery.uncorroborated.saturating_add(1);
             }
         }
         let rendered = crate::render::SkippedOut {
             name: gap.subject.clone(),
             reason: gap.reason.clone(),
         };
-        if !engine.discovery.modules_skipped.contains(&rendered) {
-            engine.discovery.modules_skipped.push(rendered);
+        if !engine.publish.discovery.modules_skipped.contains(&rendered) {
+            engine.publish.discovery.modules_skipped.push(rendered);
         }
     }
 }
@@ -152,7 +155,7 @@ pub(super) fn pin_module_only(
             // Retained for path resolution (and, on the owned-run
             // cgroup scope, as the started command's own view): pin
             // resolution reads it, nothing scans it.
-            discovered.views.push(view);
+            discovered.view_table.views.push(view);
         }
         None => {
             if let Scope::Pid(pid) = scope {
@@ -184,7 +187,7 @@ pub(super) fn pin_module_only(
     };
     let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
         &a.module_only,
-        &discovered.views,
+        &discovered.view_table.views,
         named_pid,
         0,
         0,
@@ -219,7 +222,7 @@ pub(super) fn pin_module_only(
         attribution::note(skip);
     }
     discovered.cgroup.note_base_skips(skipped);
-    discovered.prearm_input = Some(PrearmInput {
+    discovered.inputs.prearm_input = Some(PrearmInput {
         pins: pinning.pins,
         inputs: pinning.inputs,
     });
@@ -241,21 +244,28 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     discovered
         .prearm_watch
         .watches_mut()
-        .record_initial_modules(discovered.plan.modules.iter().map(|module| module.object));
-    discovered.counters.report_notes();
+        .record_initial_modules(
+            discovered
+                .publish
+                .plan
+                .modules
+                .iter()
+                .map(|module| module.object),
+        );
+    discovered.publish.counters.report_notes();
     // Task 3.2 (S1): one categorical summary per noise class instead of one
     // line per skipped view. Cleared here so live accumulation starts fresh
     // and a later rebuild cannot re-merge initial noise. The rebuild above
     // already folded base and scan-input noise into the aggregate, so one
     // merge retains the whole initial breakdown for the report.
     if crate::run::capture_diagnostics_on() {
-        discovered.counters.noise.report();
+        discovered.publish.counters.noise.report();
     }
     flush_rebuilt_noise_to_totals(discovered);
     // The concise report already names refused providers with the
     // `--module` remedy; the per-module repeats are diagnostics.
     if crate::run::capture_diagnostics_on() {
-        for refused in &discovered.plan.modules_skipped {
+        for refused in &discovered.publish.plan.modules_skipped {
             eprintln!(
                 "{}",
                 format_module_refusal(&refused.subject, &refused.reason)
@@ -266,6 +276,7 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     // aggregated by merge-time kind (never by wording).
     {
         let refused: Vec<&str> = discovered
+            .publish
             .plan
             .refused_modules_typed()
             .filter(|(_, _, kind)| matches!(kind, plan::RefusalKind::CapacityWhole))
@@ -277,12 +288,12 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     }
     // A host-sized ceiling says so once, in one plain line; an unchanged
     // ceiling stays silent.
-    if let Some(sizing) = discovered.slot_sizing.as_ref()
+    if let Some(sizing) = discovered.publish.slot_sizing.as_ref()
         && let Some(line) = format_slot_sizing_summary(sizing)
     {
         eprintln!("{line}");
     }
-    discovered.counters.report(&discovered.plan);
+    discovered.publish.counters.report(&discovered.publish.plan);
     Ok(())
 }
 
@@ -311,13 +322,14 @@ mod tests {
 
     fn module_only_engine() -> Engine {
         let mut engine = Engine::empty();
-        engine.module_only = vec![PathBuf::from("/opt/p.so")];
-        engine.scope = Scope::System;
+        engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
+        engine.inputs.scope = Scope::System;
         engine
     }
 
     fn no_live_loss(engine: &Engine) -> bool {
         engine
+            .publish
             .counters
             .object_skips
             .iter()
@@ -347,7 +359,7 @@ mod tests {
         assert!(!outcome.changed());
         assert!(outcome.required_complete());
         assert!(no_live_loss(&engine), "no handler ran");
-        assert_eq!(engine.counters.scan_ms, 0);
+        assert_eq!(engine.publish.counters.scan_ms, 0);
     }
 
     /// The central record-pass entry drops its records in module-only
@@ -394,8 +406,8 @@ mod tests {
     fn module_only_owned_tree_watch_never_walks_scope() {
         let mut engine = module_only_engine();
         let dir = tempfile::tempdir().unwrap();
-        engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-        engine.owned_run_pid = Some(424_242);
+        engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
+        engine.owned_run.owned_run_pid = Some(424_242);
         engine.owned_tree_watch(Some(1_000_000_000));
         assert_eq!(
             engine.owned_watch.owned_watch_last_ns, None,
@@ -411,13 +423,14 @@ mod tests {
     fn module_only_backlog_quantum_never_consumes_records() {
         let mut engine = module_only_engine();
         engine
+            .intake
             .pending_discovery_records
             .push(queued(zeroed_record(99, 424_242)));
         let mut session = ScriptedSession::with_records([zeroed_record(99, 424_242)], 0);
         let outcome = engine.service_backlog_quantum(&mut session).unwrap();
         assert!(!outcome.changed && !outcome.progressed && !outcome.pending);
         assert_eq!(
-            engine.pending_discovery_records.len(),
+            engine.intake.pending_discovery_records.len(),
             1,
             "pending record untouched"
         );
@@ -436,8 +449,8 @@ mod tests {
         let pid = child.id();
         let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
         let mut engine = module_only_engine();
-        engine.scope = Scope::Pid(pid);
-        engine.views.push(view);
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.views.push(view);
         let mut session = ScriptedSession::default();
         let armed = engine
             .arm_loader_or_partial(
@@ -464,14 +477,14 @@ mod tests {
     fn module_only_freshen_newcomer_marks_never_walks() {
         let mut engine = module_only_engine();
         let dir = tempfile::tempdir().unwrap();
-        engine.scope = crate::scope::cgroup(dir.path()).unwrap();
+        engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
         engine.carried.last_scope_walk_complete = false;
         engine.freshen_newcomer_marks();
         assert!(
             !engine.carried.last_scope_walk_complete,
             "no scope walk ran"
         );
-        assert!(engine.counters.object_skips.is_empty());
+        assert!(engine.publish.counters.object_skips.is_empty());
     }
 
     /// Module-only `--pid` exit detection polls the retained named
@@ -486,8 +499,8 @@ mod tests {
         let pid = child.id();
         let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
         let mut engine = module_only_engine();
-        engine.scope = Scope::Pid(pid);
-        engine.views.push(view);
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.views.push(view);
         assert!(!engine.named_target_exited(), "alive target: no exit");
         child.kill().unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -498,7 +511,7 @@ mod tests {
         let _ = child.wait();
         // Ordinary modes never poll: retirement arming owns exit there.
         let mut plain = Engine::empty();
-        plain.scope = Scope::Pid(pid);
+        plain.inputs.scope = Scope::Pid(pid);
         assert!(!plain.named_target_exited());
     }
 
@@ -553,7 +566,7 @@ mod tests {
                 "kind {kind}: no gap filing"
             );
             assert!(no_live_loss(&engine), "kind {kind}");
-            assert_eq!(engine.counters.scan_ms, 0);
+            assert_eq!(engine.publish.counters.scan_ms, 0);
         }
         for kind in [DISCOVERY_KIND_EXEC, 99] {
             let mut engine = module_only_engine();
@@ -624,12 +637,13 @@ mod tests {
         assert!(!engine.leader_exit.order.overflow, "no overflow filing");
         assert!(
             engine
+                .publish
                 .counters
                 .object_skips
                 .iter()
                 .all(|skip| !skip.reason.contains("exit-order")),
             "no exit-order skip row: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         assert!(no_live_loss(&engine));
     }
@@ -669,7 +683,7 @@ mod tests {
         assert_eq!(taps(&mut engine), vec![(222, 20), (444, 40)]);
         assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
         assert!(no_live_loss(&engine));
-        assert_eq!(engine.counters.scan_ms, 0);
+        assert_eq!(engine.publish.counters.scan_ms, 0);
     }
 
     /// The frame batch gate taps leader exits from both the retained
@@ -678,11 +692,10 @@ mod tests {
     #[test]
     fn module_only_batch_taps_leader_exits_from_pending_and_fresh() {
         let mut engine = module_only_engine();
-        engine.pending_discovery_records.push(queued(tap_record(
-            DISCOVERY_KIND_LEADER_EXIT,
-            555,
-            50,
-        )));
+        engine
+            .intake
+            .pending_discovery_records
+            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 555, 50)));
         let mut session = ScriptedSession::with_records([], 0);
         let changed = engine
             .apply_discovery_batch(
@@ -695,7 +708,7 @@ mod tests {
         assert_eq!(taps(&mut engine), vec![(555, 50), (666, 60)]);
         assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
         assert!(no_live_loss(&engine));
-        assert_eq!(engine.counters.scan_ms, 0);
+        assert_eq!(engine.publish.counters.scan_ms, 0);
         assert_eq!(engine.newcomer.inventory_passes, 0);
     }
 
@@ -705,15 +718,18 @@ mod tests {
     #[test]
     fn module_only_backlog_defers_leader_exit_tap_to_frame_batch() {
         let mut engine = module_only_engine();
-        engine.pending_discovery_records.push(queued(tap_record(
-            DISCOVERY_KIND_LEADER_EXIT,
-            777,
-            70,
-        )));
+        engine
+            .intake
+            .pending_discovery_records
+            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 777, 70)));
         let mut session = ScriptedSession::with_records([tap_record(99, 1, 1)], 0);
         let outcome = engine.service_backlog_quantum(&mut session).unwrap();
         assert!(!outcome.changed && !outcome.progressed && !outcome.pending);
-        assert_eq!(engine.pending_discovery_records.len(), 1, "still pending");
+        assert_eq!(
+            engine.intake.pending_discovery_records.len(),
+            1,
+            "still pending"
+        );
         assert!(taps(&mut engine).is_empty(), "backlog taps nothing");
         let changed = engine
             .apply_discovery_batch(&mut session, Vec::new(), 0)
@@ -930,15 +946,17 @@ mod tests {
             .map(|_| {
                 let mut engine = module_only_engine();
                 engine
+                    .view_table
                     .views
                     .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
                 engine
             })
             .collect();
-        engines[0].scope = Scope::Pid(pid);
+        engines[0].inputs.scope = Scope::Pid(pid);
         let mut plain = Engine::empty();
-        plain.scope = Scope::Pid(pid);
+        plain.inputs.scope = Scope::Pid(pid);
         plain
+            .view_table
             .views
             .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
         assert!(!engines[0].named_target_exited(), "alive: no exit");
@@ -957,12 +975,12 @@ mod tests {
             !plain.named_target_exited(),
             "ordinary mode never polls, exited matching view retained"
         );
-        engines[1].scope = Scope::System;
+        engines[1].inputs.scope = Scope::System;
         assert!(
             !engines[1].named_target_exited(),
             "non-Pid scope never polls"
         );
-        engines[2].scope = Scope::Pid(pid + 1);
+        engines[2].inputs.scope = Scope::Pid(pid + 1);
         assert!(
             !engines[2].named_target_exited(),
             "another pid's scope never matches this view"

@@ -171,23 +171,27 @@ impl Engine {
         let open =
             std::path::PathBuf::from(format!("/proc/self/fd/{}", candidate.file.as_raw_fd()));
         let prior_objects: usize = self
+            .inputs
             .manifest_inputs
             .iter()
             .map(|input| input.pins.pinned().count())
             .sum::<usize>()
             .saturating_add(
-                self.prearm_input
+                self.inputs
+                    .prearm_input
                     .iter()
                     .map(|input| input.pins.pinned().count())
                     .sum(),
             );
         let prior_bytes: u64 = self
+            .inputs
             .manifest_inputs
             .iter()
             .map(|input| input.pins.pinned_object_bytes())
             .fold(0u64, |total, bytes| total.saturating_add(bytes))
             .saturating_add(
-                self.prearm_input
+                self.inputs
+                    .prearm_input
                     .iter()
                     .map(|input| input.pins.pinned_object_bytes())
                     .fold(0u64, |total, bytes| total.saturating_add(bytes)),
@@ -258,7 +262,7 @@ impl Engine {
                     crate::discovery::identity::learned_pin_stage(&skip.reason),
                     crate::render::escape_controls(&skip.reason)
                 ));
-                self.counters.object_skips.push(skip);
+                self.publish.counters.object_skips.push(skip);
                 self.note_learned_settled(identity);
                 self.member_stops.note_refused(identity);
                 self.learn.learned_load_tally.remove(&identity);
@@ -401,11 +405,11 @@ impl Engine {
         // first-run gap for it would mislead); only genuinely new keys
         // stage, count, and file the gap. A replaced file (same path,
         // new key) always stages as new.
-        let scan_covered = self.pinned.sweep_match_keys();
+        let scan_covered = self.publish.pinned.sweep_match_keys();
         let mut fresh = 0usize;
         let mut row_owed = false;
         {
-            let staged = self.prearm_input.get_or_insert_with(|| PrearmInput {
+            let staged = self.inputs.prearm_input.get_or_insert_with(|| PrearmInput {
                 pins: PinnedObjects::empty(),
                 inputs: Vec::new(),
             });
@@ -415,10 +419,10 @@ impl Engine {
             let committed = pinning.pins.clone();
             let absorbed = staged.pins.absorb(pinning.pins);
             attribution::note_all(&absorbed);
-            self.counters.object_skips.extend(absorbed);
-            let joined = self.pinned.absorb(committed);
+            self.publish.counters.object_skips.extend(absorbed);
+            let joined = self.publish.pinned.absorb(committed);
             attribution::note_all(&joined);
-            self.counters.object_skips.extend(joined);
+            self.publish.counters.object_skips.extend(joined);
             for input in &pinning.inputs {
                 // The staged identity's key, so a later key rejection
                 // refuses the holds on it (attach impossible, never at the
@@ -520,10 +524,12 @@ impl Engine {
         // round. No pid is trusted here (a recycled pid is never
         // named): every unproven member rescans, every retained
         // view refreshes.
-        if self.owned_run_pid.is_some() && matches!(self.scope, Scope::Cgroup { .. }) {
+        if self.owned_run.owned_run_pid.is_some()
+            && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        {
             let watched = self.owned_watch.end_backoff();
             let now_ns = crate::attach::monotonic_ns();
-            let pids: Vec<u32> = self.views.iter().map(ProcessView::pid).collect();
+            let pids: Vec<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
             for pid in &pids {
                 // Stop-when-full: past a provably full queue no further
                 // prompt request can succeed, so each excess attempt
@@ -573,14 +579,15 @@ impl Engine {
         if !self.learn.learned_unapplied
             || self.module_only_active()
             || self.retire.barrier_pending()
-            || self.pause_owned_batch
-            || self.continuity_deferred
+            || self.owned_run.pause_owned_batch
+            || self.intake.continuity_deferred
         {
             return;
         }
         let applied = self.with_live_frame(|engine| {
-            let candidate_pins = engine.pinned.clone();
+            let candidate_pins = engine.publish.pinned.clone();
             let raw_modules: Vec<_> = engine
+                .publish
                 .modules
                 .iter()
                 .map(|module| module.scanned.clone())

@@ -415,13 +415,18 @@ impl Engine {
             return;
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        match (self.extensive_owned, &self.scope) {
+        match (self.owned_run.extensive_owned, &self.inputs.scope) {
             (Some(owned), _) if pid != owned => return,
             (None, Scope::Pid(_)) => {}
             (Some(_), _) => {}
             (None, _) => return,
         }
-        let Some(retained) = self.views.iter().find(|candidate| candidate.id() == view) else {
+        let Some(retained) = self
+            .view_table
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
+        else {
             return;
         };
         if !retained.still_the_same() {
@@ -607,7 +612,7 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn arm_outcomes(&self) -> &[ArmOutcomeRecord] {
-        &self.arm_outcomes
+        &self.apply_knobs.arm_outcomes
     }
 
     /// Maps a decided arm outcome to its trace kind. Exhaustive: a new

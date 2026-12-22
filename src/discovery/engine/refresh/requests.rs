@@ -41,7 +41,12 @@ impl Engine {
             // when the PID queue cannot accept it. The existing bounded
             // retirement-intent replay waits for capacity before finishing
             // ExecRefresh. Stronger existing retirement causes still win.
-            for view in self.views.iter().filter(|view| view.pid() == pid) {
+            for view in self
+                .view_table
+                .views
+                .iter()
+                .filter(|view| view.pid() == pid)
+            {
                 self.retire.intend(view.id(), RetirementCause::ExecRefresh);
             }
         }
@@ -130,7 +135,7 @@ impl Engine {
             now_ns,
             consumed,
             owner,
-            &self.views,
+            &self.view_table.views,
             collected_finish,
             waiter_proof,
         ) {
@@ -141,7 +146,7 @@ impl Engine {
             } => {
                 if inserted
                     && let Some(owner) = owner
-                    && let Some(marker) = self.exec_rearm_views.get_mut(&owner)
+                    && let Some(marker) = self.view_table.exec_rearm_views.get_mut(&owner)
                 {
                     *marker = Some(serial);
                 }
@@ -158,7 +163,8 @@ impl Engine {
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
                 if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
-                    self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+                    self.intake.discovery_truncated =
+                        self.intake.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer.first_seen(pid);
                     self.newcomer
@@ -182,7 +188,8 @@ impl Engine {
                 existing_first_seen,
             } => {
                 if consumed {
-                    self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+                    self.intake.discovery_truncated =
+                        self.intake.discovery_truncated.saturating_add(1);
                     let refresh_seen = existing_first_seen;
                     let diff_seen = self.newcomer.first_seen(pid);
                     let seen = match (refresh_seen, diff_seen) {
@@ -228,6 +235,7 @@ impl Engine {
             record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
         if let Some(id) = owner {
             match self
+                .view_table
                 .views
                 .iter()
                 .find(|view| view.id() == id && view.pid() == pid)
@@ -243,8 +251,8 @@ impl Engine {
                 None => {}
             }
         }
-        if !self.views.iter().any(|view| view.pid() == pid)
-            && !self.proc_root.join(pid.to_string()).exists()
+        if !self.view_table.views.iter().any(|view| view.pid() == pid)
+            && !self.inputs.proc_root.join(pid.to_string()).exists()
         {
             return WaiterProof::Gone;
         }
@@ -252,12 +260,13 @@ impl Engine {
             return WaiterProof::EndedGeneration;
         }
         if self
+            .view_table
             .views
             .iter()
             .any(|view| view.pid() == pid && view.still_the_same())
         {
             WaiterProof::LiveView
-        } else if self.views.iter().any(|view| view.pid() == pid) {
+        } else if self.view_table.views.iter().any(|view| view.pid() == pid) {
             WaiterProof::DeadView
         } else {
             WaiterProof::LivePid
@@ -333,7 +342,8 @@ impl Engine {
         let pids: Vec<_> = owners
             .iter()
             .filter_map(|view| {
-                self.views
+                self.view_table
+                    .views
                     .iter()
                     .find(|retained| retained.id() == *view && retained.still_the_same())
                     .map(ProcessView::pid)
@@ -419,7 +429,7 @@ impl Engine {
         // through the ordinary path on the next proven tick.
         let old_to_new = candidate
             .plan
-            .excise_unlinked_tail_cells(self.plan.slots.len(), &withheld);
+            .excise_unlinked_tail_cells(self.publish.plan.slots.len(), &withheld);
         for slot in candidate
             .delta
             .new

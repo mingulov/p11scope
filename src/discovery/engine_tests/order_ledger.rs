@@ -105,6 +105,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         .expect("the pinned batch applies");
     assert_eq!(engine.leader_exit.order.exits.len(), MAX_SCAN_PIDS);
     let overflows: Vec<_> = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -138,14 +139,14 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
 #[test]
 fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let own = std::process::id();
-    engine.views.push(
+    engine.view_table.views.push(
         ProcessView::open(ProcessViewId(7001), own).expect("a view on the live test process"),
     );
     let mut dead_guard = e06_spawn_sleeps(1);
     let dead_pid = dead_guard[0].pid();
-    engine.views.push(
+    engine.view_table.views.push(
         ProcessView::open(ProcessViewId(7002), dead_pid).expect("a view on the soon-dead child"),
     );
     let queued: Vec<u32> = [71_003, 71_004, 71_005]
@@ -165,6 +166,7 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
         let mut exec = exec_record_for(pid);
         exec.hook_ts_ns = 5_000;
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exec,
@@ -224,6 +226,7 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
         let mut exec = exec_record_for(pid);
         exec.hook_ts_ns = 5_000;
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exec,
@@ -242,12 +245,13 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     );
     assert!(
         !engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
         "unpinned entries retire; no false PARTIAL: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     for (pid, hook) in [(own, 21_000), (queued[0], 23_000), (bare, 25_000)] {
         assert!(
@@ -335,11 +339,12 @@ fn order_ledger_pins_proof_for_undispatched_record_in_batch() {
 #[test]
 fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 50_000;
     let mut late = exec_record_for(pid);
     late.hook_ts_ns = 5_000;
     engine
+        .intake
         .pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record: late,
@@ -376,12 +381,13 @@ fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
     );
     assert!(
         !engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
         "retirement freed room; no PARTIAL: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -403,6 +409,7 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
     for offset in 0..1023u32 {
         let exit = exit_record_for(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exit,
@@ -415,6 +422,7 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
         exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000),
     ] {
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record,
@@ -425,13 +433,14 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
     let mut late = exec_record_for(pid);
     late.hook_ts_ns = 5_000;
     engine
+        .intake
         .pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record: late,
             terminal_owner: None,
             terminal_exports: Vec::new(),
         });
-    assert_eq!(engine.pending_discovery_records.len(), 1026);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1026);
     let mut session = ScriptedSession::default();
     session.consumed = 1026;
     session.drained_at = Some(1026);
@@ -522,12 +531,13 @@ fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     );
     assert!(
         !engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
         "retirement freed room; no PARTIAL: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -552,13 +562,14 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
-    let pid = engine.views[0].pid();
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.view_table.views[0].pid();
     let pid2 = fixture.spawn_peer();
     engine
+        .view_table
         .views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -625,12 +636,12 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
         "one opportunity runs one selected transaction"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "the fresh late exec waits behind the dispatched prefix"
     );
     assert_eq!(
-        engine.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
+        engine.intake.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
         "the late exec diverts alone"
     );
     // The pass pulled exactly the late exec and charged exactly it, so
@@ -655,9 +666,10 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     // it); exits for fresh pids only tap the ledger, below the cap. An
     // empty site-A apply would take the holder in hand and
     // dispatch-drop it before the next opportunity.
-    let late_parked = engine.pending_discovery_records.pop();
+    let late_parked = engine.intake.pending_discovery_records.pop();
     for offset in 0..256u32 {
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exit_record_for(
@@ -669,15 +681,16 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
             });
     }
     engine
+        .intake
         .pending_discovery_records
         .push(late_parked.expect("pass 1 parks the late exec"));
-    assert_eq!(engine.pending_discovery_records.len(), 257);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 257);
     session.drained_at = Some(session.consumed);
     engine
         .service_backlog_quantum(&mut session)
         .expect("the interim quantum applies");
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "the late exec stays remainder-parked across the interim quantum"
     );
@@ -700,12 +713,13 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     );
     assert!(
         !engine
+            .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
         "retirement freed room; no PARTIAL: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     // The late waiter consults against the kept entry through the
     // same call dispatch would make for the unmatched exec (the
@@ -746,7 +760,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
     let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
     let journal_owner = LoaderContextId::from_case_id(254);
     assert!(
         engine.loader_registry.context(journal_owner).is_none(),
@@ -768,6 +782,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
     // retirement frees nothing and the batch exit drops honestly.
     for offset in 0..1023u32 {
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exec_record_for(FAKE_PID_FLOOR + 100_000 + offset),
@@ -851,6 +866,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
     );
     assert_eq!(
         engine
+            .publish
             .counters
             .object_skips
             .iter()
@@ -858,7 +874,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
             .count(),
         1,
         "the overflow files once across retain and dispatch: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -871,12 +887,13 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
 #[test]
 fn order_ledger_repeat_overflow_does_not_dirty_publication_inputs() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Pin all 1024 entries with pending records so nothing retires and
     // both triggers drop past the bound.
     for offset in 0..MAX_SCAN_PIDS as u32 {
         let pid = FAKE_PID_FLOOR + offset;
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exec_record_for(pid),

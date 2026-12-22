@@ -29,6 +29,7 @@ fn unretried_skip_rows(engine: &Engine) -> usize {
         "export hooks skipped while additions were closed were not attached again before capture end"
     );
     engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -73,9 +74,12 @@ fn closed_loader_record_route() -> (
     u32,
 ) {
     let (fixture, mut engine, _context, mut record, session) = armed_seed_route(1);
-    engine.modules.clear();
+    engine.publish.modules.clear();
     record.announced_count = 0;
-    let (view, pid) = (engine.views[0].id(), engine.views[0].pid());
+    let (view, pid) = (
+        engine.view_table.views[0].id(),
+        engine.view_table.views[0].pid(),
+    );
     engine.refresh_queue.clear_for_test();
     let _ = skipped_export_requests();
     (fixture, engine, record, session, view, pid)
@@ -150,6 +154,7 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
     );
     assert!(
         engine
+            .publish
             .modules
             .iter()
             .any(|module| module.scanned.view == view),
@@ -173,11 +178,13 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
     // The typed debt: dynamic hooks skipped, the provider module and its
     // count-only seed blocked, the tail request spent.
     let module = engine
+        .publish
         .modules
         .iter()
         .find(|module| module.scanned.view == view)
         .expect("the record scan rediscovered the provider module");
     let module_key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
@@ -265,7 +272,7 @@ fn closed_batch_loader_record_skip_unretried_is_named_at_capture_end() {
             unretried_skip_rows(&engine),
             1,
             "ending={ending}: a final exit excuses nothing: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         assert!(
             engine.attach_debt.closed_skip_debt.is_empty(),
@@ -350,7 +357,8 @@ fn open_loader_record_batch_owes_no_skip() {
     assert!(!session.dynamic_attach_calls.is_empty(), "it attached");
     assert!(engine.attach_debt.closed_skip_debt.is_empty());
     assert!(
-        !skipped_export_requests().contains(&(engine.views[0].id(), SkipOrigin::BatchTailClosed))
+        !skipped_export_requests()
+            .contains(&(engine.view_table.views[0].id(), SkipOrigin::BatchTailClosed))
     );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(unretried_skip_rows(&engine), 0);
@@ -374,9 +382,12 @@ fn batch_tail_requests_only_owed_live_views() {
         (ended_view, ended.pid()),
         (owner_view, owner.pid()),
     ] {
-        engine.views.push(ProcessView::open(view, pid).unwrap());
+        engine
+            .view_table
+            .views
+            .push(ProcessView::open(view, pid).unwrap());
     }
-    engine.view_ids.next_view_id = 3;
+    engine.view_table.next_view_id = 3;
     ended.kill().unwrap();
     ended.wait().unwrap();
     owe_skip_work(
@@ -547,9 +558,10 @@ fn released_view_files_its_unpaid_skip_debt() {
     let mut engine = Engine::empty();
     let view = ProcessViewId(0);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, child.pid()).unwrap());
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     owe_skip_work(
         &mut engine,
         view,
@@ -582,7 +594,7 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
         input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
         let id = view.id();
         let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-        let loader = engine.modules[0].object;
+        let loader = engine.publish.modules[0].object;
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {

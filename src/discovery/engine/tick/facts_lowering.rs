@@ -21,7 +21,7 @@ impl Engine {
         if !graph.facts.measured {
             let mut tables = 0usize;
             let mut overflow = false;
-            for manifest in &self.manifests {
+            for manifest in &self.inputs.manifests {
                 match tables.checked_add(manifest.selection_evidence.tables.len()) {
                     Some(total) => tables = total,
                     None => overflow = true,
@@ -45,7 +45,7 @@ impl Engine {
             graph.facts.skips.reserve(tables);
             graph.facts.measured = true;
         }
-        if self.manifests.is_empty() {
+        if self.inputs.manifests.is_empty() {
             graph.facts.advance(FactsStep::ObjectSkips);
             return Self::graph_idle(true);
         }
@@ -75,11 +75,11 @@ impl Engine {
         // are skipped exactly like `lower_manifest_selection_tables`.
         loop {
             let at = (graph.facts.scratch_manifest, graph.facts.scratch_table);
-            if at.0 >= self.manifests.len() {
+            if at.0 >= self.inputs.manifests.len() {
                 graph.facts.advance(FactsStep::ObjectSkips);
                 return Self::graph_idle(true);
             }
-            let manifest = &self.manifests[at.0];
+            let manifest = &self.inputs.manifests[at.0];
             let g = &mut *graph;
             let (pins, facts) = (&g.pins, &mut g.facts);
             let loaned = pins.loaned_output().expect("loaned pins checked above");
@@ -106,7 +106,7 @@ impl Engine {
                 continue;
             };
             facts.scratch_table += 1;
-            if let Err(reason) = scratch.add_selection_table(&self.plan, module, targets) {
+            if let Err(reason) = scratch.add_selection_table(&self.publish.plan, module, targets) {
                 facts.skips.push_back(Skipped {
                     subject: "offline interface selection".into(),
                     reason,
@@ -134,7 +134,7 @@ impl Engine {
             // Strided measure over old counters, cursor skips and graph
             // skips. The plan delta takes old plus graph skips live; the
             // cursor skips only seed the private dedup sets.
-            let old_len = self.counters.object_skips.len();
+            let old_len = self.publish.counters.object_skips.len();
             let cursor_len = graph
                 .plan
                 .plan()
@@ -148,7 +148,7 @@ impl Engine {
             let mut overflow = false;
             for position in from..until {
                 let skip = if position < old_len {
-                    &self.counters.object_skips[position]
+                    &self.publish.counters.object_skips[position]
                 } else if position - old_len < cursor_len {
                     &graph.plan.plan().expect("cursor checked above").skipped[position - old_len]
                 } else {
@@ -222,11 +222,11 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.facts.substep == 2 {
-            let old_len = self.counters.object_skips.len();
+            let old_len = self.publish.counters.object_skips.len();
             let from = graph.facts.index;
             let until = old_len.min(from.saturating_add(GRAPH_STRIDE));
             for position in from..until {
-                let skip = self.counters.object_skips[position].clone();
+                let skip = self.publish.counters.object_skips[position].clone();
                 let pair = (skip.subject.clone(), skip.reason.clone());
                 graph.facts.dedup.insert(pair.clone());
                 if graph.facts.plan_dedup.insert(pair) {
@@ -270,12 +270,12 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if !graph.facts.measured {
-            let old_len = self.counters.corroboration.len();
+            let old_len = self.publish.counters.corroboration.len();
             let from = graph.facts.index;
             let until = old_len.min(from.saturating_add(GRAPH_STRIDE));
             let mut bytes = graph.facts.measure_bytes;
             let mut overflow = false;
-            for entry in &self.counters.corroboration[from..until] {
+            for entry in &self.publish.counters.corroboration[from..until] {
                 match facts_corroboration_entry_bound(entry.0.len())
                     .and_then(|per| bytes.checked_add(per))
                 {
@@ -293,6 +293,7 @@ impl Engine {
                 return Self::graph_idle(true);
             }
             let private = self
+                .publish
                 .plan
                 .modules
                 .len()
@@ -329,10 +330,10 @@ impl Engine {
         }
         if graph.facts.substep == 1 {
             // Old-plan object index for invalidation lookups.
-            let modules_len = self.plan.modules.len();
+            let modules_len = self.publish.plan.modules.len();
             let from = graph.facts.index;
             let until = modules_len.min(from.saturating_add(GRAPH_STRIDE));
-            for (position, module) in self.plan.modules[from..until].iter().enumerate() {
+            for (position, module) in self.publish.plan.modules[from..until].iter().enumerate() {
                 graph
                     .facts
                     .module_by_object
@@ -368,12 +369,12 @@ impl Engine {
             }
             return Self::graph_idle(true);
         }
-        let old_len = self.counters.corroboration.len();
+        let old_len = self.publish.counters.corroboration.len();
         let from = graph.facts.index;
         let mut units = 0usize;
         let mut position = from;
         while position < old_len && units < GRAPH_STRIDE {
-            let (objects, _) = &self.counters.corroboration[position];
+            let (objects, _) = &self.publish.counters.corroboration[position];
             units = units.saturating_add(1).saturating_add(objects.len());
             let loaned = graph
                 .pins
@@ -384,13 +385,13 @@ impl Engine {
                     graph.facts.module_objects.contains(object) && loaned.summary(*object).is_some()
                 });
             if keep {
-                let entry = self.counters.corroboration[position].clone();
+                let entry = self.publish.counters.corroboration[position].clone();
                 graph.facts.corroboration.push(entry);
             } else {
                 let mut invalidated = Vec::new();
                 for object in objects {
                     if let Some((index, _)) = graph.facts.module_by_object.get(object) {
-                        invalidated.push(self.plan.modules[*index].id);
+                        invalidated.push(self.publish.plan.modules[*index].id);
                     }
                 }
                 for module in invalidated {
@@ -420,12 +421,12 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if !graph.facts.measured {
-            let old_len = self.counters.manifest_fallbacks.len();
+            let old_len = self.publish.counters.manifest_fallbacks.len();
             let from = graph.facts.index;
             let until = old_len.min(from.saturating_add(GRAPH_STRIDE));
             let mut bytes = graph.facts.measure_bytes;
             let mut overflow = false;
-            for fallback in &self.counters.manifest_fallbacks[from..until] {
+            for fallback in &self.publish.counters.manifest_fallbacks[from..until] {
                 match facts_fallback_entry_bound(
                     fallback.proof.tables.len(),
                     fallback.proof.required_targets.len(),
@@ -496,12 +497,12 @@ impl Engine {
             }
             return Self::graph_idle(true);
         }
-        let old_len = self.counters.manifest_fallbacks.len();
+        let old_len = self.publish.counters.manifest_fallbacks.len();
         let from = graph.facts.index;
         let mut units = 0usize;
         let mut position = from;
         while position < old_len && (units < GRAPH_STRIDE || position == from) {
-            let fallback = &self.counters.manifest_fallbacks[position];
+            let fallback = &self.publish.counters.manifest_fallbacks[position];
             units = units
                 .saturating_add(1)
                 .saturating_add(fallback.proof.tables.len())
@@ -514,13 +515,13 @@ impl Engine {
             let keep = loaned.summary(fallback.replacement).is_some()
                 && Self::facts_proof_in_plan(
                     &fallback.proof,
-                    &self.plan.modules,
+                    &self.publish.plan.modules,
                     cursor,
                     &graph.facts.module_by_object,
                     &graph.facts.slot_index,
                 );
             if keep {
-                let entry = self.counters.manifest_fallbacks[position].clone();
+                let entry = self.publish.counters.manifest_fallbacks[position].clone();
                 graph.facts.fallbacks.push(entry);
             } else {
                 graph

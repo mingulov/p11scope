@@ -191,7 +191,7 @@ fn live_candidate_refuses_uncorroborated_entries_without_function_proof() {
         entries.is_empty(),
         "unproven live entries never bind: {entries:?}"
     );
-    let skips = &engine.counters.object_skips;
+    let skips = &engine.publish.counters.object_skips;
     assert_eq!(skips.len(), 2, "both unproven entries refuse: {skips:?}");
     for skip in skips {
         assert!(
@@ -245,8 +245,8 @@ fn rebuild_discovered_refuses_uncorroborated_entries_in_every_scope() {
         assert!(pins.absorb(dependency_pins).is_empty());
         let view = ProcessView::open(module.view, std::process::id()).unwrap();
         let mut discovered = lifecycle_discovered(vec![view]);
-        discovered.scope = scope;
-        discovered.scan_inputs.insert(
+        discovered.inputs.scope = scope;
+        discovered.view_table.scan_inputs.insert(
             module.view,
             ScanInput {
                 modules: vec![module],
@@ -255,7 +255,7 @@ fn rebuild_discovered_refuses_uncorroborated_entries_in_every_scope() {
             },
         );
         rebuild_discovered(&mut discovered).unwrap();
-        let skips = &discovered.counters.object_skips;
+        let skips = &discovered.publish.counters.object_skips;
         assert_eq!(
             skips.len(),
             2,
@@ -270,12 +270,12 @@ fn rebuild_discovered_refuses_uncorroborated_entries_in_every_scope() {
         }
         assert!(
             !discovered
-                .plan
+                .publish.plan
                 .slots
                 .iter()
                 .any(|slot| slot.file_offset == DANGLING_OFFSET || slot.file_offset == 0x1000),
             "no {label} attach slot for refused entries: {:?}",
-            discovered.plan.slots
+            discovered.publish.plan.slots
         );
     }
 }
@@ -416,7 +416,7 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_backlog() {
             Some(engine.teardown_deferral.remaining());
     });
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record,
             terminal_owner: None,
@@ -686,7 +686,7 @@ fn mo_bind_and_carry(pins: &mut PinnedObjects, modules: &[ScannedModule]) -> Vec
 /// refused for that specific cause.
 fn mo_generation_markers(engine: &Engine) -> usize {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {

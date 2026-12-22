@@ -236,15 +236,15 @@ fn collect_with_window(
         CaptureWorkBudget, DiscoveryPolicy, InventoryDiscoveryLimits, InventoryWindowLimits,
     };
     use crate::inspect_system::inventory_cgroup::CgroupCollectRequest;
-    let Scope::Cgroup { dir, .. } = &coordinator.engine.scope else {
+    let Scope::Cgroup { dir, .. } = &coordinator.engine.inputs.scope else {
         panic!("cgroup scene requires a retained cgroup root");
     };
     let root = Arc::clone(dir);
     let DiscoveryPolicy::Inventory(work) = coordinator.engine.budget.policy() else {
         panic!("cgroup inventory requires the Inventory work policy");
     };
-    let hints = coordinator.engine.module_hints.clone();
-    let hooks = coordinator.engine.hooks.clone();
+    let hints = coordinator.engine.inputs.module_hints.clone();
+    let hooks = coordinator.engine.inputs.hooks.clone();
     let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
     let count_manifests = coordinator.count_manifests.clone();
     let prearm_prior = coordinator.prearm_watch.prearm_prior;

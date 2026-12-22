@@ -256,7 +256,7 @@ fn cgroup_membership_uncertainty_preserves_counted_positive_history() {
 fn cgroup_retained_history_scene() -> (NativeScene, CallerId) {
     let (mut native, caller) = NativeScene::new();
     std::fs::write(native.scene._dir.path().join("cgroup.procs"), b"").unwrap();
-    native.scene.coordinator.engine.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
+    native.scene.coordinator.engine.inputs.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
     native
         .scene
         .coordinator

@@ -297,7 +297,7 @@ impl Engine {
         excludes: Vec<PathBuf>,
     ) -> Result<Self> {
         let mut engine = Self::empty();
-        engine.plan = plan::AttachPlan::from_slots_with_policy(
+        engine.publish.plan = plan::AttachPlan::from_slots_with_policy(
             Vec::new(),
             plan::AdmissionPolicy::Inventory(config.admission),
         )
@@ -305,9 +305,9 @@ impl Engine {
         engine.budget = CaptureWorkBudget::for_inventory(config.work);
         engine.budget.set_excludes(excludes);
         engine.inventory = Some(InventoryState::new(config));
-        engine.scope = scope;
-        engine.hooks = hooks;
-        engine.module_hints = module_hints;
+        engine.inputs.scope = scope;
+        engine.inputs.hooks = hooks;
+        engine.inputs.module_hints = module_hints;
         engine.inventory_state()?;
         Ok(engine)
     }
@@ -317,7 +317,8 @@ impl Engine {
             .inventory
             .as_ref()
             .ok_or_else(|| anyhow!("engine is not Inventory"))?;
-        if self.plan.admission_policy() != plan::AdmissionPolicy::Inventory(state.config.admission)
+        if self.publish.plan.admission_policy()
+            != plan::AdmissionPolicy::Inventory(state.config.admission)
             || self.budget.policy() != DiscoveryPolicy::Inventory(state.config.work)
         {
             bail!("inventory discovery/admission policy mismatch");
@@ -326,7 +327,7 @@ impl Engine {
     }
 
     fn inventory_scope_contains(&self, pid: u32) -> bool {
-        match &self.scope {
+        match &self.inputs.scope {
             Scope::Pid(expected) => pid == *expected,
             Scope::System => true,
             // Native owner reads/refresh do not yet fit inside the cgroup
@@ -483,6 +484,7 @@ impl Engine {
         // `inventory_scope_contains` itself is not weakened.
         let staged_provisional = owner.staged || owner.scoped_refresh;
         let view = self
+            .view_table
             .views
             .iter()
             .find(|view| view.id() == identity.owner)

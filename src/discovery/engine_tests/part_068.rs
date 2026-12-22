@@ -483,7 +483,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
     .expect("system scope discovers the first child");
 
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -494,7 +494,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the first child's retained generation is current"
     );
     let scan_a = engine
-        .scan_inputs
+        .view_table.scan_inputs
         .get(&id_a)
         .expect("the first child's scan input is retained");
     assert!(
@@ -518,7 +518,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the first child's claims pin objects"
     );
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == id_a && module.scanned.path.ends_with("refresh-first.so")
         }),
         "the first child's provider is attributed to its view"
@@ -573,14 +573,14 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
                 &mut tick_now,
             )
             .expect("the refresh tick applies");
-        if engine.views.iter().any(|view| view.pid() == pid_b) {
+        if engine.view_table.views.iter().any(|view| view.pid() == pid_b) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -599,7 +599,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the first child's retained generation is still current"
     );
     assert!(
-        engine.scan_inputs.get(&id_a).is_some_and(|scan| {
+        engine.view_table.scan_inputs.get(&id_a).is_some_and(|scan| {
             scan.modules
                 .iter()
                 .any(|module| module.path.ends_with("refresh-first.so"))
@@ -619,7 +619,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the refresh keeps the first child's attributed slots"
     );
     let views_b: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_b)
         .collect();
@@ -638,7 +638,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the later child's retained generation is current"
     );
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == id_b && module.scanned.path.ends_with("refresh-second.so")
         }),
         "the later child's provider is attributed to its own view"
@@ -695,7 +695,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         )
         .expect("a quiet refresh tick applies");
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -706,7 +706,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the quiet tick holds the first child's view ID steady"
     );
     let views_b: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_b)
         .collect();
@@ -753,17 +753,17 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
                 &mut tick_now,
             )
             .expect("the refresh after the owned reap applies");
-        if engine.views.iter().all(|view| view.id() != id_b) {
+        if engine.view_table.views.iter().all(|view| view.id() != id_b) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(
-        engine.views.iter().all(|view| view.id() != id_b),
+        engine.view_table.views.iter().all(|view| view.id() != id_b),
         "the reaped generation's view is retired, not retained"
     );
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -778,7 +778,7 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the first child's generation is still current after the reap"
     );
     assert!(
-        engine.scan_inputs.get(&id_a).is_some_and(|scan| {
+        engine.view_table.scan_inputs.get(&id_a).is_some_and(|scan| {
             scan.modules
                 .iter()
                 .any(|module| module.path.ends_with("refresh-first.so"))

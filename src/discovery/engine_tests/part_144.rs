@@ -9,17 +9,17 @@ fn mo_entry_e1_retirement() -> MoEntryOutcome {
         bind_scanned_modules(&[parts.module_r, parts.module_l.clone()], &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
@@ -36,19 +36,19 @@ fn mo_entry_e1_retirement() -> MoEntryOutcome {
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .unwrap();
     assert!(outcome.accepted(), "the removal carry commits");
-    mo_assert_retired_claimless(&engine.pinned, "committed removal carry");
+    mo_assert_retired_claimless(&engine.publish.pinned, "committed removal carry");
     mo_assert_live_owner(
-        &engine.pinned,
-        &engine.modules,
-        &engine.plan,
+        &engine.publish.pinned,
+        &engine.publish.modules,
+        &engine.publish.plan,
         view_l,
         object,
         "committed removal carry",
     );
     mo_assert_carried_pin(
-        &engine.pinned,
-        &engine.modules,
-        &engine.plan,
+        &engine.publish.pinned,
+        &engine.publish.modules,
+        &engine.publish.plan,
         object,
         false,
         "committed removal carry",
@@ -66,16 +66,16 @@ fn mo_entry_e2_engine() -> (tempfile::TempDir, Engine, PinnedObjectId, ProcessVi
     std::fs::write(dir.path().join("cgroup.procs"), "").expect("cgroup.procs");
     let cgroup = crate::scope::cgroup(dir.path()).expect("scope");
     let (mut engine, _, object, _) = engine_with_overlay(89);
-    engine.scope = cgroup;
-    engine.owned_run_pid = Some(424242);
+    engine.inputs.scope = cgroup;
+    engine.owned_run.owned_run_pid = Some(424242);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
-    assert!(engine.plan.is_active(0), "the fixture starts attached");
+    assert!(engine.publish.plan.is_active(0), "the fixture starts attached");
     let view = ProcessViewId(89);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view, std::process::id()).unwrap());
     (dir, engine, object, view)
 }
@@ -92,22 +92,22 @@ fn mo_entry_e2_retirement() -> MoEntryOutcome {
     let outcome = engine.replay_pending_conservative(&mut session, &mut additions, &mut pending);
     assert!(outcome.accepted(), "the retirement replay commits");
     assert!(
-        engine.plan.is_active(0),
+        engine.publish.plan.is_active(0),
         "the replay keeps the slot attached"
     );
     assert!(
-        engine.pinned.view_claims(view).is_none(),
+        engine.publish.pinned.view_claims(view).is_none(),
         "the replay files no claims under the retired view"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "the replayed pin stays resolvable"
     );
     // E1 custody: the owned-run harvest files a reserved-owner pins-only
     // alias on the replayed pin by design (transient-member persistence),
     // so the pin reads claimed-but-resolvable rather than carried-claimless.
     let learned = engine
-        .pinned
+        .publish.pinned
         .view_claims(Engine::RUN_LEARNED_VIEW_ID)
         .expect("the replayed pin rides E1 custody under the reserved learned owner");
     assert!(
@@ -135,28 +135,28 @@ fn mo_entry_e2_carried() -> MoEntryOutcome {
     let carried = engine
         .conservative_candidate(&BTreeSet::from([view]), &keys)
         .unwrap();
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
-    engine.views.retain(|candidate| candidate.id() != view);
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
+    engine.view_table.views.retain(|candidate| candidate.id() != view);
     // Production releases the exited member's view id once its rows
     // ride as carrier, which clears its scan custody; without the
     // release the stale custody aliases the pin and the detach commit
     // cannot reclaim it. Replicates the custody-clearing half of the
     // id release (the id bookkeeping is inert in this fixture).
-    engine.pinned.clear_view_scan_records(view);
+    engine.publish.pinned.clear_view_scan_records(view);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the replay carries under the reserved carrier"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "the riding pin stays resolvable while the carrier reports"
     );
     assert!(
-        engine.pinned.carried_ids().contains(&object),
+        engine.publish.pinned.carried_ids().contains(&object),
         "the riding pin reads as carried coverage while the carrier reports"
     );
     assert_eq!(mo_generation_markers(&engine), 0);
@@ -166,23 +166,23 @@ fn mo_entry_e2_carried() -> MoEntryOutcome {
     let outcome = engine.replay_pending_conservative(&mut session, &mut additions, &mut pending);
     assert!(outcome.accepted(), "the detach replay commits");
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the commit drops the proven-unmapped carrier"
     );
     assert!(
-        !engine.plan.is_active(0),
+        !engine.publish.plan.is_active(0),
         "the commit retires the detached slot"
     );
     assert!(
-        engine.pinned.view_claims(view).is_none(),
+        engine.publish.pinned.view_claims(view).is_none(),
         "the replay files no claims under the carried view"
     );
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the detach commit reclaims the carrier-only pin"
     );
     assert!(
-        !engine.pinned.carried_ids().contains(&object),
+        !engine.publish.pinned.carried_ids().contains(&object),
         "the reclaimed pin leaves carried coverage"
     );
     MoEntryOutcome {
@@ -197,22 +197,22 @@ fn mo_entry_e4_carried() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     let observed = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
-    let slots_before = engine.plan.slots.len();
+    let slots_before = engine.publish.plan.slots.len();
     assert_eq!(mo_generation_markers(&engine), 0);
     engine.apply_knobs.capture_candidates_for_test = true;
     mo_apply_lowered(&mut engine, &lowered, 1003);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != observed),
         "the refused lowering commits nothing"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots_before,
         "the refused lowering leaves the plan untouched"
     );
@@ -233,18 +233,18 @@ fn mo_entry_e4_carried() -> MoEntryOutcome {
 fn mo_entry_e4_healthy() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     engine
-        .modules
+        .publish.modules
         .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
     let observed = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
     assert_eq!(mo_generation_markers(&engine), 0);
     mo_apply_lowered(&mut engine, &lowered, 1003);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == observed),
         "the healthy lowering commits"
@@ -266,7 +266,7 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
         vec![parts.module_r, parts.module_b.clone()],
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
     let context = e07_loader_context(&mut engine, ProcessViewId(0));
     let mut session = ScriptedSession::with_records([], 0);
@@ -286,11 +286,11 @@ fn mo_entry_e5_carried() -> MoEntryOutcome {
         "the entry returns normally"
     );
     assert!(
-        engine.plan.slots.is_empty(),
+        engine.publish.plan.slots.is_empty(),
         "the refused rescan leaves the empty plan untouched"
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         2,
         "the refused rescan commits no found modules"
     );
@@ -356,7 +356,7 @@ fn mo_entry_e5_healthy() -> MoEntryOutcome {
         "the healthy rescan ran its memory scan"
     );
     assert!(
-        engine.plan.slots.is_empty() && engine.modules.is_empty(),
+        engine.publish.plan.slots.is_empty() && engine.publish.modules.is_empty(),
         "the clean rescan commits nothing spurious"
     );
     MoEntryOutcome {
@@ -370,8 +370,8 @@ fn mo_entry_e5_healthy() -> MoEntryOutcome {
 fn mo_entry_e6_carried() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     engine.learn.learned_unapplied = true;
-    let modules_before = engine.modules.clone();
-    let plan_before = engine.plan.clone();
+    let modules_before = engine.publish.modules.clone();
+    let plan_before = engine.publish.plan.clone();
     assert_eq!(mo_generation_markers(&engine), 0);
     engine.apply_knobs.capture_candidates_for_test = true;
     let mut session = ScriptedSession::with_records([], 0);
@@ -381,11 +381,11 @@ fn mo_entry_e6_carried() -> MoEntryOutcome {
         "the refused apply leaves the latch set"
     );
     assert_eq!(
-        engine.modules, modules_before,
+        engine.publish.modules, modules_before,
         "the refused apply commits no modules"
     );
     assert_eq!(
-        engine.plan, plan_before,
+        engine.publish.plan, plan_before,
         "the refused apply leaves the plan untouched"
     );
     let captured = mo_captured_carried_candidate(&engine);
@@ -406,7 +406,7 @@ fn mo_entry_e6_carried() -> MoEntryOutcome {
 fn mo_entry_e6_healthy() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
     engine
-        .modules
+        .publish.modules
         .retain(|module| module.scanned.view != ProcessViewId(MO_VIEW_R));
     engine.learn.learned_unapplied = true;
     assert_eq!(mo_generation_markers(&engine), 0);
@@ -427,8 +427,8 @@ fn mo_entry_e6_healthy() -> MoEntryOutcome {
 /// distinguishes an attempt from an early return.
 fn mo_entry_e6_no_latch() -> MoEntryOutcome {
     let (mut engine, _object) = mo_shared_engine();
-    let modules_before = engine.modules.clone();
-    let plan_before = engine.plan.clone();
+    let modules_before = engine.publish.modules.clone();
+    let plan_before = engine.publish.plan.clone();
     engine.apply_knobs.capture_candidates_for_test = true;
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
@@ -441,11 +441,11 @@ fn mo_entry_e6_no_latch() -> MoEntryOutcome {
         "the latch stays unset without staging work"
     );
     assert_eq!(
-        engine.modules, modules_before,
+        engine.publish.modules, modules_before,
         "no staging work commits no modules"
     );
     assert_eq!(
-        engine.plan, plan_before,
+        engine.publish.plan, plan_before,
         "no staging work leaves the plan untouched"
     );
     MoEntryOutcome {
@@ -530,7 +530,7 @@ fn mo_real_shared_pin_parts() -> (tempfile::TempDir, MoRealSharedPin) {
 fn mo_entry_selection_record(engine: &Engine, binding: SelectionBindingFact) -> DiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
@@ -548,9 +548,9 @@ fn mo_entry_script_table_read(
     session: &mut ScriptedSession,
     binding: SelectionBindingFact,
 ) {
-    let provider = engine.pinned.summary(binding.object).unwrap().key;
+    let provider = engine.publish.pinned.summary(binding.object).unwrap().key;
     let mapping =
-        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
             .unwrap()
             .into_iter()
             .find(|mapping| ObjectKey::of(mapping) == provider)
@@ -573,25 +573,25 @@ fn mo_entry_script_table_read(
 fn mo_entry_e7_carried() -> MoEntryOutcome {
     let (_fixture, mut engine, mut session, first_binding) = attached_selection_route();
     let (_dir, parts) = mo_real_shared_pin_parts();
-    let skips = engine.pinned.absorb(parts.pins);
+    let skips = engine.publish.pinned.absorb(parts.pins);
     assert!(skips.is_empty(), "{skips:?}");
     let bound = mo_bind_and_carry(
-        &mut engine.pinned,
+        &mut engine.publish.pinned,
         &[parts.module_r, parts.module_l.clone()],
     );
-    engine.modules.extend(bound);
+    engine.publish.modules.extend(bound);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
     mo_entry_script_table_read(&engine, &mut session, first_binding);
     let record = mo_entry_selection_record(&engine, first_binding);
-    let selection_view = engine.views[0].id();
+    let selection_view = engine.view_table.views[0].id();
     // The selection row's recorded scan layer, snapshotted from the
     // committed pins the entry clones: the row itself carries no
     // tables, so its grant appends only its object pin.
-    let selection_scan = mo_scan_layer(&engine.pinned, selection_view);
-    let modules_before = engine.modules.clone();
-    let slots_before = engine.plan.slots.clone();
+    let selection_scan = mo_scan_layer(&engine.publish.pinned, selection_view);
+    let modules_before = engine.publish.modules.clone();
+    let slots_before = engine.publish.plan.slots.clone();
     assert_eq!(mo_generation_markers(&engine), 0);
     engine.apply_knobs.capture_candidates_for_test = true;
     let mut additions = true;
@@ -621,17 +621,17 @@ fn mo_entry_e7_carried() -> MoEntryOutcome {
         "the refused selection commits no claim"
     );
     assert_eq!(
-        engine.modules, modules_before,
+        engine.publish.modules, modules_before,
         "the refused selection commits no modules"
     );
     assert_eq!(
-        engine.plan.slots, slots_before,
+        engine.publish.plan.slots, slots_before,
         "the refused selection attaches no slots"
     );
-    mo_assert_retired_claimless(&engine.pinned, "refused selection");
+    mo_assert_retired_claimless(&engine.publish.pinned, "refused selection");
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .view_claims(ProcessViewId(MO_VIEW_L))
             .is_some(),
         "the live co-owner keeps its claims"

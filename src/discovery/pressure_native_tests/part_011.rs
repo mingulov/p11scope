@@ -77,11 +77,11 @@ fn settle_live_episode(
         report.ticks += 1;
         report.pending_high_water = report
             .pending_high_water
-            .max(engine.pending_discovery_records.len());
+            .max(engine.intake.pending_discovery_records.len());
         report.requested_high_water = report.requested_high_water.max(engine.refresh_queue.len());
         let owned_pending_request = engine.refresh_queue.keys().any(|pid| owned.contains(pid));
         let owned_pending_record = engine
-            .pending_discovery_records
+            .intake.pending_discovery_records
             .iter()
             .any(|queued| owned.contains(&record_pid(&queued.record)));
         if !owned_pending_request
@@ -98,7 +98,7 @@ fn settle_live_episode(
         }
         if Instant::now() >= deadline {
             let episode_loss: Vec<_> = engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .filter(|skip| {
@@ -116,7 +116,7 @@ fn settle_live_episode(
                 .take(5)
                 .collect();
             let pending_owned_records = engine
-                .pending_discovery_records
+                .intake.pending_discovery_records
                 .iter()
                 .filter(|queued| owned.contains(&record_pid(&queued.record)))
                 .count();
@@ -127,12 +127,12 @@ fn settle_live_episode(
             // than pressure admits them; viewless requests strand and the
             // rotation stalls. See the T8 report before rerunning.
             let owned_views = engine
-                .views
+                .view_table.views
                 .iter()
                 .filter(|view| owned.contains(&view.pid()))
                 .count();
             let owned_armed = engine
-                .views
+                .view_table.views
                 .iter()
                 .filter(|view| owned.contains(&view.pid()))
                 .filter(|view| !engine.loader_registry.ids_for_view(view.id()).is_empty())
@@ -147,11 +147,11 @@ fn settle_live_episode(
                     .count(),
                 pending_owned_records,
                 report.requested_high_water,
-                engine.views.len(),
+                engine.view_table.views.len(),
                 owned_views,
                 owned_armed,
                 engine.pressure.pressure_rotation_pending,
-                engine.discovery_truncated,
+                engine.intake.discovery_truncated,
                 engine.newcomer.newcomer_ages.dropped_unknown,
                 engine.pressure.pressure_service_passes,
                 engine.pressure.pressure_attempts,
@@ -230,7 +230,7 @@ fn pressure_live_ticket_spend_control_refuses_ambient() {
     );
     assert_no_ambient_arms(&engine, &owned, WHAT);
     // The head completed with no ticket: it has no loader context.
-    if let Some(head_view) = engine.views.iter().find(|view| view.pid() == head_pid) {
+    if let Some(head_view) = engine.view_table.views.iter().find(|view| view.pid() == head_pid) {
         assert!(
             engine
                 .loader_registry
@@ -558,7 +558,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
     // double-count a pid that is both.
     let accounted_owned = |engine: &Engine| -> BTreeSet<u32> {
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .filter(|pid| owned.contains(pid))
@@ -581,7 +581,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
             .unwrap_or_else(|error| panic!("{WHAT}: service quantum failed: {error:#}"));
         ticks += 1;
         let viewed: usize = engine
-            .views
+            .view_table.views
             .iter()
             .filter(|view| owned.contains(&view.pid()))
             .count();
@@ -592,17 +592,17 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
             .count();
         let accounted = accounted_owned(&engine);
         let gap_in_counters =
-            engine.counters.object_skips.iter().any(|skip| {
+            engine.publish.counters.object_skips.iter().any(|skip| {
                 skip.subject == "process view" && skip.reason.contains(&view_gap_reason)
             });
         if ticks.is_multiple_of(10) {
             println!(
                 "life: {WHAT}: tick {ticks}: views={} owned-viewed={viewed} owned-queued={queued} accounted={} gap={gap_in_counters} arms={} expired_quantum={}",
-                engine.views.len(),
+                engine.view_table.views.len(),
                 accounted.len(),
                 engine.loader.loader_arms,
                 engine
-                    .counters
+                    .publish.counters
                     .object_skips
                     .iter()
                     .any(|skip| skip.reason.contains("quantum exhausted")),
@@ -615,13 +615,13 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
             Instant::now() < deadline,
             "{WHAT}: stranded state unreachable after {:?}: ticks={ticks} views={} owned-viewed={viewed} owned-queued={queued} accounted={} gap_in_counters={gap_in_counters} arms={} minted={} truncated={} skips={:?}",
             start.elapsed(),
-            engine.views.len(),
+            engine.view_table.views.len(),
             accounted.len(),
             engine.loader.loader_arms,
             minted_ids(&engine).len(),
             engine.capture_facts().discovery_truncated,
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .map(|skip| (skip.subject.clone(), skip.reason.clone()))
@@ -634,18 +634,18 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
     // published toward the report/JSON (any skip forces PARTIAL there).
     // Missing in either place is silence, and fails.
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "process view" && skip.reason.contains(&view_gap_reason)
         }),
         "{WHAT}: the overflow names the view capacity in the counters: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "process view" && skip.reason.contains(&view_gap_reason)
         }),
         "{WHAT}: the view-capacity gap reaches the published plan: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     // Engine->render seam pin: the skip the engine actually produced must
     // carry the full structural sentence and project to the normalized
@@ -657,7 +657,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         (
             "counters",
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .find(|skip| {
@@ -668,7 +668,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         (
             "plan",
             engine
-                .plan
+                .publish.plan
                 .skipped
                 .iter()
                 .find(|skip| {
@@ -695,7 +695,7 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
     let text = {
         let mut ev = crate::render::tests::evidence();
         ev.skipped = engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .map(crate::render::capture_skipped_out)

@@ -20,19 +20,19 @@ impl CollectedFinishGraphCase {
     fn new(fail_return: bool) -> Self {
         let (child, mut engine, _) = engine_with_one_accepted_provider();
         let child = SystemScopeChildGuard::new(child.into_inner());
-        engine.scope = Scope::System;
-        let view = engine.views[0].id();
-        let admission = engine.views[0].view_admission();
-        let original_slot = engine.plan.slots[0].clone();
-        let original_owner = engine.plan.module_of_slot(original_slot.index).unwrap();
+        engine.inputs.scope = Scope::System;
+        let view = engine.view_table.views[0].id();
+        let admission = engine.view_table.views[0].view_admission();
+        let original_slot = engine.publish.plan.slots[0].clone();
+        let original_owner = engine.publish.plan.module_of_slot(original_slot.index).unwrap();
         let release =
             std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let gate = std::sync::Arc::clone(&release);
         let (entered_sender, entered) = std::sync::mpsc::channel();
         let (returned_sender, returned) = std::sync::mpsc::channel();
         let retirement = crate::attach::RetirementFixture::new_collected(
-            &engine.plan.slots,
-            &engine.pinned,
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
             Box::new(move |owned, producer| {
                 if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                     entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -104,22 +104,22 @@ impl CollectedFinishGraphCase {
         original_slot: &plan::Slot,
         original_owner: plan::ModuleId,
     ) {
-        assert!(engine.views.iter().any(|owner| {
+        assert!(engine.view_table.views.iter().any(|owner| {
             owner.id() == view && owner.view_admission().same_allocation(admission)
         }));
-        assert!(engine.pinned.view_claims(view).is_some());
-        assert!(engine.pinned.summary(original_slot.object).is_some());
+        assert!(engine.publish.pinned.view_claims(view).is_some());
+        assert!(engine.publish.pinned.summary(original_slot.object).is_some());
         assert!(
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .any(|module| module.scanned.view == view)
         );
         assert_eq!(
-            engine.plan.module_of_slot(original_slot.index),
+            engine.publish.plan.module_of_slot(original_slot.index),
             Some(original_owner)
         );
-        assert_eq!(engine.plan.slots, std::slice::from_ref(original_slot));
+        assert_eq!(engine.publish.plan.slots, std::slice::from_ref(original_slot));
         let probe = engine.allocate_view_id().unwrap();
         assert_ne!(probe, view, "the original graph owner ID is still held");
         engine.release_view_id(probe);
@@ -201,8 +201,8 @@ fn collected_session_requires_original_q() {
     let (child, engine, _) = engine_with_one_accepted_provider();
     let _guard = SystemScopeChildGuard::new(child.into_inner());
     let fixture = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(|owned, _| {
             drop(owned);
             Ok(())
@@ -239,7 +239,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
     for fail_return in [false, true] {
         let mut case = CollectedFinishGraphCase::new(fail_return);
         case.child.reap().unwrap();
-        assert_eq!(case.engine.views[0].original_exited(), Ok(true));
+        assert_eq!(case.engine.view_table.views[0].original_exited(), Ok(true));
         case.engine.update_counter_snapshot(&case.session).unwrap();
         case.engine.dispatch_lifecycle_record(
             &mut case.session,
@@ -247,14 +247,14 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
             &mut PendingViewRetirements::new(),
         );
         assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&case.view));
-        let plan = case.engine.plan.clone();
-        let pins = case.engine.pinned.revision();
+        let plan = case.engine.publish.plan.clone();
+        let pins = case.engine.publish.pinned.revision();
         let reads = case.session.counter_reads();
         let zero = case.service(0);
         assert!(zero.pending && !zero.progressed);
         assert_eq!(case.session.counter_reads(), reads);
-        assert_eq!(case.engine.plan, plan);
-        assert_eq!(case.engine.pinned.revision(), pins);
+        assert_eq!(case.engine.publish.plan, plan);
+        assert_eq!(case.engine.publish.pinned.revision(), pins);
         assert_eq!(
             case.session
                 .global_retirement
@@ -274,7 +274,7 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
             let progress = case.service(1);
-            let refused = case.engine.counters.object_skips.iter().any(|skip| {
+            let refused = case.engine.publish.counters.object_skips.iter().any(|skip| {
                 skip.subject == "global native retirement"
                     && skip.reason == "original static ownership remains uncertain; replacement admission is blocked"
             });
@@ -301,23 +301,23 @@ fn collected_finish_nonempty_retirement_waits_for_original_native_verdict() {
                 assert!(!case.engine.retire.pending_retirements.contains(&case.view));
                 assert!(
                     case.engine
-                        .views
+                        .view_table.views
                         .iter()
                         .all(|owner| owner.id() != case.view)
                 );
                 assert!(
                     case.engine
-                        .modules
+                        .publish.modules
                         .iter()
                         .all(|module| module.scanned.view != case.view)
                 );
-                assert!(case.engine.pinned.view_claims(case.view).is_none());
-                assert!(!case.engine.plan.is_active(case.original_slot.index));
+                assert!(case.engine.publish.pinned.view_claims(case.view).is_none());
+                assert!(!case.engine.publish.plan.is_active(case.original_slot.index));
                 assert_eq!(
-                    case.engine.plan.module_of_slot(case.original_slot.index),
+                    case.engine.publish.plan.module_of_slot(case.original_slot.index),
                     Some(case.original_owner)
                 );
-                assert_eq!(case.engine.plan.slots.len(), 1);
+                assert_eq!(case.engine.publish.plan.slots.len(), 1);
                 break;
             }
             assert!(
@@ -360,25 +360,25 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
 
     let mut case = CollectedFinishGraphCase::new(false);
     let object = case.original_slot.object;
-    let summary = case.engine.pinned.summary(object).unwrap();
+    let summary = case.engine.publish.pinned.summary(object).unwrap();
     let key = summary.key;
     let sha256 = summary.sha256.to_string();
     let dir = tempfile::tempdir().unwrap();
     let peer = dir.path().join("different-kernel-file.so");
-    std::fs::copy(case.engine.pinned.attach_path_for(object).unwrap(), &peer).unwrap();
+    std::fs::copy(case.engine.publish.pinned.attach_path_for(object).unwrap(), &peer).unwrap();
     // Existing identity fixture: a controlled raw mapping key names a second
     // real opened file. The full same-kernel-file test must reject this actual
     // collision even though the copied bytes/digest agree. Neither file changes.
     let conflicting = real_scan_pin(&peer, Some(key), 991, &sha256);
     let peer_id = conflicting.pinned().next().unwrap().id;
-    assert!(!conflicting.exactly_matches(peer_id, &case.engine.pinned, object));
-    assert_eq!(case.engine.pinned.check_unchanged(), Ok(true));
-    let mut pins = case.engine.pinned.clone();
+    assert!(!conflicting.exactly_matches(peer_id, &case.engine.publish.pinned, object));
+    assert_eq!(case.engine.publish.pinned.check_unchanged(), Ok(true));
+    let mut pins = case.engine.publish.pinned.clone();
     let skipped = pins.absorb(conflicting);
     assert!(pins.rejects(key) && !skipped.is_empty());
     let raw = case
         .engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -398,7 +398,7 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
     case.engine
         .queue_apply_outcome(&outcome, &mut PendingViewRetirements::new());
     assert!(case.engine.retire.pending_rejected_keys.contains(&key));
-    assert!(case.engine.plan.is_active(case.original_slot.index));
+    assert!(case.engine.publish.plan.is_active(case.original_slot.index));
     case.assert_original_pending();
     assert_eq!(
         case.session
@@ -419,19 +419,19 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
     );
     let reads = case.session.counter_reads();
     let facts = case.engine.publish.facts_revision;
-    let revision = case.engine.pinned.revision();
+    let revision = case.engine.publish.pinned.revision();
     let zero = case.service(0);
     assert!(zero.pending && !zero.progressed);
     assert_eq!(case.session.counter_reads(), reads);
     assert_eq!(case.engine.publish.facts_revision, facts);
-    assert_eq!(case.engine.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
     assert!(case.engine.retire.pending_rejected_keys.contains(&key));
     case.session.refuse_preflights([]);
 
     case.reach_native_handoff();
     assert!(case.engine.retire.pending_rejected_keys.contains(&key));
     assert!(
-        !case.engine.pinned.rejects(key),
+        !case.engine.publish.pinned.rejects(key),
         "the old canonical graph remains held before native settlement"
     );
     case.release();
@@ -452,16 +452,16 @@ fn collected_finish_nonempty_rejection_keeps_actual_collision_until_disposition(
     }
     assert!(case.engine.retire.pending_rejected_keys.is_empty());
     assert!(
-        case.engine.pinned.rejects(key),
+        case.engine.publish.pinned.rejects(key),
         "the actual collision stays irreversibly rejected"
     );
-    assert!(!case.engine.plan.is_active(case.original_slot.index));
+    assert!(!case.engine.publish.plan.is_active(case.original_slot.index));
     assert_eq!(
-        case.engine.plan.module_of_slot(case.original_slot.index),
+        case.engine.publish.plan.module_of_slot(case.original_slot.index),
         Some(case.original_owner)
     );
-    assert_eq!(case.engine.plan.slots.len(), 1);
-    assert!(case.engine.views.iter().any(|owner| {
+    assert_eq!(case.engine.publish.plan.slots.len(), 1);
+    assert!(case.engine.view_table.views.iter().any(|owner| {
         owner.id() == case.view && owner.view_admission().same_allocation(&case.admission)
     }));
     assert_eq!(case.engine.turnover.deep_scans, 0);
@@ -528,13 +528,13 @@ impl TwoViewProviderEngine {
         wait_sleep_child_settled(child.pid());
         let view = ProcessView::open(ProcessViewId(4), child.pid()).unwrap();
         let second = child_provider_modules(&view);
-        engine.views.push(view);
-        engine.view_ids.next_view_id = 5;
+        engine.view_table.views.push(view);
+        engine.view_table.next_view_id = 5;
         // The peer object is distinct from the accepted one by construction of
         // `snapshot_two_provider_modules` (distinct `ObjectKey`s).
         assert_ne!(second[1].key, first[0].key);
-        let mut pins = engine.pinned.clone();
-        let skipped = pins.absorb(pin_test_modules(&engine.views[1], &second[1..2]));
+        let mut pins = engine.publish.pinned.clone();
+        let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[1], &second[1..2]));
         let candidate = engine
             .live_candidate(pins, vec![first[0].clone(), second[1].clone()], skipped)
             .unwrap();
@@ -550,10 +550,10 @@ impl TwoViewProviderEngine {
             .apply_candidate(&mut session, candidate, &mut additions, false, &[])
             .unwrap();
         assert!(outcome.accepted(), "the second candidate is accepted whole");
-        assert_eq!(engine.views.len(), 2);
-        assert_eq!(engine.plan.slots.len(), 2);
-        assert_eq!(engine.modules.len(), 2);
-        assert!(engine.plan.modules_skipped.is_empty());
+        assert_eq!(engine.view_table.views.len(), 2);
+        assert_eq!(engine.publish.plan.slots.len(), 2);
+        assert_eq!(engine.publish.modules.len(), 2);
+        assert!(engine.publish.plan.modules_skipped.is_empty());
         Self {
             _first: first_guard,
             _second: SystemScopeChildGuard::new(child.into_inner()),
@@ -593,9 +593,9 @@ fn collected_plan_cursor_matches_removal_only_reference() {
 
     let mut two = TwoViewProviderEngine::new();
     let engine = &mut two.engine;
-    let retired_view = engine.views[0].id();
+    let retired_view = engine.view_table.views[0].id();
     let surviving: Vec<ReconciledModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view != retired_view)
         .cloned()
@@ -604,16 +604,16 @@ fn collected_plan_cursor_matches_removal_only_reference() {
 
     // The removal-only oracle: rebuild from the surviving sources, bind stable
     // IDs, extend the old plan.
-    let old = engine.plan.clone();
+    let old = engine.publish.plan.clone();
     let mut rebuilt = old.rebuild_from_sources_broad(
         &surviving,
-        &engine.manifests,
-        &engine.pinned,
+        &engine.inputs.manifests,
+        &engine.publish.pinned,
         engine.selection.broad_admit,
     );
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut rebuilt, &surviving, &engine.manifests, &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut rebuilt, &surviving, &engine.inputs.manifests, &engine.publish.pinned)
         .unwrap();
     let mut next = old.clone();
     let delta = next.extend_exact_with_stable_module_ids(rebuilt).unwrap();
@@ -623,9 +623,9 @@ fn collected_plan_cursor_matches_removal_only_reference() {
 
     let pool = SemanticResourcePool::default();
     let reserve = pool.reserver();
-    let pinned = &engine.pinned;
-    let facts = &engine.capture_facts;
-    let manifests = &engine.manifests;
+    let pinned = &engine.publish.pinned;
+    let facts = &engine.publish.capture_facts;
+    let manifests = &engine.inputs.manifests;
     let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&surviving, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
@@ -717,19 +717,19 @@ fn collected_plan_cursor_never_grows_at_q() {
     let engine = &mut two.engine;
     // An extra module over a fresh key: the first module re-decoded at a new
     // offset, so the reference rebuild genuinely grows.
-    let mut grown = engine.modules.clone();
+    let mut grown = engine.publish.modules.clone();
     let mut extra = grown[0].clone();
     extra.scanned.tables[0].entries[0].file_offset = 0x2000;
     assert!(
         !engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .any(|slot| slot.object == extra.object && slot.file_offset == 0x2000)
     );
     grown.push(extra);
 
-    let mut old = engine.plan.clone();
+    let mut old = engine.publish.plan.clone();
     // Non-vacuity probe: an unattributed historical refusal the cursor must
     // keep while refusing growth.
     old.modules_skipped.push(crate::plan::Skipped {
@@ -738,13 +738,13 @@ fn collected_plan_cursor_never_grows_at_q() {
     });
     let mut rebuilt = old.rebuild_from_sources_broad(
         &grown,
-        &engine.manifests,
-        &engine.pinned,
+        &engine.inputs.manifests,
+        &engine.publish.pinned,
         engine.selection.broad_admit,
     );
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut rebuilt, &grown, &engine.manifests, &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut rebuilt, &grown, &engine.inputs.manifests, &engine.publish.pinned)
         .unwrap();
     let mut next = old.clone();
     let delta = next.extend_exact_with_stable_module_ids(rebuilt).unwrap();
@@ -753,9 +753,9 @@ fn collected_plan_cursor_never_grows_at_q() {
 
     let pool = SemanticResourcePool::default();
     let reserve = pool.reserver();
-    let pinned = &engine.pinned;
-    let facts = &engine.capture_facts;
-    let manifests = &engine.manifests;
+    let pinned = &engine.publish.pinned;
+    let facts = &engine.publish.capture_facts;
+    let manifests = &engine.inputs.manifests;
     let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&grown, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
@@ -797,9 +797,9 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
 
     let mut two = TwoViewProviderEngine::new();
     let engine = &mut two.engine;
-    let retired_view = engine.views[0].id();
+    let retired_view = engine.view_table.views[0].id();
     let surviving: Vec<ReconciledModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view != retired_view)
         .cloned()
@@ -808,9 +808,9 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
 
     let pool = SemanticResourcePool::default();
     let reserve = pool.reserver();
-    let pinned = &engine.pinned;
-    let facts = &engine.capture_facts;
-    let manifests = &engine.manifests;
+    let pinned = &engine.publish.pinned;
+    let facts = &engine.publish.capture_facts;
+    let manifests = &engine.inputs.manifests;
     let broad_admit = engine.selection.broad_admit;
     let make_sources = || ConservativePlanSources::new(&surviving, manifests, pinned, broad_admit);
     let mut stable = |object: PinnedObjectId| facts.module_id_for_object(pinned, object).ok();
@@ -818,14 +818,14 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
     // In-place mutation between credits.
     let mut cursor = ConservativePlanCursor::new();
     let first = engine
-        .plan
+        .publish.plan
         .poll_conservative_rebuild(make_sources(), &mut stable, &mut cursor, &reserve, 1)
         .unwrap();
     assert_eq!(first, GraphStep::Advanced);
-    let slot0 = engine.plan.slots[0].index;
-    engine.plan.deactivate(slot0);
+    let slot0 = engine.publish.plan.slots[0].index;
+    engine.publish.plan.deactivate(slot0);
     let err = engine
-        .plan
+        .publish.plan
         .poll_conservative_rebuild(make_sources(), &mut stable, &mut cursor, &reserve, 1)
         .unwrap_err();
     assert!(matches!(err, GraphRefusal::SourceChanged));
@@ -833,13 +833,13 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
     // Whole-plan replacement between credits.
     let mut cursor = ConservativePlanCursor::new();
     let first = engine
-        .plan
+        .publish.plan
         .poll_conservative_rebuild(make_sources(), &mut stable, &mut cursor, &reserve, 1)
         .unwrap();
     assert_eq!(first, GraphStep::Advanced);
-    engine.plan = engine.plan.clone();
+    engine.publish.plan = engine.publish.plan.clone();
     let err = engine
-        .plan
+        .publish.plan
         .poll_conservative_rebuild(make_sources(), &mut stable, &mut cursor, &reserve, 1)
         .unwrap_err();
     assert!(matches!(err, GraphRefusal::SourceChanged));
@@ -848,7 +848,7 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
     let mut cursor = ConservativePlanCursor::new();
     let mut no_ids = |_: PinnedObjectId| None;
     let terminal = drive_plan_cursor_to_terminal(
-        &engine.plan,
+        &engine.publish.plan,
         &make_sources,
         &mut no_ids,
         &mut cursor,
@@ -858,10 +858,10 @@ fn collected_plan_cursor_refuses_in_place_mutation_and_missing_ids() {
     assert!(matches!(terminal, Err(GraphRefusal::Identity)));
 
     // A poisoned token is refused at the first credit.
-    engine.plan.poison_token_for_test();
+    engine.publish.plan.poison_token_for_test();
     let mut cursor = ConservativePlanCursor::new();
     let err = engine
-        .plan
+        .publish.plan
         .poll_conservative_rebuild(make_sources(), &mut stable, &mut cursor, &reserve, 1)
         .unwrap_err();
     assert!(matches!(err, GraphRefusal::SourceChanged));

@@ -32,6 +32,7 @@ impl Engine {
         let identity = self.inventory_receipt_identity(lease.owner)?;
         self.check_inventory_image(&identity, guard)?;
         let view = self
+            .view_table
             .views
             .iter()
             .find(|view| view.id() == lease.owner)
@@ -43,11 +44,11 @@ impl Engine {
         // pending under the named budget gap, the receipt stays
         // partial, and the next pass rescans — never a silent over-cap
         // adoption.
-        let cancel = self.cancel_flag.as_deref();
+        let cancel = self.inputs.cancel_flag.as_deref();
         let result = scan_and_pin_with(
             view,
-            &self.module_hints,
-            &self.hooks,
+            &self.inputs.module_hints,
+            &self.inputs.hooks,
             &mut self.budget,
             &mut counters,
             false,
@@ -75,8 +76,8 @@ impl Engine {
                 && skipped
                     .reason
                     .contains(crate::discovery::identity::PIN_BUDGET_STOP_DETAIL);
-            if budget_stop && !self.counters.object_skips.contains(&skipped) {
-                self.counters.object_skips.push(skipped);
+            if budget_stop && !self.publish.counters.object_skips.contains(&skipped) {
+                self.publish.counters.object_skips.push(skipped);
             }
         }
         self.check_inventory_image(&identity, guard)?;
@@ -121,6 +122,7 @@ impl Engine {
         self.check_inventory_image(&facts.identity, guard)?;
         let id = facts.identity.owner;
         let view = self
+            .view_table
             .views
             .iter()
             .find(|view| view.id() == id)
@@ -137,7 +139,7 @@ impl Engine {
         {
             bail!("inventory reconciliation pins changed or unavailable; existing claims retained");
         }
-        let mut pins = self.pinned.clone();
+        let mut pins = self.publish.pinned.clone();
         let preserve: Vec<_> = if complete {
             Vec::new()
         } else {
@@ -171,6 +173,7 @@ impl Engine {
             bail!("inventory reconciliation pin identity refused; existing claims retained");
         }
         let mut modules: Vec<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| !complete || module.scanned.view != id)
@@ -194,16 +197,20 @@ impl Engine {
             &BTreeSet::new(),
             None,
         )?;
-        let claim_count = self.views.iter().try_fold(0usize, |total, view| {
-            let Some(claims) = candidate.pinned.view_claims(view.id()) else {
-                return Ok(total);
-            };
-            total
-                .checked_add(claims.pins.len())
-                .and_then(|n| n.checked_add(claims.tables.len()))
-                .and_then(|n| n.checked_add(claims.targets.len()))
-                .ok_or_else(|| anyhow!("inventory claim-reference count overflow"))
-        })?;
+        let claim_count = self
+            .view_table
+            .views
+            .iter()
+            .try_fold(0usize, |total, view| {
+                let Some(claims) = candidate.pinned.view_claims(view.id()) else {
+                    return Ok(total);
+                };
+                total
+                    .checked_add(claims.pins.len())
+                    .and_then(|n| n.checked_add(claims.tables.len()))
+                    .and_then(|n| n.checked_add(claims.targets.len()))
+                    .ok_or_else(|| anyhow!("inventory claim-reference count overflow"))
+            })?;
         if claim_count > self.inventory_state()?.config.owners.claim_references {
             bail!("inventory retained claim-reference capacity is exhausted");
         }
@@ -345,10 +352,14 @@ impl Engine {
         } = prepared;
         record_object_skips(
             &mut candidate.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
-        let changed = candidate.plan != self.plan;
+        let changed = candidate.plan != self.publish.plan;
         // Fallible eligibility before any fact mutation: a stale or
         // retired receipt refuses here and replaces nothing.
         {
@@ -361,18 +372,18 @@ impl Engine {
                 bail!("inventory owner serviced a refresh newer than the committed receipt");
             }
         }
-        self.pinned = candidate.pinned;
-        self.modules = candidate.modules;
-        self.plan = candidate.plan;
+        self.publish.pinned = candidate.pinned;
+        self.publish.modules = candidate.modules;
+        self.publish.plan = candidate.plan;
         // The commit replaces the whole publication input set even when
         // the plan compares equal, so it dirties the inputs
         // unconditionally — the batch tail republishes on the revision.
         self.note_facts_mutated();
 
-        self.counters.corroboration = candidate.corroboration;
-        self.counters.manifest_fallbacks = candidate.manifest_fallbacks;
+        self.publish.counters.corroboration = candidate.corroboration;
+        self.publish.counters.manifest_fallbacks = candidate.manifest_fallbacks;
         self.selection.commit(
-            &self.plan.modules,
+            &self.publish.plan.modules,
             candidate.selection_claims,
             candidate.selection_tables,
         );

@@ -405,9 +405,9 @@ fn collected_graph_pool_engine() -> (
     use scopekit_procfs::maps::{Device, ObjectKey};
 
     let mut coordinator = coordinator();
-    let view = ProcessViewId(coordinator.engine.view_ids.next_view_id);
-    let retained = ProcessViewId(coordinator.engine.view_ids.next_view_id + 1);
-    coordinator.engine.view_ids.next_view_id += 2;
+    let view = ProcessViewId(coordinator.engine.view_table.next_view_id);
+    let retained = ProcessViewId(coordinator.engine.view_table.next_view_id + 1);
+    coordinator.engine.view_table.next_view_id += 2;
     let shared_file = tempfile::NamedTempFile::new().expect("a shared pin file");
     std::fs::write(shared_file.path(), vec![0x7fu8; 8192]).expect("pin bytes");
     let shared_path = shared_file.path().to_path_buf();
@@ -456,9 +456,9 @@ fn collected_graph_pool_engine() -> (
         .find(|module| module.scanned.view == retained)
         .expect("the retained module reconciled")
         .clone();
-    coordinator.engine.pinned = pins;
-    coordinator.engine.modules = reconciled;
-    coordinator.engine.plan =
+    coordinator.engine.publish.pinned = pins;
+    coordinator.engine.publish.modules = reconciled;
+    coordinator.engine.publish.plan =
         crate::plan::build_from_reconciled_modules(std::slice::from_ref(&retained_module));
     coordinator.engine.bind_plan_module_ids_for_test();
     // A plain engine behind the coordinator transport: the overwritten
@@ -466,7 +466,7 @@ fn collected_graph_pool_engine() -> (
     coordinator.engine.inventory = None;
     coordinator
         .engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view, std::process::id()).expect("a live process view"));
     coordinator.seed_collected_finish_work_for_test(view);
     assert!(coordinator.engine.retire.pending_retirements.insert(view));
@@ -547,13 +547,13 @@ fn collected_graph_charges_dedicated_pool_not_registry() {
     assert!(
         coordinator
             .engine
-            .views
+            .view_table.views
             .iter()
             .any(|owner| owner.id() == view),
         "the unproven live view stays"
     );
     assert!(
-        coordinator.engine.counters.object_skips.iter().any(|skip| {
+        coordinator.engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery lifecycle"
                 && skip.reason.starts_with("1 retirements not proven")
         }),

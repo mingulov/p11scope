@@ -25,7 +25,7 @@ impl NativeScene {
     /// validation finishes at200, through the production reconcile path.
     fn with_collection_admission_window() -> (Self, CallerId) {
         let mut scene = CaptureScene::new(2);
-        scene.coordinator.engine.scope = Scope::System;
+        scene.coordinator.engine.inputs.scope = Scope::System;
         scene.source.spawn(7, 500);
         scene.coordinator.adapter.reconcile_detected(
             &[7].into_iter().collect(),
@@ -692,7 +692,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
     scene.project(pid, 300);
     scene.coordinator.commit_batch(false).unwrap();
     std::fs::write(scene._dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
-    scene.coordinator.engine.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
+    scene.coordinator.engine.inputs.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
     let mut native = NativeScene::over(scene, 0);
     native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     // The staged transaction is usable before the EXEC invalidation.
@@ -766,7 +766,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
 fn cgroup_collection_exec_matching_ticket_holds_handoff_with_retired_event() {
     let (mut native, caller) = NativeScene::with_collection_admission_window();
     std::fs::write(native.scene._dir.path().join("cgroup.procs"), b"").unwrap();
-    native.scene.coordinator.engine.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
+    native.scene.coordinator.engine.inputs.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
     native.answer(7, 500, 41);
     native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();

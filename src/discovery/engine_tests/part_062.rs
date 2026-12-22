@@ -82,22 +82,22 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
     // The original generation stays retained — same id, same pid, same
     // pidfd custody — with its scan pending, not dropped.
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         1,
         "the pin wait pends the view, it never drops it"
     );
-    assert_eq!(engine.views[0].pid(), live_pid);
+    assert_eq!(engine.view_table.views[0].pid(), live_pid);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "the retained view is the original generation"
     );
-    let view_id = engine.views[0].id();
+    let view_id = engine.view_table.views[0].id();
     assert!(
-        !engine.scan_inputs.contains_key(&view_id),
+        !engine.view_table.scan_inputs.contains_key(&view_id),
         "nothing scanned yet: the scan pends for the retry tick"
     );
     assert!(
-        engine.plan.modules.is_empty(),
+        engine.publish.plan.modules.is_empty(),
         "the pending plan is honestly empty"
     );
     // The retry is owed through the ordinary vehicles: a refresh bound
@@ -116,7 +116,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips.iter().any(|skip| skip.subject == "library file open"),
         "the pin wait is counted: {skips:?}"
@@ -177,14 +177,14 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
         .expect("the retry applies");
     assert!(
-        !engine.plan.modules.is_empty(),
+        !engine.publish.plan.modules.is_empty(),
         "the retry publishes the provider"
     );
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].id(), view_id);
-    assert_eq!(engine.views[0].pid(), live_pid);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].id(), view_id);
+    assert_eq!(engine.view_table.views[0].pid(), live_pid);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "the retried view is still the original generation"
     );
 }
@@ -261,18 +261,18 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
     let mut engine =
         Engine::discover(&args, &scope, Some(named_view)).expect("named discovery pends");
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         1,
         "the loop-top deferral pends the view, it never drops it"
     );
-    assert_eq!(engine.views[0].pid(), live_pid);
+    assert_eq!(engine.view_table.views[0].pid(), live_pid);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "the retained view is the original generation"
     );
-    let view_id = engine.views[0].id();
+    let view_id = engine.view_table.views[0].id();
     assert!(
-        !engine.scan_inputs.contains_key(&view_id),
+        !engine.view_table.scan_inputs.contains_key(&view_id),
         "nothing scanned yet: the scan pends for the retry tick"
     );
     assert_eq!(
@@ -288,7 +288,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         engine.handles.handles_deferred.contains_key(&live_pid),
         "the deferral marks the pid for a handles-first retry"
     );
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips.iter().any(|skip| skip
             .reason
@@ -338,12 +338,12 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
         .expect("the retry applies");
     assert!(
-        !engine.plan.modules.is_empty(),
+        !engine.publish.plan.modules.is_empty(),
         "the retry publishes the provider"
     );
-    assert_eq!(engine.views[0].id(), view_id);
+    assert_eq!(engine.view_table.views[0].id(), view_id);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "the retried view is still the original generation"
     );
 }
@@ -387,10 +387,10 @@ fn cgroup_retries_retire_one_original_view_each_time_and_publish_partial() {
         original.len() + 2,
         "one check per removal, one before and one after the start"
     );
-    assert!(discovered.views.is_empty());
+    assert!(discovered.view_table.views.is_empty());
     assert_eq!(
         discovered
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == STALE_VIEW_REASON)
@@ -399,13 +399,13 @@ fn cgroup_retries_retire_one_original_view_each_time_and_publish_partial() {
         "each retired accepted view remains accounted internally"
     );
     assert_eq!(
-        discovered.plan.skipped.len(),
+        discovered.publish.plan.skipped.len(),
         1,
         "identical public cgroup losses use the existing bounded deduplication"
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .map(render::capture_skipped_out)
@@ -433,7 +433,7 @@ fn counter_start_readmits_retained_plan_under_its_budget_after_stale_removal() {
     // Mirrors `start_session_with` just before the retain loop: the empty
     // discovery plan re-admitted under the counter endpoint budget.
     let budget = crate::capacity::CounterBudget::new(8192).unwrap();
-    discovered.plan = discovered.plan.with_counters_policy(budget).unwrap();
+    discovered.publish.plan = discovered.publish.plan.with_counters_policy(budget).unwrap();
     let checks = Cell::new(0usize);
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let session = start_retained_with(
@@ -451,7 +451,7 @@ fn counter_start_readmits_retained_plan_under_its_budget_after_stale_removal() {
     .unwrap();
     assert!(
         matches!(
-            discovered.plan.admission_policy(),
+            discovered.publish.plan.admission_policy(),
             crate::plan::AdmissionPolicy::Detailed(_)
         ),
         "stale-view removal rebuilds the retained plan Detailed"
@@ -461,13 +461,13 @@ fn counter_start_readmits_retained_plan_under_its_budget_after_stale_removal() {
         .unwrap();
     assert!(
         matches!(
-            discovered.plan.admission_policy(),
+            discovered.publish.plan.admission_policy(),
             crate::plan::AdmissionPolicy::Counters(kept) if kept == budget
         ),
         "the retained plan is re-admitted under the unchanged start budget"
     );
     assert!(
-        discovered.plan.slots.is_empty(),
+        discovered.publish.plan.slots.is_empty(),
         "re-admission keeps the retained slots"
     );
     drop(session);
@@ -502,7 +502,7 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     ];
     let (exited, unprovable, kept) = (views[0].id(), views[1].id(), views[2].id());
     let mut discovered = lifecycle_discovered(views);
-    discovered.scope = Scope::System;
+    discovered.inputs.scope = Scope::System;
     let checks = Cell::new(0usize);
     let starts = Cell::new(0usize);
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -533,7 +533,7 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     assert_eq!(starts.get(), 1, "one session, never restarted");
     assert_eq!(*log.borrow(), ["start"], "the session was not torn down");
     assert_eq!(
-        discovered.views.len(),
+        discovered.view_table.views.len(),
         3,
         "stale views retire live, not here"
     );
@@ -553,13 +553,13 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     assert!(!discovered.retire.retirement_intents.contains_key(&kept));
     assert!(
         discovered
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the unprovable generation's deferral is published: {:?}",
-        discovered.counters.object_skips
+        discovered.publish.counters.object_skips
     );
 
     // The startup record pass retires them like any live retirement.
@@ -577,10 +577,10 @@ fn multi_process_start_retires_views_that_went_stale_during_attach_live() {
     assert!(discovered.retire.retirement_intents.is_empty());
     assert!(discovered.retire.pending_retirements.is_empty());
     assert!(
-        discovered.views.iter().all(|view| view.id() != exited),
+        discovered.view_table.views.iter().all(|view| view.id() != exited),
         "the exited view is gone"
     );
-    assert!(discovered.views.iter().any(|view| view.id() == kept));
+    assert!(discovered.view_table.views.iter().any(|view| view.id() == kept));
     drop(session);
 }
 
@@ -592,27 +592,27 @@ fn stale_sole_owner_agreement_falls_back_to_the_retained_manifest() {
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x40);
     let stale = view.id();
     let mut discovered = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    assert_eq!(discovered.plan.slots.len(), 1);
-    assert_eq!(discovered.plan.modules[0].source, "scan+manifest");
+    assert_eq!(discovered.publish.plan.slots.len(), 1);
+    assert_eq!(discovered.publish.plan.modules[0].source, "scan+manifest");
     assert!(
-        discovered.plan.slots[0].semantic_authorized,
+        discovered.publish.plan.slots[0].semantic_authorized,
         "an agreed explicit manifest remains an exact plan claim"
     );
     assert_eq!(
-        discovered.plan.slots[0].semantics,
+        discovered.publish.plan.slots[0].semantics,
         crate::kinds::descriptor("C_Sign").unwrap()
     );
-    assert_eq!(discovered.plan.entries_seen, 1);
+    assert_eq!(discovered.publish.plan.entries_seen, 1);
 
     remove_stale_views(&mut discovered, &[stale]).unwrap();
 
-    assert_eq!(discovered.plan.slots.len(), 1);
-    assert_eq!(discovered.plan.slots[0].names, ["C_Sign"]);
-    assert_eq!(discovered.plan.slots[0].file_offset, 0x40);
-    assert!(discovered.plan.slots[0].semantic_authorized);
-    assert_eq!(discovered.plan.modules[0].source, "manifest");
-    assert_eq!(discovered.counters.uncorroborated, 1);
-    assert_eq!(discovered.identity_mismatches, 0);
+    assert_eq!(discovered.publish.plan.slots.len(), 1);
+    assert_eq!(discovered.publish.plan.slots[0].names, ["C_Sign"]);
+    assert_eq!(discovered.publish.plan.slots[0].file_offset, 0x40);
+    assert!(discovered.publish.plan.slots[0].semantic_authorized);
+    assert_eq!(discovered.publish.plan.modules[0].source, "manifest");
+    assert_eq!(discovered.publish.counters.uncorroborated, 1);
+    assert_eq!(discovered.publish.identity_mismatches, 0);
 }
 
 /// Mutation caught: a stale path-matching view's mismatch must not remain
@@ -695,9 +695,9 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
     };
     let mut discovered =
         discovered_from_inputs(vec![stale, stable], vec![module], scan_pins, vec![input]);
-    assert_eq!(discovered.identity_mismatches, 1);
+    assert_eq!(discovered.publish.identity_mismatches, 1);
     assert_eq!(
-        discovered.plan.slots.len(),
+        discovered.publish.plan.slots.len(),
         1,
         "the scan initially keeps capture viable"
     );
@@ -705,13 +705,13 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
     remove_stale_views(&mut discovered, &[stale_id]).unwrap();
 
     assert_eq!(
-        discovered.views.len(),
+        discovered.view_table.views.len(),
         1,
         "the unrelated stable view remains"
     );
-    assert_eq!(discovered.identity_mismatches, 0);
-    assert_eq!(discovered.plan.modules[0].source, "manifest");
-    assert_eq!(discovered.plan.slots[0].names, ["C_Sign"]);
+    assert_eq!(discovered.publish.identity_mismatches, 0);
+    assert_eq!(discovered.publish.plan.modules[0].source, "manifest");
+    assert_eq!(discovered.publish.plan.slots[0].names, ["C_Sign"]);
 }
 
 /// Mutation caught: subtracting the only conflicting scan owner must recompute
@@ -722,16 +722,16 @@ fn stale_conflict_owner_is_removed_from_final_counter_and_corroboration() {
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x80);
     let stale = view.id();
     let mut discovered = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    assert_eq!(discovered.counters.conflicts, 1);
-    assert_eq!(discovered.plan.slots.len(), 2);
+    assert_eq!(discovered.publish.counters.conflicts, 1);
+    assert_eq!(discovered.publish.plan.slots.len(), 2);
 
     remove_stale_views(&mut discovered, &[stale]).unwrap();
 
-    assert_eq!(discovered.counters.conflicts, 0);
-    assert_eq!(discovered.plan.slots.len(), 1);
-    assert_eq!(discovered.plan.modules[0].source, "manifest");
+    assert_eq!(discovered.publish.counters.conflicts, 0);
+    assert_eq!(discovered.publish.plan.slots.len(), 1);
+    assert_eq!(discovered.publish.plan.modules[0].source, "manifest");
     assert_eq!(
-        discovered.discovery.modules[0].corroboration,
+        discovered.publish.discovery.modules[0].corroboration,
         ["uncorroborated"]
     );
 }
@@ -749,13 +749,13 @@ fn repeated_manifest_only_outcomes_preserve_order_and_multiplicity() {
         stale: Vec::new(),
     };
     let mut discovered = lifecycle_discovered(Vec::new());
-    discovered.manifest_inputs = vec![input("first.json"), input("second.json")];
+    discovered.inputs.manifest_inputs = vec![input("first.json"), input("second.json")];
 
     rebuild_discovered(&mut discovered).unwrap();
 
-    assert_eq!(discovered.plan.modules.len(), 1);
+    assert_eq!(discovered.publish.plan.modules.len(), 1);
     assert_eq!(
-        discovered.discovery.modules[0].corroboration,
+        discovered.publish.discovery.modules[0].corroboration,
         ["uncorroborated", "uncorroborated"],
         "one accepted outcome must remain visible for each repeated --manifest input"
     );
@@ -781,16 +781,16 @@ fn repeated_manifest_outcomes_recompute_after_the_scan_owner_is_removed() {
     let mut discovered = discovered_from_inputs(vec![view], modules, pins, vec![input, duplicate]);
 
     assert_eq!(
-        discovered.discovery.modules[0].corroboration,
+        discovered.publish.discovery.modules[0].corroboration,
         ["agreed", "conflict"],
         "outcomes retain repeated manifest input order"
     );
 
     remove_stale_views(&mut discovered, &[stale]).unwrap();
 
-    assert_eq!(discovered.plan.modules.len(), 1);
+    assert_eq!(discovered.publish.plan.modules.len(), 1);
     assert_eq!(
-        discovered.discovery.modules[0].corroboration,
+        discovered.publish.discovery.modules[0].corroboration,
         ["uncorroborated", "uncorroborated"],
         "rebuilds must retain each accepted manifest outcome, not synthesize one"
     );
@@ -817,7 +817,7 @@ fn later_manifest_identity_collision_drops_stale_scan_ids_before_planning() {
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let stale = view.id();
     let mut discovered = lifecycle_discovered(vec![view]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         stale,
         ScanInput {
             modules: vec![scan],
@@ -825,37 +825,37 @@ fn later_manifest_identity_collision_drops_stale_scan_ids_before_planning() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     rebuild_discovered(&mut discovered).unwrap();
 
     assert!(
         discovered
-            .plan
+            .publish.plan
             .modules
             .iter()
-            .all(|module| discovered.pinned.summary(module.object).is_some()),
+            .all(|module| discovered.publish.pinned.summary(module.object).is_some()),
         "no pre-absorption module ID may reach the final plan"
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .all(|slot| discovered.pinned.summary(slot.object).is_some()),
+            .all(|slot| discovered.publish.pinned.summary(slot.object).is_some()),
         "no pre-absorption dependency ID may reach the final plan"
     );
     assert!(
-        discovered.plan.slots.iter().all(|slot| {
+        discovered.publish.plan.slots.iter().all(|slot| {
             discovered
-                .pinned
+                .publish.pinned
                 .summary(slot.object)
                 .is_none_or(|summary| summary.key != dependency_key)
         }),
         "the rejected collision group cannot lend its old dependency offsets"
     );
     assert_eq!(
-        discovered.discovery.modules[0].corroboration,
+        discovered.publish.discovery.modules[0].corroboration,
         ["conflict"],
         "the surviving exact provider owns the conflict outcome"
     );
@@ -863,10 +863,10 @@ fn later_manifest_identity_collision_drops_stale_scan_ids_before_planning() {
     remove_stale_views(&mut discovered, &[stale]).unwrap();
     assert!(
         discovered
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .all(|slot| discovered.pinned.summary(slot.object).is_some()),
+            .all(|slot| discovered.publish.pinned.summary(slot.object).is_some()),
         "a stable-view rebuild resolves fresh final IDs from pristine inputs"
     );
 }

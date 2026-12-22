@@ -12,9 +12,9 @@ fn native_and_catalog_projections_take_admission_only_from_the_attach_set() {
     let module = fx::module(&pins, &a, &fx::offsets(3));
     let mut coordinator = coordinator();
     let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
-    coordinator.engine.plan = fx::lower_named(std::slice::from_ref(&module), &pins, policy);
+    coordinator.engine.publish.plan = fx::lower_named(std::slice::from_ref(&module), &pins, policy);
     assert_eq!(
-        coordinator.engine.plan.refused_modules().count(),
+        coordinator.engine.publish.plan.refused_modules().count(),
         0,
         "the engine plan admits the module"
     );

@@ -18,7 +18,7 @@ fn selected_user_process_still_admits() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[self_pid]);
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    engine.proc_root = proc.path().to_path_buf();
+    engine.inputs.proc_root = proc.path().to_path_buf();
     assert!(
         engine.request_refresh(self_pid, None),
         "the user request queues"
@@ -34,10 +34,10 @@ fn selected_user_process_still_admits() {
     });
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.views.iter().any(|view| view.pid() == self_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == self_pid),
         "a selected user process still admits: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .collect::<Vec<_>>()
@@ -61,7 +61,7 @@ fn a_scope_member_that_ended_before_discovery_reached_it_is_not_a_loss() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     refresh_inventory_once(&mut engine);
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips.is_empty(),
         "a generation that is provably gone is not a discovery loss: {skips:?}"
@@ -89,13 +89,13 @@ fn unreadable_scope_members_stay_loud_as_one_deduplicated_record() {
         engine.mark_partial(&skip.subject, &skip.reason);
     }
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "three unreadable members are one loss, not three: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        render::capture_skipped_out(&engine.counters.object_skips[0]).reason,
+        render::capture_skipped_out(&engine.publish.counters.object_skips[0]).reason,
         "process exited mid-flight"
     );
     assert!(
@@ -115,7 +115,7 @@ fn a_candidate_naming_only_live_views_marks_no_generation_gap() {
     let view = ProcessView::open(ProcessViewId(18), child.pid()).unwrap();
     let id = view.id();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(PinnedObjects::empty(), Vec::new(), Vec::new())
         .expect("an empty candidate builds");
@@ -126,22 +126,22 @@ fn a_candidate_naming_only_live_views_marks_no_generation_gap() {
         .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
         .expect("a candidate over live views applies");
     assert!(
-        engine.counters.object_skips.iter().all(|skip| {
+        engine.publish.counters.object_skips.iter().all(|skip| {
             skip.reason
                 != "candidate generation changed before mutation; canonical identity, plan, and links were unchanged"
         }),
         "live views mark nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .all(|line| !line.contains("candidate generation exited before mutation")),
         "no silence note when nothing was stale: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
     child.close();
 }
@@ -161,12 +161,12 @@ fn a_candidate_stale_only_by_exited_views_marks_no_generation_gap() {
     let view = ProcessView::open(ProcessViewId(19), child.pid()).unwrap();
     let id = view.id();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     child.close();
 
     assert!(
         !engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == id && view.still_the_same()),
         "the reaped child reads stale"
@@ -181,22 +181,22 @@ fn a_candidate_stale_only_by_exited_views_marks_no_generation_gap() {
         .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
         .expect("the aborted apply still returns");
     assert!(
-        engine.counters.object_skips.iter().all(|skip| {
+        engine.publish.counters.object_skips.iter().all(|skip| {
             skip.reason
                 != "candidate generation changed before mutation; canonical identity, plan, and links were unchanged"
         }),
         "an exited generation is not a discovery loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .any(|line| line.contains("candidate generation exited before mutation")),
         "the silent abort stays visible on the -v channel: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
 }
 
@@ -209,7 +209,7 @@ fn a_dead_stale_view_with_a_new_attach_target_stays_loud() {
     let (mut fixture, view, module, pins) = loaded_seed_provider();
     let id = view.id();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .expect("a seed candidate builds");
@@ -253,7 +253,7 @@ fn a_dead_stale_view_with_a_new_attach_target_stays_loud() {
     fixture.child.wait().unwrap();
     assert!(
         !engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == id && view.still_the_same()),
         "the reaped seed runner reads stale"
@@ -269,22 +269,22 @@ fn a_dead_stale_view_with_a_new_attach_target_stays_loud() {
         outcome.stale_views
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "candidate generation changed before mutation; canonical identity, plan, and links were unchanged"
         }),
         "a dropped attach target keeps the named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .all(|line| !line.contains("candidate generation exited before mutation")),
         "no silence note when a target is dropped: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
 }
 
@@ -303,8 +303,8 @@ fn a_dead_stale_view_beside_a_live_newcomer_target_stays_loud() {
     let dead_view = ProcessView::open(ProcessViewId(4400), dead.pid()).unwrap();
     let dead_id = dead_view.id();
     let mut engine = Engine::empty();
-    engine.views.push(live_view);
-    engine.views.push(dead_view);
+    engine.view_table.views.push(live_view);
+    engine.view_table.views.push(dead_view);
     let mut candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .expect("a seed candidate builds");
@@ -356,22 +356,22 @@ fn a_dead_stale_view_beside_a_live_newcomer_target_stays_loud() {
         outcome.static_failures
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "candidate generation changed before mutation; canonical identity, plan, and links were unchanged"
         }),
         "a deferred live attach target keeps the named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .all(|line| !line.contains("candidate generation exited before mutation")),
         "no silence note when a live target is deferred: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
 }
 
@@ -596,7 +596,7 @@ fn a_loader_hit_unmapped_by_a_queued_exec_refresh_is_not_a_discovery_loss() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
         .expect("an ordinary batch carrying one unmapped loader hit");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -644,7 +644,7 @@ fn a_loader_hit_whose_armed_image_is_gone_is_not_a_discovery_loss() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
         .expect("an ordinary batch carrying one hit from a replaced image");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -682,7 +682,7 @@ fn a_sticky_refresh_request_does_not_excuse_a_live_armed_mapping() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
         .expect("an ordinary batch carrying one unresolvable hit");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -723,7 +723,7 @@ fn the_identity_branch_still_requires_a_queued_exec_refresh() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
         .expect("an ordinary batch carrying one remapped hit");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()

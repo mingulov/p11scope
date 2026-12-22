@@ -55,26 +55,32 @@ fn deferred_exits_count_against_backlog_nested_pull_budget() {
     const SPARES: usize = 16;
     let pid = std::process::id();
     let (mut engine, owner) = Engine::retiring_loader_context(pid);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // A full take: loader records for the retiring view plus
     // deferred exits for unknown pids; the rest fills occupancy
     // with filler that never names the retained pid.
     for _ in 0..(LIVE_DISCOVERY_DRAIN_QUANTUM - DEFERRED) {
         engine
+            .intake
             .pending_discovery_records
             .push(queued(loader_record_for(owner, pid)));
     }
     for index in 0..DEFERRED {
         engine
+            .intake
             .pending_discovery_records
             .push(queued(leader_exit_record_for(7_000_000 + index as u32)));
     }
     for index in 0..(DISCOVERY_HELD_CAP - LIVE_DISCOVERY_DRAIN_QUANTUM) {
         engine
+            .intake
             .pending_discovery_records
             .push(queued(exec_record_for(5_000_000 + index as u32)));
     }
-    assert_eq!(engine.pending_discovery_records.len(), DISCOVERY_HELD_CAP);
+    assert_eq!(
+        engine.intake.pending_discovery_records.len(),
+        DISCOVERY_HELD_CAP
+    );
     let mut session = ScriptedSession::default();
     session.detach_exports = vec![terminal_export()];
     session.dequeues.extend((0..SPARES).map(|_| {

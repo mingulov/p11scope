@@ -27,13 +27,14 @@ fn static_payment_matches_exact_slots_and_keys() {
         .next()
         .expect("control: the open batch attached a static slot");
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(object)
         .expect("control: the attached object has a timing key");
     assert_ne!(object, PinnedObjectId(u32::MAX));
     assert!(
-        engine.plan.slots.iter().all(|slot| {
-            !engine.plan.is_active(slot.index)
+        engine.publish.plan.slots.iter().all(|slot| {
+            !engine.publish.plan.is_active(slot.index)
                 || (slot.object, slot.file_offset) != (object, file_offset + 1)
         }),
         "control: no active slot sits at the +1 probe offset"
@@ -230,8 +231,9 @@ fn static_payment_matches_exact_slots_and_keys() {
 
     // A foreign module's target is kept.
     let (_other_fixture, other_engine, _other_session) = initial_export_route();
-    let other_module = other_engine.modules[0].clone();
+    let other_module = other_engine.publish.modules[0].clone();
     let other_key = other_engine
+        .publish
         .pinned
         .owned_timing_key(other_module.object)
         .expect("the other module has a timing key");
@@ -306,10 +308,11 @@ fn second_closed_batch_reowes_without_duplicating_seeds() {
 #[test]
 fn tick_blocked_static_owes_exact_views() {
     let (_fixture, mut engine, _session) = initial_export_route();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    let module = engine.modules[0].clone();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let module = engine.publish.modules[0].clone();
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
@@ -349,13 +352,15 @@ fn tick_blocked_static_owes_exact_views() {
     use crate::discovery::identity::PinnedObjectId;
 
     let (_other_fixture, other_engine, _other_session) = initial_export_route();
-    let other_module = other_engine.modules[0].clone();
+    let other_module = other_engine.publish.modules[0].clone();
     let other_key = other_engine
+        .publish
         .pinned
         .owned_timing_key(other_module.object)
         .expect("the other module has a timing key");
     assert!(
         engine
+            .publish
             .modules
             .iter()
             .all(|module| module.object != PinnedObjectId(u32::MAX)),
@@ -448,7 +453,7 @@ fn refreshed_attach_pays_getter_debt() {
     input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
     let id = view.id();
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    let loader = engine.modules[0].object;
+    let loader = engine.publish.modules[0].object;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -508,7 +513,7 @@ fn closed_owed_getter_pass_owes_getter_skip() {
     input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
     let id = view.id();
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    let loader = engine.modules[0].object;
+    let loader = engine.publish.modules[0].object;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -568,11 +573,12 @@ fn replay_places_seeds_only_for_live_owned_modules() {
         .static_seeds[0]
         .file_offset;
     let modules: Vec<_> = engine
+        .publish
         .modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
-    let pins = engine.pinned.clone();
+    let pins = engine.publish.pinned.clone();
     // Live: the seed is replayed into the candidate.
     let candidate = engine
         .inventory_candidate(
@@ -597,10 +603,10 @@ fn replay_places_seeds_only_for_live_owned_modules() {
     fixture.child.kill().expect("kill the fixture child");
     fixture.child.wait().expect("reap the fixture child");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "non-vacuous: the view is stale"
     );
-    let skips_before = engine.counters.object_skips.len();
+    let skips_before = engine.publish.counters.object_skips.len();
     let candidate = engine
         .inventory_candidate(
             &BTreeSet::new(),
@@ -616,7 +622,7 @@ fn replay_places_seeds_only_for_live_owned_modules() {
         candidate.delta.new
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before,
         "the stale skip files no row"
     );
@@ -631,7 +637,7 @@ fn replay_places_seeds_only_for_live_owned_modules() {
         )
         .unwrap();
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before,
         "a dropped owner files no row"
     );

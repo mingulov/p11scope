@@ -240,7 +240,7 @@ fn metrics_startup_discovery_holds_no_exit_record() {
         FORCE_SCAN_MEM_GONE.with(|force| force.set(false));
         let engine = engine.expect("discovery");
         let records = engine.budget.exit_rescans().records();
-        let sampled: Vec<_> = engine.views.iter().map(ProcessView::sampled_exe).collect();
+        let sampled: Vec<_> = engine.view_table.views.iter().map(ProcessView::sampled_exe).collect();
         if metrics {
             assert!(records.is_empty(), "{records:?}");
             assert!(sampled.iter().all(Option::is_none), "{sampled:?}");

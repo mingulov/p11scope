@@ -23,7 +23,7 @@ impl Engine {
         tail_settled: &mut bool,
     ) -> Result<bool> {
         self.tick.advance_serial();
-        self.owned_watch.prune_retries(&self.views);
+        self.owned_watch.prune_retries(&self.view_table.views);
         if self.poll_global_retirement_barrier(session).is_some() {
             closure.fail();
             return Ok(false);
@@ -76,7 +76,7 @@ impl Engine {
             return Ok(stride_changed);
         }
         let enumerate_start = crate::attach::monotonic_ns();
-        let (pids, mut skipped) = scope_pids(&self.scope);
+        let (pids, mut skipped) = scope_pids(&self.inputs.scope);
         // The walk read every scope member (above the view cap too): only
         // such a walk proves a held pid left or was reused.
         let walk_complete = skipped.is_empty();
@@ -94,7 +94,7 @@ impl Engine {
         // its pid only while the user-process enumeration still lists it: a
         // positively identified kernel thread is never reinserted, and its
         // request resolves or stays queued through the serial/owner rules.
-        let named = matches!(self.scope, Scope::Pid(_));
+        let named = matches!(self.inputs.scope, Scope::Pid(_));
         let desired_pids = if named {
             pids.clone()
         } else {
@@ -138,7 +138,7 @@ impl Engine {
         if over_cap && max_scan_pids == 0 {
             skipped.push(
                 scan_cap_deferral(enumerated, 0, max_scan_pids, true)
-                    .skipped(&scope_label(&self.scope)),
+                    .skipped(&scope_label(&self.inputs.scope)),
             );
         }
         // A complete /proc sweep is authoritative membership for system scope
@@ -162,6 +162,7 @@ impl Engine {
             );
         }
         let retirement_causes: BTreeMap<_, _> = self
+            .view_table
             .views
             .iter()
             .filter_map(|view| {
@@ -212,6 +213,7 @@ impl Engine {
             })
             .collect();
         let known_pids: BTreeSet<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| !removed.contains(&view.id()))
@@ -240,7 +242,11 @@ impl Engine {
             .copied()
             .filter(|pid| !self.held_back_waiting(*pid))
             .filter(|pid| {
-                newcomer_arrival_possible(&self.proc_root, *pid, self.cgroup.admitted_pid_counts())
+                newcomer_arrival_possible(
+                    &self.inputs.proc_root,
+                    *pid,
+                    self.cgroup.admitted_pid_counts(),
+                )
             })
             .collect();
         self.stage_timings.span(
@@ -400,8 +406,11 @@ impl Engine {
         let first_removed = removed.clone();
         let first_declined = declined.clone();
         let first_new_view_ids: Vec<_> = new_views.iter().map(|(view, _, _)| view.id()).collect();
-        let first_pinned_fence = (self.pinned.revision(), self.pinned.copy_version());
-        let first_pinned_changed = self.pinned.changed_flags_snapshot();
+        let first_pinned_fence = (
+            self.publish.pinned.revision(),
+            self.publish.pinned.copy_version(),
+        );
+        let first_pinned_changed = self.publish.pinned.changed_flags_snapshot();
         let (candidate, first_direct) = match inventory_candidate_observed(
             session,
             InventoryDiagnosticPass::First,
@@ -473,12 +482,13 @@ impl Engine {
             admission_start,
             crate::attach::monotonic_ns(),
         );
-        let mut changed =
-            if matches!(self.scope, Scope::Pid(_)) && !self.exec_rearm_views.is_empty() {
-                false // The final candidate latches only after its preservation check.
-            } else {
-                self.latch_candidate_ambiguity(&candidate.plan)
-            };
+        let mut changed = if matches!(self.inputs.scope, Scope::Pid(_))
+            && !self.view_table.exec_rearm_views.is_empty()
+        {
+            false // The final candidate latches only after its preservation check.
+        } else {
+            self.latch_candidate_ambiguity(&candidate.plan)
+        };
         changed |= stride_changed;
         // The latch above is the one post-First-build plan mutation reuse
         // must see: a latched ambiguity changes the plan the Final build
@@ -528,6 +538,7 @@ impl Engine {
                 refreshed_ok.insert(view);
             }
             if let Some(pid) = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == view)
@@ -591,6 +602,7 @@ impl Engine {
             .filter(|view| {
                 !removed.contains(view)
                     && self
+                        .view_table
                         .views
                         .iter()
                         .find(|candidate| candidate.id() == *view)
@@ -603,6 +615,7 @@ impl Engine {
             .queue_replay(completed_retirements.iter().copied().filter(|view| {
                 removed.contains(view)
                     || !self
+                        .view_table
                         .views
                         .iter()
                         .find(|candidate| candidate.id() == *view)
@@ -700,7 +713,7 @@ impl Engine {
         // would land. The fence below must see this latch.
         #[cfg(test)]
         if self.tick.latch_pinned_changed_between_builds_for_test {
-            self.pinned.latch_changed_for_test();
+            self.publish.pinned.latch_changed_for_test();
         }
         // Test-only staging for the reuse twin: file the staged typed deferral between the First
         // snapshot and the Final fence check (same shape, new counts).
@@ -728,8 +741,11 @@ impl Engine {
                 .iter()
                 .map(|(view, _, _)| view.id())
                 .eq(first_new_view_ids.iter().copied())
-            && (self.pinned.revision(), self.pinned.copy_version()) == first_pinned_fence
-            && self.pinned.changed_flags_snapshot() == first_pinned_changed
+            && (
+                self.publish.pinned.revision(),
+                self.publish.pinned.copy_version(),
+            ) == first_pinned_fence
+            && self.publish.pinned.changed_flags_snapshot() == first_pinned_changed
             && first_state.is_unchanged(self)
             && self.selection.claims().is_empty()
             && self.selection.tables().is_empty()
@@ -817,7 +833,7 @@ impl Engine {
                 || !admission.stale_views.is_empty()
                 || !admission.missing_contexts.is_empty())
         {
-            self.continuity_deferred = true;
+            self.intake.continuity_deferred = true;
             *additions_allowed = false;
             self.mark_partial("live exec continuity", "preservation candidate lost its preflight or original custody; refresh remains pending before static mutation");
             return Ok(changed);
@@ -877,7 +893,7 @@ impl Engine {
             // markers. The fresh frame will reopen and rescan these views.
             self.queue_apply_outcome(&outcome, pending_views);
             closure.fail();
-            self.pending_discovery_records.append(records);
+            self.intake.pending_discovery_records.append(records);
             return Ok(changed || outcome.changed);
         }
         if !outcome.retains_intent() {
@@ -893,7 +909,7 @@ impl Engine {
                     DiagnosticOutcome::Begin,
                     [
                         Some(lowered_exec_rearms.len() as u64),
-                        Some(self.exec_rearm_views.len() as u64),
+                        Some(self.view_table.exec_rearm_views.len() as u64),
                         None,
                         None,
                     ],
@@ -905,7 +921,7 @@ impl Engine {
                     DiagnosticPhase::SettleMarker,
                     DiagnosticOutcome::Ok,
                     [
-                        Some(self.exec_rearm_views.len() as u64),
+                        Some(self.view_table.exec_rearm_views.len() as u64),
                         Some(self.refresh_queue.len() as u64),
                         None,
                         None,
@@ -956,12 +972,13 @@ impl Engine {
         if !outcome.accepted() {
             return Ok(changed);
         }
-        if matches!(self.scope, Scope::Pid(_)) && self.physical_gap.open {
+        if matches!(self.inputs.scope, Scope::Pid(_)) && self.intake.physical_gap.open {
             self.retry_failed_static_views(&outcome, &mut failed_refresh_pids);
         }
         if conservative_only || !*additions_allowed {
             failed_refresh_pids.extend(retirement_views.iter().filter_map(|view| {
-                self.views
+                self.view_table
+                    .views
                     .iter()
                     .find(|candidate| candidate.id() == *view)
                     .map(ProcessView::pid)

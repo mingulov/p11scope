@@ -252,7 +252,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         caller: CallerId,
         domain: NativeDomainId,
     ) -> Option<SemanticAdmissionCandidate> {
-        let scope = match self.engine.scope {
+        let scope = match self.engine.inputs.scope {
             Scope::Pid(pid) => AdmissionScope::Pid(pid),
             Scope::System => AdmissionScope::System,
             _ => return None,
@@ -331,7 +331,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         domain: NativeDomainId,
     ) -> Result<(SemanticAdmissionCandidate, PromotionAdmissionReservation), SemanticBindingRefusal>
     {
-        if !matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if !matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             return self.prepare_legacy_promotion_candidate(caller, domain);
         }
         let record = self

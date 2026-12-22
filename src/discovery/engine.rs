@@ -183,13 +183,17 @@ mod exit_taps;
 mod expected_exit;
 mod frame;
 mod handles;
+mod inputs;
+mod intake;
 mod inv_tick;
+mod losses;
 mod newcomer;
+mod owned_run;
 mod pid_class;
 mod prearm_watch;
 mod publish;
 mod turnover;
-mod view_ids;
+mod view_table;
 
 use self::carried::*;
 use self::initial::*;
@@ -271,187 +275,77 @@ use self::attach_debt::AttachDebtState;
 use self::exit_taps::ExitTapState;
 use self::frame::FrameState;
 use self::handles::HandleState;
+use self::inputs::CaptureInputs;
+use self::intake::DiscoveryIntake;
 use self::inv_tick::TickState;
+use self::losses::LossTallies;
+use self::owned_run::OwnedRunState;
 use self::prearm_watch::EnginePrearmState;
 use self::publish::PublishState;
 use self::turnover::TurnoverState;
-use self::view_ids::ViewNumbers;
+use self::view_table::ViewTable;
 pub struct Engine {
-    return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
-    plan: plan::AttachPlan,
-    pinned: PinnedObjects,
-    discovery: render::DiscoveryEvidence,
-    /// Host-sized Detailed slot ceiling, computed once at the first
-    /// rebuild and reused by every later one: possible CPUs and MemTotal
-    /// are boot-constant, and the plan, the loaded STATS map and the
-    /// disclosure must agree on one value for the whole capture.
-    slot_sizing: Option<crate::capacity::SlotSizing>,
-    capture_facts: CaptureFacts,
-    views: Vec<ProcessView>,
     trace: TraceState,
-    modules: Vec<ReconciledModule>,
-    manifests: Vec<Manifest>,
-    manifest_ordinals: Vec<u32>,
-    counters: DiscoveryCounters,
-    identity_mismatches: usize,
-    scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
-    manifest_inputs: Vec<ManifestInput>,
-    prearm_input: Option<PrearmInput>,
     handles: HandleState,
     learn: LearnState,
     carried: CarriedState,
     publish: PublishState,
     owned_watch: OwnedWatchState,
-    /// Fresh live tables the per-module live allowance dropped
-    /// (counted overflow with a named live-loss gap, never silent).
-    /// Realistic runs never touch it (~1 live table per module).
-    merge_live_tables_dropped: u64,
     tick: TickState,
     /// Run-tree first-map stop service state (`member_stop`): members
     /// stopped at their first map of an uncleared executable file.
     member_stops: member_stop::MemberStopState,
     prearm_watch: EnginePrearmState,
     cgroup: EngineCgroupState,
-    /// Cumulative discovery-noise counts across every reported-and-cleared
-    /// accumulator (initial discovery, stale-view flushes, live capture):
-    /// each clear site merges first, so the report's retry breakdown stays
-    /// complete after the live accumulator is dropped. First samples are
-    /// retained in memory only and never serialized.
-    noise_totals: DiscoveryNoiseAggregator,
     budget: CaptureWorkBudget,
     inventory: Option<inventory::InventoryState>,
-    view_ids: ViewNumbers,
+    view_table: ViewTable,
     turnover: TurnoverState,
     loader_registry: LoaderRegistry,
-    owned_initial_exec: Option<OwnedInitialExec>,
-    /// The owned run child's PID once `start_owned_session` binds this
-    /// engine to an owned run. Under the run-tree cgroup scope every
-    /// member view arms its loader (E1), so the pause follows the
-    /// direct target's exec chain as it did when runs were exact-PID
-    /// captures and short-lived descendants catch first use. Scopes
-    /// the run does not own keep exploration.
-    owned_run_pid: Option<u32>,
     terminal: TerminalState,
-    pending_discovery_records: Vec<QueuedDiscoveryRecord>,
     graph: GraphState,
-    /// The pool an owner granted for parking this engine's retained
-    /// views' mount-table reads across passes (the inventory registry's
-    /// pool). `None` (a Detailed capture without a registry): views read
-    /// their tables one-shot and park nothing.
-    mount_park_reserver: Option<SemanticResourceReserver>,
-    /// Dedicated accounting pool for counter captures (terminal hold,
-    /// keepalive, stages, reads). One pool per Engine, so per capture;
-    /// counter captures never charge the graph, registry or test pools.
-    counter_pool: SemanticResourcePool,
-    /// Test-only CPU count for the counter preflight seam. Production
-    /// always reads the host topology.
-    #[cfg(test)]
-    counter_cpus_override: Option<usize>,
-    /// Test-only kill switch for per-commit publication deferral. The
-    /// equivalence twin compares both modes engine against engine.
-    #[cfg(test)]
-    disable_publish_deferral_for_test: bool,
-    /// Test-only control for first-candidate reuse. Production always
-    /// reuses a proved-identical First candidate; tests default to the
-    /// full twin so candidate build-count pins keep their meaning, and
-    /// the equivalence twins force either mode per engine (`None`
-    /// follows the process-wide environment variable the gate reads).
-    #[cfg(test)]
-    candidate_reuse_for_test: Option<bool>,
     #[cfg(test)]
     apply_knobs: ApplyTestKnobs,
-    /// Set while a pause cycle applies its batch (the owned child stopped).
-    pause_owned_batch: bool,
     pressure: PressureState,
     frame: FrameState,
     leader_exit: LeaderExitState,
     retire: RetireState,
     loader: LoaderState,
-    /// The capture's operator-stop flag, checked between work items.
-    cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Shared teardown-deferral budget for the current window: at most
     /// 1 s of teardown waiting in total across every scan sharing it.
     /// Owned per window through `begin_teardown_pass` at each pass
     /// entry; scans charge it via `scan_and_pin_with_proof`.
     teardown_deferral: TeardownDeferralBudget,
-    scope: Scope,
-    hooks: HookRegistry,
-    module_hints: Vec<PathBuf>,
-    /// `--module-only` provider files; empty ⇒ ordinary scanning. The
-    /// stored list is the mode for every later gate (live ticks, file
-    /// learning, verdict carve): set once in `discover_plan`, never
-    /// mutated after.
-    module_only: Vec<PathBuf>,
-    malformed_discovery: u64,
     /// Every refresh intent, owned by admission owner 3 (serials,
     /// relief, completion and reclaim decide there; this engine only
     /// files the disclosure the queue returns).
     refresh_queue: RefreshQueue,
     scheduler: DiscoveryScheduler,
     timings: CausalTimings,
-    physical_gap: crate::attach::PhysicalGapSummary,
-    continuity_deferred: bool,
     /// Per-stage wall-time accumulation (Phase 2): scan, pin, bind, plan,
     /// merge, projection, attach, plus the terminal cleanup overhead. The
     /// run loop merges these into its own drain/cleanup spans at snapshot.
     stage_timings: crate::timing::StageTimings,
     newcomer: NewcomerState,
-    /// Proc root the kernel-thread classifier reads (`/proc` in
-    /// production; tests point it at a fixture dir).
-    proc_root: PathBuf,
     pid_class: PidClassCache,
-    discovery_truncated: u64,
     getter: GetterState,
     // Original custody and exact Session endpoint proof survive only the
     // existing bounded conservative retirement/replay transaction.
     expected_exit: ExpectedExitState,
-    // Kernel lifecycle timestamps only, bounded by pending retained views.
-    // None means at least one pending EXIT has unknown ordering.
-    /// Views with a matched EXEC whose PID-bound static links may be dead
-    /// while still recorded as attached. At most one marker per retained
-    /// view: the next refresh rearms even an unchanged plan, ordinary-delta
-    /// churn or a completed rearm clears it, and view removal prunes it.
-    exec_rearm_views: BTreeMap<ProcessViewId, Option<u64>>,
-    /// Handed-back run-tree survivors measured at run end. Run-lane only;
-    /// annotation beside the paired `run process tree` skip, which carries
-    /// the verdict.
-    run_tree_handed_back: u64,
-    /// Multi-group rebuild windows this capture published: one per rebuilt
-    /// group per rebuild transaction. Ungated by scope — a rebuild blinds
-    /// its members wherever the capture runs.
-    multi_rebuild_gaps: u64,
     // Both ledgers are capture-local and bounded by the process-view ceiling;
     // only the scalar crosses the render boundary.
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.
     extensive: elf_needed::ExtensiveState,
-    /// 7.10b (run-tree): the owned direct-child pid for `run`, when
-    /// this engine drives an owned capture. `Some` forces the PID
-    /// target-exec consumer even under a generation-admitting scope
-    /// (the run cgroup); `None` for profile/trace captures.
-    extensive_owned: Option<u32>,
     selection: SelectionState,
     attach_debt: AttachDebtState,
     resume_arm: ResumeArmLedger,
-    /// Test-only process-view allocation/release/eviction log (R3 pressure
-    /// diagnostic): every ID minted, freed or rotated, with owned/ambient
-    /// and armed/unarmed state at the record time. Never in release bytes.
-    /// Named `--pid` views are retained, not minted: their release logs
-    /// without a matching allocation.
-    #[cfg(test)]
-    view_log: Vec<ViewLogEntry>,
-    /// Test-only loader-arm attempt outcomes, in attempt order (see
-    /// [`ArmOutcomeRecord`]). Never in release bytes.
-    #[cfg(test)]
-    arm_outcomes: Vec<ArmOutcomeRecord>,
-    /// Test-only: force the post-ready initial-arming window to this many
-    /// milliseconds. `None` measures the real clock. Scripted completions
-    /// arm in microseconds, so the window twin pins a nonzero window
-    /// through this seam instead of racing the clock.
-    #[cfg(test)]
-    initial_arming_window_ms_for_test: Option<u64>,
     taps: ExitTapState,
+    inputs: CaptureInputs,
+    intake: DiscoveryIntake,
+    owned_run: OwnedRunState,
+    losses: LossTallies,
 }
 
 /// `DecodedOccurrence::Target` keeps the owned key's equality and order:

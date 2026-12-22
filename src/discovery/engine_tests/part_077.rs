@@ -7,8 +7,8 @@ fn mixed_live_owner_with_proving_exit_still_admits() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     let victim = FAKE_PID_FLOOR;
     engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(
@@ -42,8 +42,8 @@ fn mixed_viewless_unordered_still_admits() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
@@ -67,8 +67,8 @@ fn mixed_viewless_unordered_defers_without_victim() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
@@ -94,8 +94,8 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
         let (mut engine, _proc) = relief_full_queue_engine();
         let (child, dead, live) = mixed_generation_views();
         let pid = live.pid();
-        engine.views.push(dead);
-        engine.views.push(live);
+        engine.view_table.views.push(dead);
+        engine.view_table.views.push(live);
         engine.leader_exit.order.exits.insert((pid, 6_000));
         let accepted = engine.request_refresh_consumed_for_matched(
             pid,
@@ -145,14 +145,14 @@ fn mixed_weak_owned_zombie_with_exit_files_loss() {
         !weak.retained_pin().has_pidfd(),
         "fixture precondition: the owner pin is a weak fallback"
     );
-    engine.views.push(weak);
+    engine.view_table.views.push(weak);
     child
         .inner_mut()
         .kill()
         .expect("kill the owner without reaping it");
     wait_sleep_child_zombie(pid);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "fixture precondition: the weak pin still matches the zombie"
     );
     let victim = FAKE_PID_FLOOR;
@@ -184,7 +184,7 @@ fn mixed_weak_owned_zombie_without_victim_files_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_021);
-    engine.views.push(
+    engine.view_table.views.push(
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
     );
     child
@@ -217,11 +217,11 @@ fn mixed_weak_live_owner_without_exit_still_admits() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_021);
-    engine.views.push(
+    engine.view_table.views.push(
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
     );
     assert!(
-        !engine.views[0].retained_pin().has_pidfd(),
+        !engine.view_table.views[0].retained_pin().has_pidfd(),
         "fixture precondition: the owner pin is a weak fallback"
     );
     let victim = FAKE_PID_FLOOR;
@@ -254,7 +254,7 @@ fn mismatched_owner_id_falls_back_to_pid_proof() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(6_022), pid).unwrap());
     // A gone pid validated against another pid's live view: without
     // the pid check the foreign pin would wrongly prove it live.
@@ -294,7 +294,7 @@ fn pid_wide_all_dead_views_read_dead() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_013), pid).unwrap();
-    engine.views.push(dead);
+    engine.view_table.views.push(dead);
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     let victim = FAKE_PID_FLOOR;
     let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
@@ -334,8 +334,8 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_001);
-    engine.views.push(ProcessView::open(view, pid).unwrap());
-    let exit_hook = engine.views[0].admitted_ns();
+    engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
+    let exit_hook = engine.view_table.views[0].admitted_ns();
     engine.cgroup.admitted_cgroup_views.insert(
         view,
         CgroupAdmission {
@@ -372,7 +372,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
         "fixture precondition: the matched exit stays out of the unmatched ledger"
     );
     // The view retires; the closed admission survives the removal.
-    engine.views.retain(|candidate| candidate.id() != view);
+    engine.view_table.views.retain(|candidate| candidate.id() != view);
     // The original died; a successor answers under the pid.
     child.close();
     std::fs::create_dir(proc.path().join(pid.to_string())).unwrap();
@@ -588,13 +588,13 @@ fn matched_exit_reuse_skips_relief_despite_victims() {
 #[test]
 fn matched_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_002);
-    engine.views.push(ProcessView::open(view, pid).unwrap());
-    let hook = engine.views[0].admitted_ns();
+    engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
+    let hook = engine.view_table.views[0].admitted_ns();
     engine.cgroup.admitted_cgroup_views.insert(
         view,
         CgroupAdmission {
@@ -628,7 +628,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
 #[test]
 fn unmatched_exit_lands_in_both_ledgers() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -655,7 +655,7 @@ fn unmatched_exit_lands_in_both_ledgers() {
 #[test]
 fn covered_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     engine.cgroup.admitted_cgroup_views.insert(
         ProcessViewId(6_003),
@@ -689,7 +689,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
 #[test]
 fn kthread_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     engine.newcomer.known_kernel_threads.insert(pid, 0);
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -716,7 +716,7 @@ fn kthread_exit_lands_only_in_the_order_ledger() {
 #[test]
 fn redelivered_exit_records_once_in_the_order_ledger() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -738,7 +738,7 @@ fn redelivered_exit_records_once_in_the_order_ledger() {
 #[test]
 fn hook_unknown_exit_stays_out_of_the_order_ledger() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -762,10 +762,10 @@ fn polling_engine_with_full_exec_queue(
     let mut pids: Vec<_> = children.iter().map(SystemScopeChildGuard::pid).collect();
     pids.sort_unstable();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     for (index, pid) in pids.iter().copied().enumerate() {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(index as u32), pid).unwrap());
     }
     let mut pending = PendingViewRetirements::new();
@@ -777,7 +777,7 @@ fn polling_engine_with_full_exec_queue(
         );
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     (children, engine, pids)
 }
 
@@ -794,7 +794,7 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
@@ -812,18 +812,18 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "no gained provider, no POLLED_PROVIDER_LOSS: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // The retry finds the survivor still provider-free: the poll settles
     // with nothing published and nothing left pending.
     let survivor = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pids[1])
         .expect("the survivor is still retained")
@@ -840,11 +840,11 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "a fruitless retry publishes nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

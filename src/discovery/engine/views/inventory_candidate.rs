@@ -32,11 +32,11 @@ impl Engine {
             // Module-only never walks the scope for newcomer marks.
             return;
         }
-        if !matches!(self.scope, Scope::Cgroup { .. }) {
+        if !matches!(self.inputs.scope, Scope::Cgroup { .. }) {
             return;
         }
-        let admitted: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
-        let (pids, skipped) = scope_pids(&self.scope);
+        let admitted: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
+        let (pids, skipped) = scope_pids(&self.inputs.scope);
         self.carried.note_scope_walk(skipped.is_empty());
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
@@ -49,7 +49,11 @@ impl Engine {
             if self.held_back_waiting(pid) {
                 continue;
             }
-            if !newcomer_arrival_possible(&self.proc_root, pid, self.cgroup.admitted_pid_counts()) {
+            if !newcomer_arrival_possible(
+                &self.inputs.proc_root,
+                pid,
+                self.cgroup.admitted_pid_counts(),
+            ) {
                 continue;
             }
             self.mark_newcomer_arrival(pid, now);
@@ -89,35 +93,38 @@ impl Engine {
         skipped: Vec<Skipped>,
     ) -> Result<LiveCandidate> {
         self.retire
-            .note_rejected(candidate_pins.newly_rejected_keys(&self.pinned));
-        if self.pinned.has_overlay_uncertainty() || candidate_pins.has_overlay_uncertainty() {
+            .note_rejected(candidate_pins.newly_rejected_keys(&self.publish.pinned));
+        if self.publish.pinned.has_overlay_uncertainty() || candidate_pins.has_overlay_uncertainty()
+        {
             self.invalidate_causal_timing();
         }
         self.publish.forget_loader_plan();
         self.note_object_skips(skipped);
-        let prearm_pieces = resolve_prearm_pieces(self.prearm_input.as_ref(), &candidate_pins);
-        let declared = plan::operator_target_keys(&self.manifests, &prearm_pieces, &candidate_pins);
+        let prearm_pieces =
+            resolve_prearm_pieces(self.inputs.prearm_input.as_ref(), &candidate_pins);
+        let declared =
+            plan::operator_target_keys(&self.inputs.manifests, &prearm_pieces, &candidate_pins);
         self.prearm_watch.watches_mut().create_watches(
-            &self.plan.modules,
+            &self.publish.plan.modules,
             &declared,
             &candidate_pins,
         );
-        let mut lowered = self.plan.clone();
+        let mut lowered = self.publish.plan.clone();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut lowered,
-            &self.plan,
-            &self.manifests,
-            &self.manifest_ordinals,
+            &self.publish.plan,
+            &self.inputs.manifests,
+            &self.inputs.manifest_ordinals,
             &candidate_pins,
         );
         for reason in selection_refusals {
             self.mark_partial("offline interface selection", &reason);
         }
-        let mut plan = self.plan.clone();
-        let binding_losses = self.capture_facts.bind_plan_module_ids(
+        let mut plan = self.publish.plan.clone();
+        let binding_losses = self.publish.capture_facts.bind_plan_module_ids(
             &mut plan,
-            &self.modules,
-            &self.manifests,
+            &self.publish.modules,
+            &self.inputs.manifests,
             &candidate_pins,
         )?;
         for loss in &binding_losses {
@@ -126,8 +133,12 @@ impl Engine {
         }
         record_object_skips(
             &mut plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         let manifest_inventory_slots = plan
             .slots
@@ -147,6 +158,7 @@ impl Engine {
         // currency, or preflight reports a stable reserved row as a
         // lost process generation and refuses checked-clean admissions.
         let views = self
+            .publish
             .modules
             .iter()
             .map(|module| module.scanned.view)
@@ -154,7 +166,7 @@ impl Engine {
             .collect();
         Ok(LiveCandidate {
             pinned: candidate_pins,
-            modules: self.modules.clone(),
+            modules: self.publish.modules.clone(),
             plan,
             delta: plan::AttachDelta {
                 new: Vec::new(),
@@ -162,8 +174,8 @@ impl Engine {
                 retire: Vec::new(),
             },
             views,
-            corroboration: self.counters.corroboration.clone(),
-            manifest_fallbacks: self.counters.manifest_fallbacks.clone(),
+            corroboration: self.publish.counters.corroboration.clone(),
+            manifest_fallbacks: self.publish.counters.manifest_fallbacks.clone(),
             selection_claims: self.selection.claims().clone(),
             selection_tables: self.selection.tables().clone(),
             selection_admission: None,
@@ -188,7 +200,7 @@ impl Engine {
     /// it so any residual holder cannot blind admission. Maintained at
     /// the commit/release boundary; reads O(1) here.
     pub(in crate::discovery::engine) fn held_view_id_count(&self) -> usize {
-        self.view_ids.held()
+        self.view_table.held()
     }
 
     pub(in crate::discovery::engine) fn inventory_candidate(
@@ -209,7 +221,8 @@ impl Engine {
             }
             if let Some(poison) = self.apply_knobs.fail_candidate_with_pid_for_test {
                 let poisoned = refreshed.iter().any(|(view, _, _)| {
-                    self.views
+                    self.view_table
+                        .views
                         .iter()
                         .find(|candidate| candidate.id() == *view)
                         .is_some_and(|candidate| candidate.pid() == poison)
@@ -232,7 +245,7 @@ impl Engine {
             && !fast_path_disabled
             && !self.carried_rows_would_drop()
         {
-            let mut candidate_pins = self.pinned.clone();
+            let mut candidate_pins = self.publish.pinned.clone();
             let (folds, lost) = canonicalize_scanned_overlays(&mut candidate_pins);
             if folds == 0 && lost.is_empty() {
                 return self.inventory_candidate_unchanged(candidate_pins, skipped);
@@ -273,27 +286,29 @@ impl Engine {
         // ownership gate reads claims (dropped either way) and closes as
         // before.
         let carry_objects: BTreeSet<PinnedObjectId> = if self.admits_generations() {
-            self.plan
+            self.publish
+                .plan
                 .slots
                 .iter()
-                .filter(|slot| self.plan.is_active(slot.index))
+                .filter(|slot| self.publish.plan.is_active(slot.index))
                 .map(|slot| slot.object)
                 .collect()
         } else {
             BTreeSet::new()
         };
         let preserve_refreshed: Vec<PinnedObjectId> =
-            if matches!(self.scope, Scope::Cgroup { .. }) || !self.newcomer.no_arrivals() {
+            if matches!(self.inputs.scope, Scope::Cgroup { .. }) || !self.newcomer.no_arrivals() {
                 carry_objects.iter().copied().collect()
             } else {
                 Vec::new()
             };
-        let preserve_modules_refreshed = self.owned_run_pid.is_some();
+        let preserve_modules_refreshed = self.owned_run.owned_run_pid.is_some();
         if declined.is_empty()
             && self.publish.rebuild_is_stable()
             && !fast_path_disabled
             && removed.iter().all(|view| {
                 !self
+                    .publish
                     .modules
                     .iter()
                     .any(|module| module.scanned.view == *view)
@@ -301,6 +316,7 @@ impl Engine {
             && refreshed.iter().all(|(view, modules, _)| {
                 modules.is_empty()
                     && !self
+                        .publish
                         .modules
                         .iter()
                         .any(|module| module.scanned.view == *view)
@@ -308,7 +324,7 @@ impl Engine {
             && new_views.iter().all(|(_, modules, _)| modules.is_empty())
             && !self.carried_rows_would_drop()
         {
-            let mut candidate_pins = self.pinned.clone();
+            let mut candidate_pins = self.publish.pinned.clone();
             for view in removed {
                 self.retire_view_or_keep_with_gap(&mut candidate_pins, *view, &carry_objects);
             }
@@ -331,8 +347,9 @@ impl Engine {
                 // rebuild stability; a pin- and ownership-identical
                 // candidate changes nothing and the tick stays stable
                 // tick-for-tick with a full rebuild.
-                let pins_moved = !Self::pins_match_for_stability(&candidate_pins, &self.pinned)
-                    || !candidate_pins.ownership_matches(&self.pinned);
+                let pins_moved =
+                    !Self::pins_match_for_stability(&candidate_pins, &self.publish.pinned)
+                        || !candidate_pins.ownership_matches(&self.publish.pinned);
                 let mut candidate = self.inventory_candidate_unchanged(candidate_pins, skipped)?;
                 candidate.built_by_full_rebuild = !pins_moved;
                 candidate
@@ -351,11 +368,12 @@ impl Engine {
         // `carry_objects` is hoisted above the fast path: both paths carry
         // pins for still-attached objects; the full path additionally carries
         // removed views' modules below.
-        let mut candidate_pins = self.pinned.clone();
+        let mut candidate_pins = self.publish.pinned.clone();
         for view in removed {
             self.retire_view_or_keep_with_gap(&mut candidate_pins, *view, &carry_objects);
         }
         let mut raw_modules: Vec<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| {
@@ -392,6 +410,7 @@ impl Engine {
         // by the carrier and merged by file, so the numeric IDs recycle at
         // once; riding carriers drop when redundant or proven unmapped.
         let live_past_tick: BTreeSet<ProcessViewId> = self
+            .view_table
             .views
             .iter()
             .map(ProcessView::id)
@@ -427,6 +446,7 @@ impl Engine {
         // carried — is denied whether or not a live co-owner claims its
         // pins. Currency keeps the original newly-retired filter below.
         let carried: BTreeSet<ProcessViewId> = self
+            .publish
             .modules
             .iter()
             .filter(|module| {
@@ -486,7 +506,8 @@ impl Engine {
         let mut required_views = candidate.views.clone();
         required_views.retain(|view| !declined.contains(view));
         required_views.extend(
-            self.views
+            self.view_table
+                .views
                 .iter()
                 .filter(|view| !removed.contains(&view.id()) && !declined.contains(&view.id()))
                 .map(ProcessView::id),
@@ -494,12 +515,12 @@ impl Engine {
         required_views.extend(new_views.iter().map(|(view, _, _)| view.id()));
         let extra_views: Vec<_> = new_views.iter().map(|(view, _, _)| view).collect();
         candidate_admission(
-            &self.views,
+            &self.view_table.views,
             &extra_views,
             &required_views,
             &self.loader_registry,
             &candidate.pinned,
-            &self.pinned,
+            &self.publish.pinned,
             session
                 .preflight_targets(&targets, &candidate.pinned)
                 .is_ok(),

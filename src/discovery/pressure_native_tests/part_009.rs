@@ -31,10 +31,10 @@ fn kill_quantum_post_covers_kill_service() {
     };
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     // Normal sighting below capacity latches clean.
     fill_refresh_queue(&mut engine, head_pid, 200, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
@@ -56,10 +56,10 @@ fn kill_quantum_post_covers_kill_service() {
     for (freed, clean) in [(true, true), (false, false)] {
         let mut engine = Engine::empty();
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-        engine.view_ids.next_view_id = 2;
-        engine.counters.object_skips.push(row());
+        engine.view_table.next_view_id = 2;
+        engine.publish.counters.object_skips.push(row());
         fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
         let floor = engine.refresh_queue.refresh_ledger().len();
         assert!(
@@ -83,9 +83,9 @@ fn kill_quantum_post_covers_kill_service() {
     // latch: the request is legitimately admitted and carried.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
     let out = kill_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted, false);
@@ -120,7 +120,7 @@ fn head_request_drop_escalation_completion_is_not_service() {
             .to_string(),
     };
     let mut engine = Engine::empty();
-    engine.counters.object_skips.push(row());
+    engine.publish.counters.object_skips.push(row());
     assert!(
         engine.request_refresh_consumed(HEAD_PID, Some(1_000_000)),
         "the head request admits"
@@ -219,14 +219,14 @@ fn head_request_slow_host_completes_late() {
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -299,14 +299,14 @@ fn head_request_fast_host_completes_early() {
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -366,14 +366,14 @@ fn head_request_foreign_generation_fails() {
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -402,14 +402,14 @@ fn head_request_foreign_generation_fails() {
     // is a contradiction.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -470,14 +470,14 @@ fn head_service_state_pins_all_four_fields() {
     assert!(head_viewless(&engine, head_pid));
     let view_head = ProcessViewId(0);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     assert!(!head_viewless(&engine, head_pid));
 
     // Clean under a generations scope: no ticket, no request, no
     // attempt, and the provider-free view stays gated.
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     assert_eq!(
         head_service_state(&engine, head_pid, 0),
         HeadServiceState {
@@ -509,9 +509,9 @@ fn head_service_state_pins_all_four_fields() {
 
     // A queued head request reads as service.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
     assert!(
         engine.request_refresh_consumed(head_pid, Some(1_000)),
@@ -535,7 +535,7 @@ fn head_service_state_pins_all_four_fields() {
     assert_eq!(head_service_state(&engine, head_pid, floor).arm_attempts, 1);
 
     // Ungated scope reads every view ungated.
-    engine.scope = Scope::Pid(head_pid);
+    engine.inputs.scope = Scope::Pid(head_pid);
     assert!(!head_service_state(&engine, head_pid, 0).all_gated);
 }
 
@@ -545,7 +545,7 @@ fn head_service_state_pins_all_four_fields() {
 /// on a shared host and are not episode loss.
 fn assert_no_episode_loss(engine: &Engine, what: &str) {
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{what}: no refusal in the episode"
     );
     assert_eq!(
@@ -553,7 +553,7 @@ fn assert_no_episode_loss(engine: &Engine, what: &str) {
         "{what}: no dropped newcomer in the episode"
     );
     let loss: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {
@@ -572,14 +572,14 @@ fn twin_census(engine: &Engine, owned: &BTreeSet<u32>, tag: &str, what: &str) {
     let minted = minted_ids(engine);
     let missing: Vec<u16> = (1..=256).filter(|id| !minted.contains(id)).collect();
     let owned_views = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| owned.contains(&view.pid()))
         .count();
-    let ambient_views = engine.views.len().saturating_sub(owned_views);
+    let ambient_views = engine.view_table.views.len().saturating_sub(owned_views);
     println!(
         "t8: {what}: census {tag}: views={} owned_views={} ambient_views={} minted={} missing={:?} retire_intents={} pending_retire={} explore_evict={} truncated={}",
-        engine.views.len(),
+        engine.view_table.views.len(),
         owned_views,
         ambient_views,
         minted.len(),
@@ -587,13 +587,13 @@ fn twin_census(engine: &Engine, owned: &BTreeSet<u32>, tag: &str, what: &str) {
         engine.retire.retirement_intents.len(),
         engine.retire.pending_retirements.len(),
         engine.turnover.exploratory_evictions,
-        engine.discovery_truncated
+        engine.intake.discovery_truncated
     );
 }
 
 fn live_position(engine: &Engine, pid: u32, what: &str) -> usize {
     engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.pid() == pid && view.still_the_same())
         .unwrap_or_else(|| panic!("{what}: owned pid {pid} has no live view"))

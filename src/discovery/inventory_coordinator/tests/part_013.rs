@@ -7,7 +7,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     // the partial-scan gap; the unscanned member stays out.
     use crate::inspect_system::inventory_cgroup::{CollectionStage, collect_with};
     let (fixture, first, mut coordinator) = cgroup_provider_scene();
-    let provider = coordinator.engine.module_hints[0].clone();
+    let provider = coordinator.engine.inputs.module_hints[0].clone();
     let second = spawn_cgroup_provider_child(fixture.path(), &provider, "ready-second");
     std::fs::write(
         fixture.path().join("cgroup.procs"),
@@ -16,7 +16,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     .unwrap();
     let control = CollectionControl::new(None);
     let worker_control = control.clone();
-    let Scope::Cgroup { dir, .. } = &coordinator.engine.scope else {
+    let Scope::Cgroup { dir, .. } = &coordinator.engine.inputs.scope else {
         panic!("provider scene must hold a cgroup root");
     };
     let crate::discovery::scan::DiscoveryPolicy::Inventory(work) =
@@ -42,8 +42,8 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
         scripted_member_gaps: Vec::new(),
         scripted_member_gaps_only: None,
     };
-    let hints = coordinator.engine.module_hints.clone();
-    let hooks = coordinator.engine.hooks.clone();
+    let hints = coordinator.engine.inputs.module_hints.clone();
+    let hooks = coordinator.engine.inputs.hooks.clone();
     let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
     let deep_scans = Cell::new(0);
     let collection = collect_with(request, &hints, &hooks, policy, &mut |stage| {
@@ -719,7 +719,7 @@ fn cgroup_native_exec_invalidates_pending_transaction_even_with_unchanged_scalar
     scene.project(pid, 60);
     scene.coordinator.commit_batch(false).unwrap();
     std::fs::write(scene._dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
-    scene.coordinator.engine.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
+    scene.coordinator.engine.inputs.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
     scene
         .coordinator
         .begin_capture_coverage(CaptureScopeCoverage::Cgroup);

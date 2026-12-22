@@ -70,8 +70,8 @@ fn automatic_exec_completed_rearm_final_clock_unreadable_refuses() {
         let (_fixture, mut engine, mut session, _record) =
             completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
         let candidate = carried_completed_rearm(&mut engine, &mut session);
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         let request = engine.refresh_queue[&pid].clone();
         let (identities, calls) = {
             let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
@@ -88,7 +88,7 @@ fn automatic_exec_completed_rearm_final_clock_unreadable_refuses() {
             .unwrap();
         assert!(outcome.refused(), "{label}: unreadable files refuse");
         assert_eq!(engine.refresh_queue[&pid], request);
-        assert_eq!(engine.exec_rearm_views[&view], Some(request.serial));
+        assert_eq!(engine.view_table.exec_rearm_views[&view], Some(request.serial));
         let pairs = session.pid_continuity.as_ref().unwrap().borrow();
         assert_eq!(pairs.completed_clock_frontiers.len(), 1);
         assert_eq!(pairs.native_attach_calls, calls);
@@ -156,8 +156,8 @@ fn automatic_exec_pid_continuity_same_file_keeps_registered_pairs() {
             .unwrap()
             .borrow()
             .identities();
-        let admission = engine.views[0].view_admission();
-        let history = engine.capture_facts.history.clone();
+        let admission = engine.view_table.views[0].view_admission();
+        let history = engine.publish.capture_facts.history.clone();
         fixture.reexec(false);
         let record = observed_candidate_exec(&engine, &mut session);
         let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
@@ -173,9 +173,9 @@ fn automatic_exec_pid_continuity_same_file_keeps_registered_pairs() {
             "healthy same-file EXEC must retain both exact registered sides"
         );
         assert!(session.detached_slot_indices.iter().all(Vec::is_empty));
-        assert!(admission.same_allocation(&engine.views[0].view_admission()));
-        assert_eq!(engine.capture_facts.history.modules, history.modules);
-        assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+        assert!(admission.same_allocation(&engine.view_table.views[0].view_admission()));
+        assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+        assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
     }
 }
 
@@ -206,7 +206,7 @@ fn automatic_exec_pid_continuity_different_executable_keeps_unchanged_pairs() {
         "a different executable retaining the held provider must preserve its exact pairs"
     );
     let replacement = fixture.replace_mapped_provider();
-    engine.module_hints.push(replacement);
+    engine.inputs.module_hints.push(replacement);
     let record = observed_candidate_exec(&engine, &mut session);
     assert!(
         apply_ordinary_batch(&mut engine, &mut session, vec![record])
@@ -219,7 +219,7 @@ fn automatic_exec_pid_continuity_different_executable_keeps_unchanged_pairs() {
         .unwrap()
         .borrow()
         .identities();
-    assert_eq!(new.len(), engine.plan.active_slot_count());
+    assert_eq!(new.len(), engine.publish.plan.active_slot_count());
     assert!(
         old.iter()
             .all(|(slot, _, _)| !new.iter().any(|(current, _, _)| current == slot)),
@@ -243,8 +243,8 @@ fn continuity_exec_class(
     session: &mut ScriptedSession,
     class: u8,
 ) -> DiscoveryRecord {
-    let mut record = exec_record_for(engine.views[0].pid());
-    record.pid_tgid |= u64::from(engine.views[0].pid());
+    let mut record = exec_record_for(engine.view_table.views[0].pid());
+    record.pid_tgid |= u64::from(engine.view_table.views[0].pid());
     record.case_id = class;
     assert!(valid_discovery_record(&record));
     session
@@ -287,8 +287,8 @@ fn automatic_exec_pid_continuity_cold_replaced_unknown_rearm() {
             .borrow()
             .identities();
         assert_ne!(new, old);
-        assert_eq!(new.len(), engine.plan.active_slot_count());
-        assert!(!engine.exec_rearm_views.contains_key(&ProcessViewId(0)));
+        assert_eq!(new.len(), engine.publish.plan.active_slot_count());
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId(0)));
     }
 }
 
@@ -308,7 +308,7 @@ fn automatic_exec_pid_continuity_completed_recovery_allows_next_leader() {
         .unwrap()
         .borrow()
         .identities();
-    let history = engine.capture_facts.history.clone();
+    let history = engine.publish.capture_facts.history.clone();
     fixture.reexec(false);
     let record = observed_candidate_exec(&engine, &mut session);
     assert!(
@@ -325,8 +325,8 @@ fn automatic_exec_pid_continuity_completed_recovery_allows_next_leader() {
             .identities(),
         recovered
     );
-    assert_eq!(engine.capture_facts.history.modules, history.modules);
-    assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+    assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+    assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
 }
 
 #[test]
@@ -391,8 +391,8 @@ fn automatic_exec_pid_continuity_held_exec_requires_exact_first_cursor_key() {
             .unwrap()
             .borrow()
             .identities();
-        let mut record = exec_record_for(engine.views[0].pid());
-        record.pid_tgid |= u64::from(engine.views[0].pid());
+        let mut record = exec_record_for(engine.view_table.views[0].pid());
+        record.pid_tgid |= u64::from(engine.view_table.views[0].pid());
         record.case_id = 1;
         match condition {
             0 => {
@@ -567,8 +567,8 @@ fn automatic_exec_pid_continuity_held_exec_requires_exact_first_cursor_key() {
 #[test]
 fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     let (_fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let record = observed_candidate_exec(&engine, &mut session);
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut session, &record, &mut pending);
@@ -581,22 +581,22 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     assert!(second.serial > first.serial);
     assert!(second.exec_binding.is_none());
     assert_eq!(second.first_seen_ns, first.first_seen_ns);
-    assert_eq!(engine.exec_rearm_views[&view], Some(second.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(second.serial));
     engine.complete_refresh_requests(&BTreeMap::from([(pid, first.serial)]), &BTreeSet::new());
     assert_eq!(engine.refresh_queue[&pid], second);
     let record = observed_candidate_exec(&engine, &mut session);
     engine.dispatch_lifecycle_record(&mut session, &record, &mut pending);
     let bound = engine.refresh_queue[&pid].clone();
     assert!(bound.exec_binding.is_some());
-    let mut wrong = crate::attach::PidSessionFixture::new(&engine.views[0]);
-    wrong.attach(&engine.plan.slots, &engine.pinned).unwrap();
+    let mut wrong = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
+    wrong.attach(&engine.publish.plan.slots, &engine.publish.pinned).unwrap();
     let record = observed_candidate_exec(&engine, &mut session);
     engine.dispatch_lifecycle_record(&mut session, &record, &mut pending);
     let bound = engine.refresh_queue[&pid].clone();
     wrong.observe(record);
     assert!(
         wrong
-            .bind(&engine.views[0], bound.serial, &record)
+            .bind(&engine.view_table.views[0], bound.serial, &record)
             .is_some(),
         "the wrong Session has its own otherwise valid observed key"
     );
@@ -604,11 +604,11 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
         wrong
             .prepare(
                 bound.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 bound.serial,
-                &engine.plan.slots,
+                &engine.publish.plan.slots,
                 &[],
-                &engine.pinned
+                &engine.publish.pinned
             )
             .is_none(),
         "reused numeric domain must not borrow another observer allocation"
@@ -616,8 +616,8 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     let fresh_view = ProcessView::open(view, pid).unwrap();
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
-            engine.modules.iter().map(|m| m.scanned.clone()).collect(),
+            engine.publish.pinned.clone(),
+            engine.publish.modules.iter().map(|m| m.scanned.clone()).collect(),
             Vec::new(),
         )
         .unwrap();
@@ -644,11 +644,11 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     assert!(!engine.consume_exec_rearm(&mut candidate, prepared));
     assert!(candidate.delta.replace.is_empty());
     engine.settle_exec_rearms([(view, bound.serial)]);
-    assert_eq!(engine.exec_rearm_views[&view], Some(renewed.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(renewed.serial));
     let mut moot = engine
         .live_candidate(
-            engine.pinned.clone(),
-            engine.modules.iter().map(|m| m.scanned.clone()).collect(),
+            engine.publish.pinned.clone(),
+            engine.publish.modules.iter().map(|m| m.scanned.clone()).collect(),
             Vec::new(),
         )
         .unwrap();
@@ -669,8 +669,8 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     let serial = engine.refresh_queue[&pid].serial;
     let mut carried = engine
         .live_candidate(
-            engine.pinned.clone(),
-            engine.modules.iter().map(|m| m.scanned.clone()).collect(),
+            engine.publish.pinned.clone(),
+            engine.publish.modules.iter().map(|m| m.scanned.clone()).collect(),
             Vec::new(),
         )
         .unwrap();
@@ -702,16 +702,16 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
         old_pairs
     );
     engine.settle_exec_rearms([(view, serial)]);
-    assert_eq!(engine.exec_rearm_views[&view], Some(newest.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(newest.serial));
     assert_eq!(engine.refresh_queue[&pid], newest);
     engine.refresh_queue.set_last_serial_for_test(u64::MAX);
     let refused = observed_candidate_exec(&engine, &mut session);
     engine.dispatch_lifecycle_record(&mut session, &refused, &mut pending);
     assert!(engine.refresh_queue[&pid].exec_binding.is_none());
-    assert_eq!(engine.exec_rearm_views[&view], None);
+    assert_eq!(engine.view_table.exec_rearm_views[&view], None);
     let (_fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     // Pinned pressure: the pending-refresh relief evicts only ownerless
     // departed entries, so pin every filled request to a foreign owner no
     // view carries. The live EXEC below must still be refused by a
@@ -728,14 +728,14 @@ fn automatic_exec_pid_continuity_renewal_and_settlement_keep_serviced_serial() {
     engine.dispatch_lifecycle_record(&mut session, &record, &mut PendingViewRetirements::new());
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert_eq!(
-        engine.exec_rearm_views[&view], None,
+        engine.view_table.exec_rearm_views[&view], None,
         "full queue grants no previous positive binding"
     );
     engine.refresh_queue.clear_for_test();
     assert!(engine.request_refresh(pid, Some(2)));
     assert!(engine.refresh_queue[&pid].exec_binding.is_none());
     assert_eq!(
-        engine.exec_rearm_views[&view],
+        engine.view_table.exec_rearm_views[&view],
         Some(engine.refresh_queue[&pid].serial)
     );
 }
@@ -754,7 +754,7 @@ fn automatic_exec_pid_continuity_apply_recheck_refuses_before_mutation() {
             3 => crate::attach::PreflightChange::Registration,
             4 => crate::attach::PreflightChange::Stop,
             5 => crate::attach::PreflightChange::Clock,
-            6 => crate::attach::PreflightChange::Exit(engine.views[0].pid()),
+            6 => crate::attach::PreflightChange::Exit(engine.view_table.views[0].pid()),
             _ => crate::attach::PreflightChange::Cancel(cancel),
         };
         let old = session
@@ -789,8 +789,8 @@ fn automatic_exec_pid_continuity_apply_recheck_refuses_before_mutation() {
             "final recheck precedes any static detach call"
         );
         assert_eq!(session.replaced_slot_indices.len(), replacement_count);
-        assert!(engine.refresh_queue.contains_key(&engine.views[0].pid()));
-        assert!(engine.exec_rearm_views.contains_key(&engine.views[0].id()));
+        assert!(engine.refresh_queue.contains_key(&engine.view_table.views[0].pid()));
+        assert!(engine.view_table.exec_rearm_views.contains_key(&engine.view_table.views[0].id()));
         if condition == 0 {
             session
                 .pid_continuity

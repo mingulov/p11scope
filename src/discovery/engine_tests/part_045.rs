@@ -421,10 +421,10 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     let busy = with_endpoints(modules[0].clone(), ceiling - 80);
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.view_ids.next_view_id = 4;
-    engine.views.push(view);
-    let pins = pin_test_modules(&engine.views[0], std::slice::from_ref(&busy));
+    engine.inputs.scope = Scope::System;
+    engine.view_table.next_view_id = 4;
+    engine.view_table.views.push(view);
+    let pins = pin_test_modules(&engine.view_table.views[0], std::slice::from_ref(&busy));
     let candidate = engine
         .live_candidate(pins, vec![busy.clone()], Vec::new())
         .unwrap();
@@ -436,9 +436,9 @@ fn conservative_replays_under_churn_never_burn_capacity() {
         .unwrap();
     assert!(outcome.accepted());
     session.fail_target_slots([]);
-    let allocated = engine.plan.slots.len();
+    let allocated = engine.publish.plan.slots.len();
     assert_eq!(allocated, ceiling as usize - 80);
-    assert_eq!(engine.plan.active_slot_count(), allocated - 30);
+    assert_eq!(engine.publish.plan.active_slot_count(), allocated - 30);
 
     // Churn: an ambient process with no modules exits, again and again.
     for exit in 0..8 {
@@ -453,7 +453,7 @@ fn conservative_replays_under_churn_never_burn_capacity() {
             "exit {exit}: the replay drained its retirement"
         );
         assert_eq!(
-            engine.plan.slots.len(),
+            engine.publish.plan.slots.len(),
             allocated,
             "exit {exit}: a replay with additions closed allocates nothing"
         );
@@ -463,21 +463,21 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     // endpoints with additions closed and withdraws the unlinked cells
     // again, so no provider is refused and no slot is burned.
     assert!(
-        engine.plan.modules_skipped.is_empty(),
+        engine.publish.plan.modules_skipped.is_empty(),
         "a retried addition is not a refusal: {:?}",
-        engine.plan.modules_skipped
+        engine.publish.plan.modules_skipped
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         allocated,
         "a replay with additions closed allocates nothing"
     );
 
     // PC-1's positive: a later provider that fits is admitted, and the busy
     // provider's re-listed endpoints attach again.
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(
-        &engine.views[0],
+        &engine.view_table.views[0],
         std::slice::from_ref(&late),
     ));
     let candidate = engine
@@ -489,13 +489,13 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     assert!(outcome.accepted());
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("libc.so.6")),
         "the later provider that fits is admitted: {:?}",
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .map(|module| &module.path)
@@ -503,20 +503,20 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     );
     assert!(
         !engine
-            .plan
+            .publish.plan
             .modules_skipped
             .iter()
             .any(|skip| skip.reason.contains("are reserved")),
         "no provider meets a reserve refusal here: {:?}",
-        engine.plan.modules_skipped
+        engine.publish.plan.modules_skipped
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         allocated + 80,
         "the 30 retried endpoints and the 50-endpoint provider are allocated"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         allocated - 30 + 80,
         "every admitted endpoint is active"
     );
@@ -548,15 +548,15 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     let busy = with_endpoints(modules[0].clone(), capacity - 100);
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(view.pid());
-    engine.view_ids.next_view_id = 4;
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(view.pid());
+    engine.view_table.next_view_id = 4;
+    engine.view_table.views.push(view);
     assert_eq!(
         engine.admission_scope(),
         plan::AdmissionScope::Named,
         "a pid capture admits first-come"
     );
-    let pins = pin_test_modules(&engine.views[0], std::slice::from_ref(&busy));
+    let pins = pin_test_modules(&engine.view_table.views[0], std::slice::from_ref(&busy));
     let candidate = engine
         .live_candidate(pins, vec![busy.clone()], Vec::new())
         .unwrap();
@@ -568,9 +568,9 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
         .unwrap();
     assert!(outcome.accepted());
     session.fail_target_slots([]);
-    let allocated = engine.plan.slots.len();
+    let allocated = engine.publish.plan.slots.len();
     assert_eq!(allocated, capacity as usize - 100);
-    assert_eq!(engine.plan.active_slot_count(), allocated - 30);
+    assert_eq!(engine.publish.plan.active_slot_count(), allocated - 30);
 
     // Churn: an ambient process with no modules exits, again and again. The
     // failed attaches are still listed, so a replay with additions closed
@@ -583,7 +583,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
             &mut PendingViewRetirements::new(),
         );
         assert_eq!(
-            engine.plan.slots.len(),
+            engine.publish.plan.slots.len(),
             allocated,
             "exit {exit}: a replay with additions closed allocates nothing"
         );
@@ -591,9 +591,9 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
 
     // The retried endpoints and the newcomer fit the raw budget with no
     // departed endpoint: the named reserve must stay unarmed.
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(
-        &engine.views[0],
+        &engine.view_table.views[0],
         std::slice::from_ref(&late),
     ));
     let candidate = engine
@@ -605,13 +605,13 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     assert!(outcome.accepted());
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("libc.so.6")),
         "the newcomer that fits the raw budget is admitted: {:?}",
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .map(|module| &module.path)
@@ -619,20 +619,20 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     );
     assert!(
         !engine
-            .plan
+            .publish.plan
             .modules_skipped
             .iter()
             .any(|skip| skip.reason.contains("are reserved")),
         "still-listed retries do not arm the named reserve: {:?}",
-        engine.plan.modules_skipped
+        engine.publish.plan.modules_skipped
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         allocated + 80,
         "the 30 retried endpoints and the 50-endpoint newcomer are allocated"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         allocated - 30 + 80,
         "every admitted endpoint is active"
     );
@@ -657,8 +657,8 @@ impl Drop for ChildReaper {
 fn live_extension_at_capacity_refuses_a_whole_new_module_without_aborting() {
     let capacity = p11scope_ebpf_common::MAX_SLOTS;
     let (mut engine, raw) = engine_admitting_overlay(70, capacity - 100);
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
-    assert_eq!(engine.plan.active_slot_count(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.active_slot_count(), capacity as usize - 100);
     // The kept subset must overlap the prior allocation and stay valid
     // on its own under both ceilings. Wide keeps the 0x1000-based helper
     // (512 cells landing on prior cells 512..1024; rebuilt 613 <= 2,112).
@@ -678,7 +678,7 @@ fn live_extension_at_capacity_refuses_a_whole_new_module_without_aborting() {
         kept
     };
     let new = with_endpoints(overlay_module(overlay_key(71)), 101);
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let mut new_pins = overlay_pins(&[(new.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut new_pins);
     let skipped = pins.absorb(new_pins);
@@ -693,7 +693,7 @@ fn live_extension_at_capacity_refuses_a_whole_new_module_without_aborting() {
     let rebuilt = plan::build_from_reconciled_modules(&modules);
     assert_eq!(rebuilt.slots.len(), kept_endpoints as usize + 101);
     let delta = engine
-        .plan
+        .publish.plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap_or_else(|error| {
             panic!("at capacity a whole new module is a counted refusal, not an abort: {error}")
@@ -707,17 +707,17 @@ fn live_extension_at_capacity_refuses_a_whole_new_module_without_aborting() {
         delta.new.is_empty(),
         "the overflowing new object is dropped whole"
     );
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
-    assert_eq!(engine.plan.active_slot_count(), kept_endpoints as usize);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.active_slot_count(), kept_endpoints as usize);
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .all(|slot| slot.object != new_object),
         "the new object owns no cell"
     );
-    let refusals: Vec<_> = engine.plan.refused_modules_typed().collect();
+    let refusals: Vec<_> = engine.publish.plan.refused_modules_typed().collect();
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     let (object, refused, kind) = refusals[0];
     assert_eq!(object, new_object);
@@ -729,8 +729,8 @@ fn live_extension_at_capacity_refuses_a_whole_new_module_without_aborting() {
         "the refusal carries its counted demand: {}",
         refused.reason
     );
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
-    assert_eq!(engine.plan.modules_skipped[0].subject, new.path);
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.plan.modules_skipped[0].subject, new.path);
 }
 
 /// Existing growth at capacity, engine paths: an already-admitted
@@ -750,25 +750,25 @@ fn live_candidate_omits_existing_growth_at_capacity_without_aborting() {
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&full), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(raw.view, std::process::id()).unwrap());
-    let view_id = engine.views[0].id();
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
-    assert_eq!(engine.plan.active_slot_count(), capacity as usize - 100);
+    let view_id = engine.view_table.views[0].id();
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.active_slot_count(), capacity as usize - 100);
     // Retire 68 cells: the lifetime budget stays spent while the live set
     // shrinks.
     let smaller = with_endpoints(raw.clone(), capacity - 100 - 68);
     let mut candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![smaller], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![smaller], Vec::new())
         .unwrap();
     candidate.views.insert(view_id);
     let mut additions_allowed = true;
@@ -782,16 +782,16 @@ fn live_candidate_omits_existing_growth_at_capacity_without_aborting() {
         )
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Accepted);
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         capacity as usize - 100 - 68
     );
     // Live path: merge omits the growth against the lifetime budget, the
     // tick accepts, and the extension fallback stays quiet.
     let grown = with_endpoints(raw.clone(), capacity - 100 - 68 + 101);
     let mut candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![grown.clone()], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![grown.clone()], Vec::new())
         .unwrap_or_else(|error| {
             panic!("existing growth is a counted omission, not an abort: {error}")
         });
@@ -835,32 +835,32 @@ fn live_candidate_omits_existing_growth_at_capacity_without_aborting() {
         )
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Accepted);
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         capacity as usize - 100 - 68
     );
     // Extension seam directly: the same growth on a fresh snapshot omits
     // through the fallback instead of aborting.
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&grown), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let rebuilt = plan::build_from_reconciled_modules(&modules);
     assert_eq!(rebuilt.slots.len(), 2045);
     let delta = engine
-        .plan
+        .publish.plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap_or_else(|error| {
             panic!("existing growth is a counted omission, not an abort: {error}")
         });
     assert!(delta.new.is_empty(), "no fresh cell attaches: {delta:?}");
-    assert_eq!(engine.plan.slots.len(), capacity as usize - 100);
+    assert_eq!(engine.publish.plan.slots.len(), capacity as usize - 100);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         capacity as usize - 100 - 68
     );
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
-    let omission = &engine.plan.modules_skipped[0];
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
+    let omission = &engine.publish.plan.modules_skipped[0];
     assert!(
         plan::is_growth_omission(&omission.reason),
         "existing growth omits: {}",

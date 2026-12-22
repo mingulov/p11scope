@@ -26,26 +26,41 @@ impl Engine {
                 .expect("a retained attached context");
             let spec = context.spec.clone();
             let cookie = context.cookie;
-            let Some(position) = self.views.iter().position(|view| view.id() == spec.view) else {
+            let Some(position) = self
+                .view_table
+                .views
+                .iter()
+                .position(|view| view.id() == spec.view)
+            else {
                 continue;
             };
             if self.retire.intents().contains_key(&spec.view)
-                || !self.views[position].still_the_same()
+                || !self.view_table.views[position].still_the_same()
                 || !self
+                    .publish
                     .pinned
                     .view_claims(spec.view)
                     .is_some_and(|claims| claims.pins.contains(&spec.loader))
-                || !self.pinned.object_unchanged(spec.loader).unwrap_or(false)
+                || !self
+                    .publish
+                    .pinned
+                    .object_unchanged(spec.loader)
+                    .unwrap_or(false)
                 || !session.has_dynamic_loader(id, spec.loader, spec.hook.file_offset, cookie)
             {
                 continue;
             }
-            let Ok(Some(locator)) = Self::loader_locator(&self.views[position], &mut self.budget)
+            let Ok(Some(locator)) =
+                Self::loader_locator(&self.view_table.views[position], &mut self.budget)
             else {
                 continue;
             };
-            let pin_key = self.pinned.summary(spec.loader).map(|loader| loader.key);
-            let loader_file = self.pinned.file_for(spec.loader);
+            let pin_key = self
+                .publish
+                .pinned
+                .summary(spec.loader)
+                .map(|loader| loader.key);
+            let loader_file = self.publish.pinned.file_for(spec.loader);
             let keys_agree = match (pin_key, loader_file) {
                 (Some(pin_key), Some(file)) => loader_pin_matches_locator(
                     pin_key,
@@ -69,8 +84,12 @@ impl Engine {
                     });
             // Agreeing current snapshots cannot replace the original retained pin.
             if valid
-                && self.views[position].still_the_same()
-                && self.pinned.object_unchanged(spec.loader).unwrap_or(false)
+                && self.view_table.views[position].still_the_same()
+                && self
+                    .publish
+                    .pinned
+                    .object_unchanged(spec.loader)
+                    .unwrap_or(false)
             {
                 count += 1;
             }

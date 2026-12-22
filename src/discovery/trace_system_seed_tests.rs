@@ -218,7 +218,7 @@ impl Io {
             };
             Some((
                 self.proof
-                    .seed_status(seed, &engine.views[candidate.position]),
+                    .seed_status(seed, &engine.view_table.views[candidate.position]),
                 self.proof.ready_to_transfer(seed),
             ))
         });
@@ -415,24 +415,24 @@ impl Capture {
         assert!(views[..unrelated].iter().all(|view| view.pid() < target));
         let expected_path = expected_path.unwrap();
         let mut engine = Engine::empty();
-        engine.scope = if system {
+        engine.inputs.scope = if system {
             Scope::System
         } else {
             Scope::Pid(target)
         };
         engine.frame.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
-        engine.views = views;
+        engine.view_table.views = views;
         if let Some(provider) = &provider {
-            engine.module_hints = vec![provider.library.clone()];
-            for position in 0..engine.views.len() {
-                let view = &engine.views[position];
+            engine.inputs.module_hints = vec![provider.library.clone()];
+            for position in 0..engine.view_table.views.len() {
+                let view = &engine.view_table.views[position];
                 let id = view.id();
                 let admission = view.view_admission();
                 let mut counters = DiscoveryCounters::default();
                 let (modules, pins) = scan_and_pin(
                     view,
-                    &engine.module_hints,
-                    &engine.hooks,
+                    &engine.inputs.module_hints,
+                    &engine.inputs.hooks,
                     &mut engine.budget,
                     &mut counters,
                     false,
@@ -449,7 +449,7 @@ impl Capture {
                 // This is the discover_plan ingress. Scheduling metadata is
                 // produced by the real scanner, separately from trace proof.
                 engine.note_scan_observed(id, admission, &modules);
-                engine.scan_inputs.insert(
+                engine.view_table.scan_inputs.insert(
                     id,
                     ScanInput {
                         modules,
@@ -459,7 +459,7 @@ impl Capture {
                 );
             }
         }
-        let proof = ProofSession::test_scope(&engine.scope, true);
+        let proof = ProofSession::test_scope(&engine.inputs.scope, true);
         proof.test_set_time(START_NS);
         let key = ProcessKey {
             domain: proof.test_events_domain().id(),
@@ -587,8 +587,8 @@ impl Capture {
             if self.marker(marker) {
                 eprintln!(
                     "trace readiness: {} views, {:?}, marker {attempt}, at {marker}ns",
-                    self.engine.views.len(),
-                    self.engine.scope,
+                    self.engine.view_table.views.len(),
+                    self.engine.inputs.scope,
                 );
                 for boundary in self.io.boundaries.borrow().iter().filter(|boundary| {
                     boundary.starts_with("original-view OS sample")
@@ -682,13 +682,14 @@ fn fresh_system_trace_names_provider_found_after_initial_scan() {
     use std::io::Write as _;
 
     let mut capture = Capture::late_mapped(131);
-    let view = capture.engine.views.last().unwrap();
+    let view = capture.engine.view_table.views.last().unwrap();
     let id = view.id();
     let original = view.view_admission();
-    assert_eq!(capture.engine.scan_inputs.len(), 132);
+    assert_eq!(capture.engine.view_table.scan_inputs.len(), 132);
     assert!(
         capture
             .engine
+            .view_table
             .scan_inputs
             .values()
             .all(|input| input.modules.is_empty())
@@ -703,8 +704,26 @@ fn fresh_system_trace_names_provider_found_after_initial_scan() {
     assert_eq!(child.id(), capture.io.target);
     child.stdin.as_mut().unwrap().write_all(b"!").unwrap();
     ProviderFixture::ready(child);
-    assert!(original.same_allocation(&capture.engine.views.last().unwrap().view_admission()));
-    assert!(capture.engine.views.last().unwrap().still_the_same());
+    assert!(
+        original.same_allocation(
+            &capture
+                .engine
+                .view_table
+                .views
+                .last()
+                .unwrap()
+                .view_admission()
+        )
+    );
+    assert!(
+        capture
+            .engine
+            .view_table
+            .views
+            .last()
+            .unwrap()
+            .still_the_same()
+    );
 
     // Use the actual refresh-scan ingress, which performs scan_and_pin and
     // note_scan_observed itself. Keep its real modules and pins held through
@@ -726,12 +745,13 @@ fn fresh_system_trace_names_provider_found_after_initial_scan() {
             late_scans[0].1.len(),
             capture
                 .engine
+                .view_table
                 .scan_inputs
                 .get(&id)
                 .map(|input| input.modules.len()),
             capture
                 .engine
-                .trace_provider_associated(capture.engine.views.last().unwrap()),
+                .trace_provider_associated(capture.engine.view_table.views.last().unwrap()),
         ),
     );
 
@@ -751,9 +771,9 @@ fn fresh_system_trace_provider_target_survives_dead_unreadable_exploratory_first
     let pid = dead.id();
     dead.kill().unwrap();
     dead.wait().unwrap();
-    assert_eq!(capture.engine.views[0].pid(), pid);
+    assert_eq!(capture.engine.view_table.views[0].pid(), pid);
     assert!(
-        capture.engine.views[0]
+        capture.engine.view_table.views[0]
             .retained_pin()
             .original_exited()
             .unwrap()
@@ -769,7 +789,7 @@ fn fresh_system_trace_provider_target_survives_dead_unreadable_exploratory_first
 #[test]
 fn fresh_system_trace_exploratory_sampling_progresses_under_provider_calls() {
     let mut capture = Capture::mapped(131);
-    let exploratory = capture.engine.views[0].pid();
+    let exploratory = capture.engine.view_table.views[0].pid();
     let mut next_frame = 0;
     let mut named = false;
     for attempt in 0..MAX_ATTEMPTS {
@@ -796,7 +816,7 @@ fn fresh_system_trace_exploratory_sampling_progresses_under_provider_calls() {
 #[test]
 fn fresh_system_trace_provider_time_overrun_preserves_exploratory_progress() {
     let mut capture = Capture::mapped(1);
-    let exploratory = capture.engine.views[0].pid();
+    let exploratory = capture.engine.view_table.views[0].pid();
     capture.io.overrun_target = true;
     for frame in 0..16 {
         capture.frame(frame * FRAME_NS);
@@ -843,7 +863,7 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
         } else {
             Capture::mapped(1)
         };
-        let id = capture.engine.views.last().unwrap().id();
+        let id = capture.engine.view_table.views.last().unwrap().id();
         assert_eq!(
             capture.engine.trace.trace_provider_views.contains_key(&id),
             association != "missing"
@@ -851,9 +871,10 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
         match association {
             "missing" => {}
             "stale" => {
-                let position = capture.engine.views.len() - 1;
-                let unrelated_pid = capture.engine.views[0].pid();
-                capture.engine.views[position] = ProcessView::open(id, unrelated_pid).unwrap();
+                let position = capture.engine.view_table.views.len() - 1;
+                let unrelated_pid = capture.engine.view_table.views[0].pid();
+                capture.engine.view_table.views[position] =
+                    ProcessView::open(id, unrelated_pid).unwrap();
                 // A real empty refresh on the replacement allocation must
                 // clear the formerly observed provider association at ingress.
                 let (scans, failed, deferred, _) = capture.engine.scan_inventory_views(
@@ -883,8 +904,8 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                 let foreign = ProcessView::open(ProcessViewId(id.0 + 1), pid).unwrap();
                 let (scan, _) = Engine::scan_retained_view(
                     &foreign,
-                    &capture.engine.module_hints,
-                    &capture.engine.hooks,
+                    &capture.engine.inputs.module_hints,
+                    &capture.engine.inputs.hooks,
                     &mut capture.engine.budget,
                     false,
                     &mut capture.engine.stage_timings,
@@ -896,28 +917,35 @@ fn fresh_system_trace_provider_association_alone_cannot_grant_a_name() {
                 let (modules, _pins, _) = scan.unwrap();
                 assert!(!modules.is_empty());
                 assert!(modules.iter().all(|module| module.view == foreign.id()));
-                let admission = capture.engine.views.last().unwrap().view_admission();
+                let admission = capture
+                    .engine
+                    .view_table
+                    .views
+                    .last()
+                    .unwrap()
+                    .view_admission();
                 capture.engine.note_scan_observed(id, admission, &modules);
                 assert!(!capture.engine.trace.trace_provider_views.contains_key(&id));
             }
             "reused" => {
                 capture.engine.release_view_id(id);
                 assert!(!capture.engine.trace.trace_provider_views.contains_key(&id));
-                let position = capture.engine.views.len() - 1;
-                let unrelated_pid = capture.engine.views[0].pid();
-                capture.engine.views[position] = ProcessView::open(id, unrelated_pid).unwrap();
+                let position = capture.engine.view_table.views.len() - 1;
+                let unrelated_pid = capture.engine.view_table.views[0].pid();
+                capture.engine.view_table.views[position] =
+                    ProcessView::open(id, unrelated_pid).unwrap();
             }
             "replaced" => {
-                let position = capture.engine.views.len() - 1;
-                let pid = capture.engine.views[position].pid();
-                let old = capture.engine.views[position].view_admission();
-                capture.engine.views[position] = ProcessView::open(id, pid).unwrap();
-                let new = capture.engine.views[position].view_admission();
+                let position = capture.engine.view_table.views.len() - 1;
+                let pid = capture.engine.view_table.views[position].pid();
+                let old = capture.engine.view_table.views[position].view_admission();
+                capture.engine.view_table.views[position] = ProcessView::open(id, pid).unwrap();
+                let new = capture.engine.view_table.views[position].view_admission();
                 assert!(!old.same_allocation(&new));
                 assert!(
                     !capture
                         .engine
-                        .trace_provider_associated(&capture.engine.views[position])
+                        .trace_provider_associated(&capture.engine.view_table.views[position])
                 );
                 assert!(capture.engine.trace.trace_provider_views.contains_key(&id));
             }

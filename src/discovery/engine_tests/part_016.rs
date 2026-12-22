@@ -9,7 +9,7 @@ fn mixed_refresh_batch_does_not_settle_new_leader_until_next_outer_batch() {
     let mut exec = leader;
     exec.kind = DISCOVERY_KIND_EXEC;
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
 
     apply_ordinary_batch(&mut engine, &mut session, vec![leader, exec])
@@ -35,8 +35,8 @@ fn named_pid_link_loss_continues_with_retained_view_and_partial_evidence() {
     record.pid_tgid = u64::from(view.pid()) << 32;
     record.hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(view.pid());
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(view.pid());
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
 
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
@@ -48,7 +48,7 @@ fn named_pid_link_loss_continues_with_retained_view_and_partial_evidence() {
     assert_eq!(engine.capture_facts().task_uprobe_link_losses(), 1);
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|candidate| candidate.id() == ProcessViewId(28))
     );
@@ -86,7 +86,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     let view = ProcessView::open(ProcessViewId(18), child1.pid()).unwrap();
     let hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let pid = child1.pid();
     child1.close();
 
@@ -107,7 +107,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery generation")
@@ -124,7 +124,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     let view = ProcessView::open(ProcessViewId(19), child2.pid()).unwrap();
     let exec = record(DISCOVERY_KIND_EXEC, child2.pid(), view.admitted_ns());
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     child2.close();
 
     let mut pending = PendingViewRetirements::new();
@@ -137,7 +137,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery generation"),
@@ -153,7 +153,7 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     wait_sleep_child_settled(child3.pid());
     let view = ProcessView::open(ProcessViewId(20), child3.pid()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut pending = PendingViewRetirements::new();
     engine.queue_stale_views(&[ProcessViewId(20)].into_iter().collect(), &mut pending);
     child3.close();
@@ -164,13 +164,13 @@ fn batch_exit_dominates_exec_before_dead_pin_promotion() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked PARTIAL: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -192,8 +192,8 @@ fn a_named_target_that_provably_exited_ends_the_capture_rather_than_failing_it()
     record.pid_tgid = u64::from(child.pid()) << 32;
     record.hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.views.push(view);
     child.close();
 
     let mut session = ScriptedSession::default();
@@ -203,17 +203,17 @@ fn a_named_target_that_provably_exited_ends_the_capture_rather_than_failing_it()
     assert!(
         engine.expected_target_exit(),
         "the capture ends the ordinary way: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery generation"),
         "a proven exit is not a lost generation: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -230,10 +230,10 @@ fn armed_expected_exit_without_views_is_not_a_lost_generation() {
     // Settle the ExpectedRemoval the way process_discovery_records does:
     // the view is gone and its intent consumed, the arm records the
     // proven exit — but the loader ids are still draining.
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view);
     assert!(!engine.expected_target_exit());
     assert!(
@@ -263,7 +263,7 @@ fn armed_expected_exit_without_views_is_not_a_lost_generation() {
         engine.expected_target_exit(),
         "the latch completes once drainage finishes"
     );
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
 }
 
 /// `profile --pid` without `--duration` ends after its target exits even
@@ -277,10 +277,10 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     // Settle the ExpectedRemoval the way process_discovery_records does:
     // the view is gone and its intent consumed, the arm records the
     // proven exit — but the loader ids stay queued past the bound.
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     assert_eq!(
         engine.expected_exit.expected_target_exit_pending,
@@ -301,7 +301,7 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
         !engine.loader_registry.ids_for_view(view).is_empty(),
         "the latch must still be blocked for this repro"
     );
-    let skips_before = engine.counters.object_skips.clone();
+    let skips_before = engine.publish.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     engine
         .apply_quiesced_discovery(&mut session, Vec::new(), 0)
@@ -309,23 +309,23 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     assert!(
         engine.expected_target_exit(),
         "the profile pass ends once the bound expires: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The trip adds exactly one named PARTIAL reason and drops nothing.
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before.len() + 1,
         "one trip reason, nothing dropped or invented: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.counters.object_skips[..skips_before.len()],
+        engine.publish.counters.object_skips[..skips_before.len()],
         skips_before[..],
         "collected skips are kept: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let trip = engine
-        .counters
+        .publish.counters
         .object_skips
         .last()
         .expect("the trip reason");
@@ -398,10 +398,10 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
         2,
         "two queued loader ids block the latch"
     );
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     let mut session = ScriptedSession::default();
@@ -463,12 +463,12 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "no trip reason on a drain that kept progressing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -478,10 +478,10 @@ fn cleanup_that_keeps_progress_past_the_bound_finishes_complete() {
 fn cleanup_that_clears_in_time_ends_without_partial() {
     let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view);
     engine.expected_exit.expected_target_exit_since = Some(std::time::Instant::now());
     assert!(!engine.expected_target_exit());
@@ -510,12 +510,12 @@ fn cleanup_that_clears_in_time_ends_without_partial() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "no trip reason on the ordinary path: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -525,10 +525,10 @@ fn cleanup_that_clears_in_time_ends_without_partial() {
 fn owned_target_reaped_latches_despite_stuck_cleanup() {
     let (mut engine, _context) = Engine::retiring_loader_context(std::process::id());
     let view = ProcessViewId(0);
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view);
     engine.expected_exit.expected_target_exit_since = Some(
         std::time::Instant::now()
@@ -547,12 +547,12 @@ fn owned_target_reaped_latches_despite_stuck_cleanup() {
     assert!(engine.expected_target_exit());
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "the bound never marks the owned path: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -577,12 +577,12 @@ fn unarmed_target_alive_is_never_ended_by_the_bound() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("cleanup was still pending")),
         "no trip reason without the arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -625,13 +625,13 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
         2,
         "two queued loader ids block the latch"
     );
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
-    let skips_before = engine.counters.object_skips.clone();
+    let skips_before = engine.publish.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     // One loader id clears: progress resets the clock, the wait stays armed.
     engine
@@ -692,20 +692,20 @@ fn cleanup_that_progresses_then_stalls_still_trips() {
     assert!(
         engine.expected_target_exit(),
         "progress then stall still trips: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.expected_exit.expected_target_exit_pending.is_none(),
         "the trip disarms the wait"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before.len() + 1,
         "one trip reason, nothing dropped or invented: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let trip = engine
-        .counters
+        .publish.counters
         .object_skips
         .last()
         .expect("the trip reason");
@@ -742,16 +742,16 @@ fn cleanup_cycle_without_net_drain_still_trips() {
         1,
         "one queued loader id blocks the latch"
     );
-    engine.views.clear();
+    engine.view_table.views.clear();
     engine.release_view_id(view);
     engine.retire.retirement_intents.clear();
-    engine.scan_inputs.remove(&view);
+    engine.view_table.scan_inputs.remove(&view);
     engine.arm_expected_target_exit(view);
     assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     let arm_since = engine
         .expected_exit.expected_target_exit_since
         .expect("the arm stamps the no-progress clock");
-    let skips_before = engine.counters.object_skips.clone();
+    let skips_before = engine.publish.counters.object_skips.clone();
     let mut session = ScriptedSession::default();
     // Grow to B: a second attached loader context. Growth alone is not
     // progress and resets nothing.
@@ -814,20 +814,20 @@ fn cleanup_cycle_without_net_drain_still_trips() {
     assert!(
         engine.expected_target_exit(),
         "a cycle with no net drain still trips: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.expected_exit.expected_target_exit_pending.is_none(),
         "the trip disarms the wait"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_before.len() + 1,
         "one trip reason, nothing dropped or invented: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let trip = engine
-        .counters
+        .publish.counters
         .object_skips
         .last()
         .expect("the trip reason");

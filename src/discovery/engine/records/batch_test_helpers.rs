@@ -14,13 +14,13 @@ impl Engine {
     }
     #[cfg(test)]
     pub(crate) fn malformed_discovery_for_test(&self) -> u64 {
-        self.malformed_discovery
+        self.intake.malformed_discovery
     }
     pub(crate) fn unvalidated_discovery_for_test(&self) -> u64 {
-        self.discovery_truncated
+        self.intake.discovery_truncated
     }
     pub(crate) fn pending_discovery_records_for_test(&self) -> usize {
-        self.pending_discovery_records.len()
+        self.intake.pending_discovery_records.len()
     }
 
     /// Feed the same decoded fixture original through actual H-1 ingestion.

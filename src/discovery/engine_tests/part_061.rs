@@ -85,29 +85,29 @@ fn discovery_open_stale_manifest_object_uses_only_the_exact_scanned_replacement(
     let stale_view = view.id();
     let mut discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
-    assert_eq!(discovered.plan.modules[0].source, "scan");
-    assert_eq!(discovered.plan.slots.len(), 1);
-    assert_eq!(discovered.plan.slots[0].file_offset, scan_offset);
-    assert!(!discovered.plan.slots[0].semantic_authorized);
+    assert_eq!(discovered.publish.plan.modules[0].source, "scan");
+    assert_eq!(discovered.publish.plan.slots.len(), 1);
+    assert_eq!(discovered.publish.plan.slots[0].file_offset, scan_offset);
+    assert!(!discovered.publish.plan.slots[0].semantic_authorized);
     assert_eq!(
-        discovered.plan.slots[0].semantics,
+        discovered.publish.plan.slots[0].semantics,
         p11scope_ebpf_common::SlotSemantics::COUNT_ONLY
     );
-    assert_eq!(discovered.counters.manifest_fallbacks.len(), 1);
-    assert_eq!(discovered.counters.uncorroborated, 1);
-    assert_eq!(discovered.discovery.manifest_object_fallbacks.len(), 1);
+    assert_eq!(discovered.publish.counters.manifest_fallbacks.len(), 1);
+    assert_eq!(discovered.publish.counters.uncorroborated, 1);
+    assert_eq!(discovered.publish.discovery.manifest_object_fallbacks.len(), 1);
 
     // Never-stop: losing the replacement view gaps the stale object instead
     // of aborting the rebuild.
     remove_stale_views(&mut discovered, &[stale_view])
         .expect("stale fallback loss gaps the object");
     assert!(
-        discovered.plan.slots.is_empty(),
+        discovered.publish.plan.slots.is_empty(),
         "no replacement leaves nothing to attach: {:?}",
-        discovered.plan.slots
+        discovered.publish.plan.slots
     );
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the lost replacement is a recorded gap"
     );
 }
@@ -154,18 +154,18 @@ fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
-    assert_eq!(discovered.plan.modules[0].source, "scan");
-    assert_eq!(discovered.plan.slots.len(), 1);
-    assert_eq!(discovered.plan.slots[0].file_offset, scan_offset);
+    assert_eq!(discovered.publish.plan.modules[0].source, "scan");
+    assert_eq!(discovered.publish.plan.slots.len(), 1);
+    assert_eq!(discovered.publish.plan.slots[0].file_offset, scan_offset);
     assert!(
-        !discovered.plan.slots[0].semantic_authorized,
+        !discovered.publish.plan.slots[0].semantic_authorized,
         "diverging stale entries grant no semantic authority"
     );
     assert_eq!(
-        discovered.plan.slots[0].semantics,
+        discovered.publish.plan.slots[0].semantics,
         p11scope_ebpf_common::SlotSemantics::COUNT_ONLY
     );
-    assert_eq!(discovered.counters.manifest_fallbacks.len(), 1);
+    assert_eq!(discovered.publish.counters.manifest_fallbacks.len(), 1);
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn discovery_complementary_partial_tables_do_not_cover_one_stale_surface() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules: vec![scan],
@@ -225,30 +225,30 @@ fn discovery_complementary_partial_tables_do_not_cover_one_stale_surface() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: uncovered stale surfaces gap instead of aborting the
     // rebuild; the partial tables still prove nothing.
     rebuild_discovered(&mut discovered)
         .expect("two partial tables cannot manufacture one complete proof, so the surface gaps");
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the uncovered stale surface is a recorded gap"
     );
     assert!(
-        !discovered.plan.modules.is_empty()
-            && discovered.plan.modules.iter().all(|m| !m.corroborated),
+        !discovered.publish.plan.modules.is_empty()
+            && discovered.publish.plan.modules.iter().all(|m| !m.corroborated),
         "the partial tables prove nothing: no corroborated module: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .modules
             .iter()
             .all(|m| !m.source.contains("manifest")),
         "the skipped manifest lends no claim to the plan: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
 }
 
@@ -318,7 +318,7 @@ fn discovery_one_duplicate_table_cannot_prove_two_manifest_surfaces() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules: vec![scan],
@@ -326,30 +326,30 @@ fn discovery_one_duplicate_table_cannot_prove_two_manifest_surfaces() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: a table that cannot cover two surfaces gaps the stale
     // surface instead of aborting the rebuild; reuse still proves nothing.
     rebuild_discovered(&mut discovered)
         .expect("one table cannot be reused for two manifest surfaces, so the surface gaps");
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the uncovered stale surface is a recorded gap"
     );
     assert!(
-        !discovered.plan.modules.is_empty()
-            && discovered.plan.modules.iter().all(|m| !m.corroborated),
+        !discovered.publish.plan.modules.is_empty()
+            && discovered.publish.plan.modules.iter().all(|m| !m.corroborated),
         "the reused table proves nothing: no corroborated module: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .modules
             .iter()
             .all(|m| !m.source.contains("manifest")),
         "the skipped manifest lends no claim to the plan: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
 }
 
@@ -370,7 +370,7 @@ fn discovery_stale_module_requires_coverage_for_unresolved_claims() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules: vec![scan],
@@ -378,30 +378,30 @@ fn discovery_stale_module_requires_coverage_for_unresolved_claims() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: an uncovered stale module gaps instead of aborting
     // the rebuild; the discarded records still prove nothing.
     rebuild_discovered(&mut discovered)
         .expect("discarded unresolved records still require table coverage, so the module gaps");
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the uncovered stale module is a recorded gap"
     );
     assert!(
-        !discovered.plan.modules.is_empty()
-            && discovered.plan.modules.iter().all(|m| !m.corroborated),
+        !discovered.publish.plan.modules.is_empty()
+            && discovered.publish.plan.modules.iter().all(|m| !m.corroborated),
         "the discarded records prove nothing: no corroborated module: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .modules
             .iter()
             .all(|m| !m.source.contains("manifest")),
         "the skipped manifest lends no claim to the plan: {:?}",
-        discovered.plan.modules
+        discovered.publish.plan.modules
     );
 }
 
@@ -487,10 +487,10 @@ fn discovery_mixed_manifest_drops_only_the_stale_dependency_claims() {
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let discovered = discovered_from_inputs(vec![view], vec![scan], scan_pins, vec![input]);
 
-    assert_eq!(discovered.counters.manifest_fallbacks.len(), 1);
-    assert_eq!(discovered.discovery.manifest_object_fallbacks.len(), 1);
-    assert_eq!(discovered.manifests.len(), 1);
-    let filtered = &discovered.manifests[0];
+    assert_eq!(discovered.publish.counters.manifest_fallbacks.len(), 1);
+    assert_eq!(discovered.publish.discovery.manifest_object_fallbacks.len(), 1);
+    assert_eq!(discovered.inputs.manifests.len(), 1);
+    let filtered = &discovered.inputs.manifests[0];
     assert_eq!(filtered.surfaces.len(), 1);
     assert_eq!(filtered.surfaces[0].walk, WalkOutcome::Full);
     assert_eq!(filtered.surfaces[0].functions.len(), 67);
@@ -529,7 +529,7 @@ fn discovery_mixed_manifest_drops_only_the_stale_dependency_claims() {
     assert_eq!(filtered.alias_groups.len(), 1);
     assert_eq!(filtered.alias_groups[0].object, 1);
     assert_eq!(filtered.alias_groups[0].entries.len(), 2);
-    let module_objects = &discovered.discovery.modules[0].objects;
+    let module_objects = &discovered.publish.discovery.modules[0].objects;
     let sources_for = |path: &Path| {
         let key = object_facts(path).0;
         module_objects
@@ -546,12 +546,12 @@ fn discovery_mixed_manifest_drops_only_the_stale_dependency_claims() {
     assert_eq!(sources_for(&replaced), Some(["scan"].as_slice()));
     assert_eq!(sources_for(&fresh), Some(["manifest"].as_slice()));
     assert_eq!(
-        discovered.plan.entries_seen, 72,
+        discovered.publish.plan.entries_seen, 72,
         "62 exact scan/manifest claims count once; distinct claims remain"
     );
-    assert_eq!(discovered.plan.surfaces.len(), 2);
+    assert_eq!(discovered.publish.plan.surfaces.len(), 2);
     assert_eq!(
-        discovered.plan.modules[0]
+        discovered.publish.plan.modules[0]
             .tables
             .iter()
             .map(|table| (table.source, table.entries))
@@ -560,7 +560,7 @@ fn discovery_mixed_manifest_drops_only_the_stale_dependency_claims() {
     );
     assert_eq!(
         discovered
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .filter(|skip| skip.reason == "superseded by exact scan fallback")
@@ -600,7 +600,7 @@ fn discovery_dependency_fallback_rejects_an_unrelated_modules_table() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules,
@@ -608,7 +608,7 @@ fn discovery_dependency_fallback_rejects_an_unrelated_modules_table() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: the stale object gaps instead of aborting the
     // rebuild; the unrelated table still cannot replace its dependency.
@@ -617,18 +617,18 @@ fn discovery_dependency_fallback_rejects_an_unrelated_modules_table() {
     );
     assert!(
         discovered
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("stale manifest object 1")
                 && skip.reason.contains("has no scanned replacement")),
         "the uncovered stale object is a recorded gap: {:?}",
-        discovered.counters.object_skips
+        discovered.publish.counters.object_skips
     );
     assert!(
-        discovered.counters.notes.is_empty(),
+        discovered.publish.counters.notes.is_empty(),
         "no fallback to the unrelated table was taken: {:?}",
-        discovered.counters.notes
+        discovered.publish.counters.notes
     );
 }
 
@@ -675,7 +675,7 @@ fn discovery_fallback_fails_when_the_proof_module_is_refused_at_capacity() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules,
@@ -683,7 +683,7 @@ fn discovery_fallback_fails_when_the_proof_module_is_refused_at_capacity() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     let error = rebuild_discovered(&mut discovered)
         .expect_err("an unrelated admitted module using the dependency cannot preserve the proof");
@@ -730,13 +730,13 @@ fn discovery_open_stale_sole_source_is_gapped_after_scan_availability_is_known()
     std::fs::remove_file(&provider).unwrap();
     let input = manifest_input_from_pinning("sole-source.json", manifest);
     let mut discovered = lifecycle_discovered(Vec::new());
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: no scan replacement gaps the stale object, siblings continue.
     rebuild_discovered(&mut discovered).expect("sole stale source gaps");
-    assert!(discovered.plan.slots.is_empty());
+    assert!(discovered.publish.plan.slots.is_empty());
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the stale sole source is a recorded gap"
     );
 }
@@ -769,7 +769,7 @@ fn discovery_mixed_manifest_cannot_hide_a_stale_sole_source_object() {
     let mut discovered = lifecycle_discovered(vec![
         ProcessView::open(ProcessViewId(0), std::process::id()).unwrap(),
     ]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules: vec![scan],
@@ -777,13 +777,13 @@ fn discovery_mixed_manifest_cannot_hide_a_stale_sole_source_object() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     // Never-stop: the sole object without a replacement gaps while the
     // replaced object still falls back to its scanned table.
     rebuild_discovered(&mut discovered).expect("sole stale gaps, replaced falls back");
     assert!(
-        !discovered.counters.object_skips.is_empty(),
+        !discovered.publish.counters.object_skips.is_empty(),
         "the stale sole source is a recorded gap"
     );
 }

@@ -349,11 +349,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let pid = admitted.pid();
         let modules: Vec<(ModuleKey, ModuleInfo, AttachModuleKey)> = self
             .engine
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view == owner)
             .filter_map(|module| {
-                let summary = self.engine.pinned.summary(module.object)?;
+                let summary = self.engine.publish.pinned.summary(module.object)?;
                 let sha256 = summary.sha256.to_string();
                 let attach_key = AttachModuleKey {
                     object: module.scanned.key,

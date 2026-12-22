@@ -109,16 +109,16 @@ impl Engine {
             if !seen.insert(slot.index) {
                 continue;
             }
-            let Some(committed) = self.plan.slots.get(slot.index as usize) else {
+            let Some(committed) = self.publish.plan.slots.get(slot.index as usize) else {
                 continue;
             };
-            if !self.plan.is_active(committed.index) {
+            if !self.publish.plan.is_active(committed.index) {
                 continue;
             }
             if session.slot_attached_at(committed.index).is_none() {
                 continue;
             }
-            let endpoint = match self.pinned.owned_timing_key(committed.object) {
+            let endpoint = match self.publish.pinned.owned_timing_key(committed.object) {
                 Some(object) => crate::discovery::coverage_retire::RetiredEndpoint::Keyed {
                     object,
                     file_offset: committed.file_offset,
@@ -225,6 +225,7 @@ impl Engine {
         }
         let parked = self.retire.coverage_retire.parked_ids();
         let listed: Vec<(plan::ModuleId, PinnedObjectId)> = self
+            .publish
             .plan
             .modules
             .iter()
@@ -234,8 +235,10 @@ impl Engine {
         if listed.is_empty() {
             return false;
         }
-        let live_views: BTreeSet<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let live_views: BTreeSet<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         let live_objects: BTreeSet<PinnedObjectId> = self
+            .publish
             .modules
             .iter()
             .filter(|module| live_views.contains(&module.scanned.view))
@@ -278,10 +281,11 @@ impl Engine {
             return;
         };
         let active: BTreeSet<plan::ModuleId> = self
+            .publish
             .plan
             .slots
             .iter()
-            .filter(|slot| self.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan.is_active(slot.index))
             .flat_map(|slot| slot.module_ids.iter().copied())
             .collect();
         self.retire.coverage_retire.close_revived(&active, now);

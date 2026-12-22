@@ -50,14 +50,18 @@ impl Engine {
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
         self.loader.clear_arm_scans();
-        if self.pending_discovery_records.is_empty() {
+        if self.intake.pending_discovery_records.is_empty() {
             return;
         }
         self.mark_live_loss("live discovery frame", UNFINISHED_DEFERRAL_LOSS);
         record_object_skips(
-            &mut self.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &mut self.publish.plan,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
     }
     /// Installs one ring triple when the produced snapshot advances, or
@@ -117,12 +121,16 @@ impl Engine {
     /// are withdrawn. Any view still owed keeps every record.
     pub(crate) fn withdraw_completed_quantum_deferrals(&mut self) {
         for record in self.tick.take_completed_deferrals() {
-            self.counters.object_skips.retain(|skip| *skip != record);
-            self.plan.skipped.retain(|skip| *skip != record);
-            for input in self.scan_inputs.values_mut() {
+            self.publish
+                .counters
+                .object_skips
+                .retain(|skip| *skip != record);
+            self.publish.plan.skipped.retain(|skip| *skip != record);
+            for input in self.view_table.scan_inputs.values_mut() {
                 input.counters.object_skips.retain(|skip| *skip != record);
             }
-            self.capture_facts
+            self.publish
+                .capture_facts
                 .visible_history_mut()
                 .losses
                 .remove(&scan_gap_key(&record));
@@ -134,10 +142,10 @@ impl Engine {
     /// generation authority). The `/proc` sweep itself is the only
     /// deferred work, bounded by the run loop's periodic forced full frame.
     pub(in crate::discovery::engine) fn discovery_shallow_idle(&self) -> bool {
-        !matches!(self.scope, Scope::Pid(_))
+        !matches!(self.inputs.scope, Scope::Pid(_))
             && !self.retire.barrier_pending()
             && !self.retire.frame_owed()
-            && self.pending_discovery_records.is_empty()
+            && self.intake.pending_discovery_records.is_empty()
             && !self.loader.scans_pending()
             && self.retire.intents().is_empty()
             && self.retire.queued().is_empty()
@@ -147,7 +155,7 @@ impl Engine {
             && self.leader_exit.pending().is_empty()
             && self.refresh_queue.is_empty()
             && !self.owes_request_free_pass()
-            && self.capture_facts.staged.is_none()
+            && self.publish.capture_facts.staged.is_none()
             && self.learn.is_idle()
     }
 }

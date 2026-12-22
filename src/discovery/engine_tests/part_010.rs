@@ -21,10 +21,10 @@ fn revival_refresh_clears_detached_finalized_slots_after_two_observations() {
         })
         .collect();
     let mut engine = Engine::empty();
-    engine.plan = plan::AttachPlan::from_slots(slots);
-    engine.plan.deactivate(0);
-    engine.plan.deactivate(1);
-    let key = |position: usize| plan::AttachKey::of(&engine.plan.slots[position]);
+    engine.publish.plan = plan::AttachPlan::from_slots(slots);
+    engine.publish.plan.deactivate(0);
+    engine.publish.plan.deactivate(1);
+    let key = |position: usize| plan::AttachKey::of(&engine.publish.plan.slots[position]);
     let (key0, key1) = (key(0), key(1));
     let mut session = ScriptedSession::default();
     session.scripted_revival_detached = BTreeSet::from([0, 1]);
@@ -32,25 +32,25 @@ fn revival_refresh_clears_detached_finalized_slots_after_two_observations() {
     // First observation: nothing clears yet.
     engine.refresh_revivable(&session);
     assert!(
-        engine.plan.revivable().is_empty(),
+        engine.publish.plan.revivable().is_empty(),
         "one observation is not a barrier"
     );
     // Second observation: the detached and finalized slot clears; the
     // detached-but-unfinalized one stays out.
     engine.refresh_revivable(&session);
     assert_eq!(
-        engine.plan.revivable().get(&key0),
+        engine.publish.plan.revivable().get(&key0),
         Some(&plan::RetiredPositions::at(false, 0)),
         "detached twice plus finalized clears"
     );
     assert!(
-        !engine.plan.revivable().contains_key(&key1),
+        !engine.publish.plan.revivable().contains_key(&key1),
         "unfinalized counts never clear"
     );
     // Finalizing the second slot clears it on the next refresh.
     session.scripted_revival_finalized.insert(1);
     engine.refresh_revivable(&session);
-    assert_eq!(engine.plan.revivable().len(), 2);
+    assert_eq!(engine.publish.plan.revivable().len(), 2);
 }
 
 /// N1 (tier-3 review of port3 fix1, rv1): a withheld semantic cell
@@ -81,13 +81,13 @@ fn withheld_semantic_cell_revival_keeps_its_semantic_shape() {
         module_ids: vec![plan::ModuleId(0)],
     };
     let mut engine = Engine::empty();
-    engine.plan = plan::AttachPlan::from_slots(vec![slot(0, true), slot(1, false)]);
-    engine.plan.deactivate(0);
-    engine.plan.deactivate(1);
-    let key = |position: usize| plan::AttachKey::of(&engine.plan.slots[position]);
+    engine.publish.plan = plan::AttachPlan::from_slots(vec![slot(0, true), slot(1, false)]);
+    engine.publish.plan.deactivate(0);
+    engine.publish.plan.deactivate(1);
+    let key = |position: usize| plan::AttachKey::of(&engine.publish.plan.slots[position]);
     let (sem_key, co_key) = (key(0), key(1));
     assert_eq!(
-        engine.plan.retired_keys().get(&sem_key),
+        engine.publish.plan.retired_keys().get(&sem_key),
         Some(&plan::RetiredPositions::at(true, 0)),
         "deactivate remembers the real shape"
     );
@@ -95,17 +95,17 @@ fn withheld_semantic_cell_revival_keeps_its_semantic_shape() {
     engine.retire.withheld_revivable.insert(co_key, 1);
     engine.refresh_revivable(&ScriptedSession::default());
     assert_eq!(
-        engine.plan.revivable().get(&sem_key),
+        engine.publish.plan.revivable().get(&sem_key),
         Some(&plan::RetiredPositions::at(true, 0)),
         "a withheld semantic cell re-clears semantic"
     );
     assert_eq!(
-        engine.plan.revivable().get(&co_key),
+        engine.publish.plan.revivable().get(&co_key),
         Some(&plan::RetiredPositions::at(false, 1)),
         "a withheld count-only cell still re-clears count-only"
     );
     engine
-        .plan
+        .publish.plan
         .validate_slot_index()
         .expect("revival agrees with the retirement memory");
 }
@@ -127,16 +127,16 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
     let mut pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut pins);
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut counters = DiscoveryCounters::default();
     let plan = build_current_plan(
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -154,24 +154,24 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         "starts unpublished: {}",
         plan.modules_skipped[0].reason
     );
-    engine.plan = plan;
-    engine.modules = modules;
-    engine.counters = counters;
+    engine.publish.plan = plan;
+    engine.publish.modules = modules;
+    engine.publish.counters = counters;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
     assert!(
-        plan::is_closure_awaiting_publication(&engine.discovery.modules_skipped[0].reason),
+        plan::is_closure_awaiting_publication(&engine.publish.discovery.modules_skipped[0].reason),
         "the unpublished gap is published: {}",
-        engine.discovery.modules_skipped[0].reason
+        engine.publish.discovery.modules_skipped[0].reason
     );
     // The closure publishes four linked tables while a provider crowds the
     // budget: the published 416 no longer fit beside the provider's hold,
@@ -186,7 +186,7 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         interface.index = index;
         interface.table = Some(60 + index);
     }
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let mut provider_pins = overlay_pins(&[(provider.key, "c3a91d07", 1)]);
     own_all_raws(&mut provider_pins);
     let skipped = candidate_pins.absorb(provider_pins);
@@ -227,22 +227,22 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         "published but crowded is a counted capacity refusal: {}",
         refusal.reason
     );
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
     assert!(
-        engine.discovery.modules_skipped[0]
+        engine.publish.discovery.modules_skipped[0]
             .reason
             .starts_with("module needs 416 more;"),
         "the capacity refusal replaces the stale unpublished gap: {}",
-        engine.discovery.modules_skipped[0].reason
+        engine.publish.discovery.modules_skipped[0].reason
     );
     // And not the reverse: when the closure unpublishes again, the counted
     // high-water mark stays published.
@@ -250,7 +250,7 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
     unpublished.interfaces.clear();
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             vec![unpublished, provider],
             Vec::new(),
         )
@@ -266,16 +266,16 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         "unpublished again in the live plan: {}",
         refusal.reason
     );
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.discovery.modules_skipped[0]
+        engine.publish.discovery.modules_skipped[0]
             .reason
             .starts_with("module needs 416 more;"),
         "the counted refusal is the high-water mark: {}",
-        engine.discovery.modules_skipped[0].reason
+        engine.publish.discovery.modules_skipped[0].reason
     );
 }
 
@@ -584,9 +584,9 @@ fn loader_terminal_seeds_keep_required_complete() {
         "terminal seeds must not poison the cycle's required-complete"
     );
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a terminal seed marks no partial gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -599,7 +599,7 @@ fn loader_partial_seed_clears_required_complete() {
         "a partial seed must clear the cycle's required-complete"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "the partial seed marks its named gap"
     );
@@ -609,46 +609,46 @@ fn loader_partial_seed_clears_required_complete() {
 fn start_attempt_stages_initial_facts_before_active_cleanup() {
     let (mut engine, _, _, _) = engine_with_overlay(56);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
-    assert!(engine.capture_facts.history.modules.is_empty());
+    assert!(engine.publish.capture_facts.history.modules.is_empty());
     let snapshot = engine.begin_start_capture_attempt().unwrap();
-    engine.plan = plan::build_from_reconciled_modules(&[]);
-    engine.pinned = PinnedObjects::empty();
-    engine.modules.clear();
+    engine.publish.plan = plan::build_from_reconciled_modules(&[]);
+    engine.publish.pinned = PinnedObjects::empty();
+    engine.publish.modules.clear();
     engine.publish_current_capture_facts().unwrap();
     engine
         .finish_start_capture_attempt(snapshot, Ok(()))
         .unwrap();
-    assert_eq!(engine.discovery.modules.len(), 1);
-    assert_eq!(engine.plan.entries_seen, 1);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.plan.entries_seen, 1);
 }
 
 #[test]
 fn failed_start_restores_prior_aggregate_owner_after_cleanup() {
     let (mut engine, _, _, _) = engine_with_overlay(54);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    let owner = engine.plan.module_of_slot(0);
+    let owner = engine.publish.plan.module_of_slot(0);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
-    let mut shared = engine.plan.slots[0].clone();
+    let mut shared = engine.publish.plan.slots[0].clone();
     shared.module_ids.push(plan::ModuleId(99));
     let candidate = plan::AttachPlan::from_slots(vec![shared]);
     assert!(engine.latch_candidate_ambiguity(&candidate));
-    assert_eq!(engine.plan.module_of_slot(0), None);
+    assert_eq!(engine.publish.plan.module_of_slot(0), None);
     let cleanup_ran = Cell::new(false);
     cleanup_ran.set(true);
     let result: Result<()> =
         engine.finish_start_capture_attempt(snapshot, Err(anyhow!("late loader failure")));
     assert!(result.is_err());
     assert!(cleanup_ran.get());
-    assert_eq!(engine.plan.module_of_slot(0), owner);
-    assert_eq!(engine.plan.module_ambiguous, 0);
-    assert_eq!(engine.discovery.modules.len(), 1);
+    assert_eq!(engine.publish.plan.module_of_slot(0), owner);
+    assert_eq!(engine.publish.plan.module_ambiguous, 0);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
 }
 
 #[test]
@@ -716,7 +716,7 @@ fn causal_timing_does_not_follow_a_reused_candidate_module_id() {
 fn live_overlay_peer_keeps_one_stable_slot_without_new_attach_work() {
     let (mut engine, first, original, _) = engine_with_overlay(104);
     let second = overlay_module(overlay_key(102));
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let mut second_pins = overlay_pins(&[(second.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut second_pins);
     let skipped = candidate_pins.absorb(second_pins);
@@ -740,7 +740,7 @@ fn live_overlay_peer_keeps_one_stable_slot_without_new_attach_work() {
     assert_eq!(candidate.plan.modules.len(), 1);
     assert_eq!(candidate.plan.slots.len(), 1);
     assert!(candidate.delta.new.is_empty());
-    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
 }
 
 #[test]
@@ -760,7 +760,7 @@ fn same_key_overlay_uncertainty_keeps_causal_timing_null() {
         .unwrap();
     let incoming_timing = incoming.owned_timing_key(incoming_object).unwrap();
     assert_ne!(kept_timing, incoming_timing);
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let skipped = candidate_pins.absorb(incoming);
     assert_eq!(skipped.len(), 1, "the accepted heuristic stays explicit");
     let candidate = engine
@@ -795,11 +795,11 @@ fn accepted_causal_observation_is_independent_from_candidate_work() {
     let (raw_modules, mut pinned) = pinned_owned_fixture();
     let modules = reconcile_for_test(&raw_modules, &mut pinned);
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pinned;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pinned;
+    engine.publish.modules = modules;
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), raw_modules.clone(), Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), raw_modules.clone(), Vec::new())
         .unwrap();
     assert!(candidate.delta.new.is_empty());
     assert!(candidate.delta.replace.is_empty());

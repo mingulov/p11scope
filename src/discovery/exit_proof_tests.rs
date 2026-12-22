@@ -20,7 +20,7 @@ fn capture_end_proves_a_held_view_through_its_pin() {
         false,
         Some(Vec::new()),
     ));
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     child.inner_mut().kill().unwrap();
     child.inner_mut().wait().unwrap();
     engine.finalize_exit_rescans(Vec::new());
@@ -41,7 +41,7 @@ fn capture_end_proves_a_held_view_through_its_pin() {
         false,
         Some(Vec::new()),
     ));
-    held.views.push(live);
+    held.view_table.views.push(live);
     held.finalize_exit_rescans(Vec::new());
     assert_eq!(
         held.budget.exit_rescans().records()[0].proof,
@@ -72,9 +72,9 @@ fn a_released_view_id_never_decides_another_process_record() {
         false,
         Some(Vec::new()),
     ));
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.evict_exploratory_views(&BTreeSet::from([id]));
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.budget.exit_rescans().records()[0].view_released);
     child.inner_mut().kill().unwrap();
     child.inner_mut().wait().unwrap();
@@ -83,6 +83,7 @@ fn a_released_view_id_never_decides_another_process_record() {
     // shape; only an id match would let its pin decide.
     let stranger = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     engine
+        .view_table
         .views
         .push(ProcessView::open(id, stranger.pid()).unwrap());
     engine.finalize_exit_rescans(Vec::new());

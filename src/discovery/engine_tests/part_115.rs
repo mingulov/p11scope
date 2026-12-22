@@ -30,7 +30,7 @@ fn scarce_backlog_attempt_repays_owed_debt() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(1));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     assert!(
         engine.find_evictable_victim_for_selected(fresh1).is_none(),
@@ -124,7 +124,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(2));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     engine.scheduler.set_max_evictions_for_test(1);
@@ -147,7 +147,7 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
             && engine.refresh_queue.contains_key(&backlog2),
         "pass 1 defers both backlogs past the evictable view"
     );
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     assert_eq!(engine.turnover.probationary_completions, 0);
     // Both fresh pids request after the ordinary pass, newer than any
     // working tick, so every later pass classifies them as newcomers.
@@ -260,7 +260,7 @@ fn failed_scarce_rotation_attempt_skips_failed_newcomer_sink() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(2));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     engine.scheduler.set_max_evictions_for_test(1);
@@ -271,12 +271,12 @@ fn failed_scarce_rotation_attempt_skips_failed_newcomer_sink() {
     listing.sort_unstable();
     e06_write_listing(scope_dir.path(), &listing);
     opus_probe_refresh_with_permits(&mut engine, 1);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     // Pass 2 (reconcile): evicts the parked view, selects the dead pid
     // as the only rotation candidate, and attempts it through the freed
     // slot; the open fails and no view is added.
     opus_probe_refresh_with_permits(&mut engine, 1);
-    assert_eq!(engine.views.len(), 1, "the failed open adds no view");
+    assert_eq!(engine.view_table.views.len(), 1, "the failed open adds no view");
     assert_eq!(
         engine.scheduler.new_view_cursor_for_test(),
         Some(rotation_pid),
@@ -308,7 +308,7 @@ fn dropped_apply_keeps_earlier_data_and_names_gap() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1, "first pass admits the live member");
+    assert_eq!(engine.view_table.views.len(), 1, "first pass admits the live member");
     assert!(engine.request_refresh(pid, None));
     engine.apply_knobs.fail_next_apply_for_test = true;
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
@@ -318,17 +318,17 @@ fn dropped_apply_keeps_earlier_data_and_names_gap() {
         "a dropped pass never confirms completeness"
     );
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         1,
         "earlier committed view survives the dropped pass"
     );
-    assert_eq!(engine.views[0].pid(), pid);
+    assert_eq!(engine.view_table.views[0].pid(), pid);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("dropped") && skip.reason.contains("test-forced apply")
         }),
         "a counted named gap records the dropped pass: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -343,7 +343,7 @@ fn dropped_first_candidate_keeps_earlier_data() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     // First tick built candidates 1 (First) and 2 (Final); the second
     // tick's First is call 3.
     assert_eq!(engine.apply_knobs.inventory_candidate_calls_for_test, 2);
@@ -352,14 +352,14 @@ fn dropped_first_candidate_keeps_earlier_data() {
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a dropped pass still returns Ok");
     assert!(!outcome.required_complete);
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].pid(), pid);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].pid(), pid);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("dropped") && skip.reason.contains("test-forced candidate")
         }),
         "a counted named gap records the dropped pass: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -374,21 +374,21 @@ fn dropped_final_candidate_keeps_earlier_data() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     assert_eq!(engine.apply_knobs.inventory_candidate_calls_for_test, 2);
     assert!(engine.request_refresh(pid, None));
     engine.apply_knobs.fail_inventory_candidate_call_for_test = Some(4);
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a dropped pass still returns Ok");
     assert!(!outcome.required_complete);
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].pid(), pid);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].pid(), pid);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("dropped") && skip.reason.contains("test-forced candidate")
         }),
         "a counted named gap records the dropped pass: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -403,19 +403,19 @@ fn healthy_twin_has_no_dropped_pass_gap() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     assert!(engine.request_refresh(pid, None));
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].pid(), pid);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].pid(), pid);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("dropped")),
         "a healthy twin emits no dropped-pass gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -445,8 +445,8 @@ fn stable_refresh_reuses_the_first_candidate_and_matches_the_full_twin() {
     let mut session_b = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
-    assert_eq!(reused.views.len(), 1);
-    assert_eq!(full.views.len(), 1);
+    assert_eq!(reused.view_table.views.len(), 1);
+    assert_eq!(full.view_table.views.len(), 1);
 
     let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
     let full_calls = full.apply_knobs.inventory_candidate_calls_for_test;
@@ -465,16 +465,16 @@ fn stable_refresh_reuses_the_first_candidate_and_matches_the_full_twin() {
         2,
         "the full twin still builds First and Final"
     );
-    assert_eq!(reused.plan, full.plan, "reuse commits the identical plan");
+    assert_eq!(reused.publish.plan, full.publish.plan, "reuse commits the identical plan");
     assert_eq!(
-        reused.modules, full.modules,
+        reused.publish.modules, full.publish.modules,
         "reuse commits identical modules"
     );
     assert_eq!(
-        reused.counters.object_skips, full.counters.object_skips,
+        reused.publish.counters.object_skips, full.publish.counters.object_skips,
         "reuse records identical skips"
     );
-    assert_eq!(reused.views.len(), full.views.len());
+    assert_eq!(reused.view_table.views.len(), full.view_table.views.len());
     child.close();
 }
 
@@ -492,12 +492,12 @@ fn changed_inputs_between_builds_disable_candidate_reuse() {
     engine.set_enable_candidate_reuse_for_test(true);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     let calls = engine.apply_knobs.inventory_candidate_calls_for_test;
     child.close();
 
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 0, "the departed view is removed");
+    assert_eq!(engine.view_table.views.len(), 0, "the departed view is removed");
     assert_eq!(
         engine.apply_knobs.inventory_candidate_calls_for_test - calls,
         2,
@@ -526,10 +526,10 @@ fn between_builds_pinned_latch_disables_candidate_reuse() {
     let mut session_b = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
-    assert_eq!(reused.views.len(), 1);
-    assert_eq!(full.views.len(), 1);
+    assert_eq!(reused.view_table.views.len(), 1);
+    assert_eq!(full.view_table.views.len(), 1);
     assert!(
-        !reused.pinned.provider_changed() && !full.pinned.provider_changed(),
+        !reused.publish.pinned.provider_changed() && !full.publish.pinned.provider_changed(),
         "the first tick commits clean pins"
     );
 
@@ -555,11 +555,11 @@ fn between_builds_pinned_latch_disables_candidate_reuse() {
         "the full twin still builds First and Final"
     );
     assert!(
-        reused.pinned.provider_changed(),
+        reused.publish.pinned.provider_changed(),
         "reuse commits the latched pins, not the clean First clone"
     );
     assert!(
-        full.pinned.provider_changed(),
+        full.publish.pinned.provider_changed(),
         "the full twin commits the latched pins"
     );
     child.close();
@@ -597,7 +597,7 @@ fn candidate_reuse_matches_full_rebuild_over_random_delta_sequences() {
         let mut session_b = ScriptedSession::with_records([], 0);
         apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
         apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
-        assert_eq!(reused.views.len(), full.views.len());
+        assert_eq!(reused.view_table.views.len(), full.view_table.views.len());
         for step in 0..10 {
             match xorshift(&mut state) % 3 {
                 0 if children.len() > 1 => {
@@ -614,20 +614,20 @@ fn candidate_reuse_matches_full_rebuild_over_random_delta_sequences() {
             apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
             apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
             assert_eq!(
-                reused.plan, full.plan,
+                reused.publish.plan, full.publish.plan,
                 "seed {seed:#x} step {step}: plans diverge"
             );
             assert_eq!(
-                reused.modules, full.modules,
+                reused.publish.modules, full.publish.modules,
                 "seed {seed:#x} step {step}: modules diverge"
             );
             assert_eq!(
-                reused.counters.object_skips, full.counters.object_skips,
+                reused.publish.counters.object_skips, full.publish.counters.object_skips,
                 "seed {seed:#x} step {step}: skips diverge"
             );
             assert_eq!(
-                reused.views.len(),
-                full.views.len(),
+                reused.view_table.views.len(),
+                full.view_table.views.len(),
                 "seed {seed:#x} step {step}: views diverge"
             );
             assert!(
@@ -653,21 +653,21 @@ fn real_merge_ordinal_mismatch_drops_pass_with_gap() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
-    engine.manifest_ordinals.push(999);
+    assert_eq!(engine.view_table.views.len(), 1);
+    engine.inputs.manifest_ordinals.push(999);
     assert!(engine.request_refresh(pid, None));
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("a real invariant still returns Ok");
     assert!(!outcome.required_complete);
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].pid(), pid);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].pid(), pid);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("dropped")
                 && (skip.reason.contains("ordinals") || skip.reason.contains("manifest history"))
         }),
         "a counted named gap records the real dropped pass: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -693,23 +693,23 @@ fn tails_with_missing_module_pin_publish_others_plus_gap() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(modules.len(), 2, "both providers reconcile");
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.modules.len(), 2, "both modules planned");
-    let victim = engine.plan.modules[0].clone();
-    let healthy = engine.plan.modules[1].clone();
+    assert_eq!(engine.publish.plan.modules.len(), 2, "both modules planned");
+    let victim = engine.publish.plan.modules[0].clone();
+    let healthy = engine.publish.plan.modules[1].clone();
     assert_ne!(victim.object, healthy.object, "distinct plan objects");
     // The victim stays planned but unreconciled this batch (a batch
     // with no fresh scan for it): reconciled modules carry fresh pins
     // and still refuse wholesale, which is a separate admission site.
-    engine.pinned.remove_pin_for_test(victim.object);
-    engine.modules.clear();
+    engine.publish.pinned.remove_pin_for_test(victim.object);
+    engine.publish.modules.clear();
     for tail in 1..=2 {
         engine.mark_partial("degraded tail dirties", "a new input must publish");
         let published_before = engine.publish.published_facts_revision;
@@ -719,7 +719,7 @@ fn tails_with_missing_module_pin_publish_others_plus_gap() {
             "tail {tail}: the publication advances instead of freezing"
         );
         let ids: Vec<_> = engine
-            .discovery
+            .publish.discovery
             .modules
             .iter()
             .map(|module| module.id)
@@ -737,7 +737,7 @@ fn tails_with_missing_module_pin_publish_others_plus_gap() {
             victim.path
         );
         let gaps: Vec<(&str, &str)> = engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .losses
             .values()
@@ -781,26 +781,26 @@ fn committed_two_provider_engine_with_pin_loss()
     assert_eq!(modules.len(), 2, "both providers reconcile");
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_a, std::process::id()).unwrap());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_b, std::process::id()).unwrap());
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.modules.len(), 2, "both modules planned");
-    let victim = engine.plan.modules[0].object;
-    let healthy = engine.plan.modules[1].object;
+    assert_eq!(engine.publish.plan.modules.len(), 2, "both modules planned");
+    let victim = engine.publish.plan.modules[0].object;
+    let healthy = engine.publish.plan.modules[1].object;
     assert_ne!(victim, healthy, "distinct plan objects");
-    let victim_reconciled = engine.modules[0].clone();
-    engine.pinned.remove_pin_for_test(victim);
-    engine.modules.clear();
+    let victim_reconciled = engine.publish.modules[0].clone();
+    engine.publish.pinned.remove_pin_for_test(victim);
+    engine.publish.modules.clear();
     (engine, victim, healthy, victim_reconciled)
 }
 
@@ -816,7 +816,7 @@ fn candidate_build_succeeds_with_pinless_plan_module() {
     // but unscanned with its pin lost.
     let raw_b = overlay_module(overlay_key(87));
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw_b], Vec::new())
         .expect("construction admits the degraded candidate");
     assert!(
         candidate.pinned.summary(victim).is_none(),
@@ -846,7 +846,7 @@ fn candidate_build_succeeds_with_pinless_plan_module() {
         );
     }
     let victim_module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|m| m.object == victim)
@@ -858,13 +858,13 @@ fn candidate_build_succeeds_with_pinless_plan_module() {
             .is_empty(),
         "pin loss keeps the raw view link for the live owner"
     );
-    let victim_path = engine.plan.modules[0].path.clone();
+    let victim_path = engine.publish.plan.modules[0].path.clone();
     let expected = format!(
         "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
         victim_path
     );
     let gaps: Vec<(&str, &str)> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()

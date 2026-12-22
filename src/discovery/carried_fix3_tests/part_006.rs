@@ -25,12 +25,12 @@ fn carried_fix5_unhashed_generations_never_skip_staging() {
     assert_eq!(ids.len(), 2, "both generations pin distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 39,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let make_proof = |object: PinnedObjectId| {
         let mut module = super::owned_proof_module_without_tables(locus);
         module.view = ProcessViewId(0);
@@ -158,13 +158,13 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
     // independent outcomes, as on the refused-generation path.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 40,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(65), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9997, 8406);
     engine.learn.fail_learned_stage_clone_for_test = true;
@@ -181,12 +181,12 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
         "the duplicate failure carries counted loss"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "a deferred owned-learn proof's file could not be duplicated; it was refused"
         }),
         "the refusal names the duplicate failure: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         engine.learn.pending_learned.is_empty(),
@@ -206,12 +206,12 @@ fn carried_fix5_fresh_failure_retries_silently() {
     // every apply, so the next apply re-attempts. No loss is
     // counted, no gap is filed, and no staged key is recorded.
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 43,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
+    engine.owned_run.owned_run_pid = Some(424242);
     let key = overlay_key(9999);
     let mut module = super::owned_proof_module_without_tables(key);
     module.view = ProcessViewId(67);
@@ -265,13 +265,13 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
     // named gap; its prepared tables still commit.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 41,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(66), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9998, 8407);
     engine.learn.fail_learned_stage_stat_for_test = true;
@@ -288,13 +288,13 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
         "the stat failure carries counted loss"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "a deferred owned-learn proof's file metadata could not be read; it was \
                         refused"
         }),
         "the refusal names the stat failure: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         engine.learn.pending_learned.is_empty(),

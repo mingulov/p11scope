@@ -39,7 +39,7 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
     scene
         .coordinator
         .engine
-        .module_hints
+        .inputs.module_hints
         .push(provider_b.clone());
     let second_child = scene.spawn_second_child_with_provider("ready-b", &provider_b);
     let (second_caller, second_pid, _) =
@@ -166,7 +166,7 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
         let claims = scene
             .coordinator
             .engine
-            .pinned
+            .publish.pinned
             .view_claims(owner)
             .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.0));
         assert!(
@@ -335,7 +335,7 @@ fn cgroup_native_owner_shared_provider_members_keep_consistent_claims() {
         let claims = scene
             .coordinator
             .engine
-            .pinned
+            .publish.pinned
             .view_claims(owner)
             .expect("each owner retains pin claims on the shared object");
         assert!(

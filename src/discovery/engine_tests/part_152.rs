@@ -7,13 +7,13 @@ fn pin_omission_projection_rejoin_survives_later_pin_drop() {
     heal_victim_pin(&mut engine, &victim);
     engine.publish_current_capture_facts().unwrap();
     let restored = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.id == victim.id)
         .expect("restored row")
         .object;
-    engine.pinned.remove_pin_for_test(restored);
+    engine.publish.pinned.remove_pin_for_test(restored);
     engine.settle_terminal_drain();
     assert!(
         victim_history_gaps(&engine, &victim.path).is_empty(),
@@ -35,12 +35,12 @@ fn pin_omission_uncommitted_rejoin_candidate_does_not_settle() {
     let (mut engine, victim) = omitted_victim_engine();
     // The healing pin lands only in the candidate store: committed
     // stays pinless for the victim key.
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
     assert!(candidate_pins.absorb(fresh).is_empty());
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .pinned()
             .all(|summary| summary.key != victim.key),
         "victim still pinless in canonical pins"
@@ -50,7 +50,7 @@ fn pin_omission_uncommitted_rejoin_candidate_does_not_settle() {
         .live_candidate(candidate_pins, vec![raw_b], Vec::new())
         .expect("construction admits the healing candidate");
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .rejoined
             .is_none(),
         "construction records no rejoin"
@@ -64,14 +64,14 @@ fn pin_omission_uncommitted_rejoin_candidate_does_not_settle() {
     // row is still omitted — the candidate never committed.
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .pinned()
             .all(|summary| summary.key != victim.key),
         "victim still pinless after refusal"
     );
     assert!(
         !engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.id == victim.id),
@@ -96,7 +96,7 @@ fn pin_omission_uncommitted_rejoin_candidate_does_not_settle() {
 #[test]
 fn pin_omission_uncommitted_rejoin_stop_gate_does_not_settle() {
     let (mut engine, victim) = omitted_victim_engine();
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
     assert!(candidate_pins.absorb(fresh).is_empty());
     let raw_b = overlay_module(overlay_key(87));
@@ -104,7 +104,7 @@ fn pin_omission_uncommitted_rejoin_stop_gate_does_not_settle() {
         .live_candidate(candidate_pins, vec![raw_b], Vec::new())
         .expect("construction admits the healing candidate");
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .rejoined
             .is_none(),
         "construction records no rejoin"
@@ -112,7 +112,7 @@ fn pin_omission_uncommitted_rejoin_stop_gate_does_not_settle() {
     // The stop/defer gate: same gate condition and refusal body as a
     // stopped session (`continuity_deferred` disjunct), with no
     // newcomer views to mark.
-    engine.continuity_deferred = true;
+    engine.intake.continuity_deferred = true;
     let mut session = ScriptedSession::default();
     let mut additions = true;
     engine
@@ -120,21 +120,21 @@ fn pin_omission_uncommitted_rejoin_stop_gate_does_not_settle() {
         .expect("apply returns normally on refusal");
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .pinned()
             .all(|summary| summary.key != victim.key),
         "victim still pinless after refusal"
     );
     assert!(
         !engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason.contains("after the capture began stopping")),
         "no newcomer-loss mark for an already-known provider"
     );
     // The refusal already happened; settle judges normally.
-    engine.continuity_deferred = false;
+    engine.intake.continuity_deferred = false;
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -154,15 +154,15 @@ fn pin_omission_with_unhashed_pin_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     restore_victim_row(&mut engine, &victim);
     let unhashed = overlay_pins(&[(victim.key, "", 1)]);
-    assert!(engine.pinned.absorb(unhashed).is_empty());
+    assert!(engine.publish.pinned.absorb(unhashed).is_empty());
     let rebound = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == victim.key)
         .map(|summary| summary.id)
         .expect("the unhashed pin resolves");
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -189,15 +189,15 @@ fn pin_omission_with_same_key_different_hash_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     restore_victim_row(&mut engine, &victim);
     let changed = overlay_pins(&[(victim.key, "changed1", 1)]);
-    assert!(engine.pinned.absorb(changed).is_empty());
+    assert!(engine.publish.pinned.absorb(changed).is_empty());
     let rebound = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == victim.key)
         .map(|summary| summary.id)
         .expect("the changed pin resolves");
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -205,7 +205,7 @@ fn pin_omission_with_same_key_different_hash_keeps_skip() {
         .object = rebound;
     engine.settle_terminal_drain();
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .rejoined
             .is_none(),
         "no rejoin on a different identity"
@@ -231,25 +231,25 @@ fn pin_omission_rejoin_then_diverge_keeps_skip() {
     heal_victim_pin(&mut engine, &victim);
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .rejoined
             .is_some(),
         "the identical heal records a rejoin"
     );
     // Same device/inode, different bytes after the rejoin.
     let healed_object = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.id == victim.id)
         .expect("victim row")
         .object;
-    engine.pinned.remove_pin_for_test(healed_object);
+    engine.publish.pinned.remove_pin_for_test(healed_object);
     let changed = overlay_pins(&[(victim.key, "changed1", 1)]);
-    assert!(engine.pinned.absorb(changed).is_empty());
+    assert!(engine.publish.pinned.absorb(changed).is_empty());
     engine.settle_terminal_drain();
     assert!(
-        engine.capture_facts.pin_omission_windows[0].identity_diverged,
+        engine.publish.capture_facts.pin_omission_windows[0].identity_diverged,
         "the sweep latches the divergence"
     );
     assert_eq!(
@@ -274,7 +274,7 @@ fn pin_omission_mismatched_rejoin_record_keeps_skip() {
     heal_victim_pin(&mut engine, &victim);
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .rejoined
             .is_some(),
         "the identical heal records a rejoin"
@@ -283,18 +283,18 @@ fn pin_omission_mismatched_rejoin_record_keeps_skip() {
     // real opened identity, but not the baseline file's (different key,
     // so no divergence latch fires either).
     let healthy_timing = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find_map(|summary| {
             (summary.key != victim.key).then(|| {
                 engine
-                    .pinned
+                    .publish.pinned
                     .owned_timing_key(summary.id)
                     .expect("healthy pin timed")
             })
         })
         .expect("healthy pin present");
-    engine.capture_facts.pin_omission_windows[0]
+    engine.publish.capture_facts.pin_omission_windows[0]
         .rejoined
         .as_mut()
         .expect("rejoin recorded")
@@ -319,15 +319,15 @@ fn pin_omission_with_touched_file_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     restore_victim_row(&mut engine, &victim);
     let touched = overlay_pins(&[(victim.key, OVERLAY_SHA, 2)]);
-    assert!(engine.pinned.absorb(touched).is_empty());
+    assert!(engine.publish.pinned.absorb(touched).is_empty());
     let rebound = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == victim.key)
         .map(|summary| summary.id)
         .expect("the touched pin resolves");
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -355,18 +355,18 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     let child_view = ProcessViewId(4);
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.next_view_id = 5;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(child_view, child.pid()).unwrap());
-    let mut child_module = engine.modules[0].clone();
+    let mut child_module = engine.publish.modules[0].clone();
     child_module.scanned.view = child_view;
     child_module.scanned.exports = vec!["C_GetFunctionList".into()];
-    engine.modules.push(child_module);
+    engine.publish.modules.push(child_module);
     // The accepted view carries no exports (a getter-only subject): its
     // attach early-returns, so the stamp owes it neither mark nor refresh.
     for module in engine
-        .modules
+        .publish.modules
         .iter_mut()
         .filter(|module| module.scanned.view != child_view)
     {
@@ -379,12 +379,12 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     engine.attach_initial_exports(&mut session, &mut true, &mut pending_views, &mut closure);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "no stale export gap for the unarmed newcomer: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -411,8 +411,8 @@ fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_t
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
             view,
@@ -442,12 +442,12 @@ fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_t
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -459,8 +459,8 @@ fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let spec = LoaderContextSpec {
         view,
         loader: PinnedObjectId(9),
@@ -487,12 +487,12 @@ fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the
     child.close();
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -504,9 +504,9 @@ fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the
 #[test]
 fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     engine.loader.fail_next_loader_locate_for_test = true;
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
@@ -525,12 +525,12 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "an attempted arm files, never retries: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -560,18 +560,18 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
     wait_sleep_child_settled(last_child.pid());
     let last_pid = last_child.pid();
     let mut candidates = vec![(
-        engine.views[0].id(),
+        engine.view_table.views[0].id(),
         first_pid,
-        engine.views[0].uses_pidfd_pin(),
+        engine.view_table.views[0].uses_pidfd_pin(),
     )];
     for index in 0..63u32 {
         let view = ProcessViewId(4 + index);
-        engine.views.push(ProcessView::open(view, me_pid).unwrap());
-        let mut module = engine.modules[0].clone();
+        engine.view_table.views.push(ProcessView::open(view, me_pid).unwrap());
+        let mut module = engine.publish.modules[0].clone();
         module.scanned.view = view;
-        engine.modules.push(module);
+        engine.publish.modules.push(module);
         let pidfd = engine
-            .views
+            .view_table.views
             .iter()
             .find(|candidate| candidate.id() == view)
             .expect("just pushed")
@@ -580,19 +580,19 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
     }
     let last = ProcessViewId(67);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(last, last_pid).unwrap());
-    let mut last_module = engine.modules[0].clone();
+    let mut last_module = engine.publish.modules[0].clone();
     last_module.scanned.view = last;
-    engine.modules.push(last_module);
+    engine.publish.modules.push(last_module);
     let last_pidfd = engine
-        .views
+        .view_table.views
         .iter()
         .find(|candidate| candidate.id() == last)
         .expect("just pushed")
         .uses_pidfd_pin();
     candidates.push((last, last_pid, last_pidfd));
-    engine.view_ids.next_view_id = 68;
+    engine.view_table.next_view_id = 68;
     assert_eq!(candidates.len(), 65);
     assert!(
         candidates.iter().all(|(_, _, pidfd)| *pidfd),
@@ -633,12 +633,12 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "stamping never files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
     last_child.close();
@@ -655,16 +655,16 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
     wait_sleep_child_settled(child_b.pid());
     let child_c = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child_c.pid());
-    let view_a = engine.views[0].id();
+    let view_a = engine.view_table.views[0].id();
     for (view, child) in [(ProcessViewId(4), &child_b), (ProcessViewId(5), &child_c)] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(view, child.pid()).unwrap());
-        let mut module = engine.modules[0].clone();
+        let mut module = engine.publish.modules[0].clone();
         module.scanned.view = view;
-        engine.modules.push(module);
+        engine.publish.modules.push(module);
     }
-    engine.view_ids.next_view_id = 6;
+    engine.view_table.next_view_id = 6;
     for pid in [child_a.pid(), child_b.pid(), child_c.pid()] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
@@ -673,7 +673,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         .iter()
         .map(|id| {
             let view = engine
-                .views
+                .view_table.views
                 .iter()
                 .find(|candidate| candidate.id() == *id)
                 .expect("pushed view");
@@ -720,7 +720,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         .iter()
         .map(|id| {
             let view = engine
-                .views
+                .view_table.views
                 .iter()
                 .find(|candidate| candidate.id() == *id)
                 .expect("deferred view survives");
@@ -744,12 +744,12 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
     }
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "no view lost to a stale gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child_a.close();
     child_b.close();
@@ -772,13 +772,13 @@ fn skipped_arm_stamp_guards_matrix() {
     // observably overwrites the mark.
     let control = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(control, child.pid()).unwrap());
-    let mut control_module = engine.modules[0].clone();
+    let mut control_module = engine.publish.modules[0].clone();
     control_module.scanned.view = control;
-    engine.modules.push(control_module);
+    engine.publish.modules.push(control_module);
     // Prepared-but-unattached registry on the fixture view.
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let spec = LoaderContextSpec {
         view,
         loader: PinnedObjectId(9),
@@ -805,32 +805,32 @@ fn skipped_arm_stamp_guards_matrix() {
     let dead_pid = dead_child.pid();
     let dead = ProcessViewId(5);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(dead, dead_pid).unwrap());
-    let mut dead_module = engine.modules[0].clone();
+    let mut dead_module = engine.publish.modules[0].clone();
     dead_module.scanned.view = dead;
-    engine.modules.push(dead_module);
+    engine.publish.modules.push(dead_module);
     dead_child.close();
     assert!(
         !engine
-            .views
+            .view_table.views
             .iter()
             .any(|v| v.id() == dead && v.still_the_same()),
         "premise: the dead view reads dead"
     );
     // Export-less live view on the test's own pid.
     let bare = ProcessViewId(6);
-    engine.views.push(ProcessView::open(bare, me_pid).unwrap());
-    let mut bare_module = engine.modules[0].clone();
+    engine.view_table.views.push(ProcessView::open(bare, me_pid).unwrap());
+    let mut bare_module = engine.publish.modules[0].clone();
     bare_module.scanned.view = bare;
     bare_module.scanned.exports.clear();
-    engine.modules.push(bare_module);
-    engine.view_ids.next_view_id = 7;
+    engine.publish.modules.push(bare_module);
+    engine.view_table.next_view_id = 7;
     let candidates: Vec<(ProcessViewId, u32, bool)> = [control, view, dead, bare]
         .iter()
         .map(|id| {
             let view = engine
-                .views
+                .view_table.views
                 .iter()
                 .find(|candidate| candidate.id() == *id)
                 .expect("pushed view");
@@ -871,12 +871,12 @@ fn skipped_arm_stamp_guards_matrix() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "stamping never files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }

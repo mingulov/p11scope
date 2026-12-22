@@ -33,7 +33,7 @@ impl Engine {
     /// measure nothing and leave the zero behind.
     pub(crate) fn note_run_tree_gap(&mut self, reason: &str, handed_back: Option<u64>) {
         if let Some(measured) = handed_back {
-            self.run_tree_handed_back = measured;
+            self.owned_run.run_tree_handed_back = measured;
         }
         self.mark_partial("run process tree", reason);
     }
@@ -48,7 +48,7 @@ impl Engine {
         // Collected Finish is already admission-gated. An operator stop must
         // not strand its owned prefix; its explicit action/time bounds still
         // apply, while ordinary frames retain the cancellation check.
-        self.cancel_flag.as_ref().is_some_and(|flag| {
+        self.inputs.cancel_flag.as_ref().is_some_and(|flag| {
             !self.graph.finishing() && flag.load(std::sync::atomic::Ordering::Relaxed)
         }) || crate::attach::monotonic_ns().is_some_and(|now| now >= deadline)
     }
@@ -57,6 +57,7 @@ impl Engine {
     /// be called pause-protected.
     pub(crate) fn note_unprotected_owned(&mut self, pid: u32) {
         let views: Vec<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| view.pid() == pid)
@@ -85,6 +86,7 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         let held = self.frame.held_records().contains(&held_record_key(record));
         let views: Vec<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| view.pid() == pid)
@@ -120,6 +122,7 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         let views: Vec<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| view.pid() == pid)
@@ -188,7 +191,7 @@ impl Engine {
     }
 
     pub(crate) fn multi_rebuild_gaps(&self) -> u64 {
-        self.multi_rebuild_gaps
+        self.losses.multi_rebuild_gaps
     }
 
     /// One record's exit on the order ledger, through the same function
@@ -214,7 +217,7 @@ impl Engine {
             reason: reason.into(),
         };
         attribution::note(&skipped);
-        skip_dedup::object_skips_upsert(&mut self.counters.object_skips, skipped);
+        skip_dedup::object_skips_upsert(&mut self.publish.counters.object_skips, skipped);
         // The batch-tail merge folds `object_skips` into the published
         // history: any marker (even a dedup hit after a real mutation, like
         // a repeated eviction message) dirties the publication inputs.

@@ -114,7 +114,7 @@ fn unknown_build_admits_by_publication_without_layout() {
         "t8-stripped: {} slots, {} sweep-decoded tables, spill {}",
         engine.plan().slots.len(),
         engine
-            .modules
+            .publish.modules
             .iter()
             .flat_map(|module| &module.scanned.tables)
             .filter(|table| table.file_offset.is_some())
@@ -140,7 +140,7 @@ fn unknown_build_admits_by_publication_without_layout() {
     // the live return unioned on), so the heap-instance list carries the
     // five wrappers only.
     let at_legacy: Vec<&ScannedTable> = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .filter(|table| table.address == publish.legacy.addr)
@@ -331,9 +331,9 @@ fn legacy_static_table_scan_manifest_and_live() {
     // so the family admits whole beside the preloaded sidecar provider.
     let started = Instant::now();
     let engine_a = engine_over_pids(&[holder.pid]);
-    assert_eq!(engine_a.modules.len(), 2);
+    assert_eq!(engine_a.publish.modules.len(), 2);
     let scan_tables = &engine_a
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.tables.len() == 5)
         .expect("the five-table closure beside the sidecar")
@@ -406,7 +406,7 @@ fn legacy_static_table_scan_manifest_and_live() {
     // 9b: a stale manifest's exact-target fallback supports all five.
     let mut engine_b = engine_over_pids(&[holder.pid]);
     let scanned_key = engine_b
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.tables.len() == 5)
         .expect("the five-table closure beside the sidecar")
@@ -433,7 +433,7 @@ fn legacy_static_table_scan_manifest_and_live() {
         ),
         "stale by identity, not by locator"
     );
-    engine_b.manifest_inputs.push(ManifestInput {
+    engine_b.inputs.manifest_inputs.push(ManifestInput {
         path: PathBuf::from("ls-stale.json"),
         manifest,
         pins: pinning.pins,
@@ -441,7 +441,7 @@ fn legacy_static_table_scan_manifest_and_live() {
     });
     rebuild_discovered(&mut engine_b).expect("fallback proof completes");
     let ls_scanned_b = &engine_b
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.tables.len() == 5)
         .expect("the five-table closure beside the sidecar")
@@ -497,7 +497,7 @@ fn legacy_static_table_scan_manifest_and_live() {
         assert_eq!(slot.names.len(), 1, "one ordinal label per target");
         assert_ne!(slot.names[0], "unknown", "manifest authorizes names");
     }
-    assert_eq!(engine_b.counters.manifest_fallbacks.len(), 1);
+    assert_eq!(engine_b.publish.counters.manifest_fallbacks.len(), 1);
     // Controller ruling 2026-11-12 05:25: the stale manifest lends
     // the bound table names only, never semantics. The five-table
     // closure passes no layout leg on its own (sole/getter legs
@@ -528,7 +528,7 @@ fn legacy_static_table_scan_manifest_and_live() {
     let session_c = drain_records(&mut engine_c, vec![gfl_record(holder.pid, &table0, &hooks)]);
     let wall = started.elapsed();
     let ls_scanned_c = &engine_c
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.tables.len() == 5)
         .expect("the five-table closure beside the sidecar")
@@ -632,8 +632,8 @@ fn broad_fixed_pool_admits_all_validated_templates() {
     let engine = engine_over_pids_broad(&[stage.pid], true);
     let wall = started.elapsed();
 
-    assert_eq!(engine.modules.len(), 1);
-    let scanned = &engine.modules[0].scanned;
+    assert_eq!(engine.publish.modules.len(), 1);
+    let scanned = &engine.publish.modules[0].scanned;
     assert_eq!(
         scanned.tables.len(),
         64,
@@ -743,10 +743,10 @@ fn broad_stripped_build_adds_nothing_beyond_selected() {
     let wall = started.elapsed();
     let selected = engine_over_pids(&[stage.pid]);
 
-    assert_eq!(broad.modules.len(), 1);
+    assert_eq!(broad.publish.modules.len(), 1);
     assert_eq!(
-        broad.modules[0].scanned.tables.len(),
-        selected.modules[0].scanned.tables.len(),
+        broad.publish.modules[0].scanned.tables.len(),
+        selected.publish.modules[0].scanned.tables.len(),
         "broad recognizes no pool without the symbol"
     );
     assert_eq!(slot_targets(&broad), slot_targets(&selected));

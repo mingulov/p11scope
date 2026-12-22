@@ -46,7 +46,7 @@ impl Engine {
         budget: CounterBudget,
     ) -> Result<()> {
         if matches!(
-            self.plan.admission_policy(),
+            self.publish.plan.admission_policy(),
             plan::AdmissionPolicy::Counters(kept) if kept == budget
         ) {
             return Ok(());
@@ -57,7 +57,8 @@ impl Engine {
         // every slot's identity and names; the budget refuses
         // before any mutation, so a refusal leaves the plan
         // untouched.
-        self.plan
+        self.publish
+            .plan
             .admit_counters_under_budget(budget)
             .map_err(|refusal| anyhow!("{refusal}"))?;
         self.publish.note_plan_moved();
@@ -68,7 +69,7 @@ impl Engine {
     /// otherwise the host topology.
     pub(in crate::discovery::engine) fn counter_preflight_cpus(&self) -> usize {
         #[cfg(test)]
-        if let Some(cpus) = self.counter_cpus_override {
+        if let Some(cpus) = self.inputs.counter_cpus_override {
             return cpus;
         }
         aya::util::nr_cpus().unwrap_or(0)
@@ -93,12 +94,12 @@ impl Engine {
         &mut self,
         session: &mut Session,
     ) -> Result<()> {
-        if self.plan.counter_consumed_end() as usize == self.plan.slots.len() {
+        if self.publish.plan.counter_consumed_end() as usize == self.publish.plan.slots.len() {
             // Nothing fresh: an empty capture proceeds unstaged.
             return Ok(());
         }
         let reserve = self.counter_reserver();
-        match session.stage_counter_growth(&mut self.plan, &self.pinned, &reserve) {
+        match session.stage_counter_growth(&mut self.publish.plan, &self.publish.pinned, &reserve) {
             BankPublication::Published { .. } => Ok(()),
             publication => Err(anyhow!(
                 "{}",
@@ -154,18 +155,19 @@ impl Engine {
         // Discovery allocates stable module IDs during admission; the seam
         // must too, or capture-facts publication cannot resolve them.
         let losses = self
+            .publish
             .capture_facts
-            .bind_plan_module_ids(&mut plan, &modules, &self.manifests, &pinned)
+            .bind_plan_module_ids(&mut plan, &modules, &self.inputs.manifests, &pinned)
             .expect("injected counter modules bind stable module IDs");
         assert!(
             losses.is_empty(),
             "injected counter plans are consistent by construction"
         );
-        self.scope = scope;
-        self.views = views;
-        self.plan = plan;
-        self.pinned = pinned;
-        self.modules = modules;
+        self.inputs.scope = scope;
+        self.view_table.views = views;
+        self.publish.plan = plan;
+        self.publish.pinned = pinned;
+        self.publish.modules = modules;
         self.refresh_held_view_ids();
         self.publish.note_plan_moved();
     }
@@ -185,7 +187,7 @@ impl Engine {
         // Production candidates evolve from committed pins (absorb), so
         // loader contexts always resolve; bare fresh pins would trip the
         // missing-contexts admission and stage nothing.
-        let mut candidate_pins = self.pinned.clone();
+        let mut candidate_pins = self.publish.pinned.clone();
         for skip in candidate_pins.absorb(pinned) {
             self.mark_partial(&skip.subject, &skip.reason);
         }
@@ -216,6 +218,7 @@ impl Engine {
         let outcome =
             self.apply_candidate(session, candidate, &mut additions_allowed, false, &[])?;
         let partials = self
+            .publish
             .counters
             .object_skips
             .iter()

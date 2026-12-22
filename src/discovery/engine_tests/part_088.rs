@@ -11,7 +11,7 @@
 fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     // Four live provider views with no loader contexts. Roles follow sorted
     // pid order, so the test never assumes how the host allocates pids.
     let mut peers: Vec<u32> = (0..4).map(|_| fixture.spawn_peer()).collect();
@@ -19,10 +19,10 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     let (fail_a, fail_b, absent, success) = (peers[0], peers[1], peers[2], peers[3]);
     for (index, peer) in peers.iter().enumerate() {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.next_view_id = 5;
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(fail_a, Some(1_100)));
     assert!(engine.request_refresh_consumed(fail_b, Some(1_200)));
@@ -105,7 +105,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
         scans_before + 1,
         "exactly the selected rescan ran"
     );
-    assert_eq!(engine.discovery_truncated, 0, "rotation refuses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "rotation refuses nothing");
     assert!(
         !engine.refresh_queue.contains_key(&head_pid),
         "the head waits parked while rotation continues"
@@ -137,7 +137,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     // Second opportunity: the absent entry is skipped and the next low-ID
     // selection fails the same honest way. No indefinite retry of the
     // first failure: it is never reselected.
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    let mut records = std::mem::take(&mut engine.intake.pending_discovery_records);
     session.refuse_preflights([true]);
     engine
         .process_discovery_records(
@@ -179,7 +179,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     fairness_untouched(&engine);
     // Third opportunity: the higher real provider completes with a genuine
     // rescan, rearm and publication, and the head resumes into the slot.
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    let mut records = std::mem::take(&mut engine.intake.pending_discovery_records);
     session.refuse_preflights([false, false]);
     engine
         .process_discovery_records(
@@ -196,7 +196,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
         engine.pressure.pressure_attempts, 3,
         "the successful completion is a real attempt"
     );
-    assert_eq!(engine.discovery_truncated, 0, "rotation loses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "rotation loses nothing");
     assert!(
         engine.refresh_queue.contains_key(&head_pid),
         "the original head dispatched into the freed slot"
@@ -241,7 +241,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
         "the arrival is not in the snapshot and is never selected"
     );
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "the parked prefix fully dispatched"
     );
     assert!(
@@ -273,7 +273,7 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
     // serial and original age.
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "the settling tick refuses nothing"
     );
     assert!(engine.request_refresh(success, Some(9_000)));
@@ -337,10 +337,10 @@ fn pressure_attempt_rotation_is_finite_and_keeps_serials() {
         blocked.pressure.pressure_attempts, 0,
         "all-blocked heads attempt nothing"
     );
-    assert_eq!(blocked.discovery_truncated, 2);
+    assert_eq!(blocked.intake.discovery_truncated, 2);
     assert_eq!(
         blocked
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -364,8 +364,8 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.turnover.max_scan_pids = 2;
-    let seed_pid = engine.views[0].pid();
-    let seed_view = engine.views[0].id();
+    let seed_pid = engine.view_table.views[0].pid();
+    let seed_view = engine.view_table.views[0].id();
     let selected = fixture.spawn_peer();
     wait_peer_mapped(selected, "seed-provider.so");
     assert!(
@@ -374,17 +374,17 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
     );
     // Retarget the pid scope at the viewless selected pid: the selected
     // transaction serves it only when the scope enumerates it.
-    engine.scope = Scope::Pid(selected);
+    engine.inputs.scope = Scope::Pid(selected);
     // The cap filler: a provider-free sleeper, exploratory by construction.
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
     let ambient = sleeper.pid();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), ambient).unwrap());
-    engine.view_ids.next_view_id = 2;
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    engine.view_table.next_view_id = 2;
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
         engine.exploratory_evictable(ProcessViewId(1)),
         "the sleeper starts evictable"
@@ -437,11 +437,11 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
         "the pass evicted exactly one exploratory view"
     );
     assert!(
-        !engine.views.iter().any(|view| view.pid() == ambient),
+        !engine.view_table.views.iter().any(|view| view.pid() == ambient),
         "the sleeper view is gone"
     );
     let selected_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == selected)
         .expect("the selected pid is admitted")
@@ -468,7 +468,7 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
     // The seed obligation survives identical: the eviction touched only the
     // explorer.
     let seed_live = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == seed_view)
         .expect("the seed view survives");
@@ -479,7 +479,7 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
     );
     // The freed slot dispatches the parked head with zero loss.
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "no re-park: the slot freed"
     );
     assert!(
@@ -495,7 +495,7 @@ fn pressure_service_pass_evicts_exploratory_view_to_admit_selected_at_capacity()
         "the head dispatches into the freed slot"
     );
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "zero loss: no refusal anywhere"
     );
 }
@@ -511,11 +511,11 @@ fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe()
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.turnover.max_scan_pids = 2;
-    let seed_view = engine.views[0].id();
+    let seed_view = engine.view_table.views[0].id();
     let selected = fixture.spawn_peer();
     wait_peer_mapped(selected, "seed-provider.so");
     assert!(selected < FAKE_PID_FLOOR);
-    engine.scope = Scope::Pid(selected);
+    engine.inputs.scope = Scope::Pid(selected);
     // The cap filler carries scan evidence (dirty), so the classifier never
     // offers it: no victim exists anywhere. Dirty-state surgery, not a
     // helper-attached context: a context that bypassed the candidate
@@ -526,11 +526,11 @@ fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe()
     wait_sleep_child_settled(sleeper.pid());
     let filler = sleeper.pid();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
         !engine.exploratory_evictable(ProcessViewId(1)),
         "the evidence-holding filler is not evictable"
@@ -570,8 +570,8 @@ fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe()
         "a provider found never completes viewlessly"
     );
     assert_eq!(engine.turnover.exploratory_evictions, 0, "nothing evicted");
-    assert_eq!(engine.views.len(), 2, "no view admitted, none removed");
-    for view in &engine.views {
+    assert_eq!(engine.view_table.views.len(), 2, "no view admitted, none removed");
+    for view in &engine.view_table.views {
         assert!(view.still_the_same(), "every view stays live");
     }
     assert!(
@@ -596,12 +596,12 @@ fn pressure_service_pass_without_evictable_view_rules_out_after_refusing_probe()
     );
     assert_eq!(engine.loader_arms(), arms_before, "no arm ran");
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "the head re-parks"
     );
     assert!(engine.pressure.pressure_rotation_pending, "rotation continues");
-    assert_eq!(engine.discovery_truncated, 0, "ruled out is not refused");
+    assert_eq!(engine.intake.discovery_truncated, 0, "ruled out is not refused");
 }
 
 /// Lane-A shield twin: the classifier alone would evict the parked head's
@@ -615,7 +615,7 @@ fn pressure_service_pass_never_evicts_parked_head_view() {
     let selected = fixture.spawn_peer();
     wait_peer_mapped(selected, "seed-provider.so");
     assert!(selected < FAKE_PID_FLOOR);
-    engine.scope = Scope::Pid(selected);
+    engine.inputs.scope = Scope::Pid(selected);
     // The cap filler is exploratory AND the parked head's own view: only the
     // shield stands between it and eviction.
     let headpeer = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
@@ -624,9 +624,9 @@ fn pressure_service_pass_never_evicts_parked_head_view() {
     let head_pid = headpeer.pid();
     assert!(head_pid != selected);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     assert!(
         engine.exploratory_evictable(ProcessViewId(1)),
         "the classifier alone would evict the head view"
@@ -681,7 +681,7 @@ fn pressure_service_pass_never_evicts_parked_head_view() {
     // this window by design. The shield covered the in-pass window, where
     // the record was pass-local and the classifier was blind to it.
     let head_live = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == head_pid)
         .expect("the head view survives");
@@ -691,11 +691,11 @@ fn pressure_service_pass_never_evicts_parked_head_view() {
         "the ruled-out request is retained"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "the head re-parks"
     );
-    assert_eq!(engine.discovery_truncated, 0, "ruled out is not refused");
+    assert_eq!(engine.intake.discovery_truncated, 0, "ruled out is not refused");
 }
 
 /// Lane-A P3, healthy twin: at a full view cap with no evictable view, an
@@ -713,11 +713,11 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
     // context that the tick would heal with its own scan.
     let filler = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
-    let seed_pid = engine.views[0].pid();
+    let seed_pid = engine.view_table.views[0].pid();
     // Pin the wall tick quantum: the probe pins below measure admission
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -728,9 +728,9 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
     let dir = tempfile::tempdir().expect("a scope directory");
     let listing = format!("{seed_pid}\n{filler}\n{head_pid}\n");
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
         !engine.exploratory_evictable(ProcessViewId(1)),
         "no victim: the seed is armed, the filler holds evidence"
@@ -742,8 +742,8 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
         !engine.refresh_queue.contains_key(&head_pid),
         "the provider-free newcomer completes without a view"
     );
-    assert_eq!(engine.views.len(), 2, "no view admitted, none removed");
-    for view in &engine.views {
+    assert_eq!(engine.view_table.views.len(), 2, "no view admitted, none removed");
+    for view in &engine.view_table.views {
         assert!(view.still_the_same(), "every view stays live");
     }
     assert!(
@@ -755,7 +755,7 @@ fn probationary_probe_completes_provider_free_newcomer_at_capacity() {
         "exactly one viewless completion"
     );
     assert_eq!(engine.turnover.exploratory_evictions, 0, "nothing evicted");
-    assert_eq!(engine.discovery_truncated, 0, "completion is not loss");
+    assert_eq!(engine.intake.discovery_truncated, 0, "completion is not loss");
 }
 
 /// Lane-A P3, fail-closed twin: the same tick must NOT viewless-complete a
@@ -772,19 +772,19 @@ fn probationary_probe_keeps_provider_bearing_newcomer_queued_at_capacity() {
     // Dirty-state surgery for the cap filler (see the fail-closed twin).
     let filler = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
-    let seed_pid = engine.views[0].pid();
+    let seed_pid = engine.view_table.views[0].pid();
     let provider = fixture.spawn_peer();
     wait_peer_mapped(provider, "seed-provider.so");
     let dir = tempfile::tempdir().expect("a scope directory");
     let listing = format!("{seed_pid}\n{filler}\n{provider}\n");
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(engine.request_refresh_consumed(provider, Some(1_200)));
     let scans_before = engine.turnover.deep_scans;
     refresh_inventory_once(&mut engine);
@@ -800,8 +800,8 @@ fn probationary_probe_keeps_provider_bearing_newcomer_queued_at_capacity() {
         engine.turnover.probationary_completions, 0,
         "a provider found never completes viewlessly"
     );
-    assert_eq!(engine.views.len(), 2, "no view admitted, none removed");
-    assert_eq!(engine.discovery_truncated, 0, "queued is not loss");
+    assert_eq!(engine.view_table.views.len(), 2, "no view admitted, none removed");
+    assert_eq!(engine.intake.discovery_truncated, 0, "queued is not loss");
 }
 
 /// Lane-A P3, cancellation twin: a refused scan proves nothing. With an
@@ -816,11 +816,11 @@ fn probationary_probe_refuses_without_a_complete_scan() {
     // Dirty-state surgery for the cap filler (see the fail-closed twin).
     let filler = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
-    let seed_pid = engine.views[0].pid();
+    let seed_pid = engine.view_table.views[0].pid();
     // Pin the wall tick quantum: the probe pins below measure admission
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -836,9 +836,9 @@ fn probationary_probe_refuses_without_a_complete_scan() {
     let dir = tempfile::tempdir().expect("a scope directory");
     let listing = format!("{seed_pid}\n{filler}\n{head_pid}\n");
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     engine.budget.set_deadline(Some(0));
     assert!(engine.request_refresh_consumed(head_pid, Some(1_200)));
     let scans_before = engine.turnover.deep_scans;
@@ -866,5 +866,5 @@ fn probationary_probe_refuses_without_a_complete_scan() {
         engine.turnover.probationary_completions, 0,
         "refusal never completes viewlessly"
     );
-    assert_eq!(engine.views.len(), 2, "no view admitted, none removed");
+    assert_eq!(engine.view_table.views.len(), 2, "no view admitted, none removed");
 }

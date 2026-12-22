@@ -18,7 +18,7 @@ fn stopped_tick_with_provider_free_newcomer_marks_no_unobserved_calls() {
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
-        engine.views.iter().any(|view| view.pid() == anchor.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == anchor.pid()),
         "tick 1 admits the anchor"
     );
 
@@ -36,13 +36,13 @@ fn stopped_tick_with_provider_free_newcomer_marks_no_unobserved_calls() {
     u07_tick(&mut engine, &mut stopped, &mut additions);
     assert!(!additions, "the stopped tick closes additions");
     assert!(
-        engine.views.iter().all(|view| view.pid() != newcomer.pid()),
+        engine.view_table.views.iter().all(|view| view.pid() != newcomer.pid()),
         "the stopped tick publishes no newcomer"
     );
     assert!(
         !has_stop_time_newcomer_mark(&engine),
         "a checked-clean newcomer dropped at stop must not mark unobserved calls: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -61,7 +61,7 @@ fn stopped_tick_without_newcomer_marks_no_unobserved_calls() {
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
-        engine.views.iter().any(|view| view.pid() == anchor.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == anchor.pid()),
         "tick 1 admits the anchor"
     );
 
@@ -71,7 +71,7 @@ fn stopped_tick_without_newcomer_marks_no_unobserved_calls() {
     assert!(
         !has_stop_time_newcomer_mark(&engine),
         "a stopped tick with no newcomer must not mark unobserved calls: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -100,9 +100,9 @@ fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() 
     u07_tick(&mut engine, &mut session, &mut true);
     let attached = session.attached_slots.iter().sum::<usize>();
     assert!(attached > 0, "tick 1 attached the survivor's slots");
-    let retained: BTreeSet<_> = engine.views.iter().map(ProcessView::id).collect();
+    let retained: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
     let orphaned: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| !retained.contains(&module.scanned.view))
         .map(|module| (module.scanned.view, module.scanned.path.clone()))
@@ -112,7 +112,7 @@ fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() 
         "no committed module may name a view the engine does not retain: {orphaned:?}, retained {retained:?}"
     );
     assert!(
-        engine.views.iter().all(|view| view.pid() != survivor.pid()),
+        engine.view_table.views.iter().all(|view| view.pid() != survivor.pid()),
         "a downgraded candidate retains no newcomer"
     );
     let (active, _) = u07_provider_slots(&engine, "u07-survivor.so");
@@ -137,7 +137,7 @@ fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() 
     u07_name_members(scope.path(), &[survivor.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == survivor.pid())
         .map(ProcessView::id)
@@ -149,7 +149,7 @@ fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() 
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view == view),
         "every committed module names the retained survivor"
@@ -186,12 +186,12 @@ fn a_generation_lost_before_attach_leaves_a_refreshed_views_new_targets_retryabl
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == member.pid())
         .map(ProcessView::id)
         .expect("tick 1 admits the module-free member");
-    assert!(engine.modules.is_empty(), "tick 1 finds no provider");
+    assert!(engine.publish.modules.is_empty(), "tick 1 finds no provider");
 
     // The member dlopens its provider; the request models the refresh event.
     member.send(b'L');
@@ -204,11 +204,11 @@ fn a_generation_lost_before_attach_leaves_a_refreshed_views_new_targets_retryabl
     u07_name_members(scope.path(), &[member.pid(), lost]);
     session.lose_generations_at_detach([Some(lost)]);
     let attach_calls = session.attached_slots.len();
-    let allocated = engine.plan.slots.len();
+    let allocated = engine.publish.plan.slots.len();
     u07_tick(&mut engine, &mut session, &mut true);
 
     assert!(
-        engine.views.iter().any(|retained| retained.id() == view),
+        engine.view_table.views.iter().any(|retained| retained.id() == view),
         "the refreshed member stays retained"
     );
     let (active, inactive) = u07_provider_slots(&engine, "u07-refreshed.so");
@@ -218,7 +218,7 @@ fn a_generation_lost_before_attach_leaves_a_refreshed_views_new_targets_retryabl
         &session.attached_slots[attach_calls..]
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         allocated,
         "PC-1: cells no link ever used are given back, not burned"
     );
@@ -228,12 +228,12 @@ fn a_generation_lost_before_attach_leaves_a_refreshed_views_new_targets_retryabl
         "the failed precheck attached nothing"
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery attach",
             "a process generation changed before new exact targets were attached; they were deactivated for a later attempt",
         )),
         "the unattached targets are an explicit failure: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&member.pid()),
@@ -283,7 +283,7 @@ fn a_closure_after_admission_requests_the_newcomer_it_left_unarmed() {
     let (mut engine, scope) = u07_engine(&[exiting_pid], std::slice::from_ref(&provider));
     u07_tick(&mut engine, &mut ScriptedSession::default(), &mut true);
     let exiting_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == exiting_pid)
         .map(ProcessView::id)
@@ -308,7 +308,7 @@ fn a_closure_after_admission_requests_the_newcomer_it_left_unarmed() {
     drop(exiting);
 
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == newcomer.pid())
         .map(ProcessView::id)
@@ -379,7 +379,7 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
     lost.live = unsafe { libc::kill(lost.pid() as libc::pid_t, 0) } == 0;
 
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == survivor.pid())
         .map(ProcessView::id)
@@ -430,7 +430,7 @@ fn a_foreign_exit_during_arming_requests_the_refreshed_view_it_left_unarmed() {
     u07_tick(&mut engine, &mut session, &mut true);
     let view_of = |engine: &Engine, pid: u32| {
         engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.pid() == pid)
             .map(ProcessView::id)
@@ -507,7 +507,7 @@ fn a_closed_tick_retries_the_armed_view_whose_exports_it_skipped() {
     // the earlier view's ID sorts first.
     u07_tick(&mut engine, &mut session, &mut true);
     let earlier_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == earlier.pid())
         .map(ProcessView::id)
@@ -516,7 +516,7 @@ fn a_closed_tick_retries_the_armed_view_whose_exports_it_skipped() {
     u07_name_members(scope.path(), &[earlier.pid(), later.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     let later_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == later.pid())
         .map(ProcessView::id)
@@ -527,7 +527,7 @@ fn a_closed_tick_retries_the_armed_view_whose_exports_it_skipped() {
     );
     let objects_of = |engine: &Engine, provider: &str| -> BTreeSet<PinnedObjectId> {
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object_path.ends_with(provider))
@@ -641,7 +641,7 @@ fn an_open_tick_export_failure_is_not_retried_by_a_later_closure() {
     // the earlier view's ID sorts first.
     u07_tick(&mut engine, &mut session, &mut true);
     let earlier_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == earlier.pid())
         .map(ProcessView::id)
@@ -650,7 +650,7 @@ fn an_open_tick_export_failure_is_not_retried_by_a_later_closure() {
     u07_name_members(scope.path(), &[earlier.pid(), later.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     let later_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == later.pid())
         .map(ProcessView::id)
@@ -661,7 +661,7 @@ fn an_open_tick_export_failure_is_not_retried_by_a_later_closure() {
     );
     let objects_of = |engine: &Engine, provider: &str| -> BTreeSet<PinnedObjectId> {
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object_path.ends_with(provider))
@@ -762,7 +762,7 @@ fn a_generation_skipped_replacement_recovers_the_surviving_owner() {
     // Tick 1 admits A; its provider slots attach with links.
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
-        engine.views.iter().any(|view| view.pid() == owner_a.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == owner_a.pid()),
         "tick 1 admits A"
     );
     let (active, _) = u07_provider_slots(&engine, "u07-a1-owner.so");
@@ -772,13 +772,13 @@ fn a_generation_skipped_replacement_recovers_the_surviving_owner() {
     // precedent): exact-authorized slots the next rebuild downgrades.
     let descriptor = crate::kinds::function_id("C_Initialize").unwrap() + 1;
     for index in &active {
-        let slot = &mut engine.plan.slots[*index as usize];
+        let slot = &mut engine.publish.plan.slots[*index as usize];
         slot.descriptor_index = descriptor;
         slot.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
         slot.semantic_authorized = true;
         slot.semantic_ambiguous = false;
     }
-    engine.plan.validate_slot_index().unwrap();
+    engine.publish.plan.validate_slot_index().unwrap();
 
     // Tick 2 admits newcomer B, whose candidate downgrades A's exact slots.
     // B exits inside the apply's second detach — after the new-target
@@ -798,12 +798,12 @@ fn a_generation_skipped_replacement_recovers_the_surviving_owner() {
         "the generation lost mid-replacement closes the tick"
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery replacement",
             "a process generation changed before downgraded exact targets were replaced; they were deactivated",
         )),
         "tick 2 skips the replacement in the precheck None arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let (active, _) = u07_provider_slots(&engine, "u07-a1-owner.so");
     assert!(
@@ -812,7 +812,7 @@ fn a_generation_skipped_replacement_recovers_the_surviving_owner() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.pid() != newcomer_b.pid()),
         "B never joins the retained views"

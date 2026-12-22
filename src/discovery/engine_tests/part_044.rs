@@ -10,7 +10,7 @@
 fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
     let (_fixture, view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .unwrap();
@@ -72,7 +72,7 @@ fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .all(|kept| kept.index != slot.index),
@@ -80,21 +80,21 @@ fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slot_index_for_key(plan::AttachKey::of(&slot))
             .is_none(),
         "the exhausted key leaves the index for next-tick re-derivation"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery attach"
                 && skip.reason.contains("exhausted")
                 && skip.reason.contains("next tick")),
         "the wait gap is filed: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         outcome.static_failures.is_empty(),
@@ -115,7 +115,7 @@ fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
 fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
     let (_fixture, view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins.clone(), vec![module.clone()], Vec::new())
         .unwrap();
@@ -188,17 +188,17 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
     // The surviving linked registration keeps its submitted index: no
     // excision may shift an active cell down over a withheld hole.
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "both cells survive, the hole stays a hole"
     );
     assert_eq!(
-        engine.plan.slot_index_for_key(high_key),
+        engine.publish.plan.slot_index_for_key(high_key),
         Some(1),
         "the completed slot still publishes its submitted index"
     );
     assert_eq!(
-        engine.plan.slot_index_for_key(low_key),
+        engine.publish.plan.slot_index_for_key(low_key),
         None,
         "the withheld key leaves the index for next-tick re-derivation"
     );
@@ -209,14 +209,14 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery attach"
                 && skip.reason.contains("exhausted")
                 && skip.reason.contains("next tick")),
         "the wait gap is filed: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // Next-tick retry through the ordinary seed path: the withheld
@@ -253,12 +253,12 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
         "the retry attaches the same index the hole held"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "the retry consumed no fresh cell"
     );
-    assert_eq!(engine.plan.slot_index_for_key(low_key), Some(0));
-    assert_eq!(engine.plan.slot_index_for_key(high_key), Some(1));
+    assert_eq!(engine.publish.plan.slot_index_for_key(low_key), Some(0));
+    assert_eq!(engine.publish.plan.slot_index_for_key(high_key), Some(1));
     assert!(outcome.static_failures.is_empty());
 }
 
@@ -273,7 +273,7 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
 fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
     let (_fixture, view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins.clone(), vec![module.clone()], Vec::new())
         .unwrap();
@@ -352,17 +352,17 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
     assert!(outcome.required_complete());
     assert_eq!(session.attached_slots, [2]);
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "both cells survive, the hole stays a hole"
     );
     assert_eq!(
-        engine.plan.slot_index_for_key(high_key),
+        engine.publish.plan.slot_index_for_key(high_key),
         Some(1),
         "the completed slot still publishes its submitted index"
     );
     assert_eq!(
-        engine.plan.slot_index_for_key(low_key),
+        engine.publish.plan.slot_index_for_key(low_key),
         None,
         "the withheld key leaves the index for next-tick re-derivation"
     );
@@ -374,12 +374,12 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
     // The N1 pin: the withheld semantic generation re-clears semantic,
     // so the committed plan still validates for the next rebuild.
     assert_eq!(
-        engine.plan.revivable().get(&low_key),
+        engine.publish.plan.revivable().get(&low_key),
         Some(&plan::RetiredPositions::at(true, 0)),
         "a withheld semantic cell re-clears semantic"
     );
     engine
-        .plan
+        .publish.plan
         .validate_slot_index()
         .expect("the withheld plan stays rebuildable");
 
@@ -417,12 +417,12 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
         "the retry attaches the same index the hole held"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "the retry consumed no fresh cell"
     );
-    assert_eq!(engine.plan.slot_index_for_key(low_key), Some(0));
-    assert_eq!(engine.plan.slot_index_for_key(high_key), Some(1));
+    assert_eq!(engine.publish.plan.slot_index_for_key(low_key), Some(0));
+    assert_eq!(engine.publish.plan.slot_index_for_key(high_key), Some(1));
     assert!(outcome.static_failures.is_empty());
 }
 
@@ -430,7 +430,7 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
 fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
     let (_fixture, view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .unwrap();
@@ -466,7 +466,7 @@ fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
         .unwrap()
         .unwrap();
     candidate.delta.new.push(slot);
-    let accepted_plan = engine.plan.clone();
+    let accepted_plan = engine.publish.plan.clone();
     let mut session = ScriptedSession::refusing_preflight();
     let mut additions_allowed = true;
     let outcome = engine
@@ -475,7 +475,7 @@ fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
 
     assert!(outcome.refused());
     assert!(!outcome.required_complete());
-    assert_eq!(engine.plan, accepted_plan);
+    assert_eq!(engine.publish.plan, accepted_plan);
     assert!(session.attached_slots.is_empty());
     assert!(session.detached_slots.is_empty());
 }
@@ -818,10 +818,10 @@ fn engine_with_one_accepted_provider() -> (ParkedSleep, Engine, Vec<ScannedModul
     let view = ProcessView::open(ProcessViewId(3), child.pid()).unwrap();
     let modules = child_provider_modules(&view);
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 4;
-    engine.views.push(view);
-    let pins = pin_test_modules(&engine.views[0], &modules[..1]);
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 4;
+    engine.view_table.views.push(view);
+    let pins = pin_test_modules(&engine.view_table.views[0], &modules[..1]);
     let candidate = engine
         .live_candidate(pins, vec![modules[0].clone()], Vec::new())
         .unwrap();
@@ -832,15 +832,15 @@ fn engine_with_one_accepted_provider() -> (ParkedSleep, Engine, Vec<ScannedModul
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .unwrap();
     assert!(outcome.accepted(), "the first candidate is accepted whole");
-    assert_eq!(engine.plan.slots.len(), 1);
-    assert!(engine.plan.module_of_slot(0).is_some());
+    assert_eq!(engine.publish.plan.slots.len(), 1);
+    assert!(engine.publish.plan.module_of_slot(0).is_some());
     (child, engine, modules)
 }
 
 /// The candidate that allocates one more cell for the peer provider.
 fn peer_candidate(engine: &mut Engine, modules: &[ScannedModule]) -> LiveCandidate {
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[1..2]));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[1..2]));
     let candidate = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .unwrap();

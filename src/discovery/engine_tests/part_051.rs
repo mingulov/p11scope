@@ -6,7 +6,7 @@
 #[test]
 fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     assert!(
         slots.len() >= 3,
         "the route needs two groups and a kept mate"
@@ -31,7 +31,7 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
     session.scripted_stamps.insert(slots[2].index, 4343);
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let owner = engine.views.remove(0);
+    let owner = engine.view_table.views.remove(0);
     assert!(
         session
             .prepare_ended_pid_retirement(&owner, &retired)
@@ -49,10 +49,10 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
         .collect();
     assert_eq!(closure, group_a, "the closure is group A only");
     let ended = PendingEndedPidRetirement { owner, proof };
-    let mut plan = engine.plan.clone();
+    let mut plan = engine.publish.plan.clone();
     plan.deactivate(slots[1].index);
     let candidate = LiveCandidate {
-        pinned: std::mem::replace(&mut engine.pinned, PinnedObjects::empty()),
+        pinned: std::mem::replace(&mut engine.publish.pinned, PinnedObjects::empty()),
         modules: Vec::new(),
         plan,
         delta: plan::AttachDelta {
@@ -87,12 +87,12 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
         .unwrap();
     assert!(!outcome.detach_failed);
     assert!(
-        !engine.plan.is_active(mate.index),
+        !engine.publish.plan.is_active(mate.index),
         "A's kept mate is deactivated"
     );
     for index in &group_b {
         assert!(
-            engine.plan.is_active(*index),
+            engine.publish.plan.is_active(*index),
             "group B slot {index} stays active"
         );
         assert!(
@@ -127,11 +127,11 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
         .unwrap()
         .borrow_mut()
         .group_all();
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     assert!(slots.len() >= 2, "the route needs grouped slots");
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let owner = engine.views.remove(0);
+    let owner = engine.view_table.views.remove(0);
     let proof = session
         .prepare_ended_pid_retirement(&owner, &slots)
         .unwrap();
@@ -141,9 +141,9 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
     );
     let ended = PendingEndedPidRetirement { owner, proof };
     let candidate = LiveCandidate {
-        pinned: std::mem::replace(&mut engine.pinned, PinnedObjects::empty()),
+        pinned: std::mem::replace(&mut engine.publish.pinned, PinnedObjects::empty()),
         modules: Vec::new(),
-        plan: engine.plan.clone(),
+        plan: engine.publish.plan.clone(),
         delta: plan::AttachDelta {
             new: Vec::new(),
             replace: Vec::new(),
@@ -176,7 +176,7 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
         .unwrap();
     assert!(!outcome.detach_failed);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         slots.len(),
         "no kept slot is deactivated when nothing retires"
     );
@@ -202,16 +202,16 @@ fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
@@ -231,13 +231,13 @@ fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -254,16 +254,16 @@ fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
             view,
@@ -298,13 +298,13 @@ fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -319,16 +319,16 @@ fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap(
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     let spec = LoaderContextSpec {
@@ -362,13 +362,13 @@ fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap(
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -383,16 +383,16 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
@@ -408,12 +408,12 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
     assert_eq!(outcome, (false, false, true, false));
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live manifest getter hook"),
         "the retry files nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The re-arm lands next pass: one context attaches and the fresh arm
     // attempt consumes the mark.
@@ -455,13 +455,13 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
     );
     // The no-unique-context gap stays absent across retry plus attach.
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "no no-context gap across retry plus attach: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -477,16 +477,16 @@ fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attache
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::with_records([], 0);
     session.dynamic_attach_reports_added = true;
@@ -494,13 +494,13 @@ fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attache
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "precondition: the transient filed its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The arm lands on a later pass: one attached context, getters attach.
     let spec = LoaderContextSpec {
@@ -527,22 +527,22 @@ fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attache
     let _ = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     engine.settle_terminal_drain();
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the landed retry withdraws its getter row at capture end: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.plan.skipped.iter().any(|skip| {
+        !engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the plan getter row withdraws with the counter row: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -555,16 +555,16 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::default();
     let mut additions_allowed = true;
@@ -572,13 +572,13 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
     assert_eq!(outcome, (false, false, false, false));
     engine.settle_terminal_drain();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "an unlanded getter arm keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -594,16 +594,16 @@ fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collaps
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.getter_loader_views.insert(view);
     let mut contexts = Vec::new();
     for hook in [0x2100u64, 0x2200u64] {
@@ -635,13 +635,13 @@ fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collaps
     let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "precondition: the getter ambiguity filed its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The ambiguity collapses: one context detaches, the getters attach
     // under the unique survivor.
@@ -649,22 +649,22 @@ fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collaps
     let _ = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
     engine.settle_terminal_drain();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "a collapsed getter ambiguity keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the plan getter row stands with the counter row: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -678,8 +678,8 @@ fn skipped_manifest_getter_views_are_requested_without_a_loader_context() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     let incomplete = BTreeSet::from([view]);
     engine.refresh_queue.remove_for_test(&pid);
@@ -723,8 +723,8 @@ fn settled_manifest_getter_sites_reopen_on_rescan_and_release() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let admission = engine.views[0].view_admission();
+    let view = engine.view_table.views[0].id();
+    let admission = engine.view_table.views[0].view_admission();
     engine.getter.getter_sites_settled.insert(view);
     engine.note_scan_observed(view, admission, &[]);
     assert!(
@@ -753,7 +753,7 @@ fn repeated_single_view_eviction_still_dirties_facts() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     let victims: Vec<ProcessViewId> = engine
-        .views
+        .view_table.views
         .iter()
         .map(|view| view.id())
         .filter(|id| engine.exploratory_evictable(*id))
@@ -761,16 +761,16 @@ fn repeated_single_view_eviction_still_dirties_facts() {
     assert!(victims.len() >= 2, "two evictable sleep views: {victims:?}");
     engine.evict_exploratory_views(&BTreeSet::from([victims[0]]));
     let revision_after_first = engine.publish.facts_revision;
-    let skips_after_first = engine.counters.object_skips.len();
-    let views_after_first = engine.views.len();
+    let skips_after_first = engine.publish.counters.object_skips.len();
+    let views_after_first = engine.view_table.views.len();
     engine.evict_exploratory_views(&BTreeSet::from([victims[1]]));
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         views_after_first - 1,
         "the second eviction displaced a view"
     );
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         skips_after_first,
         "the second eviction message is a dedup hit"
     );

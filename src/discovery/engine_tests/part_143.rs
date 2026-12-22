@@ -5,11 +5,11 @@ fn merge_ownership_e3_loader_shared_pin_stays_claimless() {
     let (mut engine, object) = mo_shared_engine();
     let scanned = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(scanned, std::process::id()).unwrap());
     let (loader_module, loader_pins, local) = {
         let view_ref = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == scanned)
             .expect("the engine retains the scanned view");
@@ -52,11 +52,11 @@ fn merge_ownership_e3_loader_carried_provider_stays_claimless() {
     let (mut engine, object_r, object_b) = mo_sole_engine();
     let scanned = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(scanned, std::process::id()).unwrap());
     let (loader_module, loader_pins, local) = {
         let view_ref = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == scanned)
             .expect("the engine retains the scanned view");
@@ -102,18 +102,18 @@ fn merge_ownership_e4_lowering_shared_pin_stays_claimless() {
     let (mut engine, object) = mo_shared_engine();
     let observed = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
     assert_eq!(lowered.view, observed);
     let mut lowered_pins = overlay_view_pin(&lowered, 1003, OVERLAY_SHA, 3, false);
     record_scan_ownership(&mut lowered_pins, observed, lowered.key, &lowered.path);
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let mut skipped = Vec::new();
     skipped.extend(candidate_pins.absorb(lowered_pins));
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -163,7 +163,7 @@ fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     let (mut engine, _object) = mo_shared_engine();
     let observed = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
     assert_eq!(lowered.view, observed);
@@ -173,11 +173,11 @@ fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == observed)
         .expect("the engine retains the observed view");
-    let slots_before = engine.plan.slots.len();
+    let slots_before = engine.publish.plan.slots.len();
     assert_eq!(
         mo_generation_markers(&engine),
         0,
@@ -206,17 +206,17 @@ fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != observed),
         "the refused lowering commits nothing"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots_before,
         "the refused lowering leaves the plan untouched"
     );
-    mo_assert_retired_claimless(&engine.pinned, "refused lowering");
+    mo_assert_retired_claimless(&engine.publish.pinned, "refused lowering");
 }
 #[test]
 fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
@@ -226,18 +226,18 @@ fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
     let (mut engine, object_r, object_b) = mo_sole_engine();
     let observed = ProcessViewId(MO_VIEW_FRESH);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(observed, std::process::id()).unwrap());
     let lowered = overlay_module(overlay_key(u64::from(MO_VIEW_FRESH)));
     assert_eq!(lowered.view, observed);
     let mut lowered_pins = overlay_view_pin(&lowered, 1003, OVERLAY_SHA, 3, false);
     record_scan_ownership(&mut lowered_pins, observed, lowered.key, &lowered.path);
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     let mut skipped = Vec::new();
     skipped.extend(candidate_pins.absorb(lowered_pins));
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -282,10 +282,10 @@ fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
 /// Commit carried fixture modules into an e07 engine (whose plan starts
 /// empty, so the rescan's rebuild visibly attaches them).
 fn mo_commit_into_e07(engine: &mut Engine, pins: PinnedObjects, modules: Vec<ScannedModule>) {
-    let skips = engine.pinned.absorb(pins);
+    let skips = engine.publish.pinned.absorb(pins);
     assert!(skips.is_empty(), "{skips:?}");
-    let bound = mo_bind_and_carry(&mut engine.pinned, &modules);
-    engine.modules.extend(bound);
+    let bound = mo_bind_and_carry(&mut engine.publish.pinned, &modules);
+    engine.publish.modules.extend(bound);
 }
 #[test]
 fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
@@ -302,12 +302,12 @@ fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
         vec![parts.module_r, parts.module_l.clone()],
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
     let object = parts.object;
     let scanned = ProcessViewId(0);
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view != scanned)
         .map(|module| module.scanned.clone())
@@ -316,7 +316,7 @@ fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
     let fresh = BTreeSet::from([scanned]);
     let candidate = engine
         .live_candidate_with_events(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             Vec::new(),
             &BTreeSet::new(),
@@ -356,7 +356,7 @@ fn merge_ownership_e5_loader_scan_refuses_with_r_riding() {
         vec![parts.module_r, parts.module_b.clone()],
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
     let context = e07_loader_context(&mut engine, ProcessViewId(0));
     let mut session = ScriptedSession::with_records([], 0);
@@ -384,15 +384,15 @@ fn merge_ownership_e5_loader_scan_refuses_with_r_riding() {
         "the rescan refused at the currency check"
     );
     assert!(
-        engine.plan.slots.is_empty(),
+        engine.publish.plan.slots.is_empty(),
         "the refused rescan leaves the empty plan untouched"
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         2,
         "the refused rescan commits no found modules"
     );
-    mo_assert_retired_claimless(&engine.pinned, "refused loader scan");
+    mo_assert_retired_claimless(&engine.publish.pinned, "refused loader scan");
 }
 #[test]
 fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
@@ -407,12 +407,12 @@ fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
         vec![parts.module_r, parts.module_b.clone()],
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
     let (object_r, object_b) = (parts.object_r, parts.object_b);
     let scanned = ProcessViewId(0);
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view != scanned)
         .map(|module| module.scanned.clone())
@@ -421,7 +421,7 @@ fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
     let fresh = BTreeSet::from([scanned]);
     let candidate = engine
         .live_candidate_with_events(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             Vec::new(),
             &BTreeSet::new(),
@@ -458,13 +458,13 @@ fn merge_ownership_e6_learned_staging_shared_pin_stays_claimless() {
     // argument-for-argument.
     let (mut engine, object) = mo_shared_engine();
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
     let candidate = engine
         .live_candidate_with_events(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             Vec::new(),
             &BTreeSet::new(),
@@ -497,7 +497,7 @@ fn merge_ownership_e6_learned_staging_shared_pin_stays_claimless() {
 #[test]
 fn module_only_apply_learned_staging_never_applies() {
     let (mut engine, _object) = mo_shared_engine();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
     engine.learn.learned_unapplied = true;
     let mut session = ScriptedSession::with_records([], 0);
     engine.apply_learned_staging(&mut session);
@@ -512,8 +512,8 @@ fn merge_ownership_e6_learned_staging_refuses_with_r_riding() {
     // commits — Step 2 must preserve this while centralizing filing.
     let (mut engine, _object) = mo_shared_engine();
     engine.learn.learned_unapplied = true;
-    let modules_before = engine.modules.len();
-    let slots_before = engine.plan.slots.len();
+    let modules_before = engine.publish.modules.len();
+    let slots_before = engine.publish.plan.slots.len();
     assert_eq!(
         mo_generation_markers(&engine),
         0,
@@ -531,16 +531,16 @@ fn merge_ownership_e6_learned_staging_refuses_with_r_riding() {
         "the staging apply refused at the currency check"
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         modules_before,
         "the refused apply commits no modules"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots_before,
         "the refused apply leaves the plan untouched"
     );
-    mo_assert_retired_claimless(&engine.pinned, "refused learned staging");
+    mo_assert_retired_claimless(&engine.publish.pinned, "refused learned staging");
 }
 
 #[test]
@@ -550,13 +550,13 @@ fn merge_ownership_e6_learned_staging_carried_provider_stays_claimless() {
     // commit-asserted).
     let (mut engine, object_r, object_b) = mo_sole_engine();
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
     let candidate = engine
         .live_candidate_with_events(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             Vec::new(),
             &BTreeSet::new(),
@@ -594,10 +594,10 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
     // on the candidate proves the selection path ran.
     let (_fixture, mut engine, _session, first_binding) = attached_selection_route();
     let parts = mo_shared_pin_parts();
-    let skips = engine.pinned.absorb(parts.pins);
+    let skips = engine.publish.pinned.absorb(parts.pins);
     assert!(skips.is_empty(), "{skips:?}");
     let bound = mo_bind_and_carry(
-        &mut engine.pinned,
+        &mut engine.publish.pinned,
         &[parts.module_r, parts.module_l.clone()],
     );
     // Absorb into a non-empty pin set reassigns ids: resolve the shared
@@ -616,12 +616,12 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
         object,
         "R and L share one canonical pin after absorb"
     );
-    engine.modules.extend(bound);
+    engine.publish.modules.extend(bound);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(first_binding.object)
         .unwrap();
     let first_table = selection_only_table(
@@ -640,13 +640,13 @@ fn merge_ownership_e7_selection_shared_pin_stays_claimless() {
         .propose_selection_claim(&first_binding, provider, &first_table, &result)
         .unwrap();
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -684,10 +684,10 @@ fn merge_ownership_e7_selection_carried_provider_stays_claimless() {
     // rebuild claimless while the live view keeps its claims.
     let (_fixture, mut engine, _session, first_binding) = attached_selection_route();
     let parts = mo_sole_pin_parts();
-    let skips = engine.pinned.absorb(parts.pins);
+    let skips = engine.publish.pinned.absorb(parts.pins);
     assert!(skips.is_empty(), "{skips:?}");
     let bound = mo_bind_and_carry(
-        &mut engine.pinned,
+        &mut engine.publish.pinned,
         &[parts.module_r, parts.module_b.clone()],
     );
     // Absorb into a non-empty pin set reassigns ids: resolve from bound.
@@ -702,12 +702,12 @@ fn merge_ownership_e7_selection_carried_provider_stays_claimless() {
         .expect("B's module bound")
         .object;
     assert_ne!(object_r, object_b, "sole pins stay distinct after absorb");
-    engine.modules.extend(bound);
+    engine.publish.modules.extend(bound);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(first_binding.object)
         .unwrap();
     let first_table = selection_only_table(
@@ -726,13 +726,13 @@ fn merge_ownership_e7_selection_carried_provider_stays_claimless() {
         .propose_selection_claim(&first_binding, provider, &first_table, &result)
         .unwrap();
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -796,7 +796,7 @@ fn merge_ownership_e11_snapshot_binds_fresh_views_with_claims() {
         let module = overlay_module(overlay_key(minor));
         let mut pins = overlay_view_pin(&module, 2000 + minor, OVERLAY_SHA, 1, false);
         record_scan_ownership(&mut pins, module.view, module.key, &module.path);
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             module.view,
             ScanInput {
                 modules: vec![module],
@@ -847,8 +847,8 @@ struct MoEntryCase {
 /// carried row riding refuses at the currency check and commits nothing.
 fn mo_entry_e1_carried() -> MoEntryOutcome {
     let (mut engine, object) = mo_shared_engine();
-    let modules_before = engine.modules.clone();
-    let plan_before = engine.plan.clone();
+    let modules_before = engine.publish.modules.clone();
+    let plan_before = engine.publish.plan.clone();
     assert_eq!(mo_generation_markers(&engine), 0);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let candidate = engine
@@ -868,18 +868,18 @@ fn mo_entry_e1_carried() -> MoEntryOutcome {
         .unwrap();
     assert!(!outcome.accepted(), "the carried-riding refresh refuses");
     assert_eq!(
-        engine.modules, modules_before,
+        engine.publish.modules, modules_before,
         "the refusal commits no modules"
     );
     assert_eq!(
-        engine.plan, plan_before,
+        engine.publish.plan, plan_before,
         "the refusal leaves the plan untouched"
     );
-    mo_assert_retired_claimless(&engine.pinned, "refused refresh");
+    mo_assert_retired_claimless(&engine.publish.pinned, "refused refresh");
     mo_assert_live_owner(
-        &engine.pinned,
-        &engine.modules,
-        &engine.plan,
+        &engine.publish.pinned,
+        &engine.publish.modules,
+        &engine.publish.plan,
         ProcessViewId(MO_VIEW_L),
         object,
         "refused refresh",

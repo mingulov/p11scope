@@ -11,9 +11,9 @@ impl Drop for StoppedShell {
 fn arm_shell_on_budget(shell: &StoppedShell, budget: &mut CaptureWorkBudget) -> u64 {
     let pid = shell.0.id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
     engine.budget = std::mem::take(budget);
     let before = engine.budget.attempted_io_bytes();
@@ -24,7 +24,7 @@ fn arm_shell_on_budget(shell: &StoppedShell, budget: &mut CaptureWorkBudget) -> 
         &mut true,
         &mut PendingViewRetirements::new(),
     );
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     armed.unwrap_or_else(|error| panic!("pid {pid} arm failed: {error:#} {skips:?}"));
     assert_eq!(
         session.dynamic_loader_attach_calls, 1,
@@ -233,8 +233,8 @@ fn two_gib_dynamic_executable_arms_without_hashing_the_executable() {
     );
     let view = ProcessView::open(ProcessViewId(0), child.0.id()).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.0.id());
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(child.0.id());
+    engine.view_table.views.push(view);
 
     let mut session = ScriptedSession::default();
     let armed = engine.arm_loader_or_partial(
@@ -247,7 +247,7 @@ fn two_gib_dynamic_executable_arms_without_hashing_the_executable() {
     child.0.wait().unwrap();
     armed.expect("a large dynamic executable locates its separately bounded loader");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     let aggregate = engine.loader_discovery();
     assert_eq!(aggregate.strategies.debug_state_every_hit, 1, "{skips:?}");
     assert_eq!(aggregate.strategies.unavailable, 0, "{skips:?}");
@@ -280,7 +280,7 @@ fn a_cleanly_retired_loader_context_publishes_no_skip() {
         .expect("an ordinary retirement batch");
 
     assert!(engine.loader_registry.context(owner).is_none());
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -308,11 +308,11 @@ fn engine_with_exec_refreshed_loader_for(
     let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
     let view_id = view.id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -365,7 +365,7 @@ fn a_loader_hit_remapped_by_a_preexisting_exec_refresh_is_a_discovery_loss() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record])
         .expect("an ordinary batch carrying one remapped loader hit");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -408,7 +408,7 @@ fn a_loader_hit_remapped_by_a_same_batch_exec_is_not_a_discovery_loss() {
     let mut exec: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exec.kind = DISCOVERY_KIND_EXEC;
     exec.pid_tgid = u64::from(pid) << 32;
-    exec.hook_ts_ns = engine.views[0].admitted_ns();
+    exec.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     let mut session = ScriptedSession::with_records([], 1);
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![loader, exec])
         .expect("an ordinary batch carrying a remapped hit before its exec");
@@ -417,7 +417,7 @@ fn a_loader_hit_remapped_by_a_same_batch_exec_is_not_a_discovery_loss() {
         !outcome.required_complete,
         "the loader hit remains rejected even when its loss is explained"
     );
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -444,25 +444,25 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
     wait_sleep_child_settled(child.pid());
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
 
     engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "a live generation that changed under an arm is a real loss"
     );
 
     child.close();
 
-    engine.counters.object_skips.clear();
+    engine.publish.counters.object_skips.clear();
     engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a generation the retained pin proves ended is not a lost one: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -554,41 +554,41 @@ fn an_empty_scan_pass_is_not_a_loss_once_the_capture_attaches_that_table() {
 fn terminal_settle_does_not_resurrect_a_retired_scan_gap() {
     let (mut engine, module, _, _) = engine_with_overlay(77);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     // The overlay module carries one scanned table with one entry: the
     // capture attached this module in full, the gap's contradiction.
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.tables.iter().any(|table| table.entries > 0)),
         "the overlay plan attaches a nonempty table: {:?}",
-        engine.plan.modules
+        engine.publish.plan.modules
     );
     let gap = Skipped {
         subject: module.path.clone(),
         reason: crate::discovery::scan::no_table_found_reason(&module.path, false),
     };
-    engine.counters.object_skips = vec![gap.clone()];
+    engine.publish.counters.object_skips = vec![gap.clone()];
     // Attached at publish time: the gap retires.
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        !engine.plan.skipped.contains(&gap),
+        !engine.publish.plan.skipped.contains(&gap),
         "publish retires the gap for the attached module: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     // The process ends; retirement empties the terminal plan.
-    engine.plan.modules.clear();
-    engine.plan.slots.clear();
+    engine.publish.plan.modules.clear();
+    engine.publish.plan.slots.clear();
     // The terminal settle must not resurrect the retired gap.
     engine.settle_terminal_drain();
     assert!(
-        !engine.plan.skipped.contains(&gap),
+        !engine.publish.plan.skipped.contains(&gap),
         "terminal settle keeps the retired gap suppressed: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -601,7 +601,7 @@ fn engine_over_cgroup_naming(pids: &[u32]) -> (Engine, tempfile::TempDir) {
     let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     (engine, dir)
 }
 
@@ -667,7 +667,7 @@ fn live_tick_desires_user_processes_only() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&listing);
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    engine.proc_root = proc.path().to_path_buf();
+    engine.inputs.proc_root = proc.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
@@ -676,21 +676,21 @@ fn live_tick_desires_user_processes_only() {
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
-            !engine.views.iter().any(|view| view.pid() == pid),
+            !engine.view_table.views.iter().any(|view| view.pid() == pid),
             "kthread {pid} must never admit a view"
         );
     }
     assert!(
-        engine.views.iter().any(|view| view.pid() == self_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == self_pid),
         "the user process still admits: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .collect::<Vec<_>>()
     );
     let tails: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .chain(engine.cgroup.base_counters.object_skips.iter())
@@ -742,7 +742,7 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&listing);
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    engine.proc_root = proc.path().to_path_buf();
+    engine.inputs.proc_root = proc.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
@@ -755,12 +755,12 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
-            !engine.views.iter().any(|view| view.pid() == pid),
+            !engine.view_table.views.iter().any(|view| view.pid() == pid),
             "kthread {pid} must never admit a view"
         );
     }
     let tails: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .chain(engine.cgroup.base_counters.object_skips.iter())
@@ -777,7 +777,7 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
     );
     // The exit half runs under system scope: the same records the trunk
     // kworker twins pin, now for tick-proved pids.
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         drain_newcomer_exit(&mut engine, pid, 1000 + u64::from(index));
@@ -825,7 +825,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     let (mut selected, _selected_scope) = engine_over_cgroup_naming(&[KTHREAD_PID]);
     selected.turnover.max_scan_pids = 1024;
     selected.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    selected.proc_root = proc.path().to_path_buf();
+    selected.inputs.proc_root = proc.path().to_path_buf();
     assert!(
         selected.request_refresh(KTHREAD_PID, None),
         "the kthread request queues"
@@ -845,14 +845,14 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
         "a PF_KTHREAD-listed pid must not mark as a newcomer; pressure_selected=true"
     );
     assert!(
-        !selected.views.iter().any(|view| view.pid() == KTHREAD_PID),
+        !selected.view_table.views.iter().any(|view| view.pid() == KTHREAD_PID),
         "a pressure-selected kthread must never admit a view"
     );
     // Ordinary arm: no selection; the live-tick filter already holds.
     let (mut ordinary, _ordinary_scope) = engine_over_cgroup_naming(&[KTHREAD_PID]);
     ordinary.turnover.max_scan_pids = 1024;
     ordinary.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    ordinary.proc_root = proc.path().to_path_buf();
+    ordinary.inputs.proc_root = proc.path().to_path_buf();
     assert!(
         ordinary.request_refresh(KTHREAD_PID, None),
         "the kthread request queues"

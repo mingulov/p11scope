@@ -549,7 +549,7 @@ impl ScopedNativeScene {
     fn engine_module_facts(&self) -> BTreeSet<(u32, String)> {
         self.coordinator
             .engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| (module.scanned.view.0, module.scanned.path.clone()))
             .collect()
@@ -559,7 +559,7 @@ impl ScopedNativeScene {
     fn engine_module_views_for(&self, provider: &Path) -> BTreeSet<u32> {
         self.coordinator
             .engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| Path::new(&module.scanned.path) == provider)
             .map(|module| module.scanned.view.0)
@@ -586,13 +586,13 @@ impl ScopedNativeScene {
         let claims = self
             .coordinator
             .engine
-            .pinned
+            .publish.pinned
             .view_claims(owner)
             .unwrap_or_else(|| panic!("owner {} retains pin claims", owner.0));
         let by_id: std::collections::BTreeMap<_, _> = self
             .coordinator
             .engine
-            .pinned
+            .publish.pinned
             .pinned()
             .map(|summary| (summary.id, summary.path.to_string()))
             .collect();

@@ -33,7 +33,12 @@ impl Engine {
                 .selection
                 .bindings()
                 .get(&record.binding_id)
-                .and_then(|binding| self.views.iter().find(|view| view.id() == binding.view))
+                .and_then(|binding| {
+                    self.view_table
+                        .views
+                        .iter()
+                        .find(|view| view.id() == binding.view)
+                })
                 .is_some_and(|view| {
                     protection.pids.insert(view.pid());
                     true
@@ -55,9 +60,9 @@ impl Engine {
         record: &DiscoveryRecord,
     ) -> Option<(ProcessViewId, RetirementCause)> {
         let pid = (record.pid_tgid >> 32) as u32;
-        lifecycle_retirement(&self.views, pid, record.hook_ts_ns, record.kind).filter(
+        lifecycle_retirement(&self.view_table.views, pid, record.hook_ts_ns, record.kind).filter(
             |(view, _)| {
-                !matches!(self.scope, Scope::Cgroup { .. })
+                !matches!(self.inputs.scope, Scope::Cgroup { .. })
                     || self.cgroup.admission(*view).is_some_and(|admission| {
                         if matches!(
                             record.kind,
@@ -67,6 +72,7 @@ impl Engine {
                         } else {
                             admission.pid == pid
                                 && self
+                                    .view_table
                                     .views
                                     .iter()
                                     .find(|candidate| candidate.id() == *view)
@@ -85,11 +91,11 @@ impl Engine {
     pub(in crate::discovery::engine) fn publish_deferral_disabled(&self) -> bool {
         static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *DISABLED.get_or_init(|| std::env::var_os("P11SCOPE_DISABLE_PUBLISH_DEFERRAL").is_some())
-            || self.disable_publish_deferral_for_test
+            || self.publish.disable_publish_deferral_for_test
     }
     #[cfg(test)]
     pub(crate) fn set_disable_publish_deferral_for_test(&mut self, disabled: bool) {
-        self.disable_publish_deferral_for_test = disabled;
+        self.publish.disable_publish_deferral_for_test = disabled;
     }
 
     /// Whether the Final candidate may reuse the tick's First build when
@@ -100,13 +106,16 @@ impl Engine {
     #[cfg(test)]
     pub(in crate::discovery::engine) fn candidate_reuse_enabled(&self) -> bool {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        self.candidate_reuse_for_test.unwrap_or_else(|| {
-            *ENABLED.get_or_init(|| std::env::var_os("P11SCOPE_ENABLE_CANDIDATE_REUSE").is_some())
-        })
+        self.apply_knobs
+            .candidate_reuse_for_test
+            .unwrap_or_else(|| {
+                *ENABLED
+                    .get_or_init(|| std::env::var_os("P11SCOPE_ENABLE_CANDIDATE_REUSE").is_some())
+            })
     }
     #[cfg(test)]
     pub(crate) fn set_enable_candidate_reuse_for_test(&mut self, enabled: bool) {
-        self.candidate_reuse_for_test = Some(enabled);
+        self.apply_knobs.candidate_reuse_for_test = Some(enabled);
     }
 
     /// Drains private discovery records into owned storage, drops the map

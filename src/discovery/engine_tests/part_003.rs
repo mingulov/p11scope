@@ -66,24 +66,24 @@ fn lifecycle_tier_gap_uses_existing_public_discovery_evidence() {
         Some("live lifecycle tracking unavailable: tracefs not found");
     engine.record_session_lifecycle_tracking(&session);
     record_object_skips(
-        &mut engine.plan,
-        &engine.counters.object_skips,
+        &mut engine.publish.plan,
+        &engine.publish.counters.object_skips,
         &mut engine
-            .capture_facts
+            .publish.capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
     );
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.skipped.len(), 1);
+    assert_eq!(engine.publish.plan.skipped.len(), 1);
     assert_eq!(
-        render::capture_skipped_out(&engine.plan.skipped[0]),
+        render::capture_skipped_out(&engine.publish.plan.skipped[0]),
         render::SkippedOut {
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }
     );
     assert!(
-        !engine.plan.skipped.is_empty(),
+        !engine.publish.plan.skipped.is_empty(),
         "the final engine plan supplies the existing public PARTIAL projection"
     );
 }
@@ -95,7 +95,7 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let timing = timing_key(0);
     engine.timings.observe(&timing, 1_000_000);
     engine.timings.complete(&timing, 2_000_000);
-    engine.discovery_truncated = 1;
+    engine.intake.discovery_truncated = 1;
     engine.request_refresh(std::process::id(), None);
     engine.retire.pending_retirements.insert(view);
     engine.retire.ready_expected_removals.insert(view);
@@ -110,16 +110,16 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LOADER;
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record,
             terminal_owner: None,
             terminal_exports: Vec::new(),
         });
     let confirmation = PauseClosure::new(true);
-    let before_plan = engine.plan.clone();
-    let before_discovery = engine.discovery.clone();
-    let before_views: Vec<_> = engine.views.iter().map(ProcessView::id).collect();
+    let before_plan = engine.publish.plan.clone();
+    let before_discovery = engine.publish.discovery.clone();
+    let before_views: Vec<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
     let before_refresh = engine.refresh_queue.snapshot_map_for_test();
     let before_retirements = engine.retire.pending_retirements.clone();
     let before_ready = engine.retire.ready_expected_removals.clone();
@@ -129,13 +129,13 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     assert_eq!(engine.timings.gap_ns(&timing), Some(1_000_000));
     engine.account_unvalidated_discovery(u64::MAX);
     engine.account_unvalidated_discovery(1);
-    assert_eq!(engine.discovery_truncated, u64::MAX);
+    assert_eq!(engine.intake.discovery_truncated, u64::MAX);
     assert_eq!(engine.capture_facts().discovery_truncated, u64::MAX);
     assert_eq!(engine.capture_facts().attach_gap_ms(), None);
-    assert_eq!(engine.plan, before_plan);
-    assert_eq!(engine.discovery, before_discovery);
+    assert_eq!(engine.publish.plan, before_plan);
+    assert_eq!(engine.publish.discovery, before_discovery);
     assert_eq!(
-        engine.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
+        engine.view_table.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
         before_views
     );
     assert_eq!(engine.refresh_queue.snapshot_map_for_test(), before_refresh);
@@ -147,7 +147,7 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     assert_eq!(engine.expected_exit.expected_target_exit_pending, Some(view));
     assert_eq!(engine.terminal_journal_for_test(), before_journal);
     assert!(engine.terminal_batch_for_test().is_none());
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     assert!(confirmation.required_complete());
     assert_eq!(
         engine.capture_facts().table_entries,
@@ -254,8 +254,8 @@ fn unattributed_selection_rejection_marks_loss_and_invalidates_coverage() {
         outcome,
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
     ));
-    assert_eq!(engine.counters.object_skips.len(), 1);
-    let skipped = &engine.counters.object_skips[0];
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
+    let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, "live interface selection");
     assert_eq!(skipped.reason, "a test selection record");
 }
@@ -355,11 +355,11 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
     engine
         .drain_discovery_from(&mut session)
         .expect("a backlog is not a drain failure");
-    assert_eq!(engine.malformed_discovery, frame as u64);
+    assert_eq!(engine.intake.malformed_discovery, frame as u64);
     assert_eq!(session.dequeues.len(), 2);
     session.dequeues.pop_back();
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.malformed_discovery, frame as u64 + 1);
+    assert_eq!(engine.intake.malformed_discovery, frame as u64 + 1);
     assert!(session.dequeues.is_empty());
 }
 /// The shallow predicate is the exact deferral contract: a quiet
@@ -377,17 +377,17 @@ fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     engine.request_refresh(std::process::id(), None);
     assert!(!engine.discovery_shallow_idle());
     engine.refresh_queue.clear_for_test();
-    engine.capture_facts.staged = Some(engine.capture_facts.history.clone());
+    engine.publish.capture_facts.staged = Some(engine.publish.capture_facts.history.clone());
     assert!(!engine.discovery_shallow_idle());
-    engine.capture_facts.staged = None;
-    engine.scope = Scope::Pid(std::process::id());
+    engine.publish.capture_facts.staged = None;
+    engine.inputs.scope = Scope::Pid(std::process::id());
     assert!(!engine.discovery_shallow_idle());
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.retire.pending_rejected_keys.is_empty());
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(engine.expected_exit.expected_target_exit_pending.is_none());
     assert!(engine.retire.ready_expected_removals.is_empty());
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
 }
 
 /// Loader events are never delayed by shallow frames: a ring with
@@ -402,7 +402,7 @@ fn shallow_drain_applies_ring_records_like_a_full_pass() {
             .drain_discovery_shallow_from(&mut session, false)
             .expect("records upgrade, never fail")
     );
-    assert_eq!(engine.malformed_discovery, 3);
+    assert_eq!(engine.intake.malformed_discovery, 3);
     assert!(session.dequeues.is_empty());
 }
 
@@ -422,8 +422,8 @@ fn shallow_drain_skips_quiet_frames_without_side_effects() {
             .drain_discovery_shallow_from(&mut session, true)
             .expect("a forced full pass over quiet state still applies nothing")
     );
-    assert_eq!(engine.malformed_discovery, 0);
-    assert!(engine.pending_discovery_records.is_empty());
+    assert_eq!(engine.intake.malformed_discovery, 0);
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert!(engine.retire.pending_retirements.is_empty());
 }
 
@@ -462,8 +462,8 @@ fn terminal_drain_consumes_all_discovery_quanta_and_refreshes_counters() {
 fn terminal_drain_never_attaches_a_late_valid_export() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,
@@ -480,10 +480,10 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
     assert!(session.dynamic_attach_calls.is_empty());
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .all(|slot| !engine.plan.is_active(slot.index)),
+            .all(|slot| !engine.publish.plan.is_active(slot.index)),
         "terminal discovery must not admit active targets"
     );
     assert!(session.dequeues.is_empty());
@@ -493,8 +493,8 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
 fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,
@@ -514,10 +514,10 @@ fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
     assert!(session.dynamic_attach_calls.is_empty());
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .all(|slot| !engine.plan.is_active(slot.index)),
+            .all(|slot| !engine.publish.plan.is_active(slot.index)),
         "detach-failure discovery must not admit active targets"
     );
     assert_eq!(
@@ -584,12 +584,12 @@ fn a_real_dequeue_failure_gaps_the_generic_route_with_its_prefix() {
     assert!(!changed);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -633,7 +633,7 @@ fn a_drain_past_the_work_ceiling_still_applies_the_dequeued_records() {
     session.dequeues.extend(malformed_dequeues(1));
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(
-        engine.malformed_discovery, 3,
+        engine.intake.malformed_discovery, 3,
         "dequeued records are never dropped"
     );
     assert!(
@@ -646,12 +646,12 @@ fn a_drain_past_the_work_ceiling_still_applies_the_dequeued_records() {
         "one tripped interval counted"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery drain"
                 && skip.reason == crate::discovery::scan::WORK_CEILING_REASON
         }),
         "the tripped interval filed its named counted gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -666,7 +666,7 @@ fn a_drain_past_the_work_ceiling_still_applies_the_dequeued_records() {
 fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
     let drain_skip = |engine: &Engine| -> Vec<Skipped> {
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery drain")

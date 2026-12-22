@@ -64,7 +64,7 @@ fn system_walk_proves_kworker_so_its_exit_never_gaps() {
     )
     .unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     // Direct walks: the shared helper pins an empty proc root, which
     // would discard this test's fixtures.
     let live: BTreeSet<u32> = [4242, 4343].into_iter().collect();
@@ -89,7 +89,7 @@ fn system_walk_proves_kworker_so_its_exit_never_gaps() {
 fn cgroup_mark_naming_a_proven_kthread_never_gaps() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = dir.path().to_path_buf();
+    engine.inputs.proc_root = dir.path().to_path_buf();
     engine.mark_newcomer_arrival(4242, Some(100));
     engine.newcomer.known_kernel_threads.insert(4242, 0);
     engine.close_pruned_newcomer_gaps(&BTreeSet::new());
@@ -120,7 +120,7 @@ fn system_reused_pid_after_two_absent_walks_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -150,7 +150,7 @@ fn cgroup_reused_pid_after_two_absent_walks_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -182,7 +182,7 @@ fn system_delayed_kthread_exit_after_user_relisting_skips() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -225,7 +225,7 @@ fn cgroup_delayed_kthread_exit_after_user_relisting_skips() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -281,7 +281,7 @@ fn departed_kthreads_do_not_exhaust_future_exclusions() {
     .unwrap();
     std::fs::write(fresh_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = (5000u32..(5000u32 + bound)).collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -317,7 +317,7 @@ fn system_relist_window_exit_counts_despite_history_overlap() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -360,7 +360,7 @@ fn cgroup_relist_window_exit_counts_despite_history_overlap() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -418,7 +418,7 @@ fn evicted_departed_kthread_exit_counts_fail_closed() {
     .unwrap();
     std::fs::write(fresh_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = (5000u32..(5000u32 + bound)).collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -460,7 +460,7 @@ fn review_system_unknown_departure_clock_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     // The pid is gone from proc; the departure walk's end clock failed.
@@ -492,7 +492,7 @@ fn review_cgroup_unknown_departure_clock_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     // The pid is gone from proc; the departure walk's end clock failed.
@@ -528,7 +528,7 @@ fn review_system_unknown_lower_bound_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     engine.note_scope_walk(&BTreeSet::new(), Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), None, Some(205));
     let live: BTreeSet<u32> = [4242].into_iter().collect();
@@ -558,7 +558,7 @@ fn review_cgroup_unknown_lower_bound_counts() {
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
     let mut engine = cgroup_generation_engine();
-    engine.proc_root = proc_root.to_path_buf();
+    engine.inputs.proc_root = proc_root.to_path_buf();
     engine.note_scope_walk(&BTreeSet::new(), Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), None, Some(205));
     let live: BTreeSet<u32> = [4242].into_iter().collect();
@@ -657,7 +657,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
     use crate::process::MountTableCache;
     let mut engine = Engine::empty();
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     // Cap 2, one live row: the first target fits, the second trips.
     engine.set_table_cap_for_test(2);
     let dir = tempfile::tempdir().unwrap();
@@ -671,7 +671,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
         let path = dir.path().join(format!("target{n}.so"));
         std::fs::write(&path, &bytes).unwrap();
         let (_file, key) =
-            open_view_object_cached(&engine.views[0], &path, &mut mounts, &mut budget).unwrap();
+            open_view_object_cached(&engine.view_table.views[0], &path, &mut mounts, &mut budget).unwrap();
         entries.push(ScannedEntry {
             name: "C_Initialize",
             object: key,
@@ -696,7 +696,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
     record.pid_tgid = u64::from(std::process::id()) << 32;
     record.hook_ts_ns = 1_000_000;
     let mut session = ScriptedSession::default();
-    let modules_before = engine.modules.len();
+    let modules_before = engine.publish.modules.len();
     let outcome = engine
         .apply_unowned_publication(
             table.clone(),
@@ -713,7 +713,7 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
         matches!(outcome, DiscoveryRecordOutcome::HandlesDeferred),
         "a full table defers the publication whole: {outcome:?}"
     );
-    assert_eq!(engine.modules.len(), modules_before, "no target applied");
+    assert_eq!(engine.publish.modules.len(), modules_before, "no target applied");
     // The first target's phase-1 pins were dropped: their row is dead.
     let stats = engine.handles.handle_table.prune(usize::MAX);
     assert_eq!((stats.reaped, stats.pending), (1, 0));
@@ -745,20 +745,20 @@ fn handle_table_live_publication_defers_whole_on_budget_wait() {
 #[test]
 fn handle_table_deferred_record_restores_at_head_with_one_gap() {
     let mut engine = Engine::empty();
-    engine.pending_discovery_records =
+    engine.intake.pending_discovery_records =
         vec![queued_record_with_case(10), queued_record_with_case(11)];
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     engine.restore_handles_deferred(
         queued_record_with_case(1),
         vec![queued_record_with_case(2), queued_record_with_case(3)],
     );
     let order: Vec<u8> = engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .iter()
         .map(|queued| queued.record.case_id)
         .collect();
     assert_eq!(order, vec![1, 2, 3, 10, 11]);
-    let gaps = &engine.counters.object_skips[gaps_before..];
+    let gaps = &engine.publish.counters.object_skips[gaps_before..];
     assert_eq!(gaps.len(), 1, "exactly one gap row");
     assert_eq!(gaps[0].subject, "library handles");
     assert!(
@@ -780,13 +780,13 @@ fn handle_table_loader_scan_defers_whole_on_budget_wait() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     engine.set_table_cap_for_test(2);
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_for_test(&mut engine, dir.path(), 1);
-    let modules_before = engine.modules.clone();
+    let modules_before = engine.publish.modules.clone();
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -801,7 +801,7 @@ fn handle_table_loader_scan_defers_whole_on_budget_wait() {
         matches!(outcome, DiscoveryRecordOutcome::LoaderScanDeferred),
         "a full table defers the loader scan whole: {outcome:?}"
     );
-    assert_eq!(engine.modules, modules_before, "nothing committed");
+    assert_eq!(engine.publish.modules, modules_before, "nothing committed");
     let _ = engine.handles.handle_table.prune(usize::MAX);
     assert_eq!(
         engine.handles.handle_table.len(),
@@ -818,7 +818,7 @@ fn handle_table_loader_arm_catchup_reparks_on_budget_wait() {
     let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(
         matches!(
@@ -835,7 +835,7 @@ fn handle_table_loader_arm_catchup_reparks_on_budget_wait() {
         "the context re-parks for the next service"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         1,
         "exactly one gap row"
     );
@@ -858,7 +858,7 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let due: BTreeSet<PendingLoaderScanKey> = engine.loader.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
@@ -886,7 +886,7 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
         "the context re-parks with its stamps untouched"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         1,
         "exactly one gap row"
     );

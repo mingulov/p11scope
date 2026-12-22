@@ -6,7 +6,7 @@ use super::*;
 
 impl Engine {
     pub(in crate::discovery::engine) fn record_selection_loss(&mut self, reason: &str) {
-        self.capture_facts.record_selection_loss(reason);
+        self.publish.capture_facts.record_selection_loss(reason);
         self.invalidate_silent_selection_coverage();
         // Selection history feeds the merge: recording dirties the
         // publication inputs like any other merge-input mutation.
@@ -18,7 +18,7 @@ impl Engine {
         id: u64,
         reason: &str,
     ) {
-        self.capture_facts.record_selection_loss(reason);
+        self.publish.capture_facts.record_selection_loss(reason);
         self.invalidate_selection_coverage(id);
         self.note_facts_mutated();
     }
@@ -74,10 +74,10 @@ impl Engine {
         &mut self,
         next: crate::attach::PhysicalGapSummary,
     ) {
-        if next == self.physical_gap {
+        if next == self.intake.physical_gap {
             return;
         }
-        self.physical_gap = next;
+        self.intake.physical_gap = next;
         if next.episodes != 0 || next.open || next.unknown {
             self.mark_partial("physical static probe gap", if next.open || next.unknown {
                 "an actual static detach opened a physical coverage interval whose final exact pairs or clock remain incomplete"
@@ -95,9 +95,9 @@ impl Engine {
             .iter()
             .flat_map(|(modules, _)| modules)
             .filter(|module| {
-                (self.physical_gap.episodes == 0
-                    && !self.physical_gap.open
-                    && !self.physical_gap.unknown)
+                (self.intake.physical_gap.episodes == 0
+                    && !self.intake.physical_gap.open
+                    && !self.intake.physical_gap.unknown)
                     || self
                         .timings
                         .modules
@@ -119,8 +119,8 @@ impl Engine {
         if malformed == 0 {
             return;
         }
-        self.owned_initial_exec = None;
-        self.malformed_discovery = self.malformed_discovery.saturating_add(malformed);
+        self.owned_run.owned_initial_exec = None;
+        self.intake.malformed_discovery = self.intake.malformed_discovery.saturating_add(malformed);
         self.invalidate_silent_selection_coverage();
         self.invalidate_causal_timing();
         self.mark_partial(
@@ -138,7 +138,7 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn record_pending_loader_scan_loss(&mut self, reason: &str) {
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.mark_live_loss("live loader memory discovery", reason);
     }
 
@@ -153,7 +153,7 @@ impl Engine {
     /// can ignore growth the exiting process explains without hiding
     /// real discovery loss.
     pub(in crate::discovery::engine) fn record_pending_loader_scan_end(&mut self, reason: &str) {
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.loader.note_exit_ended(0);
         self.mark_partial("live loader memory discovery", reason);
     }
@@ -166,7 +166,7 @@ impl Engine {
         &mut self,
         reason: &str,
     ) {
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.loader.note_exit_ended(2);
         self.mark_live_loss("live loader memory discovery", reason);
     }
@@ -177,11 +177,15 @@ impl Engine {
     /// newly visible loss, so the commit must publish.
     pub(in crate::discovery::engine) fn record_publication_skips(&mut self) -> bool {
         let skips_start = crate::attach::monotonic_ns();
-        let before = self.plan.skipped.clone();
+        let before = self.publish.plan.skipped.clone();
         record_object_skips(
-            &mut self.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &mut self.publish.plan,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
@@ -189,7 +193,7 @@ impl Engine {
             skips_start,
             crate::attach::monotonic_ns(),
         );
-        self.plan.skipped != before
+        self.publish.plan.skipped != before
     }
 
     pub(in crate::discovery::engine) fn update_counter_snapshot(
@@ -197,7 +201,7 @@ impl Engine {
         session: &dyn EngineSession,
     ) -> Result<()> {
         let next = session.counter_snapshot().inspect_err(|_| {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
         })?;
         // Under collected Finish the five sticky scalars invalidate once:
         // later credits run a sticky branch only when one of its scalars
@@ -213,7 +217,7 @@ impl Engine {
         let (ring_was, export_was, bounded_was, abi_was, loader_was) =
             sticky_before.unwrap_or((0, 0, 0, 0, 0));
         if !self.publish.absorb_counters(next) {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
             self.mark_partial(
@@ -225,7 +229,7 @@ impl Engine {
         if self.publish.counters().ring_loss > 0
             && grown(ring_was, self.publish.counters().ring_loss)
         {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
             self.mark_partial(
@@ -342,7 +346,7 @@ impl Engine {
         };
         let mut invalidates = false;
         {
-            let history = self.capture_facts.visible_history_mut();
+            let history = self.publish.capture_facts.visible_history_mut();
             let mut record = |name: &'static str, object: Option<(PinnedTimingKey, u64)>| {
                 let Some(ordinal) =
                     crate::kinds::function_id(name).and_then(|ordinal| u16::try_from(ordinal).ok())
@@ -440,6 +444,7 @@ impl Engine {
         subject: LoaderContextGapSubject,
     ) {
         let admission = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
@@ -465,7 +470,8 @@ impl Engine {
     /// asked about a record instead of a retirement; loss stays loss whenever
     /// exit cannot be proven.
     pub(in crate::discovery::engine) fn record_generation_ended(&self, pid: u32) -> bool {
-        self.views
+        self.view_table
+            .views
             .iter()
             .filter(|view| view.pid() == pid)
             .any(|view| view.original_exited() == Ok(true))
@@ -497,15 +503,15 @@ impl Engine {
                     cause == RetirementCause::ExecRefresh
                         && !self.owned_initial_exec_would_acknowledge(view)
                 } else {
-                    unmatched_exec_requests_refresh(&self.views, pid)
+                    unmatched_exec_requests_refresh(&self.view_table.views, pid)
                 }
             }
             DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => {
-                !self.views.iter().any(|view| view.pid() == pid)
+                !self.view_table.views.iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_LOADER => {
                 self.loader.records_accepted() < self.publish.counters().loader_hits
-                    && !self.views.iter().any(|view| view.pid() == pid)
+                    && !self.view_table.views.iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
                 queued.terminal_owner.is_none()
@@ -516,7 +522,7 @@ impl Engine {
                         .bindings()
                         .get(&record.binding_id)
                         .is_some_and(|binding| {
-                            !self.views.iter().any(|view| {
+                            !self.view_table.views.iter().any(|view| {
                                 view.id() == binding.view
                                     && view.pid() == pid
                                     && view.still_the_same()

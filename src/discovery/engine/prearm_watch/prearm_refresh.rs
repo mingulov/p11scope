@@ -22,12 +22,13 @@ impl Engine {
     /// them).
     pub(in crate::discovery::engine) fn rerender_prearm_watches(&mut self) {
         let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
+            .publish
             .plan
             .modules
             .iter()
             .map(|module| (module.id, module.object))
             .collect();
-        for record in &mut self.discovery.modules {
+        for record in &mut self.publish.discovery.modules {
             if let Some(object) = objects.get(&record.id) {
                 record.watch = self
                     .prearm_watch
@@ -128,7 +129,7 @@ impl Engine {
         };
         self.prearm_watch.prearm_witness = Some(Self::map_verdict_slots_to_objects(
             self.prearm_watch.prearm.watches(),
-            &self.pinned,
+            &self.publish.pinned,
             &verdict,
         ));
     }

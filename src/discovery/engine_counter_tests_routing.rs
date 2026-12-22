@@ -10,7 +10,7 @@ use super::{CapturePolicy, CounterMode, Engine};
 #[test]
 fn counter_spec_for_startup_routes_policy() {
     let engine = Engine::empty_for_test();
-    let baseline = engine.counter_pool.snapshot().charged_bytes;
+    let baseline = engine.inputs.counter_pool.snapshot().charged_bytes;
     for policy in [
         CapturePolicy::AggregateOnly,
         CapturePolicy::Allowlisted,
@@ -24,7 +24,7 @@ fn counter_spec_for_startup_routes_policy() {
         );
     }
     assert_eq!(
-        engine.counter_pool.snapshot().charged_bytes,
+        engine.inputs.counter_pool.snapshot().charged_bytes,
         baseline,
         "routing charges nothing"
     );
@@ -43,7 +43,7 @@ fn counter_spec_for_startup_routes_policy() {
         assert_eq!(spec.mode(), mode);
     }
     assert_eq!(
-        engine.counter_pool.snapshot().charged_bytes,
+        engine.inputs.counter_pool.snapshot().charged_bytes,
         baseline,
         "sizing charges nothing"
     );

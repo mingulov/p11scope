@@ -12,12 +12,12 @@ fn publication_reuse_preserves_later_dirty_inputs() {
         publication_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
     );
-    assert!(engine.plan.skipped.iter().any(|skip| {
+    assert!(engine.publish.plan.skipped.iter().any(|skip| {
         skip.subject == "later publication gap"
             && skip.reason == "later evidence must survive reuse"
     }));
     let before = publication_operation_counts(&engine);
-    let prior_scan_ms = engine.discovery.scan_ms;
+    let prior_scan_ms = engine.publish.discovery.scan_ms;
     engine.absorb_scan_counters(DiscoveryCounters {
         scan_ms: 17,
         scan_unavailable: Some("later scan unavailable"),
@@ -28,16 +28,16 @@ fn publication_reuse_preserves_later_dirty_inputs() {
         publication_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
     );
-    assert_eq!(engine.discovery.scan_ms, prior_scan_ms + 17);
+    assert_eq!(engine.publish.discovery.scan_ms, prior_scan_ms + 17);
     assert_eq!(
-        engine.discovery.scan_unavailable.as_deref(),
+        engine.publish.discovery.scan_unavailable.as_deref(),
         Some("later scan unavailable")
     );
     // An exact additional pin source changes public object evidence while
     // leaving all provider plan fields and physical target keys identical.
-    let object = engine.modules[0].object;
-    assert_eq!(engine.pinned.sources(object), ["scan"]);
-    let mut pins = engine.pinned.clone();
+    let object = engine.publish.modules[0].object;
+    assert_eq!(engine.publish.pinned.sources(object), ["scan"]);
+    let mut pins = engine.publish.pinned.clone();
     let skips = pins.absorb(crate::discovery::identity::test_fixture::manifest_pin(
         raw.key,
         OVERLAY_SHA,
@@ -48,7 +48,7 @@ fn publication_reuse_preserves_later_dirty_inputs() {
     let candidate = engine
         .live_candidate(pins, vec![raw.clone()], Vec::new())
         .unwrap();
-    assert_eq!(candidate.plan, engine.plan);
+    assert_eq!(candidate.plan, engine.publish.plan);
     let before = publication_operation_counts(&engine);
     let mut additions_allowed = true;
     let outcome = engine
@@ -67,7 +67,7 @@ fn publication_reuse_preserves_later_dirty_inputs() {
         (before.0 + 1, before.1 + 1)
     );
     assert_eq!(
-        engine.discovery.modules[0].objects[0].sources,
+        engine.publish.discovery.modules[0].objects[0].sources,
         ["scan", "manifest"]
     );
     let published = publication_operation_counts(&engine);
@@ -79,7 +79,7 @@ fn publication_reuse_preserves_later_dirty_inputs() {
 fn publication_reuse_preserves_refusal_and_overflow_history() {
     let admitted = p11scope_ebpf_common::MAX_SLOTS - 1;
     let (mut engine, raw) = retained_publication_engine(211, admitted);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.selection.broad_admit = true;
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
@@ -101,7 +101,7 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
         &exec_record_for(overflow_pid),
         &mut pending,
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     // The next successful provider transaction models recovery, after the
     // earlier queued work has completed. It must not clear the earlier
@@ -119,29 +119,29 @@ fn publication_reuse_preserves_refusal_and_overflow_history() {
         );
         grown.tables = vec![grown.tables[0].clone(), later.clone()];
         let outcome = apply_publication_candidate(&mut engine, &grown);
-        assert_eq!(engine.plan.active_slot_count(), admitted as usize);
-        assert_eq!(engine.plan.slots.len(), admitted as usize);
-        assert_eq!(engine.discovery.modules_skipped.len(), 1);
+        assert_eq!(engine.publish.plan.active_slot_count(), admitted as usize);
+        assert_eq!(engine.publish.plan.slots.len(), admitted as usize);
+        assert_eq!(engine.publish.discovery.modules_skipped.len(), 1);
         assert!(
-            engine.discovery.modules_skipped[0]
+            engine.publish.discovery.modules_skipped[0]
                 .reason
                 .starts_with(&format!("admitted module needs {high_water} more;")),
             "{:?}",
-            engine.discovery.modules_skipped
+            engine.publish.discovery.modules_skipped
         );
         assert_eq!(engine.capture_facts().discovery_truncated, 1);
         assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
-        assert!(engine.plan.skipped.iter().any(|skip| {
+        assert!(engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live discovery refresh"
                 && skip.reason == super::REFRESH_QUEUE_DROPPED_REASON
         }));
         let published = publication_operation_counts(&engine);
-        let discovery = serde_json::to_value(&engine.discovery).unwrap();
-        let plan = engine.plan.clone();
+        let discovery = serde_json::to_value(&engine.publish.discovery).unwrap();
+        let plan = engine.publish.plan.clone();
         engine.publish_batch_tail(outcome.changed).unwrap();
         assert_eq!(publication_operation_counts(&engine), published);
-        assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
-        assert_eq!(engine.plan, plan);
+        assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), discovery);
+        assert_eq!(engine.publish.plan, plan);
     }
 }
 
@@ -150,7 +150,7 @@ fn staged_publication_does_not_complete_the_public_revision() {
     let (mut engine, raw) = retained_publication_engine(212, 1);
     engine.publish_batch_tail(false).unwrap();
     let public_revision = engine.publish.published_facts_revision;
-    let public_discovery = serde_json::to_value(&engine.discovery).unwrap();
+    let public_discovery = serde_json::to_value(&engine.publish.discovery).unwrap();
     let before = publication_operation_counts(&engine);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     engine.mark_partial(&raw.path, "staged acquisition gap");
@@ -158,7 +158,7 @@ fn staged_publication_does_not_complete_the_public_revision() {
     assert_eq!(engine.publish.published_facts_revision, public_revision);
     assert_ne!(engine.publish.facts_revision, public_revision);
     assert_eq!(
-        serde_json::to_value(&engine.discovery).unwrap(),
+        serde_json::to_value(&engine.publish.discovery).unwrap(),
         public_discovery
     );
     assert_eq!(
@@ -171,7 +171,7 @@ fn staged_publication_does_not_complete_the_public_revision() {
     assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason == "staged acquisition gap")
@@ -186,34 +186,34 @@ fn failed_publication_keeps_the_revision_dirty() {
     let (mut engine, _) = retained_publication_engine(213, 1);
     engine.publish_batch_tail(false).unwrap();
     let public_revision = engine.publish.published_facts_revision;
-    let discovery = serde_json::to_value(&engine.discovery).unwrap();
+    let discovery = serde_json::to_value(&engine.publish.discovery).unwrap();
     engine.mark_partial("publication failure control", "unpublished later input");
-    engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
+    engine.inputs.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
     let before = publication_operation_counts(&engine);
     engine
         .publish_batch_tail(false)
         .expect("a failing tail drops the pass instead of aborting");
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live inventory pass" && skip.reason.contains("dropped")
         }),
         "a counted named gap records the dropped tail: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(engine.publish.published_facts_revision, public_revision);
     assert_ne!(engine.publish.facts_revision, public_revision);
-    assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
+    assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), discovery);
     assert_eq!(
         publication_operation_counts(&engine),
         (before.0 + 1, before.1)
     );
-    engine.manifest_ordinals.clear();
+    engine.inputs.manifest_ordinals.clear();
     engine.note_facts_mutated();
     engine.publish_batch_tail(false).unwrap();
     assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason == "unpublished later input")
@@ -227,7 +227,7 @@ fn failed_publication_keeps_the_revision_dirty() {
 fn failed_start_does_not_leave_unpublished_state_clean() {
     let (mut engine, _) = retained_publication_engine(214, 1);
     engine.publish_batch_tail(false).unwrap();
-    let discovery = serde_json::to_value(&engine.discovery).unwrap();
+    let discovery = serde_json::to_value(&engine.publish.discovery).unwrap();
     let public_revision = engine.publish.published_facts_revision;
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     engine.mark_partial("failed start control", "failure remains public evidence");
@@ -236,14 +236,14 @@ fn failed_start_does_not_leave_unpublished_state_clean() {
     let failure: Result<()> =
         engine.finish_start_capture_attempt(snapshot, Err(anyhow!("startup control failure")));
     assert_eq!(failure.unwrap_err().to_string(), "startup control failure");
-    assert!(engine.capture_facts.staged.is_none());
+    assert!(engine.publish.capture_facts.staged.is_none());
     assert_ne!(engine.publish.published_facts_revision, engine.publish.facts_revision);
-    assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
+    assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), discovery);
     engine.publish_batch_tail(false).unwrap();
     assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason == "failure remains public evidence")
@@ -255,7 +255,7 @@ fn publication_reuse_preserves_later_ambiguity() {
     let (mut engine, raw) = retained_publication_engine(215, 1);
     apply_publication_candidate(&mut engine, &raw);
     engine.publish_batch_tail(false).unwrap();
-    let mut shared = engine.plan.slots[0].clone();
+    let mut shared = engine.publish.plan.slots[0].clone();
     shared.module_ids.push(plan::ModuleId(99));
     let candidate = plan::AttachPlan::from_slots(vec![shared]);
     let changed = engine.latch_candidate_ambiguity(&candidate);
@@ -266,8 +266,8 @@ fn publication_reuse_preserves_later_ambiguity() {
         publication_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
     );
-    assert_eq!(engine.discovery.module_ambiguous, 1);
-    assert_eq!(engine.plan.module_of_slot(0), None);
+    assert_eq!(engine.publish.discovery.module_ambiguous, 1);
+    assert_eq!(engine.publish.plan.module_of_slot(0), None);
     assert_eq!(engine.publish.published_facts_revision, engine.publish.facts_revision);
 }
 
@@ -277,7 +277,7 @@ fn publication_reuse_preserves_later_ambiguity() {
 fn ambiguity_latch_clears_rebuild_stability() {
     let (mut engine, raw) = retained_publication_engine(215, 1);
     apply_publication_candidate(&mut engine, &raw);
-    let mut shared = engine.plan.slots[0].clone();
+    let mut shared = engine.publish.plan.slots[0].clone();
     shared.module_ids.push(plan::ModuleId(99));
     let candidate = plan::AttachPlan::from_slots(vec![shared]);
     engine.publish.plan_rebuild_stable = true;
@@ -294,14 +294,14 @@ fn commit_live_rebuild(engine: &mut Engine, raw: &ScannedModule) -> plan::Attach
     // Synthetic entries use fake offsets; prove them so the strict live bind
     // accepts this candidate the way the test intends.
     engine
-        .pinned
+        .publish.pinned
         .prove_scanned_entries_for_test(std::slice::from_ref(raw));
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw.clone()], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw.clone()], Vec::new())
         .unwrap();
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
     engine.publish_current_capture_facts().unwrap();
     candidate.delta
 }
@@ -327,26 +327,26 @@ fn a_grown_provider_stays_discovered_and_its_refused_growth_is_published_once() 
             delta.retire.len()
         );
     }
-    assert_eq!(engine.plan.slots.len(), admitted as usize);
-    assert_eq!(engine.plan.active_slot_count(), admitted as usize);
+    assert_eq!(engine.publish.plan.slots.len(), admitted as usize);
+    assert_eq!(engine.publish.plan.active_slot_count(), admitted as usize);
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "the grown provider stays discovered"
     );
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let omission = &engine.discovery.modules_skipped[0];
+    let omission = &engine.publish.discovery.modules_skipped[0];
     assert_eq!(omission.name, path);
     assert!(
         omission.reason.starts_with("admitted module needs 2 more;"),
         "{omission:?}"
     );
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
 }
 
 /// G-03: a provider whose refused growth grows further publishes the larger
@@ -359,28 +359,28 @@ fn a_larger_growth_replaces_the_published_growth_omission() {
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 2));
     commit_live_rebuild(&mut engine, &grown);
     assert!(
-        engine.discovery.modules_skipped[0]
+        engine.publish.discovery.modules_skipped[0]
             .reason
             .starts_with("admitted module needs 2 more;"),
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 5));
     let delta = commit_live_rebuild(&mut engine, &grown);
     assert!(delta.new.is_empty() && delta.replace.is_empty() && delta.retire.is_empty());
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let omission = &engine.discovery.modules_skipped[0];
+    let omission = &engine.publish.discovery.modules_skipped[0];
     assert!(
         omission.reason.starts_with("admitted module needs 5 more;"),
         "{omission:?}"
     );
     assert_eq!(
-        engine.plan.modules_skipped,
+        engine.publish.plan.modules_skipped,
         [plan::Skipped {
             subject: omission.name.clone(),
             reason: omission.reason.clone(),
@@ -402,18 +402,18 @@ fn a_smaller_later_growth_keeps_the_larger_published_omission() {
     let delta = commit_live_rebuild(&mut engine, &grown);
     assert!(delta.new.is_empty() && delta.replace.is_empty() && delta.retire.is_empty());
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let omission = &engine.discovery.modules_skipped[0];
+    let omission = &engine.publish.discovery.modules_skipped[0];
     assert!(
         omission.reason.starts_with("admitted module needs 5 more;"),
         "{omission:?}"
     );
     assert_eq!(
-        engine.plan.modules_skipped,
+        engine.publish.plan.modules_skipped,
         [plan::Skipped {
             subject: omission.name.clone(),
             reason: omission.reason.clone(),
@@ -432,7 +432,7 @@ fn a_later_whole_refusal_replaces_a_published_growth_omission() {
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 2));
     commit_live_rebuild(&mut engine, &grown);
     assert!(plan::is_growth_omission(
-        &engine.discovery.modules_skipped[0].reason
+        &engine.publish.discovery.modules_skipped[0].reason
     ));
     // The provider changed: it lists only the two endpoints it never had.
     let mut changed = raw.clone();
@@ -441,14 +441,14 @@ fn a_later_whole_refusal_replaces_a_published_growth_omission() {
     let delta = commit_live_rebuild(&mut engine, &changed);
     assert_eq!(delta.retire.len(), admitted as usize);
     assert!(delta.new.is_empty());
-    assert_eq!(engine.plan.active_slot_count(), 0);
+    assert_eq!(engine.publish.plan.active_slot_count(), 0);
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let refusal = &engine.discovery.modules_skipped[0];
+    let refusal = &engine.publish.discovery.modules_skipped[0];
     assert!(
         refusal.reason.starts_with("module needs 2 more;")
             && refusal.reason.contains("refusing to attach a prefix")
@@ -474,12 +474,12 @@ fn a_larger_whole_refusal_replaces_the_published_whole_refusal() {
         );
         commit_live_rebuild(engine, &changed);
         assert_eq!(
-            engine.discovery.modules_skipped.len(),
+            engine.publish.discovery.modules_skipped.len(),
             1,
             "{:?}",
-            engine.discovery.modules_skipped
+            engine.publish.discovery.modules_skipped
         );
-        engine.discovery.modules_skipped[0].reason.clone()
+        engine.publish.discovery.modules_skipped[0].reason.clone()
     };
     let first = refuse_needing(&mut engine, 2);
     assert!(first.starts_with("module needs 2 more;"), "{first}");
@@ -490,7 +490,7 @@ fn a_larger_whole_refusal_replaces_the_published_whole_refusal() {
         smaller.starts_with("module needs 5 more;"),
         "a smaller later need keeps the larger one: {smaller}"
     );
-    assert_eq!(engine.plan.active_slot_count(), 0);
+    assert_eq!(engine.publish.plan.active_slot_count(), 0);
 }
 
 /// PA-5 I1: a later prefix record replaces an earlier whole-refusal record
@@ -592,26 +592,26 @@ fn a_later_provider_prefix_replaces_the_earlier_whole_refusal() {
             AdmissionScope::Shared,
             false,
         );
-        engine.plan = plan;
-        engine.pinned = pins;
-        engine.modules = modules;
+        engine.publish.plan = plan;
+        engine.publish.pinned = pins;
+        engine.publish.modules = modules;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         engine.publish_current_capture_facts().unwrap();
     };
     let mut engine = Engine::empty();
     // Crowded: the heuristic provider is refused whole.
     publish(&mut engine, &[filler.clone(), provider_scan(false)]);
-    assert_eq!(engine.plan.slots.len(), filled, "only the filler attached");
+    assert_eq!(engine.publish.plan.slots.len(), filled, "only the filler attached");
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let whole = &engine.discovery.modules_skipped[0];
+    let whole = &engine.publish.discovery.modules_skipped[0];
     assert_eq!(whole.name, OVERLAY_PATH);
     assert_eq!(
         plan::whole_refusal_needed_count(&whole.reason),
@@ -628,17 +628,17 @@ fn a_later_provider_prefix_replaces_the_earlier_whole_refusal() {
     // the prefix replaces the stale whole refusal in capture history.
     publish(&mut engine, &[filler.clone(), provider_scan(true)]);
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         filled + 100,
         "the prefix attached beside the filler"
     );
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
-    let prefix = &engine.discovery.modules_skipped[0];
+    let prefix = &engine.publish.discovery.modules_skipped[0];
     assert_eq!(prefix.name, OVERLAY_PATH);
     assert!(
         prefix.reason.contains("100 of 150 endpoints attached")
@@ -650,15 +650,15 @@ fn a_later_provider_prefix_replaces_the_earlier_whole_refusal() {
     // the prefix as the capture's record.
     publish(&mut engine, &[filler.clone(), provider_scan(false)]);
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "{:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
     assert!(
-        plan::is_provider_prefix(&engine.discovery.modules_skipped[0].reason),
+        plan::is_provider_prefix(&engine.publish.discovery.modules_skipped[0].reason),
         "a whole refusal never replaces a prefix: {}",
-        engine.discovery.modules_skipped[0].reason
+        engine.publish.discovery.modules_skipped[0].reason
     );
 }
 

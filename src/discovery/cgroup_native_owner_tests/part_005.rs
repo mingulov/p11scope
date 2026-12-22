@@ -730,7 +730,7 @@ fn cgroup_native_owner_activation_precedes_refresh_in_one_transaction() {
     scene
         .coordinator
         .engine
-        .module_hints
+        .inputs.module_hints
         .push(provider_b.clone());
     let second_child = scene.spawn_second_child_with_provider("ready-b", &provider_b);
     let (second_caller, second_pid, _) =

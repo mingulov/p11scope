@@ -186,7 +186,7 @@
         );
         no_cgroup_io(&io);
         drop(full_path);
-        engine.views[0] = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        engine.view_table.views[0] = ProcessView::open(ProcessViewId(0), pid).unwrap();
         assert!(service(&mut engine, &mut io).is_empty());
         assert!(
             !engine.trace.trace_seeds.contains_key(&id),
@@ -194,7 +194,7 @@
         );
         assert!(io.proof.usage().0 <= 1);
         no_cgroup_io(&io);
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine.release_view_id(ProcessViewId(0));
         assert_eq!(io.proof.usage(), (0, 0));
         assert_eq!(io.proof.test_pending_times(pid), None);
@@ -299,7 +299,7 @@
             let guard =
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
             children.0.push(guard);
         }

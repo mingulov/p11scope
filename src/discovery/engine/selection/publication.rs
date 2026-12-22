@@ -148,13 +148,13 @@ impl Engine {
         &self,
     ) -> StartPublicationSnapshot {
         StartPublicationSnapshot {
-            plan: self.plan.clone(),
-            pinned: self.pinned.clone(),
-            discovery: self.discovery.clone(),
-            modules: self.modules.clone(),
-            corroboration: self.counters.corroboration.clone(),
-            manifest_fallbacks: self.counters.manifest_fallbacks.clone(),
-            views: self.views.iter().map(ProcessView::id).collect(),
+            plan: self.publish.plan.clone(),
+            pinned: self.publish.pinned.clone(),
+            discovery: self.publish.discovery.clone(),
+            modules: self.publish.modules.clone(),
+            corroboration: self.publish.counters.corroboration.clone(),
+            manifest_fallbacks: self.publish.counters.manifest_fallbacks.clone(),
+            views: self.view_table.views.iter().map(ProcessView::id).collect(),
             next_selection_binding_id: self.selection.next_selection_binding_id,
             selection_bindings: self.selection.selection_bindings.clone(),
             selection_claims: self.selection.selection_claims.clone(),
@@ -165,10 +165,10 @@ impl Engine {
     pub(in crate::discovery::engine) fn begin_start_capture_attempt(
         &mut self,
     ) -> Result<StartPublicationSnapshot> {
-        self.capture_facts.begin_stage()?;
+        self.publish.capture_facts.begin_stage()?;
         let snapshot = self.start_publication_snapshot();
         if let Err(error) = self.publish_current_capture_facts() {
-            self.capture_facts.rollback_stage();
+            self.publish.capture_facts.rollback_stage();
             return Err(error);
         }
         self.selection.next_selection_binding_id = Some(1);
@@ -185,7 +185,8 @@ impl Engine {
         &mut self,
         snapshot: StartPublicationSnapshot,
     ) {
-        let retained_views: BTreeSet<_> = self.views.iter().map(ProcessView::id).collect();
+        let retained_views: BTreeSet<_> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         let removed_views: BTreeSet<_> = snapshot
             .views
             .difference(&retained_views)
@@ -226,16 +227,20 @@ impl Engine {
         plan.retire_unpinned_targets(&pinned, plan.slots.len());
         record_object_skips(
             &mut plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
 
-        self.plan = plan;
-        self.pinned = pinned;
-        self.modules = modules;
+        self.publish.plan = plan;
+        self.publish.pinned = pinned;
+        self.publish.modules = modules;
         self.refresh_held_view_ids();
-        self.counters.corroboration = snapshot.corroboration;
-        self.counters.manifest_fallbacks = snapshot.manifest_fallbacks;
+        self.publish.counters.corroboration = snapshot.corroboration;
+        self.publish.counters.manifest_fallbacks = snapshot.manifest_fallbacks;
         // A restored snapshot bypasses the rebuild: committed state is no
         // longer provably what a rebuild produces.
         self.publish.note_plan_moved();
@@ -251,29 +256,30 @@ impl Engine {
             .selection_tables
             .retain(|table, _| !removed_views.contains(&table.view));
         if removed_views.is_empty() {
-            self.discovery = snapshot.discovery;
-        } else if self.capture_facts.history.modules.is_empty()
-            && self.capture_facts.history.decoded.is_empty()
+            self.publish.discovery = snapshot.discovery;
+        } else if self.publish.capture_facts.history.modules.is_empty()
+            && self.publish.capture_facts.history.decoded.is_empty()
         {
             let (discovery, pin_gaps) = discovery_evidence(
-                &self.plan,
-                &self.pinned,
-                &self.counters,
+                &self.publish.plan,
+                &self.publish.pinned,
+                &self.publish.counters,
                 self.prearm_watch.watches(),
                 self.learn.notes(),
             );
-            self.discovery = discovery;
+            self.publish.discovery = discovery;
             for gap in pin_gaps {
                 if let Some(provenance) = gap.provenance {
-                    self.capture_facts.record_pin_omission(
-                        &self.plan,
+                    self.publish.capture_facts.record_pin_omission(
+                        &self.publish.plan,
                         provenance,
                         &gap.skip,
                         gap.slot_baseline,
                         gap.dropped_slot,
                     );
                 }
-                self.capture_facts
+                self.publish
+                    .capture_facts
                     .visible_history_mut()
                     .losses
                     .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
@@ -348,9 +354,9 @@ impl Engine {
                 })
                 .collect();
         let broad_admit = self.selection.broad_admit;
-        let inventory_plan = self.plan.rebuild_from_sources_broad(
+        let inventory_plan = self.publish.plan.rebuild_from_sources_broad(
             &cleaned_modules,
-            &self.manifests,
+            &self.inputs.manifests,
             &cleaned_pins,
             broad_admit,
         );
@@ -413,7 +419,7 @@ impl Engine {
         }
         let retired = candidate
             .plan
-            .retire_unpinned_targets(&cleaned_pins, self.plan.slots.len());
+            .retire_unpinned_targets(&cleaned_pins, self.publish.plan.slots.len());
         let detach_retired_start = crate::attach::monotonic_ns();
         let detach_retired_outcome = session.detach_slots(&retired);
         self.sync_physical_gap(session);
@@ -455,8 +461,12 @@ impl Engine {
         hook_ts_ns: u64,
     ) -> Result<(PinnedObjects, Vec<Skipped>)> {
         #[cfg(test)]
-        crate::first_use_probe::publication_validated(&self.views[position], lowered, hook_ts_ns);
-        let view = &self.views[position];
+        crate::first_use_probe::publication_validated(
+            &self.view_table.views[position],
+            lowered,
+            hook_ts_ns,
+        );
+        let view = &self.view_table.views[position];
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(
             view,
@@ -537,10 +547,11 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
-        let mut candidate_pins = self.pinned.clone();
+        let mut candidate_pins = self.publish.pinned.clone();
         let mut skipped = pin_skips;
         skipped.extend(candidate_pins.absorb(pins));
         let mut raw_modules: Vec<_> = self
+            .publish
             .modules
             .iter()
             .map(|module| module.scanned.clone())
@@ -548,7 +559,7 @@ impl Engine {
         let observed_module = lowered.clone();
         self.note_scan_observed(
             lowered.view,
-            self.views[position].view_admission(),
+            self.view_table.views[position].view_admission(),
             std::slice::from_ref(&lowered),
         );
         self.merge_tables_marked(&mut raw_modules, lowered);
@@ -556,7 +567,7 @@ impl Engine {
         // carried views ride through it. The choke authorizes the former
         // and denies the latter (spec §3). No normalize runs here: the
         // rebuild snapshots its riding carriers itself.
-        let observed_view = self.views[position].id();
+        let observed_view = self.view_table.views[position].id();
         let fresh = BTreeSet::from([observed_view]);
         let mut candidate = match self.live_candidate_with_events(
             candidate_pins,
@@ -576,7 +587,7 @@ impl Engine {
                 ));
             }
         };
-        candidate.views.insert(self.views[position].id());
+        candidate.views.insert(self.view_table.views[position].id());
         let observed = candidate_timing_keys(&candidate, std::slice::from_ref(&observed_module));
         self.observe_causal_timing(&observed, hook_ts_ns);
         let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])

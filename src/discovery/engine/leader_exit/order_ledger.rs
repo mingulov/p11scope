@@ -166,7 +166,7 @@ impl Engine {
         let pid = |record: &DiscoveryRecord| (record.pid_tgid >> 32) as u32;
         let mut waiting: BTreeSet<u32> = in_hand
             .iter()
-            .chain(&self.pending_discovery_records)
+            .chain(&self.intake.pending_discovery_records)
             .map(|queued| pid(&queued.record))
             .collect();
         if let Some(batch) = self.terminal.batch() {

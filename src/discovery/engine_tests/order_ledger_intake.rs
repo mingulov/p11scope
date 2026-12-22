@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn order_ledger_intake_site_a_frame_charges_its_pulls() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     session.dequeues = (0..5u32)
@@ -36,7 +36,7 @@ fn order_ledger_intake_site_a_frame_charges_its_pulls() {
 #[test]
 fn order_ledger_intake_quiesced_apply_charges_staged_transfers() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     session.dequeues = (0..4u32)
@@ -75,7 +75,7 @@ fn order_ledger_intake_quiesced_apply_charges_staged_transfers() {
 #[test]
 fn order_ledger_intake_backlog_fresh_pull_charges() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     session.dequeues = (0..3u32)
@@ -103,10 +103,11 @@ fn order_ledger_intake_backlog_fresh_pull_charges() {
 #[test]
 fn order_ledger_intake_backlog_pending_replay_charges_nothing_new() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..2u32 {
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exec_record_for(FAKE_PID_FLOOR + offset),
@@ -134,7 +135,7 @@ fn order_ledger_intake_backlog_pending_replay_charges_nothing_new() {
 #[test]
 fn order_ledger_intake_install_charges_fresh_records() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let journal_owner = LoaderContextId::from_case_id(251);
     engine
         .open_terminal_journal(journal_owner, Vec::new())
@@ -166,14 +167,14 @@ fn order_ledger_intake_install_charges_fresh_records() {
 #[test]
 fn order_ledger_intake_unvalidated_drop_charges() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.account_unvalidated_discovery(3);
     assert_eq!(
         engine.leader_exit.order.received, 3,
         "unvalidated drops charge exactly their count"
     );
     assert_eq!(
-        engine.discovery_truncated, 3,
+        engine.intake.discovery_truncated, 3,
         "the truncation account still moves"
     );
 }
@@ -183,7 +184,7 @@ fn order_ledger_intake_unvalidated_drop_charges() {
 #[test]
 fn order_ledger_intake_collected_service_charges_its_batch() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     engine
@@ -207,7 +208,7 @@ fn order_ledger_intake_collected_service_charges_its_batch() {
 #[test]
 fn order_ledger_intake_promotion_drop_charges() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.note_dropped_discovery_intake(3, 1);
     assert_eq!(
         engine.leader_exit.order.received, 4,

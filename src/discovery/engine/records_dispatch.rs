@@ -93,6 +93,7 @@ impl Engine {
                             .expect("accepted refresh request");
                         refreshed_serial = Some(request.serial);
                         request.exec_binding = self
+                            .view_table
                             .views
                             .iter()
                             .find(|retained| retained.id() == view)
@@ -115,7 +116,9 @@ impl Engine {
                 // A matched EXEC may have killed this view's PID-bound static
                 // links. The refresh rearms them even when the rescan
                 // re-accepts the same targets; removal prunes the marker.
-                self.exec_rearm_views.insert(view, refreshed_serial);
+                self.view_table
+                    .exec_rearm_views
+                    .insert(view, refreshed_serial);
                 crate::attach::reexec_diagnostic::observe!(session, |diag| {
                     diag.serial(refreshed_serial);
                     let request = self.refresh_queue.get(&pid);
@@ -137,7 +140,7 @@ impl Engine {
             }
             (cause == RetirementCause::ExecRefresh).then_some(view)
         } else if record.kind == DISCOVERY_KIND_EXEC
-            && unmatched_exec_requests_refresh(&self.views, pid)
+            && unmatched_exec_requests_refresh(&self.view_table.views, pid)
         {
             // An exec replaces the image whose data broke the pass.
             self.newcomer.release_hold(pid);
@@ -413,7 +416,7 @@ impl Engine {
         self.note_discovery_held_high_water(records.len());
         if self.retire.barrier_pending() {
             // Re-park before H5 selects or rules out any pressure request.
-            self.pending_discovery_records.append(records);
+            self.intake.pending_discovery_records.append(records);
             closure.fail();
             return Ok(false);
         }
@@ -464,12 +467,14 @@ impl Engine {
             let mut batch = std::mem::take(records).into_iter();
             while let Some(queued) = batch.next() {
                 if !self.take_collected_finish_action() {
-                    self.pending_discovery_records
+                    self.intake
+                        .pending_discovery_records
                         .extend(std::iter::once(queued).chain(batch));
                     break;
                 }
                 if self.retire.barrier_pending() {
-                    self.pending_discovery_records
+                    self.intake
+                        .pending_discovery_records
                         .extend(std::iter::once(queued).chain(batch));
                     closure.fail();
                     break;
@@ -488,7 +493,8 @@ impl Engine {
                         .all(|rest| rest.terminal_owner.is_none())
                 {
                     self.note_frame_deferral();
-                    self.pending_discovery_records
+                    self.intake
+                        .pending_discovery_records
                         .extend(std::iter::once(queued).chain(batch));
                     break;
                 }
@@ -536,7 +542,8 @@ impl Engine {
                     }
                     if self.frame_work_exhausted() {
                         self.note_frame_deferral();
-                        self.pending_discovery_records
+                        self.intake
+                            .pending_discovery_records
                             .extend(std::iter::once(queued).chain(batch));
                         break;
                     }
@@ -576,8 +583,10 @@ impl Engine {
                                 // retry never reselects it; the episode
                                 // otherwise survives for that retry.
                                 self.pressure.rule_out(selection.pid);
-                                self.pending_discovery_records.extend(parked);
-                                self.pending_discovery_records.append(&mut diverted_fresh);
+                                self.intake.pending_discovery_records.extend(parked);
+                                self.intake
+                                    .pending_discovery_records
+                                    .append(&mut diverted_fresh);
                                 return Err(error);
                             }
                         }
@@ -586,7 +595,7 @@ impl Engine {
                         parked.len().saturating_add(diverted_fresh.len()),
                     );
                     if self.retire.barrier_pending() {
-                        self.pending_discovery_records.extend(parked);
+                        self.intake.pending_discovery_records.extend(parked);
                         self.pressure.park_head();
                         closure.fail();
                         break;
@@ -596,7 +605,7 @@ impl Engine {
                     // next frame can still service.
                     if self.frame_work_exhausted() {
                         self.note_frame_deferral();
-                        self.pending_discovery_records.extend(parked);
+                        self.intake.pending_discovery_records.extend(parked);
                         break;
                     }
                     if self.refresh_queue.len() < MAX_PENDING_REFRESH {
@@ -611,7 +620,7 @@ impl Engine {
                     // always re-parks, even with nothing selectable.
                     let protection = self.pressure_protection_for(&parked, &diverted_fresh);
                     if !clock_ok || self.pressure_select_next(&protection).is_some() {
-                        self.pending_discovery_records.extend(parked);
+                        self.intake.pending_discovery_records.extend(parked);
                         self.pressure.park_head();
                         break;
                     }
@@ -665,7 +674,9 @@ impl Engine {
             }
             // Diverted fresh records join the pending queue behind anything
             // the frame deferred: they are newer than every parked record.
-            self.pending_discovery_records.append(&mut diverted_fresh);
+            self.intake
+                .pending_discovery_records
+                .append(&mut diverted_fresh);
             self.settle_deferred_loader_mismatches(deferred_mismatches, &exec_refresh_views);
             if self.retire.barrier_pending() {
                 closure.fail();
@@ -743,7 +754,11 @@ impl Engine {
                     self.retire.intend(view, cause);
                     continue;
                 }
-                let Some(retained) = self.views.iter().find(|candidate| candidate.id() == view)
+                let Some(retained) = self
+                    .view_table
+                    .views
+                    .iter()
+                    .find(|candidate| candidate.id() == view)
                 else {
                     self.retire.settle_intent(view);
                     // Deferred reclamation: the intent was the reason this ID
@@ -754,10 +769,11 @@ impl Engine {
                     // intent — instead of leaking one per such event. A
                     // double release is a silent no-op.
                     let still_named = self
+                        .publish
                         .modules
                         .iter()
                         .any(|module| module.scanned.view == view)
-                        || self.pinned.view_claims(view).is_some();
+                        || self.publish.pinned.view_claims(view).is_some();
                     if !still_named {
                         self.release_view_id(view);
                     }
@@ -789,6 +805,7 @@ impl Engine {
                 // path; unrelated views remain eligible for retirement.
                 if cause == RetirementCause::ExecRefresh
                     && self
+                        .intake
                         .pending_discovery_records
                         .iter()
                         .any(|queued| (queued.record.pid_tgid >> 32) as u32 == retained.pid())
@@ -833,8 +850,8 @@ impl Engine {
                 if let Some(persistent) = self.retire.intent(view) {
                     cause = cause.merge(persistent);
                 }
-                named_generation_lost |=
-                    cause == RetirementCause::GenerationLost && matches!(self.scope, Scope::Pid(_));
+                named_generation_lost |= cause == RetirementCause::GenerationLost
+                    && matches!(self.inputs.scope, Scope::Pid(_));
                 changed |= retirement_changed;
                 if !complete {
                     continue;
@@ -861,17 +878,19 @@ impl Engine {
                 // provider under a fresh ID, so a second full slot set is
                 // allocated for targets that already have one.
                 let ended = if cause == RetirementCause::ExpectedRemoval
-                    && matches!(self.scope, Scope::Pid(pid) if pid == retained_pid)
+                    && matches!(self.inputs.scope, Scope::Pid(pid) if pid == retained_pid)
                     && self.retire.ended().is_none()
                 {
                     let slots: Vec<_> = self
+                        .publish
                         .plan
                         .slots
                         .iter()
                         .filter(|slot| session.has_slot_link(slot.index))
                         .cloned()
                         .collect();
-                    self.views
+                    self.view_table
+                        .views
                         .iter()
                         .find(|owner| owner.id() == view)
                         .and_then(|owner| session.prepare_ended_pid_retirement(owner, &slots))
@@ -885,8 +904,13 @@ impl Engine {
                 if cause == RetirementCause::ExpectedRemoval {
                     self.close_cgroup_admission_at_removal(view);
                     self.settle_leader_exits_at_removal([view]);
-                    if let Some(index) = self.views.iter().position(|owner| owner.id() == view) {
-                        let owner = self.views.remove(index);
+                    if let Some(index) = self
+                        .view_table
+                        .views
+                        .iter()
+                        .position(|owner| owner.id() == view)
+                    {
+                        let owner = self.view_table.views.remove(index);
                         self.settle_exit_rescan_at_removal(&owner);
                         // Ready ExpectedRemoval: every scanned mapper
                         // exited or provably left the scope — the pin
@@ -900,7 +924,7 @@ impl Engine {
                         }
                         self.release_view_id(view);
                     }
-                    self.scan_inputs.remove(&view);
+                    self.view_table.scan_inputs.remove(&view);
                     self.arm_expected_target_exit(view);
                 }
                 conservative_replay_attempted = false;
@@ -914,7 +938,7 @@ impl Engine {
         self.finalize_expected_target_exit();
         if named_generation_lost {
             let witness = self
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .find(|skip| {

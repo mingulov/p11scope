@@ -64,6 +64,7 @@ impl Engine {
         let passes_before = self.pressure.passes();
         let staged_before = session.staged_discovery_len();
         let retained_before = self
+            .intake
             .pending_discovery_records
             .len()
             .saturating_add(staged_before);
@@ -77,7 +78,7 @@ impl Engine {
         // plus fresh room. Nothing to do is a quiet outcome, not work.
         if !fresh_was_blocked
             && !self.pressure.head_parked()
-            && self.pending_discovery_records.is_empty()
+            && self.intake.pending_discovery_records.is_empty()
             && staged_before == 0
         {
             return Ok(BacklogOutcome {
@@ -92,7 +93,8 @@ impl Engine {
         // a fresh pull (staged transfers plus new ring reads, neither
         // charged before) charges here.
         let mut fresh_records = 0usize;
-        let queued: Vec<QueuedDiscoveryRecord> = if self.pending_discovery_records.is_empty() {
+        let queued: Vec<QueuedDiscoveryRecord> = if self.intake.pending_discovery_records.is_empty()
+        {
             // Staged transfers plus fresh room: staged pops move their
             // permits without reserving, and only fresh ring reads
             // consume the shared allowance. A latch-only pass pulls
@@ -133,10 +135,14 @@ impl Engine {
                 .collect()
         } else {
             let take = self
+                .intake
                 .pending_discovery_records
                 .len()
                 .min(LIVE_DISCOVERY_DRAIN_QUANTUM);
-            self.pending_discovery_records.drain(..take).collect()
+            self.intake
+                .pending_discovery_records
+                .drain(..take)
+                .collect()
         };
         self.charge_discovery_drain(fresh_records, malformed);
         self.retire_exit_order_at_ring_proof(session, &queued);
@@ -144,7 +150,7 @@ impl Engine {
         // a pause stop, and no stale pause-held set survives into it.
         self.frame.release_held_records();
         self.record_malformed_discovery(malformed);
-        let rest_len = self.pending_discovery_records.len();
+        let rest_len = self.intake.pending_discovery_records.len();
         let mut queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session))
         {
             Ok(records) => records,
@@ -155,7 +161,8 @@ impl Engine {
                 return Err(error);
             }
         };
-        let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
+        let retained_pids: BTreeSet<_> =
+            self.view_table.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
         // hg#2: seed the full in-hand vec before the extraction below
@@ -210,7 +217,7 @@ impl Engine {
             // waits for the next one instead of running a second pass.
             queued.extend(deferred_exits);
             if self.pressure.head_parked() || self.frame.is_deferred() {
-                self.pending_discovery_records.extend(queued);
+                self.intake.pending_discovery_records.extend(queued);
             } else {
                 front_inserted = queued.len();
                 self.prepend_pending_records(queued);
@@ -235,10 +242,11 @@ impl Engine {
         if self.pressure.head_parked() || self.frame.is_deferred() || self.retire.barrier_pending()
         {
             let mut held = self
+                .intake
                 .pending_discovery_records
                 .split_off(rest_len.saturating_add(front_inserted));
-            held.extend(std::mem::take(&mut self.pending_discovery_records));
-            self.pending_discovery_records = held;
+            held.extend(std::mem::take(&mut self.intake.pending_discovery_records));
+            self.intake.pending_discovery_records = held;
         }
         // Publish exactly like a frame batch: an accepted plan change
         // resyncs consumers synchronously; a quiet pass only bumps the
@@ -251,6 +259,7 @@ impl Engine {
         // or pull shed back whole shrinks nothing and acquires nothing
         // settled, so it correctly reports no progress.
         let retained_after = self
+            .intake
             .pending_discovery_records
             .len()
             .saturating_add(session.staged_discovery_len());

@@ -464,10 +464,10 @@ fn exec_rearm_pid_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
     let (fixture, view, library) = loaded_tabled_provider();
     let pid = view.pid();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.module_hints = vec![library];
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.inputs.module_hints = vec![library];
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.dynamic_attach_reports_added = true;
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
@@ -476,10 +476,10 @@ fn exec_rearm_pid_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
     assert!(
         outcome.required_complete,
         "the initial tick must complete: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "the real scan must attach static targets to rearm"
     );
     assert_eq!(
@@ -520,18 +520,18 @@ fn exec_rearm_global_twin_route(
     let peer_view = ProcessView::open(ProcessViewId(1), pid1).unwrap();
     let (cgroup_engine, scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
-    engine.scope = if system {
+    engine.inputs.scope = if system {
         // Only the two retained, explicitly requested views are rescanned;
         // the system enumeration cannot admit unrelated host processes.
         engine.turnover.max_scan_pids = 0;
         Scope::System
     } else {
-        cgroup_engine.scope
+        cgroup_engine.inputs.scope
     };
-    engine.view_ids.next_view_id = 2;
-    engine.module_hints = vec![library0, library1];
-    engine.views.push(view);
-    engine.views.push(peer_view);
+    engine.view_table.next_view_id = 2;
+    engine.inputs.module_hints = vec![library0, library1];
+    engine.view_table.views.push(view);
+    engine.view_table.views.push(peer_view);
     engine.seed_initial_cgroup_views();
     let mut session = ScriptedSession::default();
     session.dynamic_attach_reports_added = true;
@@ -542,10 +542,10 @@ fn exec_rearm_global_twin_route(
     assert!(
         outcome.required_complete,
         "the initial cgroup tick must complete: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "the real scan must attach static targets to rearm"
     );
     assert_eq!(
@@ -575,11 +575,11 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
     let peer_view = ProcessView::open(ProcessViewId(1), pid1).unwrap();
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
-    engine.scope = cgroup_engine.scope;
-    engine.view_ids.next_view_id = 2;
-    engine.module_hints = vec![library0, library1];
-    engine.views.push(view);
-    engine.views.push(peer_view);
+    engine.inputs.scope = cgroup_engine.inputs.scope;
+    engine.view_table.next_view_id = 2;
+    engine.inputs.module_hints = vec![library0, library1];
+    engine.view_table.views.push(view);
+    engine.view_table.views.push(peer_view);
     engine.seed_initial_cgroup_views();
     let mut session = ScriptedSession::default();
     session.dynamic_attach_reports_added = true;
@@ -592,18 +592,18 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
         engine.loader_registry.ids_for_view(ProcessViewId(0)).len(),
         1,
         "the setup tick arms the first provider loader past the expired preset: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.loader_registry.ids_for_view(ProcessViewId(1)).len(),
         1,
         "the setup tick arms the sibling provider loader past the expired preset: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         outcome.required_complete,
         "the setup tick must complete: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -618,27 +618,27 @@ fn automatic_exec_global_links_survive_caller_exec() {
         for shared in [false, true] {
             let (_fixture, mut engine, mut session, _scope_dir) =
                 exec_rearm_global_twin_route(system, shared);
-            let pid = engine.views[0].pid();
-            let view = engine.views[0].id();
-            let original = engine.views[0].view_admission();
-            let sibling = engine.views[1].view_admission();
+            let pid = engine.view_table.views[0].pid();
+            let view = engine.view_table.views[0].id();
+            let original = engine.view_table.views[0].view_admission();
+            let sibling = engine.view_table.views[1].view_admission();
             let context = engine.loader_registry.ids_for_view(view)[0];
             let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
-            let slots = engine.plan.slots.clone();
-            let registered = engine.capture_facts.module_keys.clone();
-            let modules = engine.capture_facts.history.modules.clone();
-            let decoded = engine.capture_facts.history.decoded.clone();
+            let slots = engine.publish.plan.slots.clone();
+            let registered = engine.publish.capture_facts.module_keys.clone();
+            let modules = engine.publish.capture_facts.history.modules.clone();
+            let decoded = engine.publish.capture_facts.history.decoded.clone();
             let attaches: usize = session.attached_slots.iter().sum();
             assert!(!slots.is_empty());
-            assert!(slots.iter().all(|slot| engine.plan.is_active(slot.index)));
+            assert!(slots.iter().all(|slot| engine.publish.plan.is_active(slot.index)));
             let first_objects: BTreeSet<_> = engine
-                .modules
+                .publish.modules
                 .iter()
                 .filter(|module| module.scanned.view == view)
                 .map(|module| module.object)
                 .collect();
             let sibling_objects: BTreeSet<_> = engine
-                .modules
+                .publish.modules
                 .iter()
                 .filter(|module| module.scanned.view == ProcessViewId(1))
                 .map(|module| module.object)
@@ -656,18 +656,18 @@ fn automatic_exec_global_links_survive_caller_exec() {
             assert!(
                 session.detached_slot_indices.iter().all(Vec::is_empty),
                 "{} shared={shared}: unchanged global links detach: {:?}",
-                engine.scope.kind(),
+                engine.inputs.scope.kind(),
                 session.detached_slot_indices
             );
             assert!(session.replaced_slot_indices.iter().all(Vec::is_empty));
             assert_eq!(session.attached_slots.iter().sum::<usize>(), attaches);
-            assert_eq!(engine.plan.slots, slots);
-            assert!(slots.iter().all(|slot| engine.plan.is_active(slot.index)));
-            assert_eq!(engine.capture_facts.module_keys, registered);
-            assert_eq!(engine.capture_facts.history.modules, modules);
-            assert_eq!(engine.capture_facts.history.decoded, decoded);
-            assert!(original.same_allocation(&engine.views[0].view_admission()));
-            assert!(sibling.same_allocation(&engine.views[1].view_admission()));
+            assert_eq!(engine.publish.plan.slots, slots);
+            assert!(slots.iter().all(|slot| engine.publish.plan.is_active(slot.index)));
+            assert_eq!(engine.publish.capture_facts.module_keys, registered);
+            assert_eq!(engine.publish.capture_facts.history.modules, modules);
+            assert_eq!(engine.publish.capture_facts.history.decoded, decoded);
+            assert!(original.same_allocation(&engine.view_table.views[0].view_admission()));
+            assert!(sibling.same_allocation(&engine.view_table.views[1].view_admission()));
             assert_ne!(engine.loader_registry.ids_for_view(view), [context]);
             assert_eq!(
                 engine.loader_registry.ids_for_view(ProcessViewId(1)),
@@ -696,7 +696,7 @@ fn automatic_exec_global_links_survive_caller_exec() {
                     binding.abi,
                 ));
             }
-            assert!(!engine.exec_rearm_views.contains_key(&view));
+            assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
             assert!(!engine.refresh_queue.contains_key(&pid));
             let scans = engine.turnover.deep_scans;
             apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
@@ -714,22 +714,22 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
     for system in [false, true] {
         let (mut fixture, mut engine, mut session, _scope_dir) =
             exec_rearm_global_twin_route(system, false);
-        let pid = engine.views[0].pid();
+        let pid = engine.view_table.views[0].pid();
         let caller_objects: BTreeSet<_> = engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == ProcessViewId(0))
             .map(|module| module.object)
             .collect();
         let old: BTreeSet<_> = engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| caller_objects.contains(&slot.object))
             .map(|slot| slot.index)
             .collect();
         let sibling_slots: BTreeSet<_> = engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| !caller_objects.contains(&slot.object))
@@ -737,15 +737,15 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
             .collect();
         assert!(!old.is_empty() && !sibling_slots.is_empty());
         let attaches: usize = session.attached_slots.iter().sum();
-        let original = engine.views[0].view_admission();
-        let decoded = engine.capture_facts.history.decoded.clone();
+        let original = engine.view_table.views[0].view_admission();
+        let decoded = engine.publish.capture_facts.history.decoded.clone();
         let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
 
         // The child really unmaps its provider and maps another held file.
         // The ordinary new/retire delta replaces its physical targets;
         // the global exec exemption must not retain a changed plan.
         let replacement = fixture.replace_mapped_provider();
-        engine.module_hints.push(replacement.clone());
+        engine.inputs.module_hints.push(replacement.clone());
         let outcome =
             apply_ordinary_batch(&mut engine, &mut session, vec![exec_record_for(pid)]).unwrap();
         assert!(outcome.required_complete);
@@ -763,38 +763,38 @@ fn automatic_exec_global_changed_plan_replaces_only_changed_targets() {
             .collect();
         assert_eq!(detached, old);
         assert!(replaced.is_empty(), "no unchanged target is force-replaced");
-        assert!(old.iter().all(|index| !engine.plan.is_active(*index)));
+        assert!(old.iter().all(|index| !engine.publish.plan.is_active(*index)));
         assert!(
             sibling_slots
                 .iter()
-                .all(|index| engine.plan.is_active(*index))
+                .all(|index| engine.publish.plan.is_active(*index))
         );
         let objects: BTreeSet<_> = engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.path == replacement.display().to_string())
             .map(|module| module.object)
             .collect();
         assert!(!objects.is_empty());
         let new: Vec<_> = engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| objects.contains(&slot.object))
             .collect();
         assert!(!new.is_empty());
-        assert!(new.iter().all(|slot| engine.plan.is_active(slot.index)));
+        assert!(new.iter().all(|slot| engine.publish.plan.is_active(slot.index)));
         assert_eq!(
             session.attached_slots.iter().sum::<usize>() - attaches,
             new.len()
         );
-        assert!(original.same_allocation(&engine.views[0].view_admission()));
+        assert!(original.same_allocation(&engine.view_table.views[0].view_admission()));
         assert_eq!(
             engine.loader_registry.ids_for_view(ProcessViewId(1)),
             [sibling_context]
         );
-        assert!(engine.capture_facts.history.decoded.is_superset(&decoded));
-        assert!(!engine.exec_rearm_views.contains_key(&ProcessViewId(0)));
+        assert!(engine.publish.capture_facts.history.decoded.is_superset(&decoded));
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&ProcessViewId(0)));
         assert!(!engine.refresh_queue.contains_key(&pid));
     }
 }
@@ -804,27 +804,27 @@ fn automatic_exec_global_aborted_refresh_retries_and_settles() {
     for system in [false, true] {
         let (_fixture, mut engine, mut session, _scope_dir) =
             exec_rearm_global_twin_route(system, true);
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
-        let slots = engine.plan.slots.clone();
-        let modules = engine.capture_facts.history.modules.clone();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
+        let slots = engine.publish.plan.slots.clone();
+        let modules = engine.publish.capture_facts.history.modules.clone();
         let sibling_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
         let preflights = session.preflight_targets.borrow().len();
         session.refuse_preflights([false, true]);
         apply_ordinary_batch(&mut engine, &mut session, vec![exec_record_for(pid)]).unwrap();
         assert_eq!(session.preflight_targets.borrow().len(), preflights + 2);
-        assert!(engine.exec_rearm_views.contains_key(&view));
+        assert!(engine.view_table.exec_rearm_views.contains_key(&view));
         let request = engine.refresh_queue[&pid].clone();
         assert_eq!(request.owner, Some(view));
         assert!(session.detached_slot_indices.iter().all(Vec::is_empty));
 
         let retry = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert!(retry.required_complete);
-        assert!(!engine.exec_rearm_views.contains_key(&view));
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
         assert!(!engine.refresh_queue.contains_key(&pid));
-        assert_eq!(engine.plan.slots, slots);
-        assert!(slots.iter().all(|slot| engine.plan.is_active(slot.index)));
-        assert_eq!(engine.capture_facts.history.modules, modules);
+        assert_eq!(engine.publish.plan.slots, slots);
+        assert!(slots.iter().all(|slot| engine.publish.plan.is_active(slot.index)));
+        assert_eq!(engine.publish.capture_facts.history.modules, modules);
         assert_eq!(
             engine.loader_registry.ids_for_view(ProcessViewId(1)),
             [sibling_context]
@@ -837,13 +837,13 @@ fn automatic_exec_global_aborted_refresh_retries_and_settles() {
             apply_ordinary_batch(&mut engine, &mut session, vec![exec_record_for(pid)]).unwrap();
         assert!(repeated.required_complete);
         assert_ne!(engine.loader_registry.ids_for_view(view), refreshed);
-        assert!(!engine.exec_rearm_views.contains_key(&view));
+        assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
         assert!(!engine.refresh_queue.contains_key(&pid));
         let scans = engine.turnover.deep_scans;
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert_eq!(engine.turnover.deep_scans, scans);
         assert!(session.detached_slot_indices.iter().all(Vec::is_empty));
         assert!(session.replaced_slot_indices.iter().all(Vec::is_empty));
-        assert_eq!(engine.plan.slots, slots);
+        assert_eq!(engine.publish.plan.slots, slots);
     }
 }

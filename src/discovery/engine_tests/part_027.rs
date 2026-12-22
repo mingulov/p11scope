@@ -182,9 +182,9 @@ fn initial_export_route_from_seed(
         "C_GetInterface".into(),
     ];
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     let candidate = engine
         .live_candidate(pins, vec![module], Vec::new())
         .unwrap();
@@ -218,7 +218,7 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
     let (fixture, mut engine, mut session) =
         initial_export_route_from_seed(loaded_seed_provider_with_seed_table(false, false));
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "the seed route binds the provider"
     );
     session.dynamic_attach_reports_added = true;
@@ -233,8 +233,8 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
     // provider and seeds it (probe: seeds 0 -> 1, scans 0 -> 1); the
     // drain then retires the deferred scan, leaving seeds == 1.
     // (`announced_count = 0` in place seeds nothing, so the drain stays.)
-    assert_eq!(engine.views.len(), 1, "the route opens one view");
-    let pid = engine.views[0].pid();
+    assert_eq!(engine.view_table.views.len(), 1, "the route opens one view");
+    let pid = engine.view_table.views[0].pid();
     session.counters.loader_hits = 2;
     let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
     let spec = engine
@@ -246,7 +246,7 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
     let mapping = spec.mapping.as_ref().unwrap();
     let mut record = loader_record_for(context, pid);
     record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
-    record.hook_ts_ns = engine.views[0].admitted_ns();
+    record.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     let mut pending_views = PendingViewRetirements::new();
     engine.update_counter_snapshot(&session).unwrap();
     record.announced_count = 1;
@@ -266,7 +266,7 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
         .unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the binding scan seeds the provider"
     );
@@ -280,23 +280,23 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
         "the drain retires the deferred scan"
     );
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the seed survives the drain"
     );
     assert_eq!(
-        engine.modules[0].scanned.view,
-        engine.views[0].id(),
+        engine.publish.modules[0].scanned.view,
+        engine.view_table.views[0].id(),
         "the rescan merges into the seed view's module"
     );
     // The plain fixture decodes no table; the E-tests flip tables[0],
     // so stand one in when the scan left none (the flip, never the
     // fixture's decode, is under test).
-    if engine.modules[0].scanned.tables.is_empty() {
-        let object = engine.modules[0].object;
-        let key = engine.modules[0].scanned.key;
-        let path = engine.modules[0].scanned.path.clone();
-        engine.modules[0].scanned.tables.push(ScannedTable {
+    if engine.publish.modules[0].scanned.tables.is_empty() {
+        let object = engine.publish.modules[0].object;
+        let key = engine.publish.modules[0].scanned.key;
+        let path = engine.publish.modules[0].scanned.path.clone();
+        engine.publish.modules[0].scanned.tables.push(ScannedTable {
             version: (2, 40),
             walk: "full",
             entries: vec![ScannedEntry {
@@ -313,8 +313,8 @@ fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession
             manifest_supported: false,
             extension_impossible: false,
         });
-        engine.modules[0].entry_objects.push(vec![object]);
-        engine.modules[0].forward_verified.push(vec![false]);
+        engine.publish.modules[0].entry_objects.push(vec![object]);
+        engine.publish.modules[0].forward_verified.push(vec![false]);
     }
     (fixture, engine, session, pid)
 }
@@ -336,10 +336,10 @@ fn provenance_interface(name_class: &'static str) -> ScannedInterface {
 /// seed route binds the provider but reads no tables.
 fn provenance_static_slot(engine: &Engine, file_offset: u64) -> plan::Slot {
     plan::Slot {
-        index: engine.plan.slots.len() as u32,
+        index: engine.publish.plan.slots.len() as u32,
         descriptor_index: 1,
-        object: engine.modules[0].object,
-        object_path: engine.modules[0].scanned.path.clone(),
+        object: engine.publish.modules[0].object,
+        object_path: engine.publish.modules[0].scanned.path.clone(),
         file_offset,
         names: vec!["C_Sign".into()],
         aliased: false,
@@ -347,7 +347,7 @@ fn provenance_static_slot(engine: &Engine, file_offset: u64) -> plan::Slot {
         semantic_authorized: true,
         semantic_ambiguous: false,
         fork_safe: false,
-        module_ids: vec![engine.plan.modules[0].id],
+        module_ids: vec![engine.publish.plan.modules[0].id],
     }
 }
 
@@ -358,7 +358,7 @@ fn provenance_static_slot(engine: &Engine, file_offset: u64) -> plan::Slot {
 fn e1_owned_pending_seed_mapped_without_typed_table() {
     let (_fixture, engine, _session, pid) = seed_route_provenance_setup();
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the setup seeds exactly one object"
     );
@@ -367,7 +367,7 @@ fn e1_owned_pending_seed_mapped_without_typed_table() {
         "no loader scan may mask the seed exit"
     );
     assert!(
-        engine.modules.iter().all(|module| module
+        engine.publish.modules.iter().all(|module| module
             .scanned
             .tables
             .iter()
@@ -384,11 +384,11 @@ fn e1_owned_pending_seed_mapped_without_typed_table() {
 #[test]
 fn e2_owned_pending_static_slots_without_live_return() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let offset = engine.publish.plan.slots[0].file_offset.wrapping_add(0x1000);
     let slot = provenance_static_slot(&engine, offset);
-    engine.plan.slots.push(slot);
+    engine.publish.plan.slots.push(slot);
     assert!(
-        engine.modules.iter().all(|module| module
+        engine.publish.modules.iter().all(|module| module
             .scanned
             .tables
             .iter()
@@ -407,10 +407,10 @@ fn e2_owned_pending_static_slots_without_live_return() {
 #[test]
 fn e3_owned_pending_cleared_by_typed_live_return() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    engine.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
-    engine.modules[0].scanned.tables[0].live_return = true;
+    engine.publish.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
+    engine.publish.modules[0].scanned.tables[0].live_return = true;
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the seed is still placed: the live return clears it, not absorption"
     );
@@ -430,14 +430,14 @@ fn e4_owned_pending_live_return_in_other_view_only() {
     let other = ProcessView::open(ProcessViewId(32), std::process::id()).unwrap();
     let other_pid = other.pid();
     assert_ne!(other_pid, pid, "the twin view belongs to another pid");
-    engine.views.push(other);
-    let mut twin = engine.modules[0].clone();
+    engine.view_table.views.push(other);
+    let mut twin = engine.publish.modules[0].clone();
     twin.scanned.view = ProcessViewId(32);
     twin.scanned.interfaces = vec![provenance_interface("exact_standard")];
     twin.scanned.tables[0].live_return = true;
-    engine.modules.push(twin);
+    engine.publish.modules.push(twin);
     assert!(
-        engine.modules[0]
+        engine.publish.modules[0]
             .scanned
             .tables
             .iter()
@@ -458,8 +458,8 @@ fn e4_owned_pending_live_return_in_other_view_only() {
 #[test]
 fn e5_owned_pending_foreign_live_return_targets_seed_object() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let seed_object = engine.modules[0].object;
-    let mut foreign = engine.modules[0].clone();
+    let seed_object = engine.publish.modules[0].object;
+    let mut foreign = engine.publish.modules[0].clone();
     foreign.object = PinnedObjectId(seed_object.0.wrapping_add(4242));
     assert_ne!(foreign.object, seed_object);
     foreign.scanned.interfaces = vec![provenance_interface("exact_standard")];
@@ -469,14 +469,14 @@ fn e5_owned_pending_foreign_live_return_targets_seed_object() {
         foreign.entry_objects.push(Vec::new());
     }
     foreign.entry_objects[0] = vec![seed_object; foreign.scanned.tables[0].entries.len()];
-    engine.modules.push(foreign);
+    engine.publish.modules.push(foreign);
     // The foreign table's slot targets O, like a cross-object publication.
-    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let offset = engine.publish.plan.slots[0].file_offset.wrapping_add(0x1000);
     let mut slot = provenance_static_slot(&engine, offset);
     slot.module_ids = Vec::new();
-    engine.plan.slots.push(slot);
+    engine.publish.plan.slots.push(slot);
     assert!(
-        engine.modules[0]
+        engine.publish.modules[0]
             .scanned
             .tables
             .iter()
@@ -492,10 +492,10 @@ fn e5_owned_pending_foreign_live_return_targets_seed_object() {
 #[test]
 fn e6_owned_pending_opaque_only_live_return() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    engine.modules[0].scanned.interfaces = vec![provenance_interface("other")];
-    engine.modules[0].scanned.tables[0].live_return = true;
+    engine.publish.modules[0].scanned.interfaces = vec![provenance_interface("other")];
+    engine.publish.modules[0].scanned.tables[0].live_return = true;
     assert!(
-        table_has_only_opaque_interfaces(0, &engine.modules[0].scanned.interfaces),
+        table_has_only_opaque_interfaces(0, &engine.publish.modules[0].scanned.interfaces),
         "the test's own triple is opaque through the production helper"
     );
     assert!(engine.owned_publication_pending(pid));
@@ -508,14 +508,14 @@ fn e6_owned_pending_opaque_only_live_return() {
 #[test]
 fn e7_owned_pending_cleared_despite_retired_slots() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let offset = engine.publish.plan.slots[0].file_offset.wrapping_add(0x1000);
     let slot = provenance_static_slot(&engine, offset);
-    engine.plan.slots.push(slot);
-    engine.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
-    engine.modules[0].scanned.tables[0].live_return = true;
-    engine.plan.deactivate((engine.plan.slots.len() - 1) as u32);
+    engine.publish.plan.slots.push(slot);
+    engine.publish.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
+    engine.publish.modules[0].scanned.tables[0].live_return = true;
+    engine.publish.plan.deactivate((engine.publish.plan.slots.len() - 1) as u32);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "retiring the static slot leaves the seed placed"
     );
@@ -527,12 +527,12 @@ fn e7_owned_pending_cleared_despite_retired_slots() {
 #[test]
 fn e7b_owned_pending_retired_static_without_live_return() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
-    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let offset = engine.publish.plan.slots[0].file_offset.wrapping_add(0x1000);
     let slot = provenance_static_slot(&engine, offset);
-    engine.plan.slots.push(slot);
-    engine.plan.deactivate((engine.plan.slots.len() - 1) as u32);
+    engine.publish.plan.slots.push(slot);
+    engine.publish.plan.deactivate((engine.publish.plan.slots.len() - 1) as u32);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "retiring the static slot leaves the seed placed"
     );
@@ -546,25 +546,25 @@ fn e7b_owned_pending_retired_static_without_live_return() {
 fn e8_owned_pending_seed_absorbed_at_key() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "the setup admits only the seed slot"
     );
-    let seed = engine.plan.slots[0].clone();
+    let seed = engine.publish.plan.slots[0].clone();
     // A table slot arrives at the seed's own key, then the seed retires
     // into it: the rebuild's absorption, minus the rebuild.
     let mut absorbed = provenance_static_slot(&engine, seed.file_offset);
     absorbed.object = seed.object;
-    engine.plan.slots.push(absorbed);
-    engine.plan.deactivate(seed.index);
+    engine.publish.plan.slots.push(absorbed);
+    engine.publish.plan.deactivate(seed.index);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         0,
         "the seed is absorbed at its key"
     );
-    assert_eq!(engine.plan.slots.len(), 2, "both slots stay visible");
+    assert_eq!(engine.publish.plan.slots.len(), 2, "both slots stay visible");
     assert!(
-        engine.modules.iter().all(|module| module
+        engine.publish.modules.iter().all(|module| module
             .scanned
             .tables
             .iter()
@@ -584,7 +584,7 @@ fn e8_owned_pending_seed_absorbed_at_key() {
 fn e9_owned_pending_loader_scan_branch_unchanged() {
     // Engine A: the scan alone holds pending once the seed retires.
     let (_fixture, mut engine, _context, mut add, mut session) = armed_seed_route(2);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     let mut pending_views = PendingViewRetirements::new();
     engine.update_counter_snapshot(&session).unwrap();
     add.announced_count = 1;
@@ -604,19 +604,19 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
         .unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the binding scan seeds the provider"
     );
     assert!(engine.owned_publication_pending(pid));
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "the scan admits only the seed slot"
     );
-    engine.plan.deactivate(0);
+    engine.publish.plan.deactivate(0);
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         0,
         "retirement closes the seed exit"
     );
@@ -627,7 +627,7 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
     );
     // Engine B: draining the scan closes only the scan exit.
     let (_fixture, mut engine, _context, mut add, mut session) = armed_seed_route(2);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     let mut pending_views = PendingViewRetirements::new();
     engine.update_counter_snapshot(&session).unwrap();
     add.announced_count = 1;
@@ -660,7 +660,7 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the seed exit is undisturbed by the drain"
     );
@@ -680,12 +680,12 @@ fn e10_owned_pending_seed_object_only_in_foreign_view() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
     let other = ProcessView::open(ProcessViewId(33), std::process::id()).unwrap();
     assert_ne!(other.pid(), pid, "the twin view belongs to another pid");
-    engine.views.push(other);
-    for module in engine.modules.iter_mut() {
+    engine.view_table.views.push(other);
+    for module in engine.publish.modules.iter_mut() {
         module.scanned.view = ProcessViewId(33);
     }
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the seed stays in the plan while its object leaves the owned views"
     );
@@ -714,7 +714,7 @@ fn assert_publishing_kind_marks_unpaused(
     engine.loader.unpaused_loader_views.clear();
     let other = ProcessView::open(view_id, std::process::id()).unwrap();
     let other_pid = other.pid();
-    engine.views.push(other);
+    engine.view_table.views.push(other);
     assert!(!engine.loader.unpaused_loader_views.contains(&view_id));
     assert!(!engine.loader.paused_loader_views.contains(&view_id));
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };

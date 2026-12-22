@@ -84,9 +84,9 @@ fn late_holder_relief_preserves_protected_requests_and_bound() {
     wait_sleep_child_settled(reaped.pid());
     let reaped_pid = reaped.pid();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), reaped_pid).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     reaped.close();
 
     assert!(
@@ -207,13 +207,13 @@ fn failed_live_produced_read_files_the_stale_cross_check() {
         "the failed read retains the prior consumed total"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live ring accounting"
                 && skip.reason
                     == "the produced-counter read failed; the prior ring reading was retained"
         }),
         "the failure names the live cross-check: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -369,7 +369,7 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
     // would model unexpected drain death (tested separately below).
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(
@@ -386,14 +386,14 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
     );
     assert!(
         engine
-            .prearm_input
+            .inputs.prearm_input
             .iter()
             .flat_map(|input| input.inputs.iter())
             .any(|entry| entry.path.ends_with("seed-provider.so")),
         "the staged record carries the display path"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -424,7 +424,7 @@ fn learned_candidate_with_loader_pid_stages_through_the_observer_table() {
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
         dev,
@@ -445,7 +445,7 @@ fn learned_candidate_with_loader_pid_stages_through_the_observer_table() {
     );
     assert!(
         engine
-            .prearm_input
+            .inputs.prearm_input
             .iter()
             .flat_map(|input| input.inputs.iter())
             .any(|entry| entry.path.ends_with("seed-provider.so")),
@@ -465,7 +465,7 @@ fn learned_candidate_with_dead_loader_pid_stages_through_the_observer_table() {
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
         file,
         dev,
@@ -526,7 +526,7 @@ fn learned_terminal_flush_under_an_exhausted_budget_refuses_everything_loudly() 
     }
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     assert!(!engine.budget.charge(u64::MAX), "the budget must exhaust");
     engine.set_learned_rx_for_test(rx);
     engine.flush_learned_files_at_capture_end();
@@ -540,7 +540,7 @@ fn learned_terminal_flush_under_an_exhausted_budget_refuses_everything_loudly() 
         "an exhausted budget files no loader notes"
     );
     let mut refused: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(|skip| skip.subject.clone())
@@ -563,12 +563,12 @@ fn learned_overflow_files_an_aggregate_gap() {
     // would model unexpected drain death (tested separately below).
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_event_loss_for_test(), 1);
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -605,12 +605,12 @@ fn learned_proof_gap_files_one_row_per_cause() {
     // would model unexpected drain death (tested separately above).
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_proof_gaps_for_test(), 5);
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -672,16 +672,16 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
     // would model unexpected drain death (tested separately above).
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     // The batch-tail merge folds the filed rows into the published
     // plan, exactly as a capture's tail does before sealing.
     record_object_skips(
-        &mut engine.plan,
-        &engine.counters.object_skips,
+        &mut engine.publish.plan,
+        &engine.publish.counters.object_skips,
         &mut engine
-            .capture_facts
+            .publish.capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
     );
@@ -741,13 +741,13 @@ fn learned_drain_death_files_event_loss_once() {
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     drop(tx);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     engine.service_learned_files();
     assert_eq!(engine.learned_event_loss_for_test(), 1);
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -788,15 +788,15 @@ fn learned_scan_covered_file_stays_unstaged_and_silent() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned.absorb(pins);
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned.absorb(pins);
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 0);
     assert!(engine.learn.learned_notes.is_empty());
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -839,15 +839,15 @@ fn learned_pin_failure_retries_before_filing() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a retried pin files nothing yet: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         !engine.learn.learned_settled.contains(&(dev, ino)),
@@ -866,7 +866,7 @@ fn learned_pin_failure_retries_before_filing() {
     );
     assert!(engine.learn.learned_settled.contains(&(dev, ino)));
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)

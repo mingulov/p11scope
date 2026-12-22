@@ -95,7 +95,7 @@ impl Engine {
         let shape = reason.shape();
         let skipped = reason.skipped(subject);
         attribution::note(&skipped);
-        object_skips_upsert_deferral(&mut self.counters.object_skips, skipped, shape);
+        object_skips_upsert_deferral(&mut self.publish.counters.object_skips, skipped, shape);
         self.note_facts_mutated();
     }
 }

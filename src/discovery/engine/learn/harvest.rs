@@ -125,9 +125,10 @@ impl Engine {
             .map(|summary| summary.sha256)
             .filter(|digest| !digest.is_empty())
             .zip(
-                self.pinned
+                self.publish
+                    .pinned
                     .id_for_raw_identity(&learned_query, learned_query.key, &learned_query.path)
-                    .and_then(|id| self.pinned.summary(id))
+                    .and_then(|id| self.publish.pinned.summary(id))
                     .map(|summary| summary.sha256)
                     .filter(|digest| !digest.is_empty()),
             )
@@ -292,21 +293,25 @@ impl Engine {
         // idempotent, so a later fuller proof still contributes its
         // dependencies without stacking claims.
         if !self
+            .publish
             .pinned
             .module_aliased_under(&module, Self::RUN_LEARNED_VIEW_ID)
         {
-            if Self::harvest_absorb_would_serve(&self.pinned, source, &module) {
-                let absorbed = self.pinned.absorb(source.clone());
+            if Self::harvest_absorb_would_serve(&self.publish.pinned, source, &module) {
+                let absorbed = self.publish.pinned.absorb(source.clone());
                 attribution::note_all(&absorbed);
                 for skip in absorbed {
-                    if !self.counters.object_skips.contains(&skip) {
-                        self.counters.object_skips.push(skip);
+                    if !self.publish.counters.object_skips.contains(&skip) {
+                        self.publish.counters.object_skips.push(skip);
                     }
                 }
             }
-            let allowance = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP
-                .saturating_sub(self.pinned.owned_raw_count_under(Self::RUN_LEARNED_VIEW_ID));
-            let refused = self.pinned.alias_scanned_module_under_capped(
+            let allowance = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP.saturating_sub(
+                self.publish
+                    .pinned
+                    .owned_raw_count_under(Self::RUN_LEARNED_VIEW_ID),
+            );
+            let refused = self.publish.pinned.alias_scanned_module_under_capped(
                 &module,
                 Self::RUN_LEARNED_VIEW_ID,
                 allowance,
@@ -381,8 +386,8 @@ impl Engine {
                     let absorbed = target.absorb(source.clone());
                     attribution::note_all(&absorbed);
                     for skip in absorbed {
-                        if !self.counters.object_skips.contains(&skip) {
-                            self.counters.object_skips.push(skip);
+                        if !self.publish.counters.object_skips.contains(&skip) {
+                            self.publish.counters.object_skips.push(skip);
                         }
                     }
                     let allowance = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP

@@ -44,10 +44,11 @@ impl Engine {
         // May mutate loader contexts below; selection retainment re-derives.
         self.publish.note_plan_moved();
         if self
+            .owned_run
             .owned_initial_exec
             .is_some_and(|initial| initial.view == view)
         {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
         }
         let mut changed = false;
         // A pending journal owns this retirement pass: advance it once before
@@ -253,7 +254,7 @@ impl Engine {
     /// (fail-closed). Bounded FIFO: an evicted origin's late records
     /// stay real losses.
     pub(in crate::discovery::engine) fn note_ended_loader_origin(&mut self, view: &ProcessView) {
-        if !matches!(self.scope, Scope::Pid(_)) {
+        if !matches!(self.inputs.scope, Scope::Pid(_)) {
             return;
         }
         if view.original_exited() != Ok(true) {

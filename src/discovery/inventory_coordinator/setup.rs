@@ -301,7 +301,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// mirror the run's attach scope without running the constructor.
     #[cfg(test)]
     pub(crate) fn engine_scope_for_test(&self) -> Scope {
-        self.engine.scope.clone()
+        self.engine.inputs.scope.clone()
     }
 
     /// The capture-owned handle table, shared: per-pass diagnostics

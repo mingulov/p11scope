@@ -51,6 +51,7 @@ fn write_only_file() -> Result<(std::fs::File, std::fs::Metadata), String> {
 /// Whether the capture carries the learned first-use gap row.
 fn first_use_gap_filed(engine: &Engine) -> bool {
     engine
+        .publish
         .counters
         .object_skips
         .iter()

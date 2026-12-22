@@ -56,7 +56,7 @@ impl Engine {
                 image_state: ImageCheck::Exact,
             },
         );
-        self.views.push(view);
+        self.view_table.views.push(view);
         Ok(id)
     }
 
@@ -103,7 +103,7 @@ impl Engine {
                 image_state: ImageCheck::Unavailable,
             },
         );
-        self.views.push(view);
+        self.view_table.views.push(view);
         Ok((id, pin))
     }
 
@@ -135,6 +135,7 @@ impl Engine {
             bail!("inventory owner is not a staged provisional");
         }
         let view = self
+            .view_table
             .views
             .iter()
             .find(|view| view.id() == owner)
@@ -185,7 +186,7 @@ impl Engine {
             );
         }
         state.owners.remove(&owner);
-        self.views.retain(|view| view.id() != owner);
+        self.view_table.views.retain(|view| view.id() != owner);
         self.release_view_id(owner);
         Ok(())
     }
@@ -236,7 +237,8 @@ impl Engine {
         }
         let image = record.image;
         let pin = Arc::clone(
-            self.views
+            self.view_table
+                .views
                 .iter()
                 .find(|view| view.id() == owner)
                 .ok_or_else(|| anyhow!("scoped refresh owner has no retained view"))?
@@ -301,6 +303,7 @@ impl Engine {
                 bail!("inventory owner is not an active scoped refresh candidate");
             }
             let view = self
+                .view_table
                 .views
                 .iter()
                 .find(|view| view.id() == owner)
@@ -343,7 +346,7 @@ impl Engine {
                 bail!("scoped release owner holds a scan lease; release refused");
             }
         }
-        let mut pinned = self.pinned.clone();
+        let mut pinned = self.publish.pinned.clone();
         // E8 keeps every still-referenced object: live riders keep
         // theirs through their own claims, but carried views ride
         // claimless by design, so the riding modules' required objects
@@ -353,6 +356,7 @@ impl Engine {
         // The released owner's own modules do not ride (filtered
         // below), so owner-only pins still drain.
         let keep: BTreeSet<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view != owner)
@@ -372,6 +376,7 @@ impl Engine {
         // *respect* at the site.)
         pinned.debug_assert_keep_respected(&keep);
         let modules: Vec<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view != owner)
@@ -394,25 +399,29 @@ impl Engine {
         self.preflight_candidate_publication(&candidate)?;
         record_object_skips(
             &mut candidate.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
-        self.pinned = candidate.pinned;
-        self.modules = candidate.modules;
-        self.plan = candidate.plan;
+        self.publish.pinned = candidate.pinned;
+        self.publish.modules = candidate.modules;
+        self.publish.plan = candidate.plan;
         self.note_facts_mutated();
 
-        self.counters.corroboration = candidate.corroboration;
-        self.counters.manifest_fallbacks = candidate.manifest_fallbacks;
+        self.publish.counters.corroboration = candidate.corroboration;
+        self.publish.counters.manifest_fallbacks = candidate.manifest_fallbacks;
         self.selection.commit(
-            &self.plan.modules,
+            &self.publish.plan.modules,
             candidate.selection_claims,
             candidate.selection_tables,
         );
         let state = self.inventory.as_mut().expect("checked Inventory state");
         state.owners.remove(&owner);
         state.leases.remove(&owner);
-        self.views.retain(|view| view.id() != owner);
+        self.view_table.views.retain(|view| view.id() != owner);
         self.release_view_id(owner);
         Ok(())
     }

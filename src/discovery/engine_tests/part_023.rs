@@ -97,21 +97,21 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
     // publishes nothing: neither the queuing nor a gained provider (F1).
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("for polling rescan")),
         "queuing the poll publishes no skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "a fruitless poll finds no provider to publish: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.scheduler.cursor_for_test(),
@@ -119,12 +119,12 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
         "an unread slice advances nothing"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("covered 0 of 3 observed processes")
                 && skip.reason.contains("deferred to the next sweep")
         }),
         "the deferred slice is explicit: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     for child in &mut children.0 {
         child.kill().unwrap();
@@ -200,7 +200,7 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
     // Pin the wall tick quantum: the pins below measure newcomer tick
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 2, "two members are retained");
+    assert_eq!(engine.view_table.views.len(), 2, "two members are retained");
     // The third member arrives already dead but unreaped: a zombie newcomer.
     children.0[2].kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -219,11 +219,11 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
     );
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == UNREADABLE_MEMBER_SUBJECT && skip.reason == UNREADABLE_MEMBER_REASON
         }),
         "a zombie newcomer earns silence, not an unreadable-member skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -299,7 +299,7 @@ fn refresh_requests_survive_allocation_exhaustion() {
     // Pin the wall tick quantum: the counts below measure allocation/cap
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 3, "three members are retained");
+    assert_eq!(engine.view_table.views.len(), 3, "three members are retained");
     // Two further members arrive; the cap drops below the retained count.
     let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
@@ -316,12 +316,12 @@ fn refresh_requests_survive_allocation_exhaustion() {
         engine.refresh_queue
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 .contains("capture process-view capacity 2 was exhausted")
         }),
         "exhaustion publishes the standard skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     for child in &mut children.0 {
         child.kill().unwrap();
@@ -387,8 +387,8 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
     // Pin the wall tick quantum: the counts below measure admission/cap
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 2, "both members admitted at cap two");
-    let admitted: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    assert_eq!(engine.view_table.views.len(), 2, "both members admitted at cap two");
+    let admitted: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
 
     // A third member arrives after admission with no lifecycle event: the
     // ordinary tick keeps the admitted views and defers the newcomer with
@@ -411,16 +411,16 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
     // used to assert first is gone here; the same gap formatter stays
     // pinned with (5 processes / 3 deferred) counts by
     // retained_views_survive_ordinary_rotation_passes.)
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(kept, admitted, "exhaustion keeps the admitted views");
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "process view"
                 && skip.reason
                     == "capture process-view capacity 2 was exhausted; remaining generations were not scanned"
         }),
         "exhaustion publishes the standard skip with the effective value: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&newcomer),
@@ -470,7 +470,7 @@ fn a_record_from_a_proven_exited_generation_is_not_a_discovery_loss() {
     // A cgroup capture continues when one member exits; the record its
     // exited member already queued is what this is about.
     let scope_dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     engine.retire.retirement_intents.clear();
     child.close();
 
@@ -484,7 +484,7 @@ fn a_record_from_a_proven_exited_generation_is_not_a_discovery_loss() {
     )
     .expect("an ordinary batch carrying one unresolvable record");
 
-    let skips = engine.counters.object_skips.clone();
+    let skips = engine.publish.counters.object_skips.clone();
     assert!(
         skips
             .iter()
@@ -504,18 +504,18 @@ fn a_record_from_a_proven_exited_generation_is_not_a_discovery_loss() {
 fn an_exec_refresh_never_queues_its_live_view_for_conservative_retirement() {
     let (mut engine, module, object, _) = engine_with_overlay(7);
     let pid = std::process::id();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(module.view, pid).unwrap());
-    engine.view_ids.next_view_id = module.view.0 + 1;
+    engine.view_table.next_view_id = module.view.0 + 1;
     engine
         .retire.retirement_intents
         .insert(module.view, RetirementCause::ExecRefresh);
-    assert_eq!(engine.plan.slots.len(), 1);
+    assert_eq!(engine.publish.plan.slots.len(), 1);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     let mut session = ScriptedSession::with_records([], 0);
 
@@ -536,17 +536,17 @@ fn an_exec_refresh_never_queues_its_live_view_for_conservative_retirement() {
 
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|retained| retained.id() == module.view),
         "an exec refresh keeps its process view"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a retained view keeps its pins; re-pinning the same object under a \
              fresh ID allocates a second slot set for targets that already have one"
     );
-    assert_eq!(engine.plan.modules.len(), 1);
+    assert_eq!(engine.publish.plan.modules.len(), 1);
     assert!(
         engine.retire.pending_retirements.is_empty(),
         "the retained view must never enter conservative retirement replay"
@@ -569,9 +569,9 @@ fn a_capture_refresh_ends_on_a_proven_exit_instead_of_failing() {
     let pid = child.pid();
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 1;
     child.close();
 
     let mut session = ScriptedSession::with_records([], 0);

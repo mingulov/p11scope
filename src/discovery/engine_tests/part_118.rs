@@ -11,7 +11,7 @@ fn complete_initial_arming_services_discovery_between_arms() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
     let mut session = ScriptedSession::default();
     // An out-of-scope exec record: servicing it runs a tick without
@@ -49,7 +49,7 @@ fn complete_initial_arming_services_discovery_between_arms() {
 fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     let (_fixture, mut engine, mut session) =
         initial_export_route_from_seed(loaded_seed_provider_with_seed_table(false, true));
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
@@ -83,7 +83,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     };
     for flags in 0..MAX_LIVE_SELECTION_TUPLES {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .push(LiveSelectionTuple {
@@ -94,15 +94,15 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
                 ..tuple.clone()
             });
     }
-    let provider = engine.pinned.summary(binding.object).unwrap();
-    let file = engine.pinned.file_for(binding.object).unwrap();
+    let provider = engine.publish.pinned.summary(binding.object).unwrap();
+    let file = engine.publish.pinned.file_for(binding.object).unwrap();
     let offset = ElfSnapshot::read(file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()
         .unwrap()
         .file_offset;
-    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
         .unwrap();
     let mapping = maps
         .iter()
@@ -116,7 +116,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     let address = mapping.start + offset - mapping.file_offset;
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_NULL;
     record.name_class = DISCOVERY_NAME_OTHER;
@@ -128,9 +128,9 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         "real opaque transport carries an address, not fabricated prefix words"
     );
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(11);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(11);
     assert!(
-        engine.plan.slots.is_empty(),
+        engine.publish.plan.slots.is_empty(),
         "no counting coverage before the completion"
     );
     session
@@ -140,12 +140,12 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "the mid-completion return surfaced one counting slot"
     );
     let gap = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "initial loader arming")
@@ -157,7 +157,7 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.subject == "initial loader arming"),
@@ -175,13 +175,13 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
 #[test]
 fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
     let (_fixture, mut engine, mut session) = initial_export_route();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(9000);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(9000);
     session.dynamic_attach_reports_added = true;
     // The seed route binds the provider but reads no tables, so the plan
     // carries no counting slots; stand one in on the bound module's real
@@ -189,14 +189,14 @@ fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
     // quiet `--cgroup` capture whose probes are live since session start).
     // B4 judges the slot delta, never slot provenance.
     assert!(
-        !engine.modules.is_empty() && !engine.plan.modules.is_empty(),
+        !engine.publish.modules.is_empty() && !engine.publish.plan.modules.is_empty(),
         "the bound provider predates the completion"
     );
-    engine.plan.slots.push(plan::Slot {
+    engine.publish.plan.slots.push(plan::Slot {
         index: 0,
         descriptor_index: 1,
-        object: engine.modules[0].object,
-        object_path: engine.modules[0].scanned.path.clone(),
+        object: engine.publish.modules[0].object,
+        object_path: engine.publish.modules[0].scanned.path.clone(),
         file_offset: 0x1000,
         names: vec!["C_Sign".into()],
         aliased: false,
@@ -204,10 +204,10 @@ fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
         semantic_authorized: true,
         semantic_ambiguous: false,
         fork_safe: false,
-        module_ids: vec![engine.plan.modules[0].id],
+        module_ids: vec![engine.publish.plan.modules[0].id],
     });
     let triples_before: std::collections::BTreeSet<(u32, _, u64)> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .map(|slot| (slot.index, slot.object, slot.file_offset))
@@ -221,21 +221,21 @@ fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .all(|slot| triples_before.contains(&(slot.index, slot.object, slot.file_offset))),
         "no plan slot appeared in the window: {:?}",
-        engine.plan.slots
+        engine.publish.plan.slots
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "initial loader arming"),
         "no window gap without added counting coverage: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -247,16 +247,16 @@ fn complete_initial_arming_files_no_window_gap_when_only_exports_attached() {
 #[test]
 fn complete_initial_arming_files_no_window_gap_when_no_coverage_added() {
     let (_fixture, mut engine, mut session, _binding) = attached_selection_route();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(9000);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(9000);
     let arms_before = engine.loader_arms();
     let exports_before = session.dynamic_attach_calls.len();
-    let slots_before = engine.plan.slots.len();
+    let slots_before = engine.publish.plan.slots.len();
     engine
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
@@ -270,18 +270,18 @@ fn complete_initial_arming_files_no_window_gap_when_no_coverage_added() {
         "no export hook attached in the window"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots_before,
         "no plan slot appeared in the window"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "initial loader arming"),
         "no window gap without added coverage: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -293,11 +293,11 @@ fn complete_initial_arming_files_no_window_gap_when_no_coverage_added() {
 fn complete_initial_arming_files_no_window_gap_for_pid_scope() {
     let (_fixture, mut engine, mut session) = initial_export_route();
     assert!(
-        matches!(engine.scope, Scope::Pid(_)),
+        matches!(engine.inputs.scope, Scope::Pid(_)),
         "the route is a pid-scope capture"
     );
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(11);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(11);
     session.dynamic_attach_reports_added = true;
     engine
         .complete_initial_arming(&mut session, &|| false)
@@ -308,12 +308,12 @@ fn complete_initial_arming_files_no_window_gap_for_pid_scope() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "initial loader arming"),
         "no window gap for a pid-scope completion: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -345,15 +345,15 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     module_b.view = ProcessViewId(1);
     own_all_raws_under(&mut pins_b, ProcessViewId(1));
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
-    engine.view_ids.next_view_id = 2;
-    engine.views.push(view_a);
+    engine.view_table.next_view_id = 2;
+    engine.view_table.views.push(view_a);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), _fixture_b.child.id()).unwrap());
     let mut pins = pins_a;
     let skipped = pins.absorb(pins_b);
@@ -416,7 +416,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     };
     for flags in 0..MAX_LIVE_SELECTION_TUPLES {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .push(LiveSelectionTuple {
@@ -427,8 +427,8 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
                 ..tuple.clone()
             });
     }
-    let provider = engine.pinned.summary(binding.object).unwrap();
-    let file = engine.pinned.file_for(binding.object).unwrap();
+    let provider = engine.publish.pinned.summary(binding.object).unwrap();
+    let file = engine.publish.pinned.file_for(binding.object).unwrap();
     let offset = ElfSnapshot::read(file)
         .unwrap()
         .defined_symbol("seed_selection_table")
@@ -462,7 +462,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     );
     engine.loader.initial_arming_pending = true;
     assert!(
-        engine.plan.slots.is_empty(),
+        engine.publish.plan.slots.is_empty(),
         "no counting coverage before the completion"
     );
     session.before_dynamic_loader_attach = Some(Box::new(|| {
@@ -475,12 +475,12 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "the mid-completion return surfaced one counting slot"
     );
     let gap = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "initial loader arming")
@@ -529,15 +529,15 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     module_b.view = ProcessViewId(1);
     own_all_raws_under(&mut pins_b, ProcessViewId(1));
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion measures the window and the
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
-    engine.view_ids.next_view_id = 2;
-    engine.views.push(view_a);
+    engine.view_table.next_view_id = 2;
+    engine.view_table.views.push(view_a);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), _fixture_b.child.id()).unwrap());
     let mut pins = pins_a;
     let skipped = pins.absorb(pins_b);
@@ -600,7 +600,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     };
     for flags in 0..MAX_LIVE_SELECTION_TUPLES {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .push(LiveSelectionTuple {
@@ -611,8 +611,8 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
                 ..tuple.clone()
             });
     }
-    let provider = engine.pinned.summary(binding.object).unwrap();
-    let file = engine.pinned.file_for(binding.object).unwrap();
+    let provider = engine.publish.pinned.summary(binding.object).unwrap();
+    let file = engine.publish.pinned.file_for(binding.object).unwrap();
     let offset = ElfSnapshot::read(file)
         .unwrap()
         .defined_symbol("seed_selection_table")
@@ -656,7 +656,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
         .note_new_view_attempt(foreign_pid.saturating_sub(1));
     engine.loader.initial_arming_pending = true;
     assert!(
-        engine.plan.slots.is_empty(),
+        engine.publish.plan.slots.is_empty(),
         "no counting coverage before the completion"
     );
     session.before_dynamic_loader_attach = Some(Box::new(|| {
@@ -669,12 +669,12 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "the closed universe keeps the count at the return's own slot"
     );
     let gap = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "initial loader arming")
@@ -727,13 +727,13 @@ fn complete_initial_arming_files_no_window_gap_when_nothing_armed() {
     let mut engine = lifecycle_discovered(views);
     // Provider-free views under system scope stay exploratory: the arming
     // gate skips them, so the completion attempts no arm.
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Closed universe: this completion must add no counting coverage, so
     // the service tick must not admit live host processes (a zero cap
     // selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(9000);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(9000);
     let mut session = ScriptedSession::default();
     engine
         .complete_initial_arming(&mut session, &|| false)
@@ -741,12 +741,12 @@ fn complete_initial_arming_files_no_window_gap_when_nothing_armed() {
     assert_eq!(engine.loader_arms(), 0, "no arm is attempted");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "initial loader arming"),
         "no window gap without a post-ready arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -799,13 +799,13 @@ fn regressing_live_produced_reading_retains_the_prior_triple() {
         "the regressing ring retains its prior produced total"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live ring accounting"
                 && skip.reason
                     == "a produced counter decreased; the prior ring reading was retained"
         }),
         "the regression names the live cross-check: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -815,9 +815,9 @@ fn regressing_live_produced_reading_retains_the_prior_triple() {
 #[test]
 fn complete_initial_arming_files_no_window_gap_when_arming_instant() {
     let (_fixture, mut engine, mut session) = initial_export_route();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(0);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(0);
     session.dynamic_attach_reports_added = true;
     engine
         .complete_initial_arming(&mut session, &|| false)
@@ -828,12 +828,12 @@ fn complete_initial_arming_files_no_window_gap_when_arming_instant() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "initial loader arming"),
         "no window gap for an instant arming: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -846,9 +846,9 @@ fn complete_initial_arming_stop_files_a_single_initial_arming_gap() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
-    engine.initial_arming_window_ms_for_test = Some(11);
+    engine.apply_knobs.initial_arming_window_ms_for_test = Some(11);
     let mut session = ScriptedSession::default();
     let stop = std::rc::Rc::new(Cell::new(false));
     session.before_dynamic_loader_attach = Some(Box::new({
@@ -859,7 +859,7 @@ fn complete_initial_arming_stop_files_a_single_initial_arming_gap() {
         .complete_initial_arming(&mut session, &|| stop.get())
         .expect("a stop during arming is not an error");
     let gaps: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "initial loader arming")
@@ -868,7 +868,7 @@ fn complete_initial_arming_stop_files_a_single_initial_arming_gap() {
         gaps.len(),
         1,
         "exactly one initial-arming gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         gaps[0].reason.contains("not visited"),

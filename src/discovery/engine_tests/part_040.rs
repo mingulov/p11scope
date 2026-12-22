@@ -45,7 +45,7 @@ fn rt_add_deferral_fallback_after_target_exit_is_bounded_loss_not_fatal() {
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
-    let truncated_before = engine.discovery_truncated;
+    let truncated_before = engine.intake.discovery_truncated;
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
@@ -56,7 +56,7 @@ fn rt_add_deferral_fallback_after_target_exit_is_bounded_loss_not_fatal() {
     assert!(!outcome.required_complete);
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
-    assert!(engine.discovery_truncated > truncated_before);
+    assert!(engine.intake.discovery_truncated > truncated_before);
 }
 
 /// R57 boundary fixture: both subjects have the same vendor factory and
@@ -187,10 +187,10 @@ int main(int argc, char **argv) {
     wait_for(&mut fixture, "READY calls=0\n");
     let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(fixture.child.id());
-    engine.view_ids.next_view_id = 1;
-    engine.module_hints = vec![library.clone()];
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(fixture.child.id());
+    engine.view_table.next_view_id = 1;
+    engine.inputs.module_hints = vec![library.clone()];
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.counters.loader_hits = 2;
     engine
@@ -211,7 +211,7 @@ int main(int argc, char **argv) {
     let mapping = spec.mapping.as_ref().unwrap();
     let mut record = loader_record_for(context, fixture.child.id());
     record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
-    record.hook_ts_ns = engine.views[0].admitted_ns();
+    record.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     record.announced_count = 1;
     std::fs::write(&go, b"go").unwrap();
     wait_for(
@@ -225,9 +225,9 @@ int main(int argc, char **argv) {
     // An export-only acquisition intentionally cannot see the private
     // table. Its empty tables are not negative provider authority.
     let (metadata, _) = Engine::scan_retained_view_without_memory(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         engine.selection.broad_admit,
         &mut engine.stage_timings,
@@ -284,7 +284,7 @@ fn exit_loader_balanced_benign_transaction_needs_no_terminal_truncation() {
     session.counters.loader_hits = 2;
     apply_ordinary_batch(&mut engine, &mut session, vec![consistent]).unwrap();
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "R57: balanced benign exit-time work needs a strong settlement receipt; empty metadata is insufficient"
     );
 }
@@ -303,7 +303,7 @@ fn exit_loader_same_metadata_private_sparse_provider_stays_unknown() {
     session.counters.loader_hits = 2;
     apply_ordinary_batch(&mut engine, &mut session, vec![consistent]).unwrap();
     assert!(
-        engine.discovery_truncated > 0,
+        engine.intake.discovery_truncated > 0,
         "balanced states and no standard exports cannot erase a private sparse provider's unread table"
     );
 }
@@ -317,7 +317,7 @@ fn exit_loader_live_balanced_benign_transaction_runs_ordinary_scan() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record, consistent]).unwrap();
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.loader.loader_memory_scan_attempts, 1);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
 }
 
 /// Live: `run --pause auto` of a child that dlopens SoftHSM2 captured
@@ -390,7 +390,7 @@ fn a_deferred_scan_ended_by_its_process_exit_keeps_the_measured_attach_gap() {
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
-    let truncated_before = engine.discovery_truncated;
+    let truncated_before = engine.intake.discovery_truncated;
 
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
@@ -398,7 +398,7 @@ fn a_deferred_scan_ended_by_its_process_exit_keeps_the_measured_attach_gap() {
 
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(
-        engine.discovery_truncated > truncated_before,
+        engine.intake.discovery_truncated > truncated_before,
         "the unresolved scan stays counted"
     );
     assert!(
@@ -433,7 +433,7 @@ fn an_ended_generations_loader_record_nulls_the_gap_only_if_code_could_have_run(
             engine.capture_facts().attach_gap_ms().is_some(),
             keeps_gap,
             "r_state {state}: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
     }
 }
@@ -445,17 +445,17 @@ fn assert_named_target_exit_ended_capture(engine: &Engine) {
     assert!(
         engine.expected_target_exit(),
         "the capture ends as a target exit: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(
-        engine.counters.object_skips.iter().all(|skip| {
+        engine.publish.counters.object_skips.iter().all(|skip| {
             skip.subject != "live discovery generation"
                 && skip.subject != "live inventory generation"
                 && !skip.reason.contains("generation changed")
         }),
         "a proven exit is not a lost generation: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -470,9 +470,9 @@ fn named_target_exit_during_loader_arming_ends_the_capture_not_fails_it() {
     let pid = view.pid();
     let view_id = view.id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.lose_generation_at_dynamic_loader_attach(pid);
     let mut pending = PendingViewRetirements::new();
@@ -507,10 +507,10 @@ fn named_target_exit_during_inventory_preflight_ends_the_capture_not_fails_it() 
         let _pid_guard = spawn_execed_sleep();
         let pid = _pid_guard.pid();
         let mut engine = Engine::empty();
-        engine.scope = Scope::Pid(pid);
-        engine.view_ids.next_view_id = 1;
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.next_view_id = 1;
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
         engine.request_refresh(pid, None);
         engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -556,7 +556,7 @@ fn rt_add_deferral_expected_exit_settles_pending_as_loss() {
     );
 
     assert!(engine.loader.pending_loader_scans.is_empty());
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
     }));
@@ -578,7 +578,7 @@ fn rt_add_deferral_context_retirement_settles_pending_as_loss() {
     );
 
     assert!(engine.loader.pending_loader_scans.is_empty());
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("loader context retirement")
     }));
@@ -604,7 +604,7 @@ fn rt_add_deferral_budget_exhaustion_retries_pending_next_interval() {
         1,
         "one tripped interval counted"
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == crate::discovery::engine::WORK_INTERVAL_GAP_SUBJECT
             && skip.reason == crate::discovery::engine::WORK_INTERVAL_GAP_REASON
     }));
@@ -620,11 +620,11 @@ fn unprovable_generation_keeps_pins_with_a_named_gap() {
     // Pin while provable, then lose readability (hidepid-style): the
     // committed pins must survive the retirement attempt.
     let view = ProcessView::open(ProcessViewId(7), std::process::id()).unwrap();
-    engine.views.push(view);
-    let module = crate::discovery::identity::test_fixture::small_owned_module(&engine.views[0]);
-    let mut pins = pin_test_modules(&engine.views[0], std::slice::from_ref(&module));
+    engine.view_table.views.push(view);
+    let module = crate::discovery::identity::test_fixture::small_owned_module(&engine.view_table.views[0]);
+    let mut pins = pin_test_modules(&engine.view_table.views[0], std::slice::from_ref(&module));
     assert!(pins.view_claims(ProcessViewId(7)).is_some());
-    engine.views[0] =
+    engine.view_table.views[0] =
         crate::process::unprovable_process_view_for_test(ProcessViewId(7), std::process::id())
             .unwrap();
     assert_eq!(engine.retirement_proof_for(ProcessViewId(7)), None);
@@ -634,7 +634,7 @@ fn unprovable_generation_keeps_pins_with_a_named_gap() {
         "unproven keeps its committed pins"
     );
     let row = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "live discovery generation")
@@ -659,7 +659,7 @@ fn rt_add_deferral_cancellation_or_shutdown_settles_pending_as_loss() {
     engine.settle_terminal_drain();
 
     assert!(engine.loader.pending_loader_scans.is_empty());
-    assert!(engine.plan.skipped.iter().any(|skip| {
+    assert!(engine.publish.plan.skipped.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("capture cancellation or shutdown")
     }));
@@ -686,7 +686,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_expected_removal() {
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 1);
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
     }));
@@ -725,14 +725,14 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
     assert!(engine.retire.retirement_intents.is_empty());
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == ProcessViewId(0)),
         "site 1 keeps the view retained (no route-3 retirement)"
     );
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 1);
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
     }));

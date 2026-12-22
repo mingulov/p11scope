@@ -278,12 +278,12 @@ fn exit_mappings_routed_record_is_gap_not_live_loss() {
     assert!(engine.unmatched_finish_exit_for_test(pid, 1));
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("unknown discovery kind")),
         "kind 7 must not be unknown-kind live loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine
@@ -341,7 +341,7 @@ fn exit_mappings_overflow_sentinel_carries_no_split() {
     assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "cgroup ingress tracking")
@@ -392,7 +392,7 @@ fn exit_mappings_matched_exit_retires_like_kind6() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = armed_cgroup_engine();
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.record_cgroup_view_admissions([ProcessViewId(51)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     let mut session = ScriptedSession::default();
@@ -436,7 +436,7 @@ fn exit_mappings_retirement_matches_kind6_cause() {
 #[test]
 fn exit_mappings_unarmed_counts_gap_without_split() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),

@@ -327,7 +327,7 @@ fn p2_absorbed_refusal_survives_later_inventory_failure() {
     // capture facts must still include the already incurred acquisition loss.
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.plan.skipped.contains(&expected),
+        engine.publish.plan.skipped.contains(&expected),
         "absorbed acquisition loss depended on candidate success"
     );
 }
@@ -599,14 +599,14 @@ fn module_only_rebuild_carves_pure_prearm_uncorroborated_counter() {
     args.module_only = vec![libc];
     let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
     let module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.source == "prearm")
         .expect("the pinned pure-prearm module");
     assert!(!module.corroborated);
-    assert_eq!(uncorroborated_count(&engine.plan, 0, 0), 1);
-    assert_eq!(engine.counters.uncorroborated, 0);
+    assert_eq!(uncorroborated_count(&engine.publish.plan, 0, 0), 1);
+    assert_eq!(engine.publish.counters.uncorroborated, 0);
 }
 /// Module-only has NO semantic carve: seal publishes the plan's honest
 /// unverified-slot count (pure-prearm slots stay unverified and gate
@@ -643,19 +643,19 @@ fn module_only_discover_pins_without_scanning() {
     args.module_only = vec![libc];
     let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
     assert!(engine.module_only_active());
-    assert_eq!(engine.counters.scan_ms, 0);
+    assert_eq!(engine.publish.counters.scan_ms, 0);
     assert_eq!(engine.cgroup.base_counters.scan_ms, 0);
-    assert!(engine.views.is_empty(), "no process view is retained");
-    assert!(engine.prearm_input.is_some(), "the listed file is pinned");
+    assert!(engine.view_table.views.is_empty(), "no process view is retained");
+    assert!(engine.inputs.prearm_input.is_some(), "the listed file is pinned");
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.source == "prearm"),
         "the plan carries the pinned module: {:?}",
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .map(|m| m.source)
@@ -670,8 +670,8 @@ fn module_only_discover_gaps_bad_pin_naming_module_only() {
     let mut args = system_args(vec![], None);
     args.module_only = vec![PathBuf::from("relative-v081.so")];
     let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
-    assert_eq!(engine.counters.scan_ms, 0);
-    assert!(engine.plan.modules.is_empty());
+    assert_eq!(engine.publish.counters.scan_ms, 0);
+    assert!(engine.publish.plan.modules.is_empty());
     let skip = engine
         .cgroup.base_counters
         .object_skips
@@ -708,8 +708,8 @@ fn module_only_discover_refuses_fatal_pin_naming_module_only() {
 #[test]
 fn module_only_refresh_inventory_never_walks_scope() {
     let mut engine = Engine::empty();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
-    engine.scope = Scope::System;
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::with_records([], 0);
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
     let mut tick_now = crate::attach::monotonic_ns;
@@ -724,15 +724,15 @@ fn module_only_refresh_inventory_never_walks_scope() {
     );
     assert!(!outcome.unwrap());
     assert_eq!(engine.newcomer.inventory_passes, 0, "no scope walk ran");
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
 }
 /// The batch gate drains and drops discovery records in module-only
 /// mode: pending loader work is cleared, nothing is scanned or admitted.
 #[test]
 fn module_only_batch_drops_records_and_loader_work() {
     let mut engine = Engine::empty();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
-    engine.scope = Scope::System;
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.scope = Scope::System;
     let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
     let key = PendingLoaderScanKey {
         view: ProcessViewId(7),
@@ -747,8 +747,8 @@ fn module_only_batch_drops_records_and_loader_work() {
     assert!(!changed);
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
-    assert!(engine.views.is_empty());
-    assert_eq!(engine.counters.scan_ms, 0);
+    assert!(engine.view_table.views.is_empty());
+    assert_eq!(engine.publish.counters.scan_ms, 0);
     assert_eq!(engine.newcomer.inventory_passes, 0);
     let mut collect = Engine::collect_discovery_records;
     let outcome = engine
@@ -768,8 +768,8 @@ fn module_only_arm_initial_views_never_arms() {
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(0), child.pid()).unwrap();
     let mut engine = Engine::empty();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
-    engine.views.push(view);
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::with_records([], 0);
     let (_fatal, counts) = engine.arm_initial_views(
         &mut session,
@@ -787,18 +787,18 @@ fn module_only_arm_initial_views_never_arms() {
 #[test]
 fn module_only_start_file_learning_never_arms() {
     let mut engine = Engine::empty();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
-    engine.scope = Scope::System;
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.scope = Scope::System;
     engine.start_file_learning();
     assert!(engine.learn.file_learner.is_none());
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != crate::render::LEARNED_SKIP_SUBJECT),
         "no learned-skip gap files in module-only mode: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 /// Projection stamps the additive `discovery_mode` key exactly in
@@ -807,16 +807,16 @@ fn module_only_start_file_learning_never_arms() {
 fn module_only_projection_stamps_discovery_mode() {
     let mut engine = Engine::empty();
     engine.project_capture_facts();
-    assert_eq!(engine.discovery.discovery_mode, None);
-    let value = serde_json::to_value(&engine.discovery).unwrap();
+    assert_eq!(engine.publish.discovery.discovery_mode, None);
+    let value = serde_json::to_value(&engine.publish.discovery).unwrap();
     assert_eq!(value.get("discovery_mode"), None);
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
     engine.project_capture_facts();
     assert_eq!(
-        engine.discovery.discovery_mode.as_deref(),
+        engine.publish.discovery.discovery_mode.as_deref(),
         Some("module-only")
     );
-    let value = serde_json::to_value(&engine.discovery).unwrap();
+    let value = serde_json::to_value(&engine.publish.discovery).unwrap();
     assert_eq!(value["discovery_mode"], "module-only");
 }
 /// Both §4.12 outcomes that attach a union mark the module corroborated, so

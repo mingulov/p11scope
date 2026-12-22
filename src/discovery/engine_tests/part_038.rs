@@ -5,7 +5,7 @@ fn task_8d_public_selection_projection_preserves_authority_distinct_tuples() {
     let stable = plan::ModuleId(0);
     let mut module = merged_module(vec!["scan"]);
     module.id = stable;
-    engine.capture_facts.history.modules.insert(stable, module);
+    engine.publish.capture_facts.history.modules.insert(stable, module);
     let tuple = LiveSelectionTuple {
         module: stable,
         request: SelectionRequest {
@@ -19,7 +19,7 @@ fn task_8d_public_selection_projection_preserves_authority_distinct_tuples() {
         authority: SelectionAuthority::None,
         count: 2,
     };
-    engine.capture_facts.history.selections.extend([
+    engine.publish.capture_facts.history.selections.extend([
         tuple.clone(),
         LiveSelectionTuple {
             authority: SelectionAuthority::SelectionCountOnly,
@@ -42,9 +42,9 @@ fn task_8d_public_selection_projection_preserves_authority_distinct_tuples() {
 #[test]
 fn selection_claim_cap_is_checked_before_production_candidate_application() {
     let (_fixture, mut engine, mut session, binding) = attached_selection_route();
-    let provider = engine.pinned.summary(binding.object).unwrap().key;
+    let provider = engine.publish.pinned.summary(binding.object).unwrap().key;
     let mapping =
-        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
             .unwrap()
             .into_iter()
             .find(|mapping| ObjectKey::of(mapping) == provider)
@@ -76,10 +76,10 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
         authority: SelectionAuthority::None,
         count: 1,
     };
-    engine.capture_facts.history.selections.push(tuple.clone());
+    engine.publish.capture_facts.history.selections.push(tuple.clone());
     for flags in 1..MAX_LIVE_SELECTION_TUPLES {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .push(LiveSelectionTuple {
@@ -92,10 +92,10 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
     }
     let before_calls = session.attached_slots.len();
     let before_batches = session.attached_slots.clone();
-    let before_functions = engine.plan.slots.len();
+    let before_functions = engine.publish.plan.slots.len();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
@@ -123,12 +123,12 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
         "unavailable observation metadata can change without admitting a selection claim"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         before_functions,
         "no function is admitted"
     );
     let unavailable = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .find(|table| table.address == 1 && table.live_return)
@@ -138,7 +138,7 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
     assert_eq!(unavailable.walk, "known_prefix");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("metadata") && skip.reason.contains("unreadable"))
@@ -159,10 +159,10 @@ fn selection_claim_cap_is_checked_before_production_candidate_application() {
     );
     assert!(engine.selection.selection_claims.is_empty());
     assert!(engine.selection.selection_tables.is_empty());
-    assert_eq!(engine.capture_facts.history.selections.len(), 16);
-    assert_eq!(engine.capture_facts.history.selections[0].count, 2);
+    assert_eq!(engine.publish.capture_facts.history.selections.len(), 16);
+    assert_eq!(engine.publish.capture_facts.history.selections[0].count, 2);
     assert!(
-        !engine.capture_facts.history.selections.iter().any(|known| {
+        !engine.publish.capture_facts.history.selections.iter().any(|known| {
             known.authority == SelectionAuthority::SelectionCountOnly
                 && known.request == tuple.request
         })
@@ -181,15 +181,15 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
         &mut PauseClosure::new(true),
     );
     let binding = *engine.selection.selection_bindings.values().next().unwrap();
-    let provider = engine.pinned.summary(binding.object).unwrap();
-    let file = engine.pinned.file_for(binding.object).unwrap();
+    let provider = engine.publish.pinned.summary(binding.object).unwrap();
+    let file = engine.publish.pinned.file_for(binding.object).unwrap();
     let offset = ElfSnapshot::read(file)
         .unwrap()
         .defined_symbol("seed_selection_table")
         .unwrap()
         .unwrap()
         .file_offset;
-    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
         .unwrap();
     let mapping = maps
         .iter()
@@ -220,7 +220,7 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
     };
     for flags in 0..MAX_LIVE_SELECTION_TUPLES {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .push(LiveSelectionTuple {
@@ -233,7 +233,7 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
     }
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_NULL;
     record.name_class = DISCOVERY_NAME_OTHER;
@@ -261,17 +261,17 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
         .unwrap();
     assert_eq!(outcome, DiscoveryRecordOutcome::applied(true, true));
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "one fresh readable non-NULL word becomes a count target"
     );
-    assert_eq!(engine.plan.slots[0].names, ["unknown"]);
+    assert_eq!(engine.publish.plan.slots[0].names, ["unknown"]);
     assert_eq!(
         session.attached_slots[before_calls..].iter().sum::<usize>(),
         1
     );
     let table = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .find(|table| table.address == address && table.live_return)
@@ -283,13 +283,13 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
     assert_eq!(table.walk, "full");
     assert!(engine.selection.selection_claims.is_empty() && engine.selection.selection_tables.is_empty());
     assert_eq!(
-        engine.capture_facts.history.selections.len(),
+        engine.publish.capture_facts.history.selections.len(),
         MAX_LIVE_SELECTION_TUPLES
     );
-    assert_eq!(engine.capture_facts.history.selections[0].count, 2);
+    assert_eq!(engine.publish.capture_facts.history.selections[0].count, 2);
     assert!(
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .iter()
@@ -303,17 +303,17 @@ fn public_selection_projection_is_sorted_bounded_and_address_free() {
     let first = timing_key(1);
     let second = timing_key(2);
     engine
-        .capture_facts
+        .publish.capture_facts
         .module_ids
         .insert(first.clone(), plan::ModuleId(0));
     engine
-        .capture_facts
+        .publish.capture_facts
         .module_ids
         .insert(second.clone(), plan::ModuleId(1));
     for id in [plan::ModuleId(0), plan::ModuleId(1)] {
         let mut module = merged_module(vec!["scan"]);
         module.id = id;
-        engine.capture_facts.history.modules.insert(id, module);
+        engine.publish.capture_facts.history.modules.insert(id, module);
     }
     let surface = |provider, offset, name| InventorySurfaceKey {
         base: InventorySurfaceBase {
@@ -334,17 +334,17 @@ fn public_selection_projection_is_sorted_bounded_and_address_free() {
     );
     let later_surface = surface(first, 20, PrivateSelectionName::ExactStandard);
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_surfaces
         .insert(surface(second, 1, PrivateSelectionName::ExactStandard));
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_surfaces
         .insert(first_surface.clone());
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_surfaces
         .insert(later_surface.clone());
@@ -386,8 +386,8 @@ fn public_selection_projection_is_sorted_bounded_and_address_free() {
         authority: SelectionAuthority::Inventory,
         count: u64::MAX,
     };
-    engine.capture_facts.history.selections.push(tuple.clone());
-    engine.capture_facts.history.selections.push(tuple);
+    engine.publish.capture_facts.history.selections.push(tuple.clone());
+    engine.publish.capture_facts.history.selections.push(tuple);
 
     let selection = engine.interface_selection();
     assert_eq!(
@@ -432,9 +432,9 @@ fn public_selection_module_rows_stop_at_exactly_512_dense_indices() {
             let stable = plan::ModuleId(index as u32);
             let mut module = merged_module(vec!["scan"]);
             module.id = stable;
-            engine.capture_facts.history.modules.insert(stable, module);
+            engine.publish.capture_facts.history.modules.insert(stable, module);
             engine
-                .capture_facts
+                .publish.capture_facts
                 .history
                 .standard_exports
                 .insert(stable, BTreeSet::from([StandardExportFact::Present]));
@@ -475,15 +475,15 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
     let first = timing_key(1);
     let second = timing_key(2);
     assert_eq!(
-        engine.capture_facts.resolve_module_id(&refused).unwrap(),
+        engine.publish.capture_facts.resolve_module_id(&refused).unwrap(),
         plan::ModuleId(0)
     );
     assert_eq!(
-        engine.capture_facts.resolve_module_id(&first).unwrap(),
+        engine.publish.capture_facts.resolve_module_id(&first).unwrap(),
         plan::ModuleId(1)
     );
     assert_eq!(
-        engine.capture_facts.resolve_module_id(&second).unwrap(),
+        engine.publish.capture_facts.resolve_module_id(&second).unwrap(),
         plan::ModuleId(2)
     );
 
@@ -493,10 +493,10 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
     ] {
         let mut module = merged_module(vec!["scan"]);
         module.id = stable;
-        engine.capture_facts.history.modules.insert(stable, module);
-        assert_eq!(engine.capture_facts.module_ids[&key], stable);
+        engine.publish.capture_facts.history.modules.insert(stable, module);
+        assert_eq!(engine.publish.capture_facts.module_ids[&key], stable);
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .standard_exports
             .insert(stable, BTreeSet::from([StandardExportFact::Present]));
@@ -512,7 +512,7 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
         assert_eq!(public, usize::try_from(stable.0 - 1).unwrap());
     }
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selections
         .push(LiveSelectionTuple {
@@ -561,24 +561,24 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
     let provider = timing_key(1);
     let foreign = timing_key(2);
     engine
-        .capture_facts
+        .publish.capture_facts
         .module_ids
         .insert(provider.clone(), plan::ModuleId(1));
     engine
-        .capture_facts
+        .publish.capture_facts
         .module_ids
         .insert(foreign.clone(), plan::ModuleId(2));
     let mut module = merged_module(vec!["scan"]);
     module.id = plan::ModuleId(1);
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .modules
         .insert(module.id, module);
     let mut second_module = merged_module(vec!["scan"]);
     second_module.id = plan::ModuleId(2);
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .modules
         .insert(second_module.id, second_module);
@@ -595,12 +595,12 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
         duplicate: 0,
     };
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_surfaces
         .insert(foreign_surface.clone());
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_surfaces
         .insert(InventorySurfaceKey {
@@ -616,7 +616,7 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
             duplicate: 0,
         });
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selections
         .push(LiveSelectionTuple {
@@ -641,7 +641,7 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
             count: 1,
         });
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selections
         .push(LiveSelectionTuple {
@@ -670,7 +670,7 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
 #[test]
 fn optional_export_absence_is_complete_independently_of_table_version() {
     let (_fixture, mut engine, _session, _binding) = attached_selection_route();
-    let original_modules = engine.modules.clone();
+    let original_modules = engine.publish.modules.clone();
     for version in [(2, 40), (3, 0), (3, 1), (3, 2), (0, 0), (255, 255)] {
         let mut modules = original_modules.clone();
         for module in &mut modules {
@@ -696,16 +696,16 @@ fn optional_export_absence_is_complete_independently_of_table_version() {
             module.entry_objects = vec![Vec::new()];
             module.forward_verified = vec![Vec::new()];
         }
-        engine.capture_facts.history = CaptureHistory::default();
+        engine.publish.capture_facts.history = CaptureHistory::default();
         engine
-            .capture_facts
+            .publish.capture_facts
             .merge_current(
-                &engine.plan,
-                &engine.pinned,
+                &engine.publish.plan,
+                &engine.publish.pinned,
                 &modules,
                 &[],
                 &[],
-                &engine.counters,
+                &engine.publish.counters,
                 &crate::prearm_module::PrearmState::empty(),
                 &BTreeMap::new(),
             )
@@ -721,7 +721,7 @@ fn optional_export_absence_is_complete_independently_of_table_version() {
                 .all(|export| export.status == "legacy_absent"),
             "version {version:?}: {exports:?}"
         );
-        let mut evidence = evidence_verdict(engine.plan(), engine.pinned(), &engine.counters);
+        let mut evidence = evidence_verdict(engine.plan(), engine.pinned(), &engine.publish.counters);
         evidence.slots = 1;
         evidence.interface_selection = render::InterfaceSelection {
             standard_exports: exports,
@@ -735,7 +735,7 @@ fn optional_export_absence_is_complete_independently_of_table_version() {
 #[test]
 fn capture_history_preserves_the_effective_short_manifest_walk() {
     let (_fixture, engine, _session, _binding) = attached_selection_route();
-    let summary = engine.pinned.pinned().next().unwrap();
+    let summary = engine.publish.pinned.pinned().next().unwrap();
     let path = summary.path.to_string();
     let pins = pin_as_manifest_object(&path);
     let mut manifest = manifest_naming(&path, Some(summary.sha256.to_string()));
@@ -779,14 +779,14 @@ fn capture_history_preserves_the_effective_short_manifest_walk() {
 #[test]
 fn retained_standard_export_facts_project_through_public_selection() {
     let (_fixture, mut engine, _session, _binding) = attached_selection_route();
-    engine.capture_facts.history.standard_exports.clear();
+    engine.publish.capture_facts.history.standard_exports.clear();
     for id in 1..5 {
         let id = plan::ModuleId(id);
         let mut module = merged_module(vec!["manifest", "scan"]);
         module.id = id;
-        engine.capture_facts.history.modules.insert(id, module);
+        engine.publish.capture_facts.history.modules.insert(id, module);
     }
-    let history = &mut engine.capture_facts.history;
+    let history = &mut engine.publish.capture_facts.history;
     history.standard_exports.insert(
         plan::ModuleId(0),
         BTreeSet::from([StandardExportFact::Present]),
@@ -823,7 +823,7 @@ fn retained_standard_export_facts_project_through_public_selection() {
             (4, "unresolved"),
         ]
     );
-    let mut evidence = evidence_verdict(engine.plan(), engine.pinned(), &engine.counters);
+    let mut evidence = evidence_verdict(engine.plan(), engine.pinned(), &engine.publish.counters);
     evidence.slots = 1;
     evidence.verdict();
     assert_eq!(evidence.completeness, "COMPLETE");

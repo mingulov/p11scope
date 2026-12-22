@@ -3,7 +3,7 @@ fn conflicting_loader_planning_fixture(mutated_original: bool) {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     let fixture = LoaderPlanningFixture::new();
     let mut engine = fixture.engine();
-    let provider = engine.modules[0].object;
+    let provider = engine.publish.modules[0].object;
     let mut loader = fixture.raw[0].clone();
     loader.tables.clear();
     let sha = if mutated_original {
@@ -13,8 +13,8 @@ fn conflicting_loader_planning_fixture(mutated_original: bool) {
             .unwrap()
             .write_all(b"changed")
             .unwrap();
-        assert!(!engine.pinned.check_unchanged().unwrap());
-        assert!(engine.pinned.provider_changed());
+        assert!(!engine.publish.pinned.check_unchanged().unwrap());
+        assert!(engine.publish.pinned.provider_changed());
         // This control starts after the existing metadata check detects the
         // original held file's mutation; it does not model an undetected write.
         "changed-provider-digest"
@@ -37,7 +37,7 @@ fn conflicting_loader_planning_fixture(mutated_original: bool) {
     let local = pins
         .id_for_scanned(&loader, loader.key, &loader.path)
         .unwrap();
-    assert!(!engine.pinned.exactly_matches(provider, &pins, local));
+    assert!(!engine.publish.pinned.exactly_matches(provider, &pins, local));
     let before = loader_planning_operation_counts(&engine);
     let (candidate, canonical_loader) = engine
         .loader_candidate(loader.view, &loader, &pins, local, Vec::new())
@@ -73,12 +73,12 @@ fn loader_pin_reuse_keeps_generation_checks_at_apply() {
         let children = e06_spawn_sleeps(1);
         let pid = children[0].pid();
         let mut engine = fixture.engine();
-        engine.views.retain(|view| view.id() != fixture.loader.view);
+        engine.view_table.views.retain(|view| view.id() != fixture.loader.view);
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(fixture.loader.view, pid).unwrap());
         let (candidate, loader) = fixture.candidate(&mut engine, false);
-        let old_plan = engine.plan.clone();
+        let old_plan = engine.publish.plan.clone();
         let mut session = ScriptedSession::default();
         if during_attach {
             session.lose_generation_at_attach(pid);
@@ -100,11 +100,11 @@ fn loader_pin_reuse_keeps_generation_checks_at_apply() {
         assert!(outcome.stale_views.contains(&fixture.loader.view));
         assert!(!additions_allowed);
         assert!(engine.publish.loader_plan_cache.is_none());
-        assert!(engine.pinned.summary(loader).is_none());
-        assert_eq!(engine.plan.slots, old_plan.slots);
-        assert_eq!(engine.plan.active_slot_count(), 6);
+        assert!(engine.publish.pinned.summary(loader).is_none());
+        assert_eq!(engine.publish.plan.slots, old_plan.slots);
+        assert_eq!(engine.publish.plan.active_slot_count(), 6);
         assert_eq!(
-            engine.discovery_truncated, 1,
+            engine.intake.discovery_truncated, 1,
             "only the fixture's historical refusal"
         );
     }
@@ -117,9 +117,9 @@ fn exact_loader_pin_is_view_owned_but_not_a_provider_module() {
     let (raw_modules, mut provider_pins) = pinned_owned_fixture();
     let provider_modules = reconcile_for_test(&raw_modules, &mut provider_pins);
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&provider_modules);
-    engine.pinned = provider_pins;
-    engine.modules = provider_modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&provider_modules);
+    engine.publish.pinned = provider_pins;
+    engine.publish.modules = provider_modules;
 
     let maps = child.maps();
     let map_index = MapIndex::new(&maps).expect("settled child maps snapshot is valid");
@@ -310,10 +310,10 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
     let mut provider_pins = pin_test_module(&view, &provider);
     let provider_modules = reconcile_for_test(std::slice::from_ref(&provider), &mut provider_pins);
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&provider_modules);
-    engine.pinned = provider_pins;
-    engine.modules = provider_modules;
-    let rejected_loader = engine.plan.modules[0].object;
+    engine.publish.plan = plan::build_from_reconciled_modules(&provider_modules);
+    engine.publish.pinned = provider_pins;
+    engine.publish.modules = provider_modules;
+    let rejected_loader = engine.publish.plan.modules[0].object;
 
     let context_spec = |view| LoaderContextSpec {
         view,
@@ -388,12 +388,12 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
         &candidate.pinned
     ));
     let admission = candidate_admission(
-        &engine.views,
+        &engine.view_table.views,
         &[],
         &candidate.views,
         &engine.loader_registry,
         &candidate.pinned,
-        &engine.pinned,
+        &engine.publish.pinned,
         true,
     );
     assert_eq!(
@@ -403,7 +403,7 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
     );
 
     assert!(candidate.pinned.rejects(loader_module.key));
-    let rejected_keys = candidate.pinned.newly_rejected_keys(&engine.pinned);
+    let rejected_keys = candidate.pinned.newly_rejected_keys(&engine.publish.pinned);
     let outcome = ApplyOutcome {
         missing_contexts: admission.missing_contexts.clone(),
         newly_rejected_keys: rejected_keys.clone(),
@@ -440,13 +440,13 @@ fn live_candidate_captures_rejected_keys_before_fallible_plan_extension() {
     let (_, raw_modules, mut pins, _) = same_object_scan_and_manifest(&fixture, 0x10);
     let modules = reconcile_for_test(&raw_modules, &mut pins);
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    assert_eq!(engine.plan.slots.len(), 1);
-    engine.plan.slots[0].descriptor_index += 1;
-    engine.plan.slots[0].semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
-    engine.plan.slots[0].semantic_ambiguous = true;
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    assert_eq!(engine.publish.plan.slots.len(), 1);
+    engine.publish.plan.slots[0].descriptor_index += 1;
+    engine.publish.plan.slots[0].semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
+    engine.publish.plan.slots[0].semantic_ambiguous = true;
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
 
     let rejected = ObjectKey {
         device: scopekit_procfs::maps::Device {
@@ -455,7 +455,7 @@ fn live_candidate_captures_rejected_keys_before_fallible_plan_extension() {
         },
         inode: u64::MAX - 1,
     };
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     assert!(
         candidate_pins
             .reapply_rejected_keys(&[rejected].into_iter().collect())
@@ -484,9 +484,9 @@ fn conservative_intent_survives_refusal_until_current_candidate_commits() {
     let retired = raw_modules[0].view;
     let rejected = pins.pinned().next().unwrap().key;
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine.retire.pending_retirements.insert(retired);
     engine.retire.pending_rejected_keys.insert(rejected);
 
@@ -631,22 +631,22 @@ fn every_pre_mutation_refusal_latches_shared_active_slot_provenance() {
     for (label, admission) in refusals {
         let (current, candidate, descriptor) = plans();
         let mut engine = Engine::empty();
-        engine.plan = current;
+        engine.publish.plan = current;
 
         assert!(admission.refuses_candidate(), "{label}");
         assert!(
             engine.latch_candidate_ambiguity(&candidate),
             "{label} must report a canonical semantic change"
         );
-        assert_eq!(engine.plan.slots[0].descriptor_index, descriptor, "{label}");
+        assert_eq!(engine.publish.plan.slots[0].descriptor_index, descriptor, "{label}");
         assert_eq!(
-            engine.plan.slots[0].module_ids,
+            engine.publish.plan.slots[0].module_ids,
             [plan::ModuleId(0)],
             "{label}"
         );
-        assert_eq!(engine.plan.module_of_slot(0), None, "{label}");
-        assert_eq!(engine.plan.module_ambiguous, 1, "{label}");
-        assert_eq!(engine.discovery.module_ambiguous, 1, "{label}");
+        assert_eq!(engine.publish.plan.module_of_slot(0), None, "{label}");
+        assert_eq!(engine.publish.plan.module_ambiguous, 1, "{label}");
+        assert_eq!(engine.publish.discovery.module_ambiguous, 1, "{label}");
         assert!(
             !engine.latch_candidate_ambiguity(&candidate),
             "{label} must be idempotent"

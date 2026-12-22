@@ -151,7 +151,7 @@ fn order_ledger_overdelivered_take_refuses_the_proof() {
 #[test]
 fn order_ledger_unproven_feed_files_one_honest_overflow() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let base = FAKE_PID_FLOOR + 100_000;
     for offset in 0..MAX_SCAN_PIDS as u32 {
         engine.record_all_leader_exit(base + offset, 1_000 + u64::from(offset));
@@ -159,6 +159,7 @@ fn order_ledger_unproven_feed_files_one_honest_overflow() {
     assert_eq!(engine.leader_exit.order.exits.len(), MAX_SCAN_PIDS);
     engine.record_all_leader_exit(base + MAX_SCAN_PIDS as u32, 9_000);
     let overflows: Vec<_> = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -188,7 +189,7 @@ fn order_ledger_unproven_feed_files_one_honest_overflow() {
 #[test]
 fn order_ledger_ring_proof_refuses_when_dequeue_follows_the_empty_read() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
@@ -342,7 +343,7 @@ fn order_ledger_ring_proof_refuses_without_a_drained_consumer() {
     // No consumer: the override poses a session whose consumer was
     // never created.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
@@ -375,7 +376,7 @@ fn order_ledger_ring_proof_refuses_without_a_drained_consumer() {
     // Never drained: a staged backlog fills the whole quantum, so no
     // read observes the ring empty; consumed still equals received.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
@@ -553,6 +554,7 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
     let mut older = exec_record_for(pid);
     older.hook_ts_ns = 2_000_000;
     engine
+        .intake
         .pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record: older,
@@ -564,6 +566,7 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
     for offset in 0..255u32 {
         let fpid = FAKE_PID_FLOOR + 700_000 + offset;
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record: exit_record_for(fpid, 3_000_000 + u64::from(offset)),
@@ -572,13 +575,14 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
             });
     }
     engine
+        .intake
         .pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record: exit_record_for(qpid, 2_600_000),
             terminal_owner: None,
             terminal_exports: Vec::new(),
         });
-    assert_eq!(engine.pending_discovery_records.len(), 257);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 257);
     engine.charge_discovery_drain(257, 0);
     let mut session = ScriptedSession::default();
     session.consumed = 257;
@@ -634,7 +638,7 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
 #[test]
 fn order_ledger_proven_frames_never_file_false_partial() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     let mut peak = 0usize;
@@ -656,6 +660,7 @@ fn order_ledger_proven_frames_never_file_false_partial() {
         peak = peak.max(engine.leader_exit.order.exits.len());
     }
     let overflows: Vec<_> = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -699,7 +704,7 @@ fn order_ledger_proven_frames_never_file_false_partial() {
 #[test]
 fn order_ledger_proven_backlog_never_files_false_partial() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.frame.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     let mut peak = 0usize;
@@ -720,6 +725,7 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
         peak = peak.max(engine.leader_exit.order.exits.len());
     }
     let overflows: Vec<_> = engine
+        .publish
         .counters
         .object_skips
         .iter()

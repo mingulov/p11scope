@@ -436,8 +436,8 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
     let refused = {
         let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
         let mut engine = Engine::empty();
-        engine.view_ids.next_view_id = 1;
-        engine.views.push(view);
+        engine.view_table.next_view_id = 1;
+        engine.view_table.views.push(view);
         let mut session = ScriptedSession::default();
         let mut collect = Engine::collect_discovery_records;
         let outcome = engine
@@ -452,30 +452,30 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
             )
             .expect("a refused live snapshot is loss, never a batch error");
         assert!(!outcome.required_complete, "the batch is incomplete");
-        assert!(engine.plan.slots.is_empty(), "no slot is admitted");
-        assert!(engine.modules.is_empty(), "no candidate is admitted");
+        assert!(engine.publish.plan.slots.is_empty(), "no slot is admitted");
+        assert!(engine.publish.modules.is_empty(), "no candidate is admitted");
         assert!(
-            engine.counters.object_skips.contains(&Skipped {
+            engine.publish.counters.object_skips.contains(&Skipped {
                 subject: "live discovery record".into(),
                 reason: "a structurally valid private record failed exact live resolution".into(),
             }),
             "{:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         assert_eq!(
             engine.budget.attempted_io_bytes(),
             0,
             "the expired deadline refuses the snapshot before a byte is read"
         );
-        engine.counters.object_skips.clone()
+        engine.publish.counters.object_skips.clone()
     };
 
     // The positive control: the same fixture through the same route with no
     // deadline is admitted, so the refusal above is the deadline's.
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     // This test binary is larger than the default per-object cap, which
     // would skip its own pin for an unrelated reason.
     engine.budget = CaptureWorkBudget::new(ScanLimits {
@@ -496,10 +496,10 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
         )
         .expect("an ordinary batch");
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.budget.attempted_io_bytes() > 0,
@@ -507,12 +507,12 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| refused.contains(skip)),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -617,8 +617,8 @@ fn post_session_rebuild_preserves_canonical_ids() {
         .unwrap();
     let (_, incoming) = pinned_owned_fixture();
     let mut engine = Engine::empty();
-    engine.pinned = canonical;
-    let mut candidate_pins = engine.pinned.clone();
+    engine.publish.pinned = canonical;
+    let mut candidate_pins = engine.publish.pinned.clone();
     let skipped = candidate_pins.absorb(incoming);
     assert!(skipped.is_empty(), "{skipped:?}");
     let candidate = engine
@@ -633,11 +633,11 @@ fn post_session_rebuild_preserves_canonical_ids() {
         "an exact post-session observation reuses the canonical object ID"
     );
     assert_eq!(
-        engine.pinned.pinned().count(),
+        engine.publish.pinned.pinned().count(),
         candidate.pinned.pinned().count()
     );
 
-    let mut preserved = engine.pinned.clone();
+    let mut preserved = engine.publish.pinned.clone();
     assert!(
         preserved
             .replace_view_pins_proven(
@@ -679,9 +679,9 @@ fn manifest_pins_are_not_rehashed_by_event() {
     assert!(pins.check_unchanged().unwrap());
 
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), Vec::new(), Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), Vec::new(), Vec::new())
         .unwrap();
     assert_eq!(
         candidate.pinned.file_for(id).unwrap().as_raw_fd(),
@@ -693,21 +693,21 @@ fn manifest_pins_are_not_rehashed_by_event() {
 #[test]
 fn scope_refresh_uses_engine_owned_scope_and_monotonic_view_ids() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     let first = engine.allocate_view_id().unwrap();
     let second = engine.allocate_view_id().unwrap();
     assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
-    assert_eq!(scope_pids(&engine.scope).0, vec![std::process::id()]);
+    assert_eq!(scope_pids(&engine.inputs.scope).0, vec![std::process::id()]);
 
-    engine.view_ids.next_view_id = MAX_SCAN_PIDS as u32;
+    engine.view_table.next_view_id = MAX_SCAN_PIDS as u32;
     assert!(engine.allocate_view_id().is_err());
-    assert_eq!(engine.view_ids.next_view_id, MAX_SCAN_PIDS as u32);
+    assert_eq!(engine.view_table.next_view_id, MAX_SCAN_PIDS as u32);
 }
 
 #[test]
 fn retired_view_ids_are_reused_for_new_generations() {
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = MAX_SCAN_PIDS as u32;
+    engine.view_table.next_view_id = MAX_SCAN_PIDS as u32;
     assert!(engine.allocate_view_id().is_err());
     engine.release_view_id(ProcessViewId(7));
     let reused = engine.allocate_view_id().unwrap();
@@ -748,17 +748,17 @@ fn released_view_ids_are_reused_end_to_end() {
     let first = engine.allocate_view_id().unwrap();
     engine.retain_view_id(first).unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(first, std::process::id()).unwrap());
     let second = engine.allocate_view_id().unwrap();
     engine.retain_view_id(second).unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(second, std::process::id()).unwrap());
     assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
 
     engine.release_view_id(first);
-    engine.views.retain(|view| view.id() != first);
+    engine.view_table.views.retain(|view| view.id() != first);
 
     let reused = engine.allocate_view_id().unwrap();
     assert_eq!(reused, first);
@@ -818,10 +818,10 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
     let mut engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
 
     assert!(
-        engine.views.is_empty(),
+        engine.view_table.views.is_empty(),
         "no ended member is admitted: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(ProcessView::pid)
             .collect::<Vec<_>>()
@@ -829,17 +829,17 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
     // Pop-before-mint reuses the released ID within the pass, so three
     // ended members burn exactly one mint between them.
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "each allocated-but-never-admitted ID returns to the pool"
     );
     assert_eq!(
-        engine.view_ids.next_view_id, 1,
+        engine.view_table.next_view_id, 1,
         "ended members do not advance the mint counter past the recycled ID"
     );
     assert_eq!(
-        engine.view_ids.next_view_id as usize,
-        engine.views.len() + engine.view_ids.retired_view_ids.len(),
+        engine.view_table.next_view_id as usize,
+        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
         "minted IDs balance: admitted + retired"
     );
     assert_eq!(

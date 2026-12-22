@@ -145,34 +145,34 @@ fn ordered_admission_resource_bound_caps_heuristic_tables_per_object() {
     // The spill reaches discovery evidence through the publish path, beside
     // the admitted module — never silence, never a refusal.
     let mut engine = Engine::empty();
-    engine.plan = plan;
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan;
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "closure plus the sidecar provider"
     );
     assert_eq!(
-        engine.discovery.modules_skipped.len(),
+        engine.publish.discovery.modules_skipped.len(),
         1,
         "published evidence carries the prefix partial: {:?}",
-        engine.discovery.modules_skipped
+        engine.publish.discovery.modules_skipped
     );
     assert!(
-        engine.discovery.modules_skipped[0]
+        engine.publish.discovery.modules_skipped[0]
             .reason
             .contains("template tables attached"),
         "{:?}",
-        engine.discovery.modules_skipped[0]
+        engine.publish.discovery.modules_skipped[0]
     );
     assert_eq!(
-        engine.discovery.uncorroborated_candidates, expected_spill,
+        engine.publish.discovery.uncorroborated_candidates, expected_spill,
         "published evidence carries the resource-bound spill count"
     );
 }
@@ -321,16 +321,16 @@ fn admitted_heuristic_tables_are_unknown_with_provenance() {
 
     // The provenance reaches discovery evidence through the publish path.
     let mut engine = Engine::empty();
-    engine.plan = plan;
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan;
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     let published = &engine
-        .discovery
+        .publish.discovery
         .modules
         .iter()
         .find(|module| module.tables.len() == 64)

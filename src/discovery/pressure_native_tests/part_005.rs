@@ -504,7 +504,7 @@ fn suffix_tick_census(
     // Unfiltered on purpose: head views resolve here so the match
     // below can route them to the head pins instead of foreign.
     let live_pids: BTreeMap<ProcessViewId, u32> = engine
-        .views
+        .view_table.views
         .iter()
         .map(|view| (view.id(), view.pid()))
         .collect();

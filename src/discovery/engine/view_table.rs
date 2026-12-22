@@ -4,31 +4,45 @@
 
 use super::*;
 
-owned_state! {
-    pub(in crate::discovery::engine) struct ViewNumbers {
-        next_view_id: u32,
-        /// Retired live-view IDs available for reuse. Allocation pops before
-        /// minting, so only simultaneously live views count against the ceiling.
-        retired_view_ids: Vec<u32>,
-        /// Retired IDs the free list cannot hand out: each still has a
-        /// committed row naming it. Maintained at the commit/release
-        /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
-        /// allocation), so the scheduler arms and the allocation pick read a
-        /// count without sweeping the module tables every pass (INV-2: no
-        /// per-pass compute scan). Bounded by the ID space.
-        held_view_ids: BTreeSet<u32>,
-        /// Every view a committed row currently names (live, retired and
-        /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
-        /// beside the held set — row naming changes only where modules are
-        /// assigned, so it stays exact between commits — and read by
-        /// [`Self::release_view_id`] for its O(log n) held verdict, so
-        /// release pays no per-release table scan either. Bounded by the
-        /// committed rows.
-        named_view_ids: BTreeSet<u32>,
-    }
+pub(in crate::discovery::engine) struct ViewTable {
+    pub(in crate::discovery::engine) views: Vec<ProcessView>,
+    pub(in crate::discovery::engine) scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
+    // Kernel lifecycle timestamps only, bounded by pending retained views.
+    // None means at least one pending EXIT has unknown ordering.
+    /// Views with a matched EXEC whose PID-bound static links may be dead
+    /// while still recorded as attached. At most one marker per retained
+    /// view: the next refresh rearms even an unchanged plan, ordinary-delta
+    /// churn or a completed rearm clears it, and view removal prunes it.
+    pub(in crate::discovery::engine) exec_rearm_views: BTreeMap<ProcessViewId, Option<u64>>,
+    /// Test-only process-view allocation/release/eviction log (R3 pressure
+    /// diagnostic): every ID minted, freed or rotated, with owned/ambient
+    /// and armed/unarmed state at the record time. Never in release bytes.
+    /// Named `--pid` views are retained, not minted: their release logs
+    /// without a matching allocation.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) view_log: Vec<ViewLogEntry>,
+    pub(in crate::discovery::engine) next_view_id: u32,
+    /// Retired live-view IDs available for reuse. Allocation pops before
+    /// minting, so only simultaneously live views count against the ceiling.
+    pub(in crate::discovery::engine) retired_view_ids: Vec<u32>,
+    /// Retired IDs the free list cannot hand out: each still has a
+    /// committed row naming it. Maintained at the commit/release
+    /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
+    /// allocation), so the scheduler arms and the allocation pick read a
+    /// count without sweeping the module tables every pass (INV-2: no
+    /// per-pass compute scan). Bounded by the ID space.
+    pub(in crate::discovery::engine) held_view_ids: BTreeSet<u32>,
+    /// Every view a committed row currently names (live, retired and
+    /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
+    /// beside the held set — row naming changes only where modules are
+    /// assigned, so it stays exact between commits — and read by
+    /// [`Self::release_view_id`] for its O(log n) held verdict, so
+    /// release pays no per-release table scan either. Bounded by the
+    /// committed rows.
+    pub(in crate::discovery::engine) named_view_ids: BTreeSet<u32>,
 }
 
-impl ViewNumbers {
+impl ViewTable {
     /// Retired numbers a committed row still names.
     pub(in crate::discovery::engine) fn held(&self) -> usize {
         self.held_view_ids.len()
@@ -37,6 +51,11 @@ impl ViewNumbers {
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
+            views: Vec::new(),
+            scan_inputs: BTreeMap::new(),
+            exec_rearm_views: BTreeMap::new(),
+            #[cfg(test)]
+            view_log: Vec::new(),
             next_view_id: 0,
             retired_view_ids: Vec::new(),
             held_view_ids: BTreeSet::new(),
@@ -54,18 +73,19 @@ impl Engine {
     /// from the named set, and every other reader takes the count O(1).
     pub(in crate::discovery::engine) fn refresh_held_view_ids(&mut self) {
         let named: BTreeSet<u32> = self
+            .publish
             .modules
             .iter()
             .map(|module| module.scanned.view.0)
             .collect();
-        self.view_ids.held_view_ids = self
-            .view_ids
+        self.view_table.held_view_ids = self
+            .view_table
             .retired_view_ids
             .iter()
             .copied()
             .filter(|id| named.contains(id))
             .collect();
-        self.view_ids.named_view_ids = named;
+        self.view_table.named_view_ids = named;
         // A new commit epoch: committed modules/views changed, so the
         // cached carrier-drop verdict no longer qualifies.
         self.carried.note_commit();
@@ -87,7 +107,7 @@ impl Engine {
             let Some(inventory) = self.inventory.as_mut() else {
                 unreachable!("checked Inventory state");
             };
-            return inventory.reserve_owner(&mut self.view_ids.next_view_id);
+            return inventory.reserve_owner(&mut self.view_table.next_view_id);
         }
         // Recycled-ID holdback (merge-ownership spec §8 D1): a numeric ID
         // whose previous generation still has a committed row is
@@ -102,25 +122,25 @@ impl Engine {
         // exhaustion. The pick stays last-in-first-out among the
         // available IDs.
         let pick = self
-            .view_ids
+            .view_table
             .retired_view_ids
             .iter()
-            .rposition(|id| !self.view_ids.held_view_ids.contains(id));
+            .rposition(|id| !self.view_table.held_view_ids.contains(id));
         if let Some(index) = pick {
-            let reused = self.view_ids.retired_view_ids.remove(index);
+            let reused = self.view_table.retired_view_ids.remove(index);
             // No-op by construction: the pick skipped held IDs, so the
             // reused ID is never in the set. Kept so reuse maintains the
             // set at this same boundary if the pick ever changes.
-            self.view_ids.held_view_ids.remove(&reused);
+            self.view_table.held_view_ids.remove(&reused);
             return Ok(ProcessViewId(reused));
         }
-        if self.view_ids.next_view_id as usize >= self.turnover.scan_limit() {
+        if self.view_table.next_view_id as usize >= self.turnover.scan_limit() {
             let max_scan_pids = self.turnover.scan_limit();
             bail!("capture process-view capacity {max_scan_pids} is exhausted");
         }
-        let id = ProcessViewId(self.view_ids.next_view_id);
-        self.view_ids.next_view_id = self
-            .view_ids
+        let id = ProcessViewId(self.view_table.next_view_id);
+        self.view_table.next_view_id = self
+            .view_table
             .next_view_id
             .checked_add(1)
             .ok_or_else(|| anyhow!("process view ID space exhausted"))?;
@@ -158,6 +178,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn release_view_id(&mut self, id: ProcessViewId) {
         #[cfg(test)]
         let release_pid = self
+            .view_table
             .views
             .iter()
             .find(|view| view.id() == id)
@@ -186,7 +207,7 @@ impl Engine {
             self.retire_context_bindings(context);
         }
         self.loader.forget_view(id);
-        self.exec_rearm_views.remove(&id);
+        self.view_table.exec_rearm_views.remove(&id);
         self.refresh_queue.clear_deferred_rearm_for_view(id);
         // A filed view that left can never settle: fold its owed loader-
         // context filings into the unsettled set before the id recycles.
@@ -208,13 +229,13 @@ impl Engine {
         // refusal marks alike — so a reused ID never inherits the
         // previous generation's proof or refusals. Inventory and
         // collected paths above never reuse IDs.
-        self.pinned.clear_view_scan_records(id);
+        self.publish.pinned.clear_view_scan_records(id);
         self.detach_leader_exit_state_for_reuse(id);
         // Skip-if-present: a duplicate retired entry would mint one ID to
         // two live views, so a double release is a silent no-op rather than
         // a debug-only abort.
-        if !self.view_ids.retired_view_ids.contains(&id.0) {
-            self.view_ids.retired_view_ids.push(id.0);
+        if !self.view_table.retired_view_ids.contains(&id.0) {
+            self.view_table.retired_view_ids.push(id.0);
         }
         // Maintain the held set incrementally from the maintained
         // named set: a released ID whose row still names it stays held
@@ -226,12 +247,12 @@ impl Engine {
         // row names anything); the lazy rebuild heals modules assigned
         // without a refresh (test seams only — production assigns
         // modules only beside a refresh) once per bypass.
-        if !self.modules.is_empty() {
-            if self.view_ids.named_view_ids.is_empty() {
+        if !self.publish.modules.is_empty() {
+            if self.view_table.named_view_ids.is_empty() {
                 self.refresh_held_view_ids();
             }
-            if self.view_ids.named_view_ids.contains(&id.0) {
-                self.view_ids.held_view_ids.insert(id.0);
+            if self.view_table.named_view_ids.contains(&id.0) {
+                self.view_table.held_view_ids.insert(id.0);
             }
         }
         // `exploratory_dirty` is deliberately NOT cleared here: IDs are
@@ -251,7 +272,7 @@ impl Engine {
         let next =
             id.0.checked_add(1)
                 .ok_or_else(|| anyhow!("process view ID space exhausted"))?;
-        self.view_ids.next_view_id = self.view_ids.next_view_id.max(next);
+        self.view_table.next_view_id = self.view_table.next_view_id.max(next);
         Ok(())
     }
 }

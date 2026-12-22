@@ -28,7 +28,7 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // The production lifecycle: the default DetailedLegacy allowance,
     // the same object the retry below reuses.
     assert_eq!(
@@ -119,7 +119,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
@@ -161,7 +161,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
         crate::discovery::scan::DiscoveryPolicy::DetailedLegacy
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -208,7 +208,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(2, 1_048_589);
@@ -237,7 +237,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
         "the large-table re-proof drew no capture credit"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -282,7 +282,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(1, 67_108_865);
@@ -300,7 +300,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
         "an over-limit pin leaves no retry count"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
-    let internal: Vec<_> = engine.counters.object_skips.iter().collect();
+    let internal: Vec<_> = engine.publish.counters.object_skips.iter().collect();
     assert!(
         internal
             .iter()
@@ -314,7 +314,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
         "the refusal maps to the mountinfo stage: {internal:?}"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -362,7 +362,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_overlay_maps_padding_for_pins(
@@ -384,7 +384,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
         "the proof crossed the whole padding before answering: {consumed}"
     );
     let states = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .expect("the staged pin files its input")
         .pins
@@ -438,7 +438,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_overlay_maps_padding_for_pins(
@@ -473,7 +473,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         "the retry proof crossed the whole padding before answering: {consumed}"
     );
     let states = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .expect("the staged pin files its input")
         .pins
@@ -498,7 +498,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         "the injector armed exactly the probes that ran"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -543,16 +543,16 @@ fn learned_pin_failure_files_after_bounded_retries() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     for _ in 0..10 {
         crate::discovery::identity::prearm_pin_test::inject_file_change_once();
         engine.service_learned_files();
         assert!(
-            engine.counters.object_skips.is_empty(),
+            engine.publish.counters.object_skips.is_empty(),
             "retries file nothing: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         assert!(
             !engine.learn.learned_settled.contains(&(dev, ino)),
@@ -566,7 +566,7 @@ fn learned_pin_failure_files_after_bounded_retries() {
         "exhausted retries settle the candidate"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -648,7 +648,7 @@ fn learned_pin_lines_engine() -> (
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     (fixture, engine, (dev, ino), tx)
 }
@@ -726,7 +726,7 @@ fn drive_learned_pin_lines(
         "exhausted retries settle the candidate at {verbosity:?}"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)

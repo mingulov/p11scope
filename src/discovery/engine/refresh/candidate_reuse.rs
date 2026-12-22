@@ -18,7 +18,7 @@ pub(super) struct CandidateInputState {
 impl CandidateInputState {
     pub(super) fn of(engine: &Engine) -> Self {
         Self {
-            plan: plan::PlanFence::snapshot(&engine.plan).ok(),
+            plan: plan::PlanFence::snapshot(&engine.publish.plan).ok(),
             facts: Self::facts(engine),
             counters: Self::counters(engine),
         }
@@ -27,7 +27,7 @@ impl CandidateInputState {
     pub(super) fn is_unchanged(&self, engine: &Engine) -> bool {
         self.plan
             .as_ref()
-            .is_some_and(|fence| fence.check(&engine.plan).is_ok())
+            .is_some_and(|fence| fence.check(&engine.publish.plan).is_ok())
             && self.facts == Self::facts(engine)
             && self.counters == Self::counters(engine)
     }
@@ -35,7 +35,7 @@ impl CandidateInputState {
     /// The stable module numbers, the scan gaps and whether facts are staged.
     /// The facts revision is not an input: every scan advances it.
     fn facts(engine: &Engine) -> (u32, usize, usize, bool) {
-        let facts = &engine.capture_facts;
+        let facts = &engine.publish.capture_facts;
         (
             facts.next_module_id,
             facts.module_ids.len(),
@@ -46,9 +46,9 @@ impl CandidateInputState {
 
     fn counters(engine: &Engine) -> (Vec<Skipped>, usize, usize) {
         (
-            engine.counters.object_skips.clone(),
-            engine.counters.corroboration.len(),
-            engine.counters.manifest_fallbacks.len(),
+            engine.publish.counters.object_skips.clone(),
+            engine.publish.counters.corroboration.len(),
+            engine.publish.counters.manifest_fallbacks.len(),
         )
     }
 }

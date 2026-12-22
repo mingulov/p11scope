@@ -15,6 +15,7 @@ fn retained_sleeper_view(engine: &mut Engine, id: u32) -> (SettledChild, Process
     let child = SettledChild::spawn();
     let view = ProcessViewId(id);
     engine
+        .view_table
         .views
         .push(ProcessView::open(view, child.id()).unwrap());
     (child, view)
@@ -27,7 +28,7 @@ fn retain_provider_module_for(view: ProcessViewId, engine: &mut Engine, path: &s
     let mut owned = scanned;
     owned.view = view;
     owned.path = path.into();
-    engine.modules.push(ReconciledModule {
+    engine.publish.modules.push(ReconciledModule {
         scanned: owned,
         object: PinnedObjectId(7),
         entry_objects: Vec::new(),
@@ -62,7 +63,7 @@ fn serve_up_to(engine: &mut Engine, bound: usize) -> bool {
 fn resume_arms_without_rescan_when_nothing_changed() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 9);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
     engine.record_resume_arm(view);
     assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
@@ -98,13 +99,13 @@ fn resume_arms_without_rescan_when_nothing_changed() {
 fn resume_after_recycled_view_id_drops_silently_without_rerequest() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 9);
-    let first_pid = engine.views[0].pid();
+    let first_pid = engine.view_table.views[0].pid();
     engine.record_resume_arm(view);
     assert_eq!(engine.resume_arm.resume_arms.queue.len(), 1);
 
     // The id is recycled by a new generation: same id, new admission.
     let recycler = SettledChild::spawn();
-    engine.views[0] = ProcessView::open(view, recycler.id()).unwrap();
+    engine.view_table.views[0] = ProcessView::open(view, recycler.id()).unwrap();
 
     let arms_before = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
@@ -132,7 +133,7 @@ fn resume_after_view_release_drops_silently() {
     let (child, view) = retained_sleeper_view(&mut engine, 9);
     let pid = child.id();
     engine.record_resume_arm(view);
-    engine.views.clear();
+    engine.view_table.views.clear();
 
     let arms_before = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);
@@ -154,7 +155,7 @@ fn resume_after_view_release_drops_silently() {
 fn resume_after_module_set_change_drops_and_rerequests() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 9);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
     engine.record_resume_arm(view);
 
@@ -182,7 +183,7 @@ fn resume_after_module_set_change_drops_and_rerequests() {
 fn resume_yields_to_a_pending_refresh_without_double_arm() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (_child, view) = retained_sleeper_view(&mut engine, 9);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     engine.record_resume_arm(view);
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
 
@@ -386,11 +387,12 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     engine
+        .view_table
         .views
         .push(ProcessView::open(ProcessViewId(0), pid).expect("sleeper view opens"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
 
     let mut session = ScriptedSession::with_records([], 0);
@@ -536,7 +538,10 @@ fn resume_after_exec_drops_and_rerequests() {
     wait_sleep_child_settled(pid);
     let (_edir, mut engine) = owned_run_incomplete_scan_engine(true);
     let view = ProcessViewId(42);
-    engine.views.push(ProcessView::open(view, pid).unwrap());
+    engine
+        .view_table
+        .views
+        .push(ProcessView::open(view, pid).unwrap());
     engine.record_resume_arm(view);
     std::fs::write(&gate, b"go").unwrap();
     let before = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
@@ -553,12 +558,13 @@ fn resume_after_exec_drops_and_rerequests() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let position = engine
+        .view_table
         .views
         .iter()
         .position(|candidate| candidate.id() == view)
         .unwrap();
     assert!(
-        engine.views[position].still_the_same(),
+        engine.view_table.views[position].still_the_same(),
         "exec keeps the generation proof: only the exe leg may fire"
     );
     let arms = engine.loader_arms();
@@ -594,18 +600,21 @@ fn resume_after_file_replacement_drops_and_rerequests() {
     }
     // Simulate the rescans observing each replacement: same path, new file.
     let module = engine
+        .publish
         .modules
         .iter_mut()
         .find(|module| module.scanned.view == view_dev)
         .unwrap();
     module.scanned.key.device.major = module.scanned.key.device.major.wrapping_add(1);
     let module = engine
+        .publish
         .modules
         .iter_mut()
         .find(|module| module.scanned.view == view_ino)
         .unwrap();
     module.scanned.key.inode = module.scanned.key.inode.wrapping_add(1);
     let module = engine
+        .publish
         .modules
         .iter_mut()
         .find(|module| module.scanned.view == view_map)

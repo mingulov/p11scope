@@ -7,7 +7,7 @@ fn handle_table_announced_loader_scan_keeps_single_park_on_budget_wait() {
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     record.announced_count = 1;
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(
         engine.loader.pending_loader_scans.len(),
@@ -15,7 +15,7 @@ fn handle_table_announced_loader_scan_keeps_single_park_on_budget_wait() {
         "the announced key parks exactly once"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         1,
         "exactly one gap row"
     );
@@ -27,13 +27,13 @@ fn handle_table_announced_loader_scan_keeps_single_park_on_budget_wait() {
 #[test]
 fn handle_table_loader_record_reparks_resolving_on_budget_wait() {
     let (_fixture, mut engine, context, mut record, mut session) = armed_seed_route(1);
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let key = PendingLoaderScanKey { view, context };
     engine.loader.pending_loader_scans.insert(key, (12345, 7));
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     record.announced_count = 0;
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
     let mut deferred_mismatches = Vec::new();
@@ -63,7 +63,7 @@ fn handle_table_loader_record_reparks_resolving_on_budget_wait() {
         "the resolving stamps re-insert untouched"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         1,
         "exactly one gap row"
     );
@@ -87,16 +87,16 @@ fn handle_table_owned_loader_unavailable_on_budget_wait() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let outcome = engine
         .arm_owned_loader_before_release(
             &child,
@@ -110,7 +110,7 @@ fn handle_table_owned_loader_unavailable_on_budget_wait() {
         "a full table leaves the owned loader unavailable: {outcome:?}"
     );
     assert!(
-        engine.counters.object_skips[gaps_before..]
+        engine.publish.counters.object_skips[gaps_before..]
             .iter()
             .any(|skip| {
                 skip.subject == "owned initial-set discovery"
@@ -135,9 +135,9 @@ fn handle_table_refresh_rescan_defers_on_budget_wait() {
     let views = BTreeSet::from([ProcessViewId(0)]);
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let entries_before = engine.pinned.pinned().count();
+    let entries_before = engine.publish.pinned.pinned().count();
     let gaps_before = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE)
@@ -146,7 +146,7 @@ fn handle_table_refresh_rescan_defers_on_budget_wait() {
     let (scans, _, _, _) = engine.scan_inventory_views(&views, "test refresh", &mut tick_now);
     assert!(scans.is_empty(), "the waited rescan drops its candidate");
     assert_eq!(
-        engine.pinned.pinned().count(),
+        engine.publish.pinned.pinned().count(),
         entries_before,
         "old pins stay"
     );
@@ -155,7 +155,7 @@ fn handle_table_refresh_rescan_defers_on_budget_wait() {
         "the refresh pends for the next tick"
     );
     let gaps_after = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE)
@@ -164,7 +164,7 @@ fn handle_table_refresh_rescan_defers_on_budget_wait() {
         gaps_after - gaps_before,
         1,
         "exactly one gap row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     drop(live);
     drop(fixture);
@@ -180,7 +180,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     let candidate = crate::fanotify::LearnedCandidate {
@@ -194,7 +194,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         proving_retained: false,
         loader_pid: None,
     };
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     engine.stage_learned_candidate(candidate);
     assert_eq!(
         engine.learn.pending_learned.len(),
@@ -206,7 +206,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         "a wait never settles"
     );
     assert!(
-        engine.counters.object_skips[gaps_before..]
+        engine.publish.counters.object_skips[gaps_before..]
             .iter()
             .any(|skip| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }),
         "the learned gap is filed"
@@ -235,7 +235,7 @@ fn handle_table_live_wait_gap_files_once_across_deferrals() {
     engine.file_handles_wait_gap();
     engine.file_handles_wait_gap();
     let waits = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {
@@ -246,7 +246,7 @@ fn handle_table_live_wait_gap_files_once_across_deferrals() {
     assert_eq!(
         waits, 1,
         "two consecutive deferrals file exactly one row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.publish.facts_revision > revision_before,
@@ -263,7 +263,7 @@ fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
     let before = engine.publish.facts_revision;
     engine.file_handles_wait_gap();
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "the first filing adds exactly one row"
     );
@@ -274,7 +274,7 @@ fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
     );
     engine.file_handles_wait_gap();
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "the repeat deferral files no new row"
     );
@@ -300,7 +300,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
     let library = fixture._dir.path().join("seed-provider.so");
     let summary = seed_pins.pinned().next().expect("the seed pins one file");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let mut live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 2);
     let held = std::fs::File::open(&library).unwrap();
@@ -395,10 +395,10 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let held = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&held).unwrap();
     drop(held);
@@ -435,7 +435,7 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
         window_after_first,
         "retries consume none of the capture-wide I/O ceiling"
     );
-    let new_rows = &engine.counters.object_skips[gaps_before..];
+    let new_rows = &engine.publish.counters.object_skips[gaps_before..];
     assert_eq!(
         new_rows.len(),
         1,
@@ -468,10 +468,10 @@ fn handle_table_learned_same_subject_defers_file_once() {
     let library = fixture._dir.path().join("seed-provider.so");
     let bytes = std::fs::read(&library).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     // Two generations of one path: the rename-over guarantees a new
     // inode (a remove-plus-create could reuse the old one).
     let path = dir.path().join("twin.so");
@@ -502,7 +502,7 @@ fn handle_table_learned_same_subject_defers_file_once() {
         first, second,
         "the test needs two identities under one display path"
     );
-    let new_rows = &engine.counters.object_skips[gaps_before..];
+    let new_rows = &engine.publish.counters.object_skips[gaps_before..];
     assert_eq!(
         new_rows.len(),
         1,
@@ -532,7 +532,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     // Prefill the pending queue to its bound: these entries are never
@@ -585,7 +585,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         "the excess counts"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -640,7 +640,7 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
     // would model unexpected drain death instead.
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let fill = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, fill.path(), 1);
     engine.set_learned_rx_for_test(rx);
@@ -661,14 +661,14 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }),
         "every deferral files its learned wait gap"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -737,16 +737,16 @@ fn handle_table_loader_record_restores_without_resolving_on_budget_wait() {
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
     record.announced_count = 0;
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert!(
-        engine.pending_discovery_records.iter().any(|queued| {
+        engine.intake.pending_discovery_records.iter().any(|queued| {
             queued.record.case_id == record.case_id && queued.record.pid_tgid == record.pid_tgid
         }),
         "the record restores for the next pass"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         1,
         "exactly one gap row"
     );

@@ -14,6 +14,7 @@ impl Engine {
         // Loader records still parked count as witnesses too: their loads
         // happened whether or not dispatch reached them yet.
         let parked: Vec<(u32, u64)> = self
+            .intake
             .pending_discovery_records
             .iter()
             .filter(|queued| loader_record_may_map(&queued.record))
@@ -25,7 +26,7 @@ impl Engine {
             })
             .collect();
         let witnesses_complete = self.publish.counters().ring_loss == 0;
-        let plan = &self.plan;
+        let plan = &self.publish.plan;
         let ledger = self.budget.exit_rescans_mut();
         for (pid, hook_ts_ns) in parked {
             ledger.note_loader_witness(pid, hook_ts_ns);
@@ -56,7 +57,7 @@ impl Engine {
     /// already gone proves only by its pid naming no live process of the
     /// retained start time. Unproven, the latch stays.
     pub(crate) fn finalize_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
-        let views = &self.views;
+        let views = &self.view_table.views;
         self.budget.exit_rescans_mut().settle_unretired(|record| {
             // The record's own view only: an unreleased id of the same
             // pid and start time (a released id may name another process).

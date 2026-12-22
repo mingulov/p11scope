@@ -178,6 +178,7 @@ impl Engine {
     pub(super) fn seed_initial_cgroup_views(&mut self) {
         if self.admits_generations() {
             let seeds: Vec<(ProcessViewId, CgroupAdmission)> = self
+                .view_table
                 .views
                 .iter()
                 .map(|view| {
@@ -206,6 +207,7 @@ impl Engine {
         }
         for view in views {
             let Some(view_data) = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == view)
@@ -308,8 +310,8 @@ impl Engine {
             attribution::note(&skipped);
             self.cgroup.base_counters.object_skips.push(skipped.clone());
         }
-        if !self.counters.object_skips.contains(&skipped) {
-            self.counters.object_skips.push(skipped);
+        if !self.publish.counters.object_skips.contains(&skipped) {
+            self.publish.counters.object_skips.push(skipped);
             self.note_facts_mutated();
         }
     }
@@ -335,7 +337,7 @@ impl Engine {
             if self.cgroup.pid_descendant_gaps == 0 {
                 self.cgroup.pid_descendant_gaps = 1;
             }
-            let boundary = match self.scope {
+            let boundary = match self.inputs.scope {
                 Scope::System => {
                     "a required process-creation or lifecycle boundary was unavailable"
                 }

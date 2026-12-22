@@ -73,7 +73,7 @@ impl Engine {
     /// cache never outgrows the live scope.
     pub(crate) fn cached_user_process_pids(&mut self, pids: &[u32]) -> Vec<u32> {
         let mut out = Vec::with_capacity(pids.len());
-        let mut dir = self.proc_root.clone();
+        let mut dir = self.inputs.proc_root.clone();
         for pid in pids {
             dir.push(pid.to_string());
             let guard = std::fs::metadata(&dir).ok().and_then(|metadata| {

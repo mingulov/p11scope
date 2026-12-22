@@ -233,13 +233,13 @@ fn broad_p11kit_admission_arithmetic() {
 
     let selected = engine_over_pids(std::slice::from_ref(&pid));
     let selected_tables: usize = selected
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.tables.len())
         .sum();
     println!(
         "A2 selected: {} module(s) {} table(s) {} slot(s) spill={} refused={}",
-        selected.modules.len(),
+        selected.publish.modules.len(),
         selected_tables,
         selected.plan().slots.len(),
         selected.plan().uncorroborated_candidates,
@@ -276,13 +276,13 @@ fn broad_p11kit_admission_arithmetic() {
     match rebuild_discovered(&mut broad) {
         Ok(()) => {
             let broad_tables: usize = broad
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.tables.len())
                 .sum();
             println!(
                 "A2 broad: {} module(s) {} table(s) {} slot(s) spill={} refused={}",
-                broad.modules.len(),
+                broad.publish.modules.len(),
                 broad_tables,
                 broad.plan().slots.len(),
                 broad.plan().uncorroborated_candidates,
@@ -355,7 +355,7 @@ fn f_e08_named_gi_heap_matches_list_element() {
         // GI route: the same table through a named C_GetInterface result.
         let started = Instant::now();
         let mut gi_engine = engine_over_pids(&[stage.pid]);
-        let view = gi_engine.views[0].id();
+        let view = gi_engine.view_table.views[0].id();
         let object = gi_provider_object(&gi_engine);
         let binding = gi_binding(&mut gi_engine, view, object);
         let record = gi_record(
@@ -404,7 +404,7 @@ fn f_e08_named_gi_heap_matches_list_element() {
             element_engine.plan().slots.len() - element_baseline,
         );
         // The vendor name authorizes nothing: one factual tuple, no claim.
-        let tuples = &gi_engine.capture_facts.visible_history().selections;
+        let tuples = &gi_engine.publish.capture_facts.visible_history().selections;
         assert_eq!(tuples.len(), 1, "{variant}: one selection tuple");
         assert_eq!(tuples[0].rv, 0);
         assert_eq!(tuples[0].authority, SelectionAuthority::None);
@@ -451,7 +451,7 @@ fn f_e08_forwarded_gi_keeps_distinct_endpoint_owners() {
 
     let started = Instant::now();
     let mut gi_engine = engine_over_pids(&[stage.pid]);
-    let view = gi_engine.views[0].id();
+    let view = gi_engine.view_table.views[0].id();
     let object = gi_provider_object(&gi_engine);
     let binding = gi_binding(&mut gi_engine, view, object);
     drain_records(
@@ -553,7 +553,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
     );
     let started = Instant::now();
     let mut gi_engine = engine_over_pids(&[stage.pid]);
-    let view = gi_engine.views[0].id();
+    let view = gi_engine.view_table.views[0].id();
     let object = gi_provider_object(&gi_engine);
     let binding = gi_binding(&mut gi_engine, view, object);
     drain_records(
@@ -597,7 +597,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
         !slot_targets(&legacy_engine).contains(&legacy_target),
         "scan alone leaves the legacy publication unadmitted"
     );
-    let view = legacy_engine.views[0].id();
+    let view = legacy_engine.view_table.views[0].id();
     let object = gi_provider_object(&legacy_engine);
     let binding = gi_binding(&mut legacy_engine, view, object);
     drain_records(
@@ -627,7 +627,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
     let mut fail_engine = engine_over_pids(&[stage.pid]);
     let baseline_slots = slot_targets(&fail_engine);
     let baseline_skips = skip_reasons(&fail_engine);
-    let view = fail_engine.views[0].id();
+    let view = fail_engine.view_table.views[0].id();
     let object = gi_provider_object(&fail_engine);
     let binding = gi_binding(&mut fail_engine, view, object);
     drain_records(
@@ -649,7 +649,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
         baseline_skips,
         "a failed selection publishes no loss"
     );
-    let tuples = &fail_engine.capture_facts.visible_history().selections;
+    let tuples = &fail_engine.publish.capture_facts.visible_history().selections;
     assert_eq!(tuples.len(), 1);
     assert_eq!(tuples[0].rv, iface.rv);
     assert!(tuples[0].result.is_none());
@@ -709,7 +709,7 @@ fn f_e08_version_shape_matrix() {
             vec![element_record(stage.pid, heap17.addr, 0, 2, &hooks)],
         );
         let mut gi_engine = engine_over_pids(&[stage.pid]);
-        let view = gi_engine.views[0].id();
+        let view = gi_engine.view_table.views[0].id();
         let object = gi_provider_object(&gi_engine);
         let binding = gi_binding(&mut gi_engine, view, object);
         drain_records(
@@ -729,7 +729,7 @@ fn f_e08_version_shape_matrix() {
         );
         for (label, engine) in [("element", &element_engine), ("gi", &gi_engine)] {
             let tables: Vec<_> = engine
-                .modules
+                .publish.modules
                 .iter()
                 .flat_map(|module| &module.scanned.tables)
                 .filter(|table| table.address == heap17.addr)
@@ -794,7 +794,7 @@ fn f_e13_first_call_gap_and_precapture_boundary() {
     let iface = stage.gi(Some("P11Scope-MW-17"), None);
     assert_eq!(iface.rv, 0);
     assert_eq!(iface.table, heap17.addr);
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let object = gi_provider_object(&engine);
     let binding = gi_binding(&mut engine, view, object);
     let record = gi_record(

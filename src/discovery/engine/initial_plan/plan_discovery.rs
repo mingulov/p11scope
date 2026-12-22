@@ -20,9 +20,9 @@ pub(in crate::discovery::engine) fn discover_plan(
         broad_admit_from_env(),
         a.metrics && a.counter_mode.is_none(),
     );
-    discovered.scope = scope.clone();
-    discovered.hooks = a.hooks.clone();
-    discovered.module_hints = a.modules.clone();
+    discovered.inputs.scope = scope.clone();
+    discovered.inputs.hooks = a.hooks.clone();
+    discovered.inputs.module_hints = a.modules.clone();
     discovered.budget.set_excludes(a.exclude_modules.clone());
     discovered
         .budget
@@ -75,7 +75,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             .unwrap_or(MAX_SCAN_PIDS),
     );
     if !a.module_only.is_empty() {
-        discovered.module_only = a.module_only.clone();
+        discovered.inputs.module_only = a.module_only.clone();
         super::module_only::pin_module_only(a, scope, &mut discovered, named_view)?;
         super::module_only::finish_discovered_plan(&mut discovered)?;
         return Ok(discovered);
@@ -421,7 +421,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                     }
                     if named {
                         let pid = view.pid();
-                        discovered.views.push(view);
+                        discovered.view_table.views.push(view);
                         discovered.request_refresh(pid, crate::attach::monotonic_ns());
                     } else {
                         discovered.release_view_id(view.id());
@@ -518,7 +518,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                     tick.note_opened_n(discovered.handles.table().stats().admits - admits_before);
                 }
                 discovered.note_scan_observed(view.id(), view.view_admission(), &found);
-                discovered.scan_inputs.insert(
+                discovered.view_table.scan_inputs.insert(
                     view.id(),
                     ScanInput {
                         modules: found,
@@ -526,7 +526,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                         counters,
                     },
                 );
-                discovered.views.push(view);
+                discovered.view_table.views.push(view);
             }
             // Never-stop: a named pid that exits between listing and
             // scanning gaps exactly like a cgroup member and reports an
@@ -603,8 +603,13 @@ pub(in crate::discovery::engine) fn discover_plan(
     if let Some((sweep, excluded)) = over_cap_sweep {
         let eligible = sweep.len().saturating_sub(excluded.len());
         if eligible > max_scan_pids {
-            let views_pids: Vec<u32> = discovered.views.iter().map(|view| view.pid()).collect();
-            let deep_scanned = discovered.views.len();
+            let views_pids: Vec<u32> = discovered
+                .view_table
+                .views
+                .iter()
+                .map(|view| view.pid())
+                .collect();
+            let deep_scanned = discovered.view_table.views.len();
             let shape_covered =
                 deep_scan_shape_covered(&sweep, &views_pids, &excluded, &examined_shapes);
             discovered
@@ -625,7 +630,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         let pin_start = crate::attach::monotonic_ns();
         let pinning_result = pin_manifest_objects_deferred_in_views_with_budget_and_filing(
             &manifest,
-            &discovered.views,
+            &discovered.view_table.views,
             &mut discovered.budget,
             Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Trusted),
         );
@@ -656,7 +661,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             attribution::note(skip);
         }
         discovered.cgroup.note_base_skips(pinning.skipped.clone());
-        discovered.manifest_inputs.push(ManifestInput {
+        discovered.inputs.manifest_inputs.push(ManifestInput {
             path: path.clone(),
             manifest,
             pins: pinning.pins,
@@ -674,18 +679,20 @@ pub(in crate::discovery::engine) fn discover_plan(
             Scope::Cgroup { .. } | Scope::System => None,
         };
         let prior_objects: usize = discovered
+            .inputs
             .manifest_inputs
             .iter()
             .map(|input| input.pins.pinned().count())
             .sum();
         let prior_bytes: u64 = discovered
+            .inputs
             .manifest_inputs
             .iter()
             .map(|input| input.pins.pinned_object_bytes())
             .fold(0u64, |total, bytes| total.saturating_add(bytes));
         let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
             &a.prearm_modules,
-            &discovered.views,
+            &discovered.view_table.views,
             named_pid,
             prior_objects,
             prior_bytes,
@@ -713,7 +720,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             "p11scope: pre-armed {} provider file(s) before any mapping",
             pinning.inputs.len()
         );
-        discovered.prearm_input = Some(PrearmInput {
+        discovered.inputs.prearm_input = Some(PrearmInput {
             pins: pinning.pins,
             inputs: pinning.inputs,
         });

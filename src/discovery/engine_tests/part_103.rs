@@ -16,11 +16,11 @@ fn engine_with_accepted_providers(count: usize) -> (Vec<SystemScopeChildGuard>, 
                 .unwrap(),
         );
         wait_sleep_child_settled(guard.pid());
-        engine.scope = Scope::Pid(guard.pid());
+        engine.inputs.scope = Scope::Pid(guard.pid());
         let view = ProcessView::open(ProcessViewId(3 + index as u32), guard.pid()).unwrap();
         let modules = child_provider_modules(&view);
-        engine.views.push(view);
-        let pins = pin_test_modules(&engine.views[index], &modules[..1]);
+        engine.view_table.views.push(view);
+        let pins = pin_test_modules(&engine.view_table.views[index], &modules[..1]);
         let candidate = engine
             .live_candidate(pins, vec![modules[0].clone()], Vec::new())
             .unwrap();
@@ -32,9 +32,9 @@ fn engine_with_accepted_providers(count: usize) -> (Vec<SystemScopeChildGuard>, 
         assert!(outcome.accepted(), "provider {index} is accepted whole");
         guards.push(guard);
     }
-    engine.view_ids.next_view_id = engine.view_ids.next_view_id.max(3 + count as u32);
-    engine.scope = Scope::System;
-    assert_eq!(engine.views.len(), count);
+    engine.view_table.next_view_id = engine.view_table.next_view_id.max(3 + count as u32);
+    engine.inputs.scope = Scope::System;
+    assert_eq!(engine.view_table.views.len(), count);
     (guards, engine)
 }
 
@@ -44,8 +44,8 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     // assessment; both advance in original order after Done.
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
     let mut session = ScriptedSession::default();
     // T4b real native transfer needs a carrier: without one the graph
     // refuses before mutation and stays pending per §1.9 (it only
@@ -110,8 +110,8 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     let w = ProcessView::open(ProcessViewId(4), w_guard.pid()).unwrap();
     let u = ProcessView::open(ProcessViewId(5), u_guard.pid()).unwrap();
     let (w_id, u_id) = (w.id(), u.id());
-    engine.views.push(w);
-    engine.views.push(u);
+    engine.view_table.views.push(w);
+    engine.view_table.views.push(u);
     assert!(
         engine
             .dispatch_lifecycle_record(
@@ -133,7 +133,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
             1,
         )
         .unwrap();
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
     assert!(!engine.leader_exit.pending_leader_exit_views.contains(&u_id));
     // Neither advances until Done. The drive waits on the async worker
@@ -143,19 +143,19 @@ fn collected_graph_barrier_fences_records_and_assessments() {
         if engine.graph.collected_graph.is_none() {
             return true;
         }
-        assert_eq!(engine.pending_discovery_records.len(), 1);
+        assert_eq!(engine.intake.pending_discovery_records.len(), 1);
         assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
         assert!(!engine.leader_exit.pending_leader_exit_views.contains(&u_id));
         assert_eq!(engine.graph.collected_graphs_created, 1);
         false
     });
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
     // After Done the record dispatches first, queueing U's assessment behind W's.
     engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&w_id));
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&u_id));
     assert_eq!(engine.graph.collected_graphs_created, 1);
@@ -202,7 +202,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
         ProcessView::open(ProcessViewId(4), w_pid).unwrap(),
         ProcessView::open(ProcessViewId(5), u_pid).unwrap(),
     ]);
-    second.scope = Scope::System;
+    second.inputs.scope = Scope::System;
     let mut guards = vec![w_guard, u_guard];
     let mut session = ScriptedSession::default();
     assert!(
@@ -215,7 +215,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
             .is_none()
     );
     second
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(QueuedDiscoveryRecord {
             record: collected_finish_leader_exit(u_pid),
             terminal_owner: None,
@@ -229,7 +229,7 @@ fn collected_graph_barrier_fences_records_and_assessments() {
     second
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
-    assert!(second.pending_discovery_records.is_empty());
+    assert!(second.intake.pending_discovery_records.is_empty());
     assert_eq!(second.leader_exit.pending_leader_exit_views.len(), 2);
     assert_eq!(second.graph.collected_graphs_created, 0);
     // Credits 2-3: the assessments settle; intents do not block creation,
@@ -298,7 +298,7 @@ fn collected_graph_native_error_is_contained() {
     // No-carrier prepare: the error is contained as RefusedUntouched with one
     // disclosure; later credits stay Ok and pending.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let storage = engine
         .graph.collected_test_pool
         .reserve(
@@ -332,7 +332,7 @@ fn collected_graph_native_error_is_contained() {
         engine.collected_graph_refused(),
         Some("terminal graph refused before native mutation")
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "collected native retirement"
             && skip.reason
                 == "the original removal was refused before native mutation; originals remain owned"
@@ -343,7 +343,7 @@ fn collected_graph_native_error_is_contained() {
     assert!(again.pending);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected native retirement")
@@ -356,10 +356,10 @@ fn collected_graph_native_error_is_contained() {
     // carrier, so the poll fails after the mutation was recorded.
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut fixture = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(|owned, _| {
             drop(owned);
             Ok(())
@@ -370,7 +370,7 @@ fn collected_graph_native_error_is_contained() {
     // backing the static measure undercounts, so pay headroom.
     let mut input = Some(
         RetainedRetirementInput::from_reserved_removed(
-            engine.plan.slots.clone(),
+            engine.publish.plan.slots.clone(),
             reserve.reserve(1024 * 1024).unwrap(),
         )
         .unwrap(),
@@ -418,7 +418,7 @@ fn collected_graph_native_error_is_contained() {
         engine.collected_graph_refused(),
         Some("native ownership uncertain")
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "global native retirement"
             && skip.reason
                 == "original static ownership remains uncertain; replacement admission is blocked"
@@ -429,7 +429,7 @@ fn collected_graph_native_error_is_contained() {
     assert!(again.pending);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "global native retirement")
@@ -442,8 +442,8 @@ fn collected_graph_native_error_is_contained() {
 fn collected_graph_exec_refresh_is_disposed_once() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
     let mut session = ScriptedSession::default();
     assert!(
         engine
@@ -462,10 +462,10 @@ fn collected_graph_exec_refresh_is_disposed_once() {
         .unwrap();
     assert!(second.pending);
     assert!(!engine.retire.retirement_intents.contains_key(&view));
-    assert!(engine.views.iter().any(|owner| owner.id() == view));
+    assert!(engine.view_table.views.iter().any(|owner| owner.id() == view));
     assert!(!engine.retire.pending_retirements.contains(&view));
     assert!(engine.refresh_queue.is_empty());
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live discovery lifecycle"
             && skip.reason == "an exec refresh observed before the terminal stop was not rescanned"
     }));
@@ -477,7 +477,7 @@ fn collected_graph_exec_refresh_is_disposed_once() {
     }
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -497,7 +497,7 @@ fn exec_refresh_outside_finish_still_requests_refresh() {
     // EXEC dispatch). Pinning twin: the ordinary path is untouched by T4.
     let pid = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     let (view, _owner) = attach_live_loader_context(&mut engine, pid);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
@@ -516,9 +516,9 @@ fn exec_refresh_outside_finish_still_requests_refresh() {
 fn collected_graph_rejection_only_requests_graph() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let object = engine.plan.slots[0].object;
-    let key = engine.pinned.summary(object).unwrap().key;
+    engine.inputs.scope = Scope::System;
+    let object = engine.publish.plan.slots[0].object;
+    let key = engine.publish.pinned.summary(object).unwrap().key;
     assert!(engine.retire.pending_rejected_keys.insert(key));
     let mut session = ScriptedSession::default();
     // First credit: only rejected keys set the request and report progress.
@@ -550,9 +550,9 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     // count, and Finish drains afterwards.
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    assert_eq!(engine.views[0].original_exited(), Ok(false));
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(false));
     let mut session = ScriptedSession::default();
     assert!(
         engine
@@ -568,7 +568,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
     assert!(!engine.retire.retirement_intents.contains_key(&view));
-    assert!(engine.views.iter().any(|owner| owner.id() == view));
+    assert!(engine.view_table.views.iter().any(|owner| owner.id() == view));
     assert!(!engine.retire.pending_retirements.contains(&view));
     let mut saw_skip = false;
     let mut drained = false;
@@ -576,7 +576,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
-        if engine.counters.object_skips.iter().any(|skip| {
+        if engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery lifecycle"
                 && skip.reason.starts_with("1 retirements not proven")
         }) {
@@ -590,7 +590,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     assert!(saw_skip, "OD-7 must disclose the unproven count once");
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -606,10 +606,10 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     // readiness arm runs with an injected failure; the loss text, the count
     // disclosure and the drain stay on the real path.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let probe = ProcessView::open(ProcessViewId(3), std::process::id()).unwrap();
     let probe_id = probe.id();
-    engine.views.push(probe);
+    engine.view_table.views.push(probe);
     assert!(
         engine
             .retire.retirement_intents
@@ -634,10 +634,10 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     );
     engine.graph.collected_graph = Some(graph);
     assert!(!engine.retire.retirement_intents.contains_key(&probe_id));
-    assert!(engine.views.iter().any(|owner| owner.id() == probe_id));
+    assert!(engine.view_table.views.iter().any(|owner| owner.id() == probe_id));
     assert!(!engine.retire.pending_retirements.contains(&probe_id));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery lifecycle"
                 && skip.reason
                     == "the original process pin could not prove expected exit; retirement remains queued: injected pin failure"
@@ -650,7 +650,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
-        if engine.counters.object_skips.iter().any(|skip| {
+        if engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery lifecycle"
                 && skip.reason.starts_with("1 retirements not proven")
         }) {
@@ -664,7 +664,7 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
     assert!(saw_skip, "OD-7 must disclose the unproven count once");
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -681,8 +681,8 @@ fn collected_graph_unready_intent_is_disposed_once_at_q() {
 fn collected_graph_empty_selection_finishes_without_copy() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let revision = engine.pinned.revision();
+    engine.inputs.scope = Scope::System;
+    let revision = engine.publish.pinned.revision();
     let publishes = engine.publish.tail_publishes;
     engine.graph.collected_graph_requested = true;
     let mut session = ScriptedSession::default();
@@ -702,7 +702,7 @@ fn collected_graph_empty_selection_finishes_without_copy() {
         "Done reports changed only after Install"
     );
     assert_eq!(engine.graph.collected_graphs_created, 1);
-    assert_eq!(engine.pinned.revision(), revision);
+    assert_eq!(engine.publish.pinned.revision(), revision);
     assert_eq!(engine.publish.tail_publishes, publishes);
 }
 
@@ -715,7 +715,7 @@ fn collected_graph_one_graph_for_many_exit_records() {
     for index in 0..64u32 {
         assert!(
             engine
-                .scan_inputs
+                .view_table.scan_inputs
                 .insert(
                     ProcessViewId(3 + index),
                     ScanInput {
@@ -756,11 +756,11 @@ fn collected_graph_one_graph_for_many_exit_records() {
         "g23 interim: drained=true graphs={} intake={} views={} intents={}",
         engine.graph.collected_graphs_created,
         engine.graph.collected_intake_intents,
-        engine.views.len(),
+        engine.view_table.views.len(),
         engine.retire.retirement_intents.len()
     );
     assert_eq!(engine.graph.collected_graphs_created, 1);
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert_eq!(engine.graph.collected_intake_intents, 64);
 }
 
@@ -774,7 +774,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
         .collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();
     let mut engine = lifecycle_discovered(originals);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();
     engine.update_counter_snapshot(&session).unwrap();
     for guard in &guards {
@@ -789,7 +789,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
         );
     }
     assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
-    let retained = std::mem::take(&mut engine.views);
+    let retained = std::mem::take(&mut engine.view_table.views);
     // Pass 1: both views stay pending without loss.
     for _ in 0..2 {
         let outcome = engine
@@ -836,14 +836,14 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
     assert!(engine.retire.retirement_intents.is_empty());
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 2);
     // The write-off never touches the views themselves.
-    engine.views = retained;
-    assert_eq!(engine.views.len(), 2);
+    engine.view_table.views = retained;
+    assert_eq!(engine.view_table.views.len(), 2);
 
     // Third check: with transport blocked no pass is clean.
     let guards = e06_spawn_sleeps(1);
     let view = ProcessView::open(ProcessViewId(0), guards[0].pid()).unwrap();
     let mut engine = lifecycle_discovered(vec![view]);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();
     engine.update_counter_snapshot(&session).unwrap();
     assert!(
@@ -855,7 +855,7 @@ fn collected_finish_unproven_leader_exit_is_written_off_after_two_clean_passes()
             )
             .is_none()
     );
-    let _hidden = std::mem::take(&mut engine.views);
+    let _hidden = std::mem::take(&mut engine.view_table.views);
     engine.graph.collected_test_transport_pending = true;
     for _ in 0..8 {
         let outcome = engine

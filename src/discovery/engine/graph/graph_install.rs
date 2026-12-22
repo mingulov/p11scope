@@ -201,8 +201,8 @@ impl Engine {
     ) -> GraphService {
         if graph.install_step == 0 {
             if self.graph.graph_inputs_epoch != graph.epoch
-                || self.pinned.revision() != graph.pins_revision
-                || self.plan.slots.len() != graph.plan_slots
+                || self.publish.pinned.revision() != graph.pins_revision
+                || self.publish.plan.slots.len() != graph.plan_slots
             {
                 self.refuse_graph_after_closed(graph);
                 return Self::graph_idle(true);
@@ -219,7 +219,7 @@ impl Engine {
                 self.refuse_graph_after_closed(graph);
                 return Self::graph_idle(true);
             }
-            let pins_backing = match graph.pins.install_ready(&mut self.pinned) {
+            let pins_backing = match graph.pins.install_ready(&mut self.publish.pinned) {
                 Ok(backing) => backing,
                 Err(_) => {
                     self.refuse_graph_after_closed(graph);
@@ -233,14 +233,14 @@ impl Engine {
             // is ever reused after this swap and the sets are never
             // read again. If a future caller reuses this installer
             // outside Finish, it must refresh beside the swap.
-            let modules_backing = match graph.rebind.install_ready(&mut self.modules) {
+            let modules_backing = match graph.rebind.install_ready(&mut self.publish.modules) {
                 Ok(backing) => backing,
                 Err(_) => {
                     self.refuse_graph_after_closed(graph);
                     return Self::graph_idle(true);
                 }
             };
-            let plan_backing = match graph.plan.swap_ready(&mut self.plan) {
+            let plan_backing = match graph.plan.swap_ready(&mut self.publish.plan) {
                 Ok(backing) => backing,
                 Err(_) => {
                     self.refuse_graph_after_closed(graph);
@@ -264,11 +264,11 @@ impl Engine {
             graph.old_tables = std::mem::take(&mut graph.facts.tables);
             std::mem::swap(
                 &mut graph.facts.corroboration,
-                &mut self.counters.corroboration,
+                &mut self.publish.counters.corroboration,
             );
             std::mem::swap(
                 &mut graph.facts.fallbacks,
-                &mut self.counters.manifest_fallbacks,
+                &mut self.publish.counters.manifest_fallbacks,
             );
             graph.old_corroboration = std::mem::take(&mut graph.facts.corroboration);
             graph.old_fallbacks = std::mem::take(&mut graph.facts.fallbacks);
@@ -297,7 +297,7 @@ impl Engine {
                     attribution::note(&skip);
                     let pair = (skip.subject.clone(), skip.reason.clone());
                     if graph.facts.dedup.insert(pair) {
-                        self.counters.object_skips.push(skip);
+                        self.publish.counters.object_skips.push(skip);
                     }
                     units += 1;
                 }
@@ -314,10 +314,11 @@ impl Engine {
                 if graph.install_invalidated {
                     let modules = std::mem::take(&mut graph.facts.invalidated_modules);
                     let fallbacks = std::mem::take(&mut graph.facts.invalidated_fallbacks);
-                    self.capture_facts
+                    self.publish
+                        .capture_facts
                         .invalidate_discovery_proofs(modules, fallbacks);
                     self.note_facts_mutated();
-                    if self.capture_facts.staged.is_none() {
+                    if self.publish.capture_facts.staged.is_none() {
                         self.project_capture_facts();
                     }
                     self.mark_partial(
@@ -346,7 +347,7 @@ impl Engine {
                     attribution::note(&skip);
                     let pair = (skip.subject.clone(), skip.reason.clone());
                     if graph.facts.dedup.insert(pair) {
-                        self.counters.object_skips.push(skip);
+                        self.publish.counters.object_skips.push(skip);
                     }
                 }
                 graph.install_index = until;
@@ -365,7 +366,7 @@ impl Engine {
                     let Some(skip) = graph.facts.plan_skipped.pop_front() else {
                         break;
                     };
-                    self.plan.skipped.push(skip);
+                    self.publish.plan.skipped.push(skip);
                     units += 1;
                 }
                 if graph.facts.plan_skipped.is_empty() {
@@ -383,7 +384,7 @@ impl Engine {
                             .to_string(),
                     ))
                 {
-                    self.plan.skipped.push(Skipped {
+                    self.publish.plan.skipped.push(Skipped {
                         subject: "live discovery evidence".into(),
                         reason: "a late identity collision invalidated prior exact fallback or corroboration evidence"
                             .into(),
@@ -402,7 +403,7 @@ impl Engine {
                     };
                     let pair = (skip.subject.clone(), skip.reason.clone());
                     if graph.facts.plan_dedup.insert(pair) {
-                        self.plan.skipped.push(skip);
+                        self.publish.plan.skipped.push(skip);
                     }
                     units += 1;
                 }

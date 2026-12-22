@@ -464,11 +464,12 @@ pub(super) fn accept_retained_inputs(
     // This Inventory owner does not admit live Detailed selection claims.
     // Enabling that Engine path also requires incorporating its retained
     // claims/table latches here before preparing fresh semantic authority.
-    let mut pins = engine.pinned.clone();
-    let mut manifests = engine.manifests.clone();
+    let mut pins = engine.publish.pinned.clone();
+    let mut manifests = engine.inputs.manifests.clone();
     let mut accepted = BTreeSet::new();
     let mut refusals = inputs.refusals.clone();
     let scanned: Vec<_> = engine
+        .publish
         .modules
         .iter()
         .map(|module| module.scanned.clone())
@@ -491,7 +492,7 @@ pub(super) fn accept_retained_inputs(
             let own_targets = manifest_targets(&manifest, manifest_pins)
                 .context("manifest targets unavailable")?;
             let outcome = corroborate(
-                engine.counters.scan_unavailable.is_some(),
+                engine.publish.counters.scan_unavailable.is_some(),
                 view.as_ref().map(|view| view.agrees),
                 scan_targets.as_ref().is_some_and(|targets| {
                     pins.exactly_same_targets(targets, manifest_pins, &own_targets)
@@ -557,7 +558,7 @@ pub(super) fn accept_retained_inputs(
         if modules.is_empty() {
             // An empty stashed scan seeds nothing: it mints no provider.
             if !stashed {
-                for module in &engine.modules {
+                for module in &engine.publish.modules {
                     if pins.file_for(module.object).is_some() {
                         accepted.insert(module.object);
                     }
@@ -692,7 +693,7 @@ pub(super) fn build_subset_from_accepted(
     // creation-time snapshot.
     let source_modules: &[ReconciledModule] = match &scan_modules {
         Some(modules) => modules,
-        None => &engine.modules,
+        None => &engine.publish.modules,
     };
     if accepted.is_empty() {
         // The scan mint retries per discovery pass: no provider
@@ -738,9 +739,9 @@ pub(super) fn build_subset_from_accepted(
         (claims, plan)
     } else {
         (
-            plan::semantic_source_claims(&engine.modules, &manifests, &pins),
+            plan::semantic_source_claims(&engine.publish.modules, &manifests, &pins),
             plan::build_from_sources_for_policy_scoped(
-                &engine.modules,
+                &engine.publish.modules,
                 &manifests,
                 &pins,
                 plan::AdmissionPolicy::detailed(),

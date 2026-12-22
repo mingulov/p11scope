@@ -4,14 +4,14 @@
 /// (`bind_plan_module_ids` resolves by timing key, not object id).
 fn restore_victim_row(engine: &mut Engine, victim: &plan::ModuleSummary) {
     if engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .any(|module| module.id == victim.id)
     {
         return;
     }
-    engine.plan.modules.push(victim.clone());
+    engine.publish.plan.modules.push(victim.clone());
 }
 
 /// Re-pin the victim's file under a fresh id (as a later scan would) and
@@ -20,19 +20,19 @@ fn restore_victim_row(engine: &mut Engine, victim: &plan::ModuleSummary) {
 fn heal_victim_pin(engine: &mut Engine, victim: &plan::ModuleSummary) {
     restore_victim_row(engine, victim);
     let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
-    let absorb_skips = engine.pinned.absorb(fresh);
+    let absorb_skips = engine.publish.pinned.absorb(fresh);
     assert!(
         absorb_skips.is_empty(),
         "re-pin absorbs cleanly: {absorb_skips:?}"
     );
     let restored = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == victim.key)
         .map(|summary| summary.id)
         .expect("the re-pinned object resolves");
     let row = engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -53,7 +53,7 @@ fn pin_omission_healed_with_no_loss_settles_to_note() {
         "omission filed"
     );
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         1,
         "one window recorded"
     );
@@ -74,7 +74,7 @@ fn pin_omission_healed_with_no_loss_settles_to_note() {
         "gap withdrawn from plan"
     );
     assert!(
-        engine.capture_facts.pin_omission_windows.is_empty(),
+        engine.publish.capture_facts.pin_omission_windows.is_empty(),
         "window drained"
     );
     let notes = engine.settled_pin_omission_notes();
@@ -119,7 +119,7 @@ fn pin_omission_with_entry_loss_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -141,7 +141,7 @@ fn pin_omission_with_entry_loss_keeps_skip() {
         "no note without proof"
     );
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         1,
         "window stays queued"
     );
@@ -153,7 +153,7 @@ fn pin_omission_with_entry_loss_keeps_skip() {
 fn pin_omission_with_history_skip_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.capture_facts.visible_history_mut().skips.insert(
+    engine.publish.capture_facts.visible_history_mut().skips.insert(
         DecodedOccurrence::ScanSkip {
             module: victim.id,
             subject: "test".into(),
@@ -183,7 +183,7 @@ fn pin_omission_with_history_skip_keeps_skip() {
 fn pin_omission_with_refusal_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.capture_facts.visible_history_mut().refusals.insert(
+    engine.publish.capture_facts.visible_history_mut().refusals.insert(
         victim.id,
         (
             Skipped {
@@ -211,7 +211,7 @@ fn pin_omission_with_refusal_keeps_skip() {
 fn pin_omission_with_lowering_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.capture_facts.visible_history_mut().lowerings.insert(
+    engine.publish.capture_facts.visible_history_mut().lowerings.insert(
         victim.id,
         Skipped {
             subject: "test".into(),
@@ -238,7 +238,7 @@ fn pin_omission_with_lowering_keeps_skip() {
 fn pin_omission_with_replaced_refusal_keeps_skip() {
     let (mut engine, victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
     let victim_row_pre = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == victim)
@@ -246,14 +246,14 @@ fn pin_omission_with_replaced_refusal_keeps_skip() {
         .expect("victim stays planned");
     heal_victim_pin(&mut engine, &victim_row_pre);
     let victim_row = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.id == victim_row_pre.id)
         .cloned()
         .expect("victim stays planned");
     // A refusal already on record before the omission files.
-    engine.capture_facts.visible_history_mut().refusals.insert(
+    engine.publish.capture_facts.visible_history_mut().refusals.insert(
         victim_row.id,
         (
             Skipped {
@@ -264,7 +264,7 @@ fn pin_omission_with_replaced_refusal_keeps_skip() {
         ),
     );
     let raw_b = overlay_module(overlay_key(87));
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     candidate_pins.remove_pin_for_test(victim_row.object);
     let candidate = engine
         .live_candidate(candidate_pins, vec![raw_b], Vec::new())
@@ -276,14 +276,14 @@ fn pin_omission_with_replaced_refusal_keeps_skip() {
         .expect("the degraded candidate applies");
     engine.publish_batch_tail(false).unwrap();
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
+        engine.publish.capture_facts.pin_omission_windows[0]
             .refusal
             .is_some(),
         "the filing snapshot keeps the refusal record"
     );
     // A later prefix record replaces the whole-refusal record (PA-5):
     // still refused, but a different record.
-    engine.capture_facts.visible_history_mut().refusals.insert(
+    engine.publish.capture_facts.visible_history_mut().refusals.insert(
         victim_row.id,
         (
             Skipped {
@@ -338,7 +338,7 @@ fn pin_omission_with_changed_plan_key_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -363,15 +363,15 @@ fn pin_omission_with_changed_pin_key_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     restore_victim_row(&mut engine, &victim);
     let foreign = overlay_pins(&[(overlay_key(99), OVERLAY_SHA, 1)]);
-    assert!(engine.pinned.absorb(foreign).is_empty());
+    assert!(engine.publish.pinned.absorb(foreign).is_empty());
     let rebound = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == overlay_key(99))
         .map(|summary| summary.id)
         .expect("the foreign pin resolves");
     engine
-        .plan
+        .publish.plan
         .modules
         .iter_mut()
         .find(|module| module.id == victim.id)
@@ -394,7 +394,7 @@ fn pin_omission_with_changed_pin_key_keeps_skip() {
 fn pin_omission_with_rejected_key_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.pinned.reject_key_for_test(victim.key);
+    engine.publish.pinned.reject_key_for_test(victim.key);
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -412,7 +412,7 @@ fn pin_omission_with_rejected_key_keeps_skip() {
 fn pin_omission_with_superseded_key_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.pinned.supersede_key_for_test(victim.key);
+    engine.publish.pinned.supersede_key_for_test(victim.key);
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -430,7 +430,7 @@ fn pin_omission_with_superseded_key_keeps_skip() {
 fn pin_omission_with_ambiguous_key_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    engine.pinned.mark_key_ambiguous_for_test(victim.key);
+    engine.publish.pinned.mark_key_ambiguous_for_test(victim.key);
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -505,26 +505,26 @@ fn committed_engine_with_dependency_slot_and_collisions(
     assert_eq!(modules.len(), 2, "both providers reconcile");
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_a, std::process::id()).unwrap());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_b, std::process::id()).unwrap());
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.capture_facts.pin_omission_windows.is_empty(),
+        engine.publish.capture_facts.pin_omission_windows.is_empty(),
         "no window before any merge omits"
     );
-    let publisher = engine.plan.modules[1].clone();
+    let publisher = engine.publish.plan.modules[1].clone();
     let dep_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object_path == DEP_PATH)
@@ -536,7 +536,7 @@ fn committed_engine_with_dependency_slot_and_collisions(
         "the publisher claims the dependency slot"
     );
     assert!(
-        engine.pinned.summary(dep_slot.object).is_some(),
+        engine.publish.pinned.summary(dep_slot.object).is_some(),
         "dependency slot pinned"
     );
     assert_ne!(
@@ -553,10 +553,10 @@ fn committed_engine_with_dependency_slot_and_collisions(
 /// the committed slot (retiring at most), so the S5 absence check spares
 /// it — the candidate documents the unreachable shape.
 fn slot_rescan_candidate(engine: &mut Engine, dep_object: PinnedObjectId) -> LiveCandidate {
-    engine.modules.clear();
+    engine.publish.modules.clear();
     let raw_a = overlay_module(overlay_key(86));
     let raw_b = overlay_module(overlay_key(87));
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     candidate_pins.remove_pin_for_test(dep_object);
     engine
         .live_candidate(candidate_pins, vec![raw_a, raw_b], Vec::new())
@@ -572,7 +572,7 @@ fn slot_rescan_candidate(engine: &mut Engine, dep_object: PinnedObjectId) -> Liv
 fn pin_omission_dropped_slot_heals_with_module_through_merge() {
     let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
     let dep_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == dep_object)
@@ -584,24 +584,24 @@ fn pin_omission_dropped_slot_heals_with_module_through_merge() {
     // carries the pinless row, which degrades at render, never refuses).
     // The publisher's aliased own-slot is deactivated so this twin
     // isolates the module window plus the dropped-slot window.
-    engine.pinned.remove_pin_for_test(publisher.object);
-    engine.modules.clear();
+    engine.publish.pinned.remove_pin_for_test(publisher.object);
+    engine.publish.modules.clear();
     let own_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == publisher.object)
         .expect("publisher own-slot planned")
         .index;
-    engine.plan.deactivate(own_slot);
+    engine.publish.plan.deactivate(own_slot);
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         2,
         "module gap plus dropped-slot gap"
     );
     let dropped = engine
-        .capture_facts
+        .publish.capture_facts
         .pin_omission_windows
         .iter()
         .find(|window| window.provenance.slot_index == Some(dep_slot.index))
@@ -620,9 +620,9 @@ fn pin_omission_dropped_slot_heals_with_module_through_merge() {
     // Re-pin the publisher file (a later scan would): same full
     // identity under a fresh object id.
     let fresh = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
-    assert!(engine.pinned.absorb(fresh).is_empty());
+    assert!(engine.publish.pinned.absorb(fresh).is_empty());
     let rebound = engine
-        .pinned
+        .publish.pinned
         .pinned()
         .find(|summary| summary.key == publisher.key)
         .map(|summary| summary.id)
@@ -641,7 +641,7 @@ fn pin_omission_dropped_slot_heals_with_module_through_merge() {
         "module gap withdrawn"
     );
     assert!(
-        engine.capture_facts.pin_omission_windows.is_empty(),
+        engine.publish.capture_facts.pin_omission_windows.is_empty(),
         "windows drained"
     );
     let notes = engine.settled_pin_omission_notes();
@@ -661,29 +661,29 @@ fn pin_omission_dropped_slot_heals_with_module_through_merge() {
 #[test]
 fn pin_omission_dropped_slot_with_changed_bytes_keeps_skip() {
     let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
-    engine.pinned.remove_pin_for_test(publisher.object);
-    engine.modules.clear();
+    engine.publish.pinned.remove_pin_for_test(publisher.object);
+    engine.publish.modules.clear();
     let own_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == publisher.object)
         .expect("publisher own-slot planned")
         .index;
-    engine.plan.deactivate(own_slot);
+    engine.publish.plan.deactivate(own_slot);
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         2,
         "module gap plus dropped-slot gap"
     );
     // The module heals identically; the slot file comes back with
     // different bytes under the same device/inode.
     let fresh = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
-    assert!(engine.pinned.absorb(fresh).is_empty());
-    engine.pinned.remove_pin_for_test(dep_object);
+    assert!(engine.publish.pinned.absorb(fresh).is_empty());
+    engine.publish.pinned.remove_pin_for_test(dep_object);
     let changed = overlay_pins(&[(overlay_key(88), "changed1", 3)]);
-    assert!(engine.pinned.absorb(changed).is_empty());
+    assert!(engine.publish.pinned.absorb(changed).is_empty());
     engine.settle_terminal_drain();
     assert!(
         victim_history_gaps(&engine, &publisher.path).is_empty(),
@@ -705,19 +705,19 @@ fn pin_omission_dropped_slot_with_changed_bytes_keeps_skip() {
 #[test]
 fn pin_omission_dropped_slot_without_module_heal_keeps_skip() {
     let (mut engine, _, publisher) = committed_engine_with_dependency_slot();
-    engine.pinned.remove_pin_for_test(publisher.object);
-    engine.modules.clear();
+    engine.publish.pinned.remove_pin_for_test(publisher.object);
+    engine.publish.modules.clear();
     let own_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == publisher.object)
         .expect("publisher own-slot planned")
         .index;
-    engine.plan.deactivate(own_slot);
+    engine.publish.plan.deactivate(own_slot);
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         2,
         "module gap plus dropped-slot gap"
     );
@@ -748,17 +748,17 @@ fn pin_omission_merge_orphan_slot_without_baseline_keeps_skip() {
     let (mut engine, dep_object, _) = committed_engine_with_dependency_slot();
     // Drop the slot pin only: the publisher stays pinned. Reconciled
     // modules clear (the preflight pin-gates decoded entries too).
-    engine.pinned.remove_pin_for_test(dep_object);
-    engine.modules.clear();
+    engine.publish.pinned.remove_pin_for_test(dep_object);
+    engine.publish.modules.clear();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         1,
         "orphan-slot gap only"
     );
     assert!(
         matches!(
-            engine.capture_facts.pin_omission_windows[0].baseline,
+            engine.publish.capture_facts.pin_omission_windows[0].baseline,
             OmissionBaseline::Unprovable
         ),
         "orphan slot resolves no baseline"
@@ -770,7 +770,7 @@ fn pin_omission_merge_orphan_slot_without_baseline_keeps_skip() {
     );
     // The slot heals identically, but sameness was never provable.
     let fresh = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
-    assert!(engine.pinned.absorb(fresh).is_empty());
+    assert!(engine.publish.pinned.absorb(fresh).is_empty());
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, DEP_PATH).len(),
@@ -793,7 +793,7 @@ fn pin_omission_merge_orphan_slot_without_baseline_keeps_skip() {
 fn pin_omission_live_slot_filing_helper_files_and_settles() {
     let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
     let dep_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == dep_object)
@@ -801,11 +801,11 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
         .expect("dependency slot planned");
     // A candidate that drops the dependency slot index while keeping
     // the publisher, pinless for the slot.
-    let mut candidate_plan = engine.plan.clone();
+    let mut candidate_plan = engine.publish.plan.clone();
     candidate_plan
         .slots
         .retain(|slot| slot.object != dep_object);
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     candidate_pins.remove_pin_for_test(dep_object);
     let mut gaps = Vec::new();
     engine.file_live_slot_omissions(
@@ -816,11 +816,11 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
     );
     assert_eq!(gaps.len(), 1, "one slot gap filed");
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         1,
         "one window recorded"
     );
-    let window = &engine.capture_facts.pin_omission_windows[0];
+    let window = &engine.publish.capture_facts.pin_omission_windows[0];
     assert_eq!(window.provenance.slot_index, Some(dep_slot.index));
     assert_eq!(window.provenance.object, dep_object);
     assert_eq!(window.provenance.path, DEP_PATH);
@@ -830,7 +830,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
     );
     // Guards: a retained index, a pinned slot and a missing publisher
     // all spare the slot.
-    let retained_plan = engine.plan.clone();
+    let retained_plan = engine.publish.plan.clone();
     let mut spare = Vec::new();
     engine.file_live_slot_omissions(
         &retained_plan,
@@ -839,7 +839,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
         &mut spare,
     );
     assert!(spare.is_empty(), "retained index files nothing");
-    let pinned_pins = engine.pinned.clone();
+    let pinned_pins = engine.publish.pinned.clone();
     let mut spare = Vec::new();
     engine.file_live_slot_omissions(&candidate_plan, &pinned_pins, &BTreeSet::new(), &mut spare);
     assert!(spare.is_empty(), "pinned slot files nothing");
@@ -851,7 +851,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
     engine.file_live_slot_omissions(&orphan_plan, &candidate_pins, &BTreeSet::new(), &mut spare);
     assert!(spare.is_empty(), "missing publisher files nothing");
     assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
+        engine.publish.capture_facts.pin_omission_windows.len(),
         1,
         "guards record nothing"
     );
@@ -859,7 +859,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
     // filed shape settles once the slot re-pins identically.
     for gap in gaps {
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .losses
             .entry((gap.subject.clone(), gap.reason.clone()))
@@ -871,7 +871,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
         "slot gap filed"
     );
     let fresh = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
-    assert!(engine.pinned.absorb(fresh).is_empty());
+    assert!(engine.publish.pinned.absorb(fresh).is_empty());
     engine.settle_terminal_drain();
     assert!(
         victim_history_gaps(&engine, DEP_PATH).is_empty(),
@@ -891,7 +891,7 @@ fn pin_omission_live_slot_filing_helper_files_and_settles() {
 fn pin_omission_live_candidate_retains_slot_without_filing() {
     let (mut engine, dep_object, _) = committed_engine_with_dependency_slot();
     let dep_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == dep_object)
@@ -907,7 +907,7 @@ fn pin_omission_live_candidate_retains_slot_without_filing() {
         "extend retains the committed slot index"
     );
     assert!(
-        engine.capture_facts.pin_omission_windows.is_empty(),
+        engine.publish.capture_facts.pin_omission_windows.is_empty(),
         "no live omission window filed"
     );
     assert!(

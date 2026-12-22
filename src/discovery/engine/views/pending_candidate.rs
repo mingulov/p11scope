@@ -46,12 +46,12 @@ impl Engine {
         );
         let merge_head_start = crate::attach::monotonic_ns();
         self.retire
-            .note_rejected(pinned.newly_rejected_keys(&self.pinned));
+            .note_rejected(pinned.newly_rejected_keys(&self.publish.pinned));
         self.retire
-            .note_superseded(pinned.newly_superseded_keys(&self.pinned));
+            .note_superseded(pinned.newly_superseded_keys(&self.publish.pinned));
         let (_, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
         skipped.extend(overlay_skips);
-        if self.pinned.has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
+        if self.publish.pinned.has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
             self.invalidate_causal_timing();
         }
         self.note_object_skips(skipped);
@@ -123,7 +123,8 @@ impl Engine {
         // claimed elsewhere. The post-bind scrub converges pre-existing
         // entries a caller left behind (and anything the pre-fix bug
         // filed) instead of persisting them.
-        let mut live: BTreeSet<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let mut live: BTreeSet<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         // The reserved run-learned owner is not a process generation, so
         // it is never among the engine's live views — but it is a
         // legitimate persistent owner (never retired), not a carried,
@@ -190,15 +191,15 @@ impl Engine {
         // fd-keyed pre-arm pin on pre-6.8 overlayfs. Re-file the split alias
         // onto its scan pin before resolving pieces, or the rebuilt
         // candidate bails on the same exact provider twice.
-        if let Some(prearm) = self.prearm_input.as_ref() {
+        if let Some(prearm) = self.inputs.prearm_input.as_ref() {
             for input in &prearm.inputs {
                 pinned.refile_split_prearm_alias(&input.path);
             }
         }
-        let prearm_pieces = resolve_prearm_pieces(self.prearm_input.as_ref(), &pinned);
-        let mut rebuilt = self.plan.rebuild_from_sources_broad_with_prearm(
+        let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input.as_ref(), &pinned);
+        let mut rebuilt = self.publish.plan.rebuild_from_sources_broad_with_prearm(
             &modules,
-            &self.manifests,
+            &self.inputs.manifests,
             &prearm_pieces,
             &pinned,
             broad_admit,
@@ -206,14 +207,14 @@ impl Engine {
         );
         // Live rebuilds keep pre-armed modules (and only create watches for
         // newly appeared ones — live interval state is never reset).
-        let declared = plan::operator_target_keys(&self.manifests, &prearm_pieces, &pinned);
+        let declared = plan::operator_target_keys(&self.inputs.manifests, &prearm_pieces, &pinned);
         self.prearm_watch
             .watches_mut()
             .create_watches(&rebuilt.modules, &declared, &pinned);
-        let binding_losses = self.capture_facts.bind_plan_module_ids(
+        let binding_losses = self.publish.capture_facts.bind_plan_module_ids(
             &mut rebuilt,
             &modules,
-            &self.manifests,
+            &self.inputs.manifests,
             &pinned,
         )?;
         for loss in &binding_losses {
@@ -235,9 +236,9 @@ impl Engine {
             .collect();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut rebuilt,
-            &self.plan,
-            &self.manifests,
-            &self.manifest_ordinals,
+            &self.publish.plan,
+            &self.inputs.manifests,
+            &self.inputs.manifest_ordinals,
             &pinned,
         );
         for reason in selection_refusals {
@@ -252,12 +253,16 @@ impl Engine {
         let mut merge_tail_start = crate::attach::monotonic_ns();
         record_object_skips(
             &mut rebuilt,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         let module_objects: BTreeSet<_> =
             rebuilt.modules.iter().map(|module| module.object).collect();
-        let mut corroboration = self.counters.corroboration.clone();
+        let mut corroboration = self.publish.counters.corroboration.clone();
         let mut invalidated_modules = BTreeSet::new();
         corroboration.retain(|(objects, _)| {
             let keep = !objects.is_empty()
@@ -266,7 +271,8 @@ impl Engine {
                 });
             if !keep {
                 invalidated_modules.extend(
-                    self.plan
+                    self.publish
+                        .plan
                         .modules
                         .iter()
                         .filter(|module| objects.contains(&module.object))
@@ -275,7 +281,7 @@ impl Engine {
             }
             keep
         });
-        let mut manifest_fallbacks = self.counters.manifest_fallbacks.clone();
+        let mut manifest_fallbacks = self.publish.counters.manifest_fallbacks.clone();
         let mut invalidated_fallbacks = BTreeSet::new();
         manifest_fallbacks.retain(|fallback| {
             let keep = pinned.summary(fallback.replacement).is_some()
@@ -286,7 +292,8 @@ impl Engine {
             keep
         });
         if !invalidated_modules.is_empty() || !invalidated_fallbacks.is_empty() {
-            self.capture_facts
+            self.publish
+                .capture_facts
                 .invalidate_discovery_proofs(invalidated_modules, invalidated_fallbacks);
             // Proof invalidation rewrites merge-input history mid-build.
             self.note_facts_mutated();
@@ -298,7 +305,7 @@ impl Engine {
                 merge_tail_start,
                 crate::attach::monotonic_ns(),
             );
-            if self.capture_facts.staged.is_none() {
+            if self.publish.capture_facts.staged.is_none() {
                 self.project_capture_facts();
             }
             merge_tail_start = crate::attach::monotonic_ns();
@@ -309,10 +316,11 @@ impl Engine {
         }
         let mut selection_claims = self.selection.claims().clone();
         let active_keys: BTreeSet<_> = self
+            .publish
             .plan
             .slots
             .iter()
-            .filter(|slot| self.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan.is_active(slot.index))
             .map(|slot| plan::AttachKey {
                 object: slot.object,
                 file_offset: slot.file_offset,
@@ -325,7 +333,7 @@ impl Engine {
             // A declined view is retained but known-stale: its claims
             // survive like a live view's, or the rebuild below retires
             // their sole-owned endpoints with no accepted removal.
-            let live_view = self.views.iter().any(|view| {
+            let live_view = self.view_table.views.iter().any(|view| {
                 view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
             });
             let binding_live = binding.attached
@@ -352,7 +360,7 @@ impl Engine {
         }
         let mut selection_tables = self.selection.tables().clone();
         selection_tables.retain(|key, _| {
-            self.views.iter().any(|view| {
+            self.view_table.views.iter().any(|view| {
                 view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
             }) && modules.iter().any(|module| {
                 module.scanned.view == key.view
@@ -399,7 +407,7 @@ impl Engine {
                 continue;
             };
             if let Err(reason) =
-                rebuilt.add_selection_table(&self.plan, module_id, table.targets.clone())
+                rebuilt.add_selection_table(&self.publish.plan, module_id, table.targets.clone())
             {
                 self.mark_partial("live interface selection", &reason);
                 self.refuse_selection_authority_for(
@@ -409,7 +417,7 @@ impl Engine {
                 selection_claims.retain(|claim, _| selection_table_key(claim) != key);
             }
         }
-        let mut candidate_plan = self.plan.clone();
+        let mut candidate_plan = self.publish.plan.clone();
         let delta = candidate_plan
             .extend_exact_with_stable_module_ids(rebuilt)
             .map_err(anyhow::Error::msg)?;
@@ -436,13 +444,14 @@ impl Engine {
         // proven-exited views (an exited view makes no calls, so its
         // dropped rows are retirement, not unattributed use).
         let exited_views: BTreeSet<ProcessViewId> = self
+            .view_table
             .views
             .iter()
             .filter(|view| self.original_exited(view.id()))
             .map(|view| view.id())
             .collect();
         let mut omission_gaps = Vec::new();
-        for module in &self.plan.modules {
+        for module in &self.publish.plan.modules {
             if candidate_plan
                 .modules
                 .iter()
@@ -453,7 +462,12 @@ impl Engine {
             if pinned.summary(module.object).is_some() {
                 continue;
             }
-            if !omitted_key_has_live_owner(&self.views, &pinned, &exited_views, &module.key) {
+            if !omitted_key_has_live_owner(
+                &self.view_table.views,
+                &pinned,
+                &exited_views,
+                &module.key,
+            ) {
                 continue;
             }
             let skip = Skipped {
@@ -473,9 +487,9 @@ impl Engine {
             // The candidate is pinless for this row (checked above); the
             // committed pin it replaces is the baseline, when the
             // committed generation still holds one.
-            let baseline = self.pinned.owned_timing_key(module.object);
-            self.capture_facts.file_pin_omission_gap(
-                &self.plan,
+            let baseline = self.publish.pinned.owned_timing_key(module.object);
+            self.publish.capture_facts.file_pin_omission_gap(
+                &self.publish.plan,
                 provenance,
                 skip,
                 &mut omission_gaps,
@@ -484,7 +498,8 @@ impl Engine {
         }
         self.file_live_slot_omissions(&candidate_plan, &pinned, &exited_views, &mut omission_gaps);
         for gap in omission_gaps {
-            self.capture_facts
+            self.publish
+                .capture_facts
                 .history
                 .losses
                 .entry((gap.subject.clone(), gap.reason.clone()))
@@ -499,8 +514,12 @@ impl Engine {
         // every loss in place. Filing above stays fail-closed by design.
         record_object_skips(
             &mut candidate_plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         // Reserved owners are not process generations: they must never
         // enter generation-currency checks (admission staleness, attach
@@ -557,22 +576,24 @@ impl Engine {
         // generation exits before the successor is admitted, so dropping
         // on retirement alone rebuilds a provider-less plan with no
         // removal decision and no gap.
-        let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run_pid.is_some() {
-            self.plan
+        let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run.owned_run_pid.is_some() {
+            self.publish
+                .plan
                 .slots
                 .iter()
-                .filter(|slot| self.plan.is_active(slot.index))
+                .filter(|slot| self.publish.plan.is_active(slot.index))
                 .map(|slot| slot.object)
                 .collect()
         } else {
             BTreeSet::new()
         };
-        let mut pinned = self.pinned.clone();
+        let mut pinned = self.publish.pinned.clone();
         for view in retirements {
             self.retire_view_or_keep_with_gap(&mut pinned, *view, &carry_objects);
         }
         let skipped = pinned.reapply_rejected_keys(keys);
         let mut raw_modules: Vec<ScannedModule> = self
+            .publish
             .modules
             .iter()
             .filter(|module| {
@@ -586,6 +607,7 @@ impl Engine {
         // merged by file, so the numeric IDs recycle at once; riding
         // carriers drop when redundant or proven unmapped.
         let live_past_replay: BTreeSet<ProcessViewId> = self
+            .view_table
             .views
             .iter()
             .map(ProcessView::id)
@@ -620,6 +642,7 @@ impl Engine {
         // or not a live co-owner claims its pins. Currency keeps the
         // original newly-retired filter below.
         let carried: BTreeSet<ProcessViewId> = self
+            .publish
             .modules
             .iter()
             .filter(|module| {

@@ -39,7 +39,11 @@ fn witness_sentinel_values_reach_no_render_or_stderr() {
         walk_started_ns: u64::MAX - 202,
         fd_dev: u64::MAX - 303,
         fd_ino: u64::MAX - 404,
-        pin: engine.pinned.pin_for(object).expect("pin holds a baseline"),
+        pin: engine
+            .publish
+            .pinned
+            .pin_for(object)
+            .expect("pin holds a baseline"),
     };
     plant(&mut engine, object, sentinel);
     let dir = tempfile::tempdir().expect("sentinel dir");
@@ -47,10 +51,10 @@ fn witness_sentinel_values_reach_no_render_or_stderr() {
     let (_capture, _file) = StderrCapture::start(&stderr_path);
     finish(&mut engine, &session, false);
     // Profile: the full discovery evidence as JSON.
-    let profile = serde_json::to_string_pretty(&engine.discovery).expect("profile JSON");
+    let profile = serde_json::to_string_pretty(&engine.publish.discovery).expect("profile JSON");
     // JSONL: one compact record per line.
     let mut jsonl = String::new();
-    for record in &engine.discovery.modules {
+    for record in &engine.publish.discovery.modules {
         jsonl.push_str(&serde_json::to_string(record).expect("record JSON"));
         jsonl.push('\n');
     }
@@ -58,8 +62,8 @@ fn witness_sentinel_values_reach_no_render_or_stderr() {
     // (what trace headers and diagnostic logs can carry).
     let trace = format!(
         "{}\n{:?}",
-        serde_json::to_string(&engine.discovery).expect("trace JSON"),
-        engine.discovery.modules,
+        serde_json::to_string(&engine.publish.discovery).expect("trace JSON"),
+        engine.publish.discovery.modules,
     );
     drop(_capture);
     let stderr = std::fs::read_to_string(&stderr_path).expect("read stderr");
@@ -116,10 +120,10 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
     let published = watched_prearm_record(&engine);
     assert_eq!(published.unobserved_windows, Some(Vec::new()));
     // Profile: the full discovery evidence as JSON.
-    let profile = serde_json::to_string_pretty(&engine.discovery).expect("profile JSON");
+    let profile = serde_json::to_string_pretty(&engine.publish.discovery).expect("profile JSON");
     // JSONL: one compact record per line.
     let mut jsonl = String::new();
-    for record in &engine.discovery.modules {
+    for record in &engine.publish.discovery.modules {
         jsonl.push_str(&serde_json::to_string(record).expect("record JSON"));
         jsonl.push('\n');
     }
@@ -127,8 +131,8 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
     // (what trace headers and diagnostic logs can carry).
     let trace = format!(
         "{}\n{:?}",
-        serde_json::to_string(&engine.discovery).expect("trace JSON"),
-        engine.discovery.modules,
+        serde_json::to_string(&engine.publish.discovery).expect("trace JSON"),
+        engine.publish.discovery.modules,
     );
     drop(_capture);
     let stderr = std::fs::read_to_string(&stderr_path).expect("read stderr");
@@ -161,6 +165,7 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
 /// The module-only unproven-coverage gaps filed on `engine`, exact.
 fn module_only_unproven_gaps(engine: &Engine) -> Vec<crate::render::SkippedOut> {
     engine
+        .publish
         .discovery
         .modules_skipped
         .iter()
@@ -173,11 +178,11 @@ fn module_only_unproven_gaps(engine: &Engine) -> Vec<crate::render::SkippedOut> 
 /// module-only shape (`sources == ["prearm"]`, no loader mapping, never
 /// corroborated), keeping whatever windows assembly derives.
 fn as_pure_prearm(engine: &mut Engine) {
-    for module in &mut engine.plan.modules {
+    for module in &mut engine.publish.plan.modules {
         module.source = "prearm";
         module.corroborated = false;
     }
-    for record in &mut engine.discovery.modules {
+    for record in &mut engine.publish.discovery.modules {
         record.sources = vec!["prearm"];
         record.first_loaded_by = None;
     }
@@ -185,7 +190,7 @@ fn as_pure_prearm(engine: &mut Engine) {
 /// Plan-only normalization (records keep their scan shape and windows):
 /// the unproved-mapped twin exercises the non-empty-window branch.
 fn as_pure_prearm_plan(engine: &mut Engine) {
-    for module in &mut engine.plan.modules {
+    for module in &mut engine.publish.plan.modules {
         module.source = "prearm";
         module.corroborated = false;
     }
@@ -194,13 +199,13 @@ fn as_pure_prearm_plan(engine: &mut Engine) {
 /// terminal proof filing; simulate that state so the filing's
 /// restore-under-no-proof is the only mover.
 fn carved_uncorroborated(engine: &mut Engine) {
-    engine.counters.uncorroborated = 0;
-    engine.discovery.uncorroborated = 0;
+    engine.publish.counters.uncorroborated = 0;
+    engine.publish.discovery.uncorroborated = 0;
 }
 #[test]
 fn module_only_proved_by_ordering_proof_files_no_gap() {
     let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
-    engine.module_only = vec![fixture.provider_path().to_path_buf()];
+    engine.inputs.module_only = vec![fixture.provider_path().to_path_buf()];
     as_pure_prearm(&mut engine);
     carved_uncorroborated(&mut engine);
     let object = watched_object(&engine);
@@ -210,13 +215,16 @@ fn module_only_proved_by_ordering_proof_files_no_gap() {
     let record = watched_prearm_record(&engine);
     assert_eq!(record.unobserved_windows, Some(Vec::new()));
     assert_eq!(module_only_unproven_gaps(&engine), vec![]);
-    assert_eq!(engine.counters.uncorroborated, 0, "proved stays carved");
-    assert_eq!(engine.discovery.uncorroborated, 0);
+    assert_eq!(
+        engine.publish.counters.uncorroborated, 0,
+        "proved stays carved"
+    );
+    assert_eq!(engine.publish.discovery.uncorroborated, 0);
 }
 #[test]
 fn module_only_unproved_mapped_module_files_named_partial_gap() {
     let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
-    engine.module_only = vec![fixture.provider_path().to_path_buf()];
+    engine.inputs.module_only = vec![fixture.provider_path().to_path_buf()];
     as_pure_prearm_plan(&mut engine);
     carved_uncorroborated(&mut engine);
     let path = watched_prearm_record(&engine).path.clone();
@@ -231,10 +239,10 @@ fn module_only_unproved_mapped_module_files_named_partial_gap() {
         }]
     );
     assert_eq!(
-        engine.counters.uncorroborated, 1,
+        engine.publish.counters.uncorroborated, 1,
         "unproved restores its uncorroborated count"
     );
-    assert_eq!(engine.discovery.uncorroborated, 1);
+    assert_eq!(engine.publish.discovery.uncorroborated, 1);
 }
 /// The production module-only mapped-at-start shape: the listed file was
 /// already mapped when the capture began, assembly suppresses the base
@@ -244,7 +252,7 @@ fn module_only_unproved_mapped_module_files_named_partial_gap() {
 #[test]
 fn module_only_mapped_at_start_silent_files_gap_and_restores_uncorroborated() {
     let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
-    engine.module_only = vec![fixture.provider_path().to_path_buf()];
+    engine.inputs.module_only = vec![fixture.provider_path().to_path_buf()];
     as_pure_prearm(&mut engine);
     carved_uncorroborated(&mut engine);
     let path = watched_prearm_record(&engine).path.clone();
@@ -261,8 +269,8 @@ fn module_only_mapped_at_start_silent_files_gap_and_restores_uncorroborated() {
             reason: super::super::module_only::MODULE_ONLY_UNPROVEN_REASON.to_string(),
         }]
     );
-    assert_eq!(engine.counters.uncorroborated, 1);
-    assert_eq!(engine.discovery.uncorroborated, 1);
+    assert_eq!(engine.publish.counters.uncorroborated, 1);
+    assert_eq!(engine.publish.discovery.uncorroborated, 1);
 }
 
 /// A clean never-mapped watch without an ordering proof is not a proof
@@ -273,7 +281,7 @@ fn module_only_clean_never_mapped_watch_files_named_partial_gap() {
     let fixture = DiscoveryLifecycleFixture::start();
     let provider = fixture.provider_path().to_path_buf();
     let mut engine = discover_prearm_never_mapped(&fixture, std::slice::from_ref(&provider), false);
-    engine.module_only = vec![provider];
+    engine.inputs.module_only = vec![provider];
     carved_uncorroborated(&mut engine);
     let mut session = ScriptedSession::default();
     stamp_all_slots(&engine, &mut session, 900);
@@ -288,8 +296,8 @@ fn module_only_clean_never_mapped_watch_files_named_partial_gap() {
             reason: super::super::module_only::MODULE_ONLY_UNPROVEN_REASON.to_string(),
         }]
     );
-    assert_eq!(engine.counters.uncorroborated, 1);
-    assert_eq!(engine.discovery.uncorroborated, 1);
+    assert_eq!(engine.publish.counters.uncorroborated, 1);
+    assert_eq!(engine.publish.discovery.uncorroborated, 1);
 }
 
 #[test]
@@ -297,7 +305,7 @@ fn module_only_never_mapped_but_used_files_named_partial_gap() {
     let fixture = DiscoveryLifecycleFixture::start();
     let provider = fixture.provider_path().to_path_buf();
     let mut engine = discover_prearm_never_mapped(&fixture, std::slice::from_ref(&provider), false);
-    engine.module_only = vec![provider];
+    engine.inputs.module_only = vec![provider];
     carved_uncorroborated(&mut engine);
     let mut session = ScriptedSession::default();
     stamp_all_slots(&engine, &mut session, 900);
@@ -323,7 +331,7 @@ fn module_only_never_mapped_but_used_files_named_partial_gap() {
             reason: super::super::module_only::MODULE_ONLY_UNPROVEN_REASON.to_string(),
         }]
     );
-    assert_eq!(engine.discovery.uncorroborated, 1);
+    assert_eq!(engine.publish.discovery.uncorroborated, 1);
 }
 
 #[test]

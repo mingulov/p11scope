@@ -350,7 +350,7 @@ fn count_manifest_enters_the_collector_before_shared_admission() {
     );
     assert!(coordinator.engine.selection.selection_claims.is_empty());
     assert!(
-        coordinator.engine.manifests.is_empty(),
+        coordinator.engine.inputs.manifests.is_empty(),
         "count admission grants no semantic inputs to the engine"
     );
     assert!(coordinator.registry().modules().all(|module| {

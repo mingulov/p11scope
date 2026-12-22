@@ -119,19 +119,19 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
 
     wait_sleep_child_settled(sleeper.pid());
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let retained_pid = sleeper.pid();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(5), retained_pid).expect("retained view opens"));
     const WATCH_PID: u32 = 424242;
     engine.owned_watch.owned_watch_unproven.insert(
@@ -227,8 +227,8 @@ fn engine_note_run_tree_gap_publishes_under_the_run_tree_subject() {
     let mut engine = Engine::empty();
     assert_eq!(engine.run_tree_handed_back(), 0);
     engine.note_run_tree_gap(crate::render::RUN_TREE_DEGRADED, None);
-    assert_eq!(engine.counters.object_skips.len(), 1);
-    let skipped = &engine.counters.object_skips[0];
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
+    let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, "run process tree");
     assert_eq!(skipped.reason, crate::render::RUN_TREE_DEGRADED);
     assert_eq!(
@@ -238,21 +238,21 @@ fn engine_note_run_tree_gap_publishes_under_the_run_tree_subject() {
     );
     engine.note_run_tree_gap(crate::render::RUN_TREE_DEGRADED, None);
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "an identical gap dedups like every other skip"
     );
     engine.note_run_tree_gap(crate::render::RUN_TREE_SURVIVORS, Some(2));
     assert_eq!(engine.run_tree_handed_back(), 2);
-    assert_eq!(engine.counters.object_skips.len(), 2);
+    assert_eq!(engine.publish.counters.object_skips.len(), 2);
 }
 
 #[test]
 fn engine_note_member_stop_unavailable_files_the_named_row_once() {
     let mut engine = Engine::empty();
     engine.note_member_stop_unavailable();
-    assert_eq!(engine.counters.object_skips.len(), 1);
-    let skipped = &engine.counters.object_skips[0];
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
+    let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, crate::render::MEMBER_STOP_SKIP_SUBJECT);
     assert_eq!(
         skipped.reason,
@@ -260,7 +260,7 @@ fn engine_note_member_stop_unavailable_files_the_named_row_once() {
     );
     engine.note_member_stop_unavailable();
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "repeat filings dedupe to the one row"
     );
@@ -270,8 +270,8 @@ fn engine_note_member_stop_unavailable_files_the_named_row_once() {
 fn engine_note_owned_pause_gap_files_the_arm_failure_row() {
     let mut engine = Engine::empty();
     engine.note_owned_pause_gap(crate::render::PAUSE_ARM_FAILED_REASON);
-    assert_eq!(engine.counters.object_skips.len(), 1);
-    let skipped = &engine.counters.object_skips[0];
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
+    let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, crate::render::PAUSE_SKIP_SUBJECT);
     assert_eq!(skipped.reason, crate::render::PAUSE_ARM_FAILED_REASON);
 }
@@ -280,13 +280,13 @@ fn engine_note_owned_pause_gap_files_the_arm_failure_row() {
 fn engine_note_owned_pause_gap_files_the_release_unproven_row_once() {
     let mut engine = Engine::empty();
     engine.note_owned_pause_gap(crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
-    assert_eq!(engine.counters.object_skips.len(), 1);
-    let skipped = &engine.counters.object_skips[0];
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
+    let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, crate::render::PAUSE_SKIP_SUBJECT);
     assert_eq!(skipped.reason, crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
     engine.note_owned_pause_gap(crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "repeat filings dedupe to the one row"
     );
@@ -311,10 +311,10 @@ fn owned_loader_prearm_refuses_a_run_cgroup_missing_the_child() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("cgroup.procs"), "99999999\n").unwrap();
     let mut engine = Engine::empty();
-    engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
@@ -365,7 +365,7 @@ fn owned_initial_exec_preserves_the_prearm_until_later_loader_discovery() {
     assert!(session.detached.is_empty());
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.path.ends_with("seed-provider.so"))
     );
@@ -403,10 +403,10 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     for _ in 0..crate::discovery::loader::MAX_LOADER_CONTEXTS {
         let prepared = engine
@@ -443,21 +443,21 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     );
     assert_eq!(engine.capture_facts().discovery_truncated, 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "owned initial-set discovery"
                 && skip
                     .reason
                     .contains("loader context capacity 256 is exhausted")
         }),
         "the capacity refusal must be a named skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Engine->render seam pin: the skip the engine actually produced must
     // match the render allowlist byte-exactly and project to the named
     // public reason and text line. Wording drift at the producing literal
     // or a formatting change on the prearm path fails here, not silently.
     let found = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| {
@@ -641,10 +641,10 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
     let mut engine = Engine::empty();
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     engine
         .arm_loader_or_partial(
@@ -658,7 +658,7 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
     let mut exec: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exec.kind = DISCOVERY_KIND_EXEC;
     exec.pid_tgid = u64::from(pid) << 32;
-    exec.hook_ts_ns = engine.views[0].admitted_ns();
+    exec.hook_ts_ns = engine.view_table.views[0].admitted_ns();
 
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![exec]).unwrap();
 
@@ -679,13 +679,13 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
             export_attach_cookie(
                 session.dynamic_attach_calls[0].object.0,
                 context_case_id,
-                engine.hooks.id("C_GetFunctionList").unwrap(),
+                engine.inputs.hooks.id("C_GetFunctionList").unwrap(),
             )
             .unwrap(),
             export_attach_cookie(
                 session.dynamic_attach_calls[0].object.0,
                 context_case_id,
-                engine.hooks.id("C_GetInterfaceList").unwrap(),
+                engine.inputs.hooks.id("C_GetInterfaceList").unwrap(),
             )
             .unwrap(),
         ]
@@ -703,19 +703,19 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
 #[test]
 fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     let (fixture, mut engine, mut session) = initial_export_route();
-    let pid = engine.views[0].pid();
-    let view_id = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view_id = engine.view_table.views[0].id();
     let retired = engine.loader_registry.ids_for_view(view_id)[0];
     let scope_dir = tempfile::tempdir().unwrap();
     e06_write_listing(scope_dir.path(), &[pid]);
-    engine.scope = crate::scope::cgroup(scope_dir.path()).unwrap();
+    engine.inputs.scope = crate::scope::cgroup(scope_dir.path()).unwrap();
     engine.seed_initial_cgroup_views();
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view_id)
     );
@@ -734,7 +734,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         );
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
 
     // The overflow batch names every queued request later, so no service pass
     // is safe and the retained head is refused exactly once, as before.
@@ -744,11 +744,11 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     }
     apply_ordinary_batch(&mut engine, &mut session, overflow_batch).unwrap();
 
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
@@ -761,7 +761,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == view_id && view.pid() == pid)
     );
@@ -783,7 +783,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         "inventory must free capacity while the retained refresh waits"
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "the full-queue retry counts no further loss"
     );
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
@@ -809,7 +809,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         "all provider exports rearm"
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "retrying owed work loses no new record"
     );
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);

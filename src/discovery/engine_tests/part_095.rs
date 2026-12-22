@@ -7,8 +7,8 @@
 #[test]
 fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let pid = engine.views[0].pid();
-    let ms_before = engine.counters.scan_ms;
+    let pid = engine.view_table.views[0].pid();
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 19,
         object_skips: vec![Skipped {
@@ -40,13 +40,13 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
         "the typed fatal names its site: {error:#}"
     );
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(19),
         "sealed telemetry keeps the partial scan"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "fatal exit race marker row" })
@@ -57,8 +57,8 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
 
     // Twin: per-process scan error, same kill window — silent.
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let pid = engine.views[0].pid();
-    let ms_before = engine.counters.scan_ms;
+    let pid = engine.view_table.views[0].pid();
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.fail_loader_scan_result_for_test = true;
     engine.loader.kill_pid_before_loader_scan_for_test = Some(pid);
     let outcome = engine
@@ -76,10 +76,10 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
         .expect("a per-process scan error on proven exit stays silent");
     let _ = fixture.child.wait();
     assert!(outcome.required_complete());
-    assert_eq!(engine.counters.scan_ms, ms_before, "nothing seals");
+    assert_eq!(engine.publish.counters.scan_ms, ms_before, "nothing seals");
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -100,7 +100,7 @@ fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
 fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
     let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -121,7 +121,7 @@ fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
         }],
         ..DiscoveryCounters::default()
     });
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let outcome = engine
@@ -148,10 +148,10 @@ fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
         DiscoveryRecordOutcome::applied(false, true),
         "silent ordinary end, not a deferral"
     );
-    assert_eq!(engine.counters.scan_ms, ms_before, "nothing seals");
+    assert_eq!(engine.publish.counters.scan_ms, ms_before, "nothing seals");
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -161,7 +161,7 @@ fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
             .count(),
         0,
         "no deferral gap and no sealed rows for a proven stale proof: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -174,10 +174,10 @@ fn loader_arm_ignores_unrelated_pinned_object_change() {
     let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -218,10 +218,10 @@ fn owned_prearm_ignores_unrelated_pinned_object_change() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
@@ -250,7 +250,7 @@ fn owned_initial_ack_ignores_unrelated_pinned_object_change() {
     // whole-set check passed only vacuously).
     let (_fixture, _child, mut engine, _context, _exec, _session) = owned_prearmed_seed_route(true);
     assert!(
-        engine.owned_initial_exec.is_some(),
+        engine.owned_run.owned_initial_exec.is_some(),
         "the revalidated prearm left an initial exec to acknowledge"
     );
     let _changed = change_unrelated_pinned_object(&mut engine);
@@ -267,12 +267,12 @@ fn owned_initial_ack_ignores_unrelated_pinned_object_change() {
 #[test]
 fn automatic_exec_loader_arm_catchup_changed_provider_keeps_scan_and_export_work() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-    let object = engine.modules[0].object;
-    let before = engine.plan.active_slot_count();
+    let object = engine.publish.modules[0].object;
+    let before = engine.publish.plan.active_slot_count();
     assert_eq!(before, 3);
     assert!(
         !engine
-            .plan
+            .publish.plan
             .provisional_objects()
             .any(|candidate| candidate == object)
     );
@@ -280,11 +280,11 @@ fn automatic_exec_loader_arm_catchup_changed_provider_keeps_scan_and_export_work
     let retired = session.detached.clone();
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(outcome.required_complete());
-    assert!(engine.plan.active_slot_count() >= 4);
-    assert!(engine.modules.iter().any(|module| module.object == object));
+    assert!(engine.publish.plan.active_slot_count() >= 4);
+    assert!(engine.publish.modules.iter().any(|module| module.object == object));
     assert!(
         engine
-            .plan
+            .publish.plan
             .provisional_objects()
             .any(|candidate| candidate == object)
     );
@@ -306,10 +306,10 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
     ] {
         let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
         let before = engine.loader.loader_memory_scan_attempts;
-        let losses = engine.discovery_truncated;
+        let losses = engine.intake.discovery_truncated;
         let retired = session.detached.clone();
         match condition {
-            "absent" => engine.views.clear(),
+            "absent" => engine.view_table.views.clear(),
             "tombstoned" => engine.loader_registry.tombstone(key.context).unwrap(),
             "mismatched" => {
                 engine.loader.pending_loader_arm_scans.clear();
@@ -347,7 +347,7 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
             }
             _ => {
                 assert!(
-                    engine.request_refresh(engine.views[0].pid(), crate::attach::monotonic_ns())
+                    engine.request_refresh(engine.view_table.views[0].pid(), crate::attach::monotonic_ns())
                 );
             }
         }
@@ -355,7 +355,7 @@ fn automatic_exec_loader_arm_catchup_discards_obsolete_identity_without_scanning
         assert!(outcome.required_complete(), "{condition}");
         assert!(engine.loader.pending_loader_arm_scans.is_empty(), "{condition}");
         assert_eq!(engine.loader.loader_memory_scan_attempts, before, "{condition}");
-        assert_eq!(engine.discovery_truncated, losses, "{condition}");
+        assert_eq!(engine.intake.discovery_truncated, losses, "{condition}");
         assert_eq!(session.detached, retired, "{condition}");
     }
 }
@@ -373,12 +373,12 @@ fn automatic_exec_loader_arm_catchup_authority_failure_records_a_named_skip() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "post-arm provider discovery"
                 && skip.reason.contains("authority re-proof")
         }),
         "an authority failure records a named skip, not a silent drop: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -393,12 +393,12 @@ fn automatic_exec_loader_arm_catchup_unreadable_view_records_a_named_skip() {
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .unwrap();
     assert!(
-        !engine.views[position].still_the_same(),
+        !engine.view_table.views[position].still_the_same(),
         "precondition: the reaped child reads stale"
     );
     // Exit unproven: the unreadable branch must record loss, never silence.
@@ -411,12 +411,12 @@ fn automatic_exec_loader_arm_catchup_unreadable_view_records_a_named_skip() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(engine.loader.loader_memory_scan_attempts, before);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "post-arm provider discovery"
                 && skip.reason.contains("retained view was unreadable")
         }),
         "an unreadable view records a named skip, not a silent drop: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.loader.pin_probe_script.borrow().is_empty(),
@@ -439,7 +439,7 @@ fn automatic_exec_loader_arm_catchup_defers_without_renewing_or_losing_work() {
     ] {
         let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
         let before = engine.loader.loader_memory_scan_attempts;
-        let losses = engine.discovery_truncated;
+        let losses = engine.intake.discovery_truncated;
         match condition {
             "frame" => engine.frame.frame_work_budget_ns = 0,
             "budget" => {
@@ -477,10 +477,10 @@ fn automatic_exec_loader_arm_catchup_defers_without_renewing_or_losing_work() {
         );
         assert_eq!(engine.loader.loader_memory_scan_attempts, before, "{condition}");
         assert_eq!(engine.budget.work_units_count(), used, "{condition}");
-        assert_eq!(engine.discovery_truncated, losses, "{condition}");
+        assert_eq!(engine.intake.discovery_truncated, losses, "{condition}");
         engine.settle_terminal_drain();
         assert!(engine.loader.pending_loader_arm_scans.is_empty(), "{condition}");
-        assert_eq!(engine.discovery_truncated, losses, "{condition}");
+        assert_eq!(engine.intake.discovery_truncated, losses, "{condition}");
     }
 }
 
@@ -513,7 +513,7 @@ fn automatic_exec_loader_arm_catchup_is_not_backlog_or_terminal_work() {
 fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
     let before = engine.loader.loader_memory_scan_attempts;
-    let losses = engine.discovery_truncated;
+    let losses = engine.intake.discovery_truncated;
     engine.loader.loader_arm_scan_after_scan = Some(|engine| {
         engine.budget.charge(u64::MAX);
     });
@@ -521,10 +521,10 @@ fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial()
     assert!(!outcome.required_complete());
     assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
-    assert_eq!(engine.discovery_truncated, losses);
+    assert_eq!(engine.intake.discovery_truncated, losses);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -539,7 +539,7 @@ fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial()
 fn automatic_exec_loader_arm_catchup_revalidates_after_fallible_scan() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let replacement = fixture.replace_mapped_provider();
-    engine.module_hints.push(replacement.clone());
+    engine.inputs.module_hints.push(replacement.clone());
     let native_before = session
         .pid_continuity
         .as_ref()
@@ -547,7 +547,7 @@ fn automatic_exec_loader_arm_catchup_revalidates_after_fallible_scan() {
         .borrow()
         .native_attach_calls;
     engine.loader.loader_arm_scan_after_scan = Some(|engine| {
-        let context = engine.loader_registry.ids_for_view(engine.views[0].id())[0];
+        let context = engine.loader_registry.ids_for_view(engine.view_table.views[0].id())[0];
         engine.loader_registry.tombstone(context).unwrap();
     });
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
@@ -555,7 +555,7 @@ fn automatic_exec_loader_arm_catchup_revalidates_after_fallible_scan() {
     assert!(engine.loader_registry.is_tombstoned(key.context));
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.path != replacement)
     );
@@ -598,7 +598,7 @@ fn automatic_exec_loader_arm_catchup_does_not_mint_for_global_or_prearm_contexts
     for system in [true, false] {
         let (_fixture, mut engine, mut session, _scope) =
             exec_rearm_global_twin_route(system, false);
-        let exec = exec_record_for(engine.views[0].pid());
+        let exec = exec_record_for(engine.view_table.views[0].pid());
         engine
             .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, vec![exec]))
             .unwrap();
@@ -618,18 +618,18 @@ fn completed_rearm_route(
     let (mut fixture, mut engine, mut session) = continuity_route();
     fixture.reexec(false);
     let record = continuity_exec_class(&engine, &mut session, class);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     engine.dispatch_lifecycle_record(&mut session, &record, &mut PendingViewRetirements::new());
     let bound = engine.refresh_queue[&pid].clone();
     assert!(bound.exec_binding.is_some());
     assert_eq!(bound.owner, Some(view));
-    assert_eq!(engine.exec_rearm_views[&view], Some(bound.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(bound.serial));
     let mut recovery = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -649,11 +649,11 @@ fn completed_rearm_route(
     );
     assert!(outcome.static_failures.is_empty());
     assert_eq!(engine.refresh_queue[&pid], bound);
-    assert_eq!(engine.exec_rearm_views[&view], Some(bound.serial));
-    assert!(engine.views[0].still_the_same());
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(bound.serial));
+    assert!(engine.view_table.views[0].still_the_same());
     let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
-    let times = pairs.current_pair_times(&engine.plan.slots, &engine.pinned);
-    assert_eq!(times.len(), engine.plan.active_slot_count());
+    let times = pairs.current_pair_times(&engine.publish.plan.slots, &engine.publish.pinned);
+    assert_eq!(times.len(), engine.publish.plan.active_slot_count());
     assert!(!times.is_empty());
     let breaking = pairs.greatest_break_ns();
     if class == DISCOVERY_EXEC_TASK_REPLACED {
@@ -682,14 +682,14 @@ fn automatic_exec_completed_rearm_task_replaced_same_request_keeps_fresh_pairs()
 
 fn assert_completed_rearm_same_request_keeps_fresh_pairs(recovered_class: u8) {
     let (_fixture, mut engine, mut session, _record) = completed_rearm_route(recovered_class);
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let bound = engine.refresh_queue[&pid].clone();
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
@@ -703,7 +703,7 @@ fn assert_completed_rearm_same_request_keeps_fresh_pairs(recovered_class: u8) {
         session
             .prepare_preservation(
                 bound.exec_binding.as_ref().unwrap(),
-                &engine.views[0],
+                &engine.view_table.views[0],
                 bound.serial,
                 &candidate.plan.slots,
                 &[],
@@ -729,15 +729,15 @@ fn assert_completed_rearm_same_request_keeps_fresh_pairs(recovered_class: u8) {
         .iter()
         .filter(|slots| !slots.is_empty())
         .count();
-    let history = engine.capture_facts.history.clone();
+    let history = engine.publish.capture_facts.history.clone();
     let gap_before = session.physical_gap_summary();
     assert!(gap_before.episodes > 0 && !gap_before.open);
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     assert!(outcome.required_complete);
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.exec_rearm_views.contains_key(&view));
-    assert_eq!(engine.capture_facts.history.modules, history.modules);
-    assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+    assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
+    assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+    assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
     assert_eq!(
         session
             .detached_slot_indices
@@ -756,17 +756,17 @@ fn assert_completed_rearm_same_request_keeps_fresh_pairs(recovered_class: u8) {
 fn carried_completed_rearm(engine: &mut Engine, session: &mut ScriptedSession) -> LiveCandidate {
     let mut candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect(),
             Vec::new(),
         )
         .unwrap();
-    let view = engine.views[0].id();
-    let serial = engine.refresh_queue[&engine.views[0].pid()].serial;
+    let view = engine.view_table.views[0].id();
+    let serial = engine.refresh_queue[&engine.view_table.views[0].pid()].serial;
     let prepared = engine
         .prepare_exec_rearm(session, view, serial, &candidate)
         .unwrap();
@@ -812,7 +812,7 @@ fn assert_completed_rearm_revalidates_after_fallible_preflight(recovered_class: 
             .unwrap()
             .borrow()
             .native_attach_calls;
-        let request = engine.refresh_queue[&engine.views[0].pid()].clone();
+        let request = engine.refresh_queue[&engine.view_table.views[0].pid()].clone();
         let change = match case {
             0 => crate::attach::PreflightChange::Producer,
             1 => crate::attach::PreflightChange::Observation,
@@ -823,7 +823,7 @@ fn assert_completed_rearm_revalidates_after_fallible_preflight(recovered_class: 
             6 => crate::attach::PreflightChange::Terminal,
             7 => crate::attach::PreflightChange::Cancel(cancel),
             8 => crate::attach::PreflightChange::ProducersDetached,
-            _ => crate::attach::PreflightChange::Exit(engine.views[0].pid()),
+            _ => crate::attach::PreflightChange::Exit(engine.view_table.views[0].pid()),
         };
         session
             .pid_continuity
@@ -836,12 +836,12 @@ fn assert_completed_rearm_revalidates_after_fallible_preflight(recovered_class: 
             .unwrap();
         assert!(outcome.refused(), "case {case}");
         assert_eq!(
-            engine.refresh_queue[&engine.views[0].pid()],
+            engine.refresh_queue[&engine.view_table.views[0].pid()],
             request,
             "case {case}"
         );
         assert_eq!(
-            engine.exec_rearm_views[&engine.views[0].id()],
+            engine.view_table.exec_rearm_views[&engine.view_table.views[0].id()],
             Some(request.serial)
         );
         let pairs = session.pid_continuity.as_ref().unwrap().borrow();
@@ -865,11 +865,11 @@ fn automatic_exec_completed_rearm_task_replaced_health_fault_and_missing_identit
 fn assert_completed_rearm_health_fault_and_missing_identity_refuse(recovered_class: u8) {
     for case in 0..8 {
         let (_fixture, engine, mut session, _record) = completed_rearm_route(recovered_class);
-        let request = &engine.refresh_queue[&engine.views[0].pid()];
+        let request = &engine.refresh_queue[&engine.view_table.views[0].pid()];
         {
             let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
             match case {
-                0 => pairs.forget_retained_target(engine.plan.slots[0].index),
+                0 => pairs.forget_retained_target(engine.publish.plan.slots[0].index),
                 1 => pairs.invalidate_generations(),
                 2 => pairs.owner = Err(crate::attach::PidContinuityRefusal::Unavailable),
                 3 => pairs.loss = Err(crate::attach::PidContinuityRefusal::Loss),
@@ -883,11 +883,11 @@ fn assert_completed_rearm_health_fault_and_missing_identity_refuse(recovered_cla
             session
                 .prepare_completed_rearm(
                     request.exec_binding.as_ref().unwrap(),
-                    &engine.views[0],
+                    &engine.view_table.views[0],
                     request.serial,
-                    &engine.plan.slots,
+                    &engine.publish.plan.slots,
                     &[],
-                    &engine.pinned,
+                    &engine.publish.pinned,
                 )
                 .is_none(),
             "case {case}"

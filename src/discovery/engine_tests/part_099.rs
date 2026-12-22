@@ -8,11 +8,11 @@ impl InitialTimingAfterPhysicalEpisode {
                 .unwrap()
                 .required_complete
         );
-        assert_eq!(engine.physical_gap.episodes, 1);
-        assert!(!engine.physical_gap.open);
+        assert_eq!(engine.intake.physical_gap.episodes, 1);
+        assert!(!engine.intake.physical_gap.open);
         let (new_provider, new_engine, _) = exec_rearm_pid_route();
-        let slots = new_engine.plan.slots[..2].to_vec();
-        let owners = rebuild_timing_owners(&new_engine.pinned, &new_engine.plan);
+        let slots = new_engine.publish.plan.slots[..2].to_vec();
+        let owners = rebuild_timing_owners(&new_engine.publish.pinned, &new_engine.publish.plan);
         let new_owner = owners[&slots[0].module_ids[0]].clone();
         assert!(
             slots
@@ -96,7 +96,7 @@ fn automatic_exec_pid_continuity_completed_owner_keeps_initial_gap_across_later_
             .unwrap()
             .required_complete
     );
-    assert_eq!(case.engine.physical_gap.episodes, 2);
+    assert_eq!(case.engine.intake.physical_gap.episodes, 2);
     let recovery = case.completions([Some(500_000_000), Some(900_000_000)]);
     case.engine.record_apply_timing(&recovery);
     assert_eq!(case.engine.timings.modules[&case.new_owner], initial);
@@ -110,7 +110,7 @@ fn automatic_exec_pid_continuity_completed_owner_keeps_initial_gap_across_later_
 fn global_retirement_unknown_without_count_remains_concrete_partial_in_public_output() {
     for (open, unknown) in [(false, true), (true, false)] {
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         engine.sync_physical_gap_summary(crate::attach::PhysicalGapSummary {
             episodes: 0,
             max_gap_ns: None,
@@ -118,10 +118,10 @@ fn global_retirement_unknown_without_count_remains_concrete_partial_in_public_ou
             unknown,
         });
         record_object_skips(
-            &mut engine.plan,
-            &engine.counters.object_skips,
+            &mut engine.publish.plan,
+            &engine.publish.counters.object_skips,
             &mut engine
-                .capture_facts
+                .publish.capture_facts
                 .visible_history_mut()
                 .scan_gap_tombstones,
         );
@@ -158,15 +158,15 @@ fn global_retirement_failed_cleanup_preserves_detach_error_and_exact_slots() {
 fn midfinal_unprovable_live_pin_is_not_generation_loss() {
     let (fixture, mut engine, mut session) = continuity_route();
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "precondition: the fixture child is a live current generation"
     );
     let pid = fixture.child.id();
-    let view = engine.views[0].id();
-    engine.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
+    let view = engine.view_table.views[0].id();
+    engine.view_table.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -179,7 +179,7 @@ fn midfinal_unprovable_live_pin_is_not_generation_loss() {
         "a live generation is never loss: {:?}",
         engine.retire.retirement_intents
     );
-    assert_eq!(engine.views.len(), 1, "the live view stays retained");
+    assert_eq!(engine.view_table.views.len(), 1, "the live view stays retained");
 }
 
 /// Guard: a genuinely reused pid still ends the named capture gracefully
@@ -187,12 +187,12 @@ fn midfinal_unprovable_live_pin_is_not_generation_loss() {
 #[test]
 fn midfinal_reused_pid_ends_capture_without_generation_loss() {
     let (_fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
-    engine.views[0] = crate::process::reused_process_view_for_test(view, pid)
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    engine.view_table.views[0] = crate::process::reused_process_view_for_test(view, pid)
         .expect("a deterministic reused-pid view");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the reused start time reads stale"
     );
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -215,7 +215,7 @@ fn midfinal_reused_pid_ends_capture_without_generation_loss() {
 #[test]
 fn midfinal_residual_first_exit_proof_survives_later_probe_failure() {
     let (_fixture, mut engine, _session) = continuity_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.loader.pin_probe_script.borrow_mut().extend([
         PinProbeAnswer::Exited(Ok(true)),
         PinProbeAnswer::Exited(Err("simulated stat failure after exit proof".to_string())),
@@ -257,8 +257,8 @@ fn midfinal_residual_first_exit_proof_survives_later_probe_failure() {
 #[test]
 fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let view = engine.views[0].id();
-    let historical_slots = engine.plan.active_slot_count();
+    let view = engine.view_table.views[0].id();
+    let historical_slots = engine.publish.plan.active_slot_count();
     assert!(historical_slots > 0);
     // The child exits after this pass starts observing: the initial
     // expected-exit check still misses it, the queue recheck proves it,
@@ -266,7 +266,7 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the reaped child reads stale"
     );
     engine.loader.pin_probe_script.borrow_mut().extend([
@@ -285,11 +285,11 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
     assert!(
         engine.expected_target_exit(),
         "the late exit finalized: views={:?} intents={:?}",
-        engine.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
+        engine.view_table.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
         engine.retire.retirement_intents
     );
     assert!(
-        engine.views.iter().all(|retained| retained.id() != view),
+        engine.view_table.views.iter().all(|retained| retained.id() != view),
         "the retired view is gone"
     );
     assert!(
@@ -303,7 +303,7 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
         engine.retire.pending_retirements
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         0,
         "the ended target retired its slots"
     );
@@ -318,9 +318,9 @@ fn midfinal_residual_late_proven_exit_settles_in_empty_terminal_batch() {
 fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     let (mut fixture, mut engine, mut session) = continuity_route();
     let pid = fixture.child.id();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let claims_before = engine
-        .pinned
+        .publish.pinned
         .view_claims(view)
         .expect("the attached view owns pinned claims")
         .clone();
@@ -333,12 +333,12 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
         !contexts_before.is_empty(),
         "precondition: the attached view owns loader contexts"
     );
-    let slots_before = engine.plan.active_slot_count();
+    let slots_before = engine.publish.plan.active_slot_count();
     assert!(slots_before > 0, "precondition: the target holds slots");
-    engine.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
+    engine.view_table.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
     assert!(
@@ -348,7 +348,7 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("a deferred inventory tick never fails the capture");
     assert!(
-        engine.views.iter().any(|retained| retained.id() == view),
+        engine.view_table.views.iter().any(|retained| retained.id() == view),
         "the deferred view stays retained"
     );
     // Coverage, not multiplicity: every applied rebind restores the
@@ -356,7 +356,7 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     // so pin multiplicity stays stable while the covered objects stay
     // identical.
     let claims_after = engine
-        .pinned
+        .publish.pinned
         .view_claims(view)
         .expect("the deferred view keeps its claims")
         .clone();
@@ -379,7 +379,7 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
         "the deferred view keeps its loader contexts"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         slots_before,
         "the deferred view keeps its slots"
     );
@@ -393,13 +393,13 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -414,7 +414,7 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
     // pin cannot observe exit-after-reap (`None == None` reads current)
     // and is only meaningful while the child lives; the same view ID
     // keeps its claims and contexts across the swap.
-    engine.views[0] = ProcessView::open(view, pid).expect("the live child re-pins provably");
+    engine.view_table.views[0] = ProcessView::open(view, pid).expect("the live child re-pins provably");
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -425,11 +425,11 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
         engine.retire.retirement_intents
     );
     assert!(
-        engine.views.iter().all(|retained| retained.id() != view),
+        engine.view_table.views.iter().all(|retained| retained.id() != view),
         "the exited view is gone"
     );
     assert!(
-        engine.pinned.view_claims(view).is_none(),
+        engine.publish.pinned.view_claims(view).is_none(),
         "the exited view released its claims"
     );
     assert!(
@@ -457,12 +457,12 @@ fn midfinal_residual_deferred_inventory_keeps_named_view_until_proven_exit() {
 #[test]
 fn live_rebind_restores_scan_pin_layer_instead_of_stacking() {
     let (_fixture, mut engine, _session) = continuity_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     // Drive the per-tick commit path directly (clone, rebind, commit): a
     // settled capture skips the rebind, so plain batches cannot observe
     // the stacking.
     let raw_modules: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -471,21 +471,21 @@ fn live_rebind_restores_scan_pin_layer_instead_of_stacking() {
         "precondition: the attached view owns scanned modules"
     );
     let first = engine
-        .live_candidate(engine.pinned.clone(), raw_modules.clone(), Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), raw_modules.clone(), Vec::new())
         .expect("a repeated inventory tick never fails the capture");
-    engine.pinned = first.pinned;
+    engine.publish.pinned = first.pinned;
     let pins_after_first = engine
-        .pinned
+        .publish.pinned
         .view_claims(view)
         .expect("the view keeps its claims across a tick")
         .pins
         .len();
     let second = engine
-        .live_candidate(engine.pinned.clone(), raw_modules, Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), raw_modules, Vec::new())
         .expect("a second repeated inventory tick never fails the capture");
-    engine.pinned = second.pinned;
+    engine.publish.pinned = second.pinned;
     let pins_after_second = engine
-        .pinned
+        .publish.pinned
         .view_claims(view)
         .expect("the view keeps its claims across two ticks")
         .pins
@@ -518,13 +518,13 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
     )
     .expect("system scope discovers the first child");
     let id_a = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pid_a)
         .expect("the first child is admitted")
         .id();
     let claims_before = engine
-        .pinned
+        .publish.pinned
         .view_claims(id_a)
         .expect("the first child owns pinned claims")
         .clone();
@@ -539,14 +539,14 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
         "precondition: the provider contributes slots"
     );
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == id_a)
         .expect("the first child's retained position");
-    engine.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
+    engine.view_table.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[position].still_the_same(),
+        !engine.view_table.views[position].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
 
@@ -572,7 +572,7 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
                 &mut tick_now,
             )
             .expect("the deferring tick applies");
-        let marked = engine.counters.object_skips.iter().any(|skip| {
+        let marked = engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")
         });
@@ -583,16 +583,16 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
     }
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -611,7 +611,7 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
     // so pin multiplicity stays stable while the covered objects stay
     // identical.
     let claims_after = engine
-        .pinned
+        .publish.pinned
         .view_claims(id_a)
         .expect("the deferred view keeps its claims")
         .clone();
@@ -650,7 +650,7 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
     // A later proven exit retires exactly once, then the capture is quiet.
     child_a.reap().expect("reap the first child");
     for _ in 0..25 {
-        if engine.views.iter().all(|view| view.id() != id_a) {
+        if engine.view_table.views.iter().all(|view| view.id() != id_a) {
             break;
         }
         let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
@@ -668,11 +668,11 @@ fn midfinal_residual_deferred_inventory_keeps_system_view_until_proven_exit() {
             .expect("the retiring tick applies");
     }
     assert!(
-        engine.views.iter().all(|view| view.id() != id_a),
+        engine.view_table.views.iter().all(|view| view.id() != id_a),
         "the exited view is gone"
     );
     assert!(
-        engine.pinned.view_claims(id_a).is_none(),
+        engine.publish.pinned.view_claims(id_a).is_none(),
         "the exited view released its claims"
     );
     assert!(
@@ -709,13 +709,13 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
     )
     .expect("cgroup scope discovers the child");
     let id_a = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pid_a)
         .expect("the child is admitted")
         .id();
     let claims_before = engine
-        .pinned
+        .publish.pinned
         .view_claims(id_a)
         .expect("the child owns pinned claims")
         .clone();
@@ -730,14 +730,14 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
         "precondition: the provider contributes slots"
     );
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == id_a)
         .expect("the child's retained position");
-    engine.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
+    engine.view_table.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[position].still_the_same(),
+        !engine.view_table.views[position].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
     assert!(
@@ -761,16 +761,16 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
         .expect("the deferring tick applies");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let views_a: Vec<_> = engine
-        .views
+        .view_table.views
         .iter()
         .filter(|view| view.pid() == pid_a)
         .collect();
@@ -786,7 +786,7 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
     );
     // Coverage, not multiplicity: see the named sibling.
     let claims_after = engine
-        .pinned
+        .publish.pinned
         .view_claims(id_a)
         .expect("the deferred view keeps its claims")
         .clone();
@@ -846,11 +846,11 @@ fn midfinal_residual_deferred_inventory_keeps_cgroup_view_until_proven_exit() {
         )
         .expect("the retiring tick applies");
     assert!(
-        engine.views.iter().all(|view| view.id() != id_a),
+        engine.view_table.views.iter().all(|view| view.id() != id_a),
         "the exited view is gone"
     );
     assert!(
-        engine.pinned.view_claims(id_a).is_none(),
+        engine.publish.pinned.view_claims(id_a).is_none(),
         "the exited view released its claims"
     );
     assert!(

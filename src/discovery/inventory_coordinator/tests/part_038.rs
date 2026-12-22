@@ -14,7 +14,7 @@ fn a_system_scope_zero_holder_drain_visit_charges_one_unit() {
         let _storm = admit_hot_pid(&mut native.scene, 7, 1100);
         let doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // Fifty-nine hot hooks spend the pool; pid 9's hook
         // queues behind them.
@@ -80,7 +80,7 @@ fn a_system_scope_fold_remainder_stays_carried_for_the_next_pass() {
         native.scene.attach_all(100, ScopeCustody::System);
         let doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         native.scene.coordinator.note_rendered_callers(&doomed);
         let first = native.scene.coordinator.retire_rendered_callers(600, None);
@@ -165,7 +165,7 @@ fn a_cgroup_scope_retained_row_stays_unbound() {
     // carry CgroupHeld custody, which also withholds the fallback).
     let (mut native, caller) = watched_native();
     std::fs::write(native.scene._dir.path().join("cgroup.procs"), b"").unwrap();
-    native.scene.coordinator.engine.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
+    native.scene.coordinator.engine.inputs.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
     native.scene.source.kill(7);
     let observed: BTreeSet<u32> = BTreeSet::new();
     let events = native.scene.coordinator.adapter.reconcile(
@@ -382,7 +382,7 @@ fn pid_reuse_reaches_the_binder_under_pid_scope_only() {
     // binder's reuse table.
     for (scope, want) in [(Scope::Pid(std::process::id()), 1), (Scope::System, 0)] {
         let (mut native, _) = watched_native();
-        native.scene.coordinator.engine.scope = scope.clone();
+        native.scene.coordinator.engine.inputs.scope = scope.clone();
         native.scene.source.kill(7);
         native.scene.source.spawn(7, 600);
         let observed: BTreeSet<u32> = BTreeSet::from([7]);

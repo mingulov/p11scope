@@ -71,7 +71,7 @@ fn a_cgroup_scope_witnessed_leader_exit_proves_nothing() {
     agreeing(|| {
         let (mut native, _) = proven_system_native(false);
         std::fs::write(native.scene._dir.path().join("cgroup.procs"), b"").unwrap();
-        native.scene.coordinator.engine.scope =
+        native.scene.coordinator.engine.inputs.scope =
             crate::scope::cgroup(native.scene._dir.path()).unwrap();
         retire_then_exits(&mut native, &[450]);
         let row = native.row(41, 1, 7, 400, 0);
@@ -747,7 +747,7 @@ fn a_system_scope_deferred_exit_hook_gates_its_pid_until_the_drain() {
         let _storm = admit_hot_pid(&mut native.scene, 7, 1100);
         let gated = admit_hot_pid(&mut native.scene, 9, 700);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps first; the row
         // snapshots the oldest holder against complete stamps.

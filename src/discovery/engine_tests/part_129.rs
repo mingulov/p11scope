@@ -206,7 +206,7 @@ fn rescan_deferred_view(
     prepare: impl FnOnce(&mut Engine),
 ) -> (RefreshFairnessFixture, Skipped) {
     let mut fixture = RefreshFairnessFixture::new();
-    let view = fixture.engine.views[0].id();
+    let view = fixture.engine.view_table.views[0].id();
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(0);
     fixture.engine.scheduler.begin_deep_scan_tick(Some(0));
     let (scans, _, _, skipped) =
@@ -219,7 +219,7 @@ fn rescan_deferred_view(
         .find(|skip| skip.reason.contains("tick deep-scan quantum exhausted"))
         .expect("a deferral record")
         .clone();
-    fixture.engine.counters.object_skips.push(record.clone());
+    fixture.engine.publish.counters.object_skips.push(record.clone());
     fixture
         .engine
         .scheduler
@@ -252,7 +252,7 @@ fn ending_rescan_that_dropped_refusals_never_settles_a_live_deferral() {
         let (fixture, record) = rescan_deferred_view(ending, |_| {
             INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().push(refusal.clone()));
         });
-        let skips = &fixture.engine.counters.object_skips;
+        let skips = &fixture.engine.publish.counters.object_skips;
         assert_eq!(
             skips.contains(&record),
             ending,
@@ -275,7 +275,7 @@ fn ending_rescan_refused_by_deadline_keeps_a_counted_gap() {
         let (fixture, record) = rescan_deferred_view(ending, |engine| {
             engine.budget.set_deadline(Some(1));
         });
-        let skips = &fixture.engine.counters.object_skips;
+        let skips = &fixture.engine.publish.counters.object_skips;
         let refused = skips
             .iter()
             .filter(|skip| {
@@ -300,12 +300,12 @@ fn stale_batch_shares_one_final_exit_budget() {
     let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(second.pid());
-    let first = engine.views[0].id();
+    let first = engine.view_table.views[0].id();
     let other = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.next_view_id = 5;
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
     let mut pending = PendingViewRetirements::new();
@@ -327,12 +327,12 @@ fn stale_batch_shares_one_final_exit_budget() {
         "the spent budget proves nothing for the second view"
     );
     let losses = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live discovery generation")
         .count();
-    assert_eq!(losses, 1, "{:?}", engine.counters.object_skips);
+    assert_eq!(losses, 1, "{:?}", engine.publish.counters.object_skips);
 }
 
 /// The postponement check shares one final-exit read budget across the
@@ -344,12 +344,12 @@ fn postponement_check_shares_one_final_exit_budget() {
     let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(second.pid());
-    let first = engine.views[0].id();
+    let first = engine.view_table.views[0].id();
     let other = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.next_view_id = 5;
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
     engine.retire.pending_retirements.insert(first);
@@ -381,7 +381,7 @@ fn postponement_check_shares_one_final_exit_budget() {
 #[test]
 fn queue_retirement_reports_the_real_enqueue_line() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let mut pending = PendingViewRetirements::new();
 
     let direct = line!() + 1;
@@ -438,7 +438,7 @@ fn ending_loader_pin_skip_keeps_budget_stops_and_other_skips() {
         "target path cannot be normalized; object was not pinned".to_string(),
     ] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         engine.set_final_exit_for_test(view);
         engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
             subject: "/lib/ld.so".into(),
@@ -455,12 +455,12 @@ fn ending_loader_pin_skip_keeps_budget_stops_and_other_skips() {
         let _ = armed;
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason == reason),
             "{reason}: {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
     }
 }
@@ -470,7 +470,7 @@ fn ending_loader_pin_skip_keeps_budget_stops_and_other_skips() {
 #[test]
 fn ending_loader_arm_failure_naming_a_budget_stop_keeps_its_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.set_final_exit_for_test(view);
     engine.loader.fail_next_loader_locate_for_test = true;
     engine.loader.fail_next_loader_locate_reason_for_test = Some(SCAN_DEADLINE_REASON);
@@ -482,11 +482,11 @@ fn ending_loader_arm_failure_naming_a_budget_stop_keeps_its_gap() {
     );
     armed.expect("a failed arm returns");
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader arming" && skip.reason == SCAN_DEADLINE_REASON
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     let result = engine.loader_arm_gap(view, WORK_CEILING_REASON);
@@ -494,11 +494,11 @@ fn ending_loader_arm_failure_naming_a_budget_stop_keeps_its_gap() {
 
     assert!(matches!(result, Ok(false)));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader arming" && skip.reason == WORK_CEILING_REASON
         }),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 

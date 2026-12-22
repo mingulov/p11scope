@@ -36,7 +36,7 @@ impl Engine {
         let Some(context) = self.loader_registry.context(key.context) else {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::NoContext);
         };
-        if context.spec.view != key.view || self.views[position].id() != key.view {
+        if context.spec.view != key.view || self.view_table.views[position].id() != key.view {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::ViewChanged);
         }
         if !context.was_attached {
@@ -48,7 +48,7 @@ impl Engine {
         // Tri-state generation: a proven change mismatches (the binding
         // moved on); an UNPROVEN generation fails per-process (a poll or
         // /proc read error is not evidence the loader moved).
-        let sameness = self.views[position].generation_sameness();
+        let sameness = self.view_table.views[position].generation_sameness();
         match sameness {
             GenerationProof::Current => {}
             GenerationProof::Changed => {
@@ -60,7 +60,7 @@ impl Engine {
                     LoaderHelper::PinRevalidate,
                     format!(
                         "generation proof unavailable for pid {} during authority re-proof",
-                        self.views[position].pid()
+                        self.view_table.views[position].pid()
                     ),
                 ));
             }
@@ -70,8 +70,11 @@ impl Engine {
         // legitimately prune and retire between arm and proof, so absence
         // proves no mismatch and names no observer bug.
         let (Some(pin_key), Some(loader_file)) = (
-            self.pinned.summary(spec.loader).map(|loader| loader.key),
-            self.pinned.file_for(spec.loader),
+            self.publish
+                .pinned
+                .summary(spec.loader)
+                .map(|loader| loader.key),
+            self.publish.pinned.file_for(spec.loader),
         ) else {
             return AuthorityOutcome::Failed(classify_loader_step_error(
                 LoaderStep::Pin,
@@ -89,10 +92,10 @@ impl Engine {
         let pins_unchanged = if std::mem::take(&mut self.loader.fail_authority_pins_for_test) {
             Err("injected fstat failure on held pin".to_string())
         } else {
-            self.pinned.check_object_unchanged(spec.loader)
+            self.publish.pinned.check_object_unchanged(spec.loader)
         };
         #[cfg(not(test))]
-        let pins_unchanged = self.pinned.check_object_unchanged(spec.loader);
+        let pins_unchanged = self.publish.pinned.check_object_unchanged(spec.loader);
         match pins_unchanged {
             Ok(true) => {}
             Ok(false) => {
@@ -112,7 +115,8 @@ impl Engine {
         let Some(mapping) = spec.mapping.as_ref() else {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::NoMapping);
         };
-        let locator = match Self::loader_locator(&self.views[position], &mut self.budget) {
+        let locator = match Self::loader_locator(&self.view_table.views[position], &mut self.budget)
+        {
             Ok(Some(locator)) => locator,
             Ok(None) => {
                 return AuthorityOutcome::Mismatch(AuthorityMismatch::NoInterpreter);

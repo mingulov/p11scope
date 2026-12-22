@@ -71,7 +71,10 @@ impl Engine {
                 candidate.delta.retire.len(),
             );
         }
-        if self.continuity_deferred || self.cancellation_requested() || session.mutation_stopped() {
+        if self.intake.continuity_deferred
+            || self.cancellation_requested()
+            || session.mutation_stopped()
+        {
             *additions_allowed = false;
             // Stop-time newcomers (item 6): the terminal drain runs after
             // the stop gate closed, so every candidate refuses here — but
@@ -165,12 +168,12 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
         let admission = candidate_admission(
-            &self.views,
+            &self.view_table.views,
             extra_views,
             &candidate.views,
             &self.loader_registry,
             &candidate.pinned,
-            &self.pinned,
+            &self.publish.pinned,
             targets_ok,
         );
         if !candidate.has_exec_receipts() {
@@ -203,7 +206,9 @@ impl Engine {
         // stride credit is available, looking the view up in
         // committed then extra views — never a bare pid, so a
         // recycled pid is never named.
-        if self.owned_run_pid.is_some() && matches!(self.scope, Scope::Cgroup { .. }) {
+        if self.owned_run.owned_run_pid.is_some()
+            && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        {
             let proofs: Vec<OwnedLearnProof> = candidate
                 .modules
                 .iter()
@@ -232,6 +237,7 @@ impl Engine {
                     // carries no pidfd to name under later, so it
                     // proves nothing this apply.
                     let proven = self
+                        .view_table
                         .views
                         .iter()
                         .any(|view| view.id() == module.scanned.view)
@@ -283,7 +289,7 @@ impl Engine {
             // as a dead one's) and loses its module from `attach_gap_ms`,
             // so a newcomer that mapped a provider must never vanish
             // silently. Only an empty delta drops nothing.
-            if stale_views_all_dead(&outcome.stale_views, &self.views, extra_views)
+            if stale_views_all_dead(&outcome.stale_views, &self.view_table.views, extra_views)
                 && candidate.delta.new.is_empty()
                 && candidate.delta.replace.is_empty()
                 && stale_views_own_no_delta_target(&outcome.stale_views, &candidate)
@@ -294,7 +300,7 @@ impl Engine {
                 // The refusal disclosed nothing and mutated nothing.
                 outcome.silent_proven_exit_abort = true;
                 self.publish.forget_loader_plan();
-                self.counters.noise.note_skip(
+                self.publish.counters.noise.note_skip(
                     "live discovery generation",
                     "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
                 );
@@ -327,7 +333,8 @@ impl Engine {
         let preservation_ok = !self.cancellation_requested()
             && !session.mutation_stopped()
             && candidate.exec_preservations.iter().all(|prepared| {
-                self.views
+                self.view_table
+                    .views
                     .iter()
                     .find(|view| view.id() == prepared.view)
                     .is_some_and(|view| {
@@ -347,7 +354,8 @@ impl Engine {
                     })
             })
             && candidate.exec_completions.iter().all(|prepared| {
-                self.views
+                self.view_table
+                    .views
                     .iter()
                     .find(|view| view.id() == prepared.view)
                     .is_some_and(|view| {
@@ -369,7 +377,7 @@ impl Engine {
             && !self.cancellation_requested()
             && !session.mutation_stopped();
         if !preservation_ok {
-            self.continuity_deferred = true;
+            self.intake.continuity_deferred = true;
             *additions_allowed = false;
             self.mark_partial("live exec continuity", "current Session/request/target/health/frontier refused preservation before mutation; refresh remains pending");
             if crate::run::capture_diagnostics_on() && carries_run_learned {
@@ -613,7 +621,7 @@ impl Engine {
             let attach_targets_start = crate::attach::monotonic_ns();
             let counter_reserve = counter_growth.then(|| self.counter_reserver());
             let attach = generation_checked_mutation(
-                || process_views_are_current(&self.views, extra_views, &candidate_views),
+                || process_views_are_current(&self.view_table.views, extra_views, &candidate_views),
                 || {
                     if let Some(reserve) = counter_reserve.as_ref() {
                         counter_growth_attach_outcome(
@@ -778,7 +786,7 @@ impl Engine {
                                 .collect();
                             let old_to_new = candidate
                                 .plan
-                                .excise_unlinked_tail_cells(self.plan.slots.len(), &safe);
+                                .excise_unlinked_tail_cells(self.publish.plan.slots.len(), &safe);
                             for slot in candidate
                                 .delta
                                 .new
@@ -893,7 +901,10 @@ impl Engine {
                 );
             }
         }
-        if new_targets_attached && !self.pause_owned_batch && !candidate.delta.new.is_empty() {
+        if new_targets_attached
+            && !self.owned_run.pause_owned_batch
+            && !candidate.delta.new.is_empty()
+        {
             // Provider slots attached while the child ran: whatever it
             // called before this attach went unobserved.
             let objects: BTreeSet<_> = candidate
@@ -940,13 +951,14 @@ impl Engine {
                 },
                 [
                     Some(
-                        self.plan
+                        self.publish
+                            .plan
                             .slots
                             .iter()
-                            .filter(|s| self.plan.is_active(s.index))
+                            .filter(|s| self.publish.plan.is_active(s.index))
                             .count() as u64,
                     ),
-                    Some(self.plan.slots.len() as u64),
+                    Some(self.publish.plan.slots.len() as u64),
                     Some(outcome.static_failures.len() as u64),
                     Some(u64::from(outcome.detach_failed)),
                 ],

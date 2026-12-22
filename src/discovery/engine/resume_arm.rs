@@ -200,6 +200,7 @@ impl Engine {
     /// change, and the scan flow's own gates already observe new loads.
     fn snapshot_resume_modules(&self, view: ProcessViewId) -> Vec<ResumeModuleSnapshot> {
         let mut modules: Vec<ResumeModuleSnapshot> = self
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view == view)
@@ -221,14 +222,15 @@ impl Engine {
     /// the live executable image and the exact module identity set.
     pub(super) fn record_resume_arm(&mut self, view: ProcessViewId) {
         let Some(position) = self
+            .view_table
             .views
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
             return;
         };
-        let admission = self.views[position].view_admission();
-        let pid = self.views[position].pid();
+        let admission = self.view_table.views[position].view_admission();
+        let pid = self.view_table.views[position].pid();
         let exe = live_exe_identity(pid);
         let modules = self.snapshot_resume_modules(view);
         self.resume_arm.resume_arms.queue.insert(
@@ -351,6 +353,7 @@ impl Engine {
                 break;
             }
             let Some(position) = self
+                .view_table
                 .views
                 .iter()
                 .position(|candidate| candidate.id() == view)
@@ -361,15 +364,15 @@ impl Engine {
                 self.resume_arm.resume_arms.cursor = Some(view);
                 continue;
             };
-            let pid = self.views[position].pid();
+            let pid = self.view_table.views[position].pid();
             if self.pressure_view_shielded(pid) {
                 // A pressure episode protects this pid: leave it alone
                 // and serve past it. The intent stays queued — the
                 // shield is transient, the owed arm is not lost.
                 continue;
             }
-            let admission = self.views[position].view_admission();
-            let same_process = self.views[position].still_the_same();
+            let admission = self.view_table.views[position].view_admission();
+            let same_process = self.view_table.views[position].still_the_same();
             let exe = live_exe_identity(pid);
             let modules = self.snapshot_resume_modules(view);
             let intent = self.resume_arm.resume_arms.queue.get(&view).cloned();

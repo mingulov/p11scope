@@ -411,7 +411,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stamp, so a deferred hook gates its pid's resolutions until
     /// the drain stamps it.
     fn note_leader_exit_witness(&mut self, pid: u32, hook_ts_ns: u64) {
-        if !self.leader_exit.exit_clocks_comparable || !matches!(self.engine.scope, Scope::System) {
+        if !self.leader_exit.exit_clocks_comparable
+            || !matches!(self.engine.inputs.scope, Scope::System)
+        {
             return;
         }
         if self.leader_exit.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {

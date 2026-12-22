@@ -84,8 +84,8 @@ fn loader_counts_deduplicate_one_context_and_take_hits_only_from_bpf_counters() 
     engine.publish.counter_snapshot.ring_loss = 4;
     engine.publish.counter_snapshot.export_state_failures = 5;
     engine.publish.counter_snapshot.export_bounded_read_failures = 6;
-    engine.discovery_truncated = 1;
-    engine.malformed_discovery = 2;
+    engine.intake.discovery_truncated = 1;
+    engine.intake.malformed_discovery = 2;
     let facts = engine.capture_facts();
     assert_eq!(facts.discovery_losses(), [4, 5, 6, 3]);
     assert_eq!(
@@ -107,7 +107,7 @@ fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
         .id_for_scanned(&module, module.key, &module.path)
         .unwrap();
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let spec = LoaderContextSpec {
         view,
         loader,
@@ -206,9 +206,9 @@ fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
     );
     assert_eq!(aggregate.strategies.debug_state_every_hit, 1);
     assert_eq!(aggregate.dlopen_timing.unproven, 1);
-    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
     assert_eq!(
-        render::capture_skipped_out(&engine.counters.object_skips[0]).reason,
+        render::capture_skipped_out(&engine.publish.counters.object_skips[0]).reason,
         "discovery unavailable"
     );
 
@@ -226,7 +226,7 @@ fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
     );
     assert_eq!(aggregate.strategies.debug_state_every_hit, 2);
     assert_eq!(aggregate.dlopen_timing.unproven, 2);
-    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
 }
 /// Plan Task 8 Step 2: a named target's expected exit is what ends the
 /// capture the ordinary way, with no interrupt and no `--duration`. A
@@ -238,7 +238,7 @@ fn only_a_named_targets_expected_exit_finishes_the_capture() {
     let view = ProcessViewId(21);
 
     let mut named = Engine::empty();
-    named.scope = Scope::Pid(1);
+    named.inputs.scope = Scope::Pid(1);
     assert!(!named.expected_target_exit(), "nothing has exited yet");
     named.arm_expected_target_exit(view);
     named.finalize_expected_target_exit();
@@ -249,7 +249,7 @@ fn only_a_named_targets_expected_exit_finishes_the_capture() {
 
     let mut cgroup = Engine::empty();
     let cgroup_dir = tempfile::tempdir().expect("a scope directory");
-    cgroup.scope = crate::scope::cgroup(cgroup_dir.path()).expect("open scope directory");
+    cgroup.inputs.scope = crate::scope::cgroup(cgroup_dir.path()).expect("open scope directory");
     cgroup.arm_expected_target_exit(view);
     cgroup.finalize_expected_target_exit();
     assert!(
@@ -264,7 +264,7 @@ fn only_a_named_targets_expected_exit_finishes_the_capture() {
 #[test]
 fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
     let mut named = Engine::empty();
-    named.scope = Scope::Pid(1);
+    named.inputs.scope = Scope::Pid(1);
     assert!(!named.expected_target_exit(), "nothing has exited yet");
     named.note_owned_target_reaped();
     assert!(
@@ -273,7 +273,7 @@ fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
     );
 
     let mut system = Engine::empty();
-    system.scope = Scope::System;
+    system.inputs.scope = Scope::System;
     system.note_owned_target_reaped();
     assert!(
         !system.expected_target_exit(),
@@ -282,7 +282,7 @@ fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
 
     let mut cgroup = Engine::empty();
     let cgroup_dir = tempfile::tempdir().expect("a scope directory");
-    cgroup.scope = crate::scope::cgroup(cgroup_dir.path()).expect("open scope directory");
+    cgroup.inputs.scope = crate::scope::cgroup(cgroup_dir.path()).expect("open scope directory");
     cgroup.note_owned_target_reaped();
     assert!(
         !cgroup.expected_target_exit(),
@@ -293,7 +293,7 @@ fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
 fn expected_target_exit_completes_only_after_conservative_cleanup() {
     let view = ProcessViewId(17);
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(1);
+    engine.inputs.scope = Scope::Pid(1);
     engine.expected_exit.expected_target_exit_pending = Some(view);
     engine.retire.pending_retirements.insert(view);
 
@@ -363,21 +363,21 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
     );
     let pid = child.pid();
     let (mut engine, owner) = Engine::retiring_loader_context(pid);
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let mut session = ScriptedSession::with_records([], 16);
     session.detach_exports = vec![terminal_export()];
     start_failed_terminal_drain(&mut engine, &mut session, owner);
     // The original exits while the real terminal journal is retained. Use
     // the exit transition: a still-live EXEC refresh correctly owes a rescan.
     child.reap().unwrap();
-    assert!(engine.views[0].original_exited().unwrap());
+    assert!(engine.view_table.views[0].original_exited().unwrap());
     engine.queue_retirement(
         view,
         RetirementCause::ExpectedRemoval,
         &mut PendingViewRetirements::new(),
     );
 
-    let retained = std::mem::take(&mut engine.views);
+    let retained = std::mem::take(&mut engine.view_table.views);
     let intents = std::mem::take(&mut engine.retire.retirement_intents);
     engine.expected_exit.expected_target_exit_pending = Some(view);
     engine.finalize_expected_target_exit();
@@ -391,13 +391,13 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
         Some("tombstoned")
     );
 
-    engine.views = retained;
+    engine.view_table.views = retained;
     engine.retire.retirement_intents = intents;
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
 
     assert!(engine.terminal.terminal_journal.is_none());
     assert!(engine.loader_registry.context(owner).is_none());
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.retire.retirement_intents.is_empty());
     assert!(engine.retire.pending_retirements.is_empty());
     assert!(!engine.refresh_queue.contains_key(&pid));
@@ -412,7 +412,7 @@ fn delayed_pre_admission_exec_cannot_refresh_a_reused_pid() {
     delayed.pid_tgid = u64::from(view.pid()) << 32;
     delayed.hook_ts_ns = view.admitted_ns().saturating_sub(1);
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut pending = PendingViewRetirements::new();
 
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &delayed, &mut pending);
@@ -452,7 +452,7 @@ fn only_complete_cgroup_enumeration_authorizes_absence() {
 fn cgroup_departure_is_journaled_before_fallible_retirement() {
     let view = ProcessView::open(ProcessViewId(20), std::process::id()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let retirement_views = [ProcessViewId(20)].into_iter().collect();
     let departed = [ProcessViewId(20)].into_iter().collect();
     let mut pending = PendingViewRetirements::new();
@@ -538,13 +538,13 @@ fn retirement_intent_is_persistent_and_recorded_loss_is_sticky() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // A recorded loss (inserted directly: no queue path records one
@@ -578,7 +578,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
     record.pid_tgid = u64::from(child.pid()) << 32;
     record.hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &record, &mut pending);
 
@@ -609,7 +609,7 @@ fn expected_exit_waits_for_the_original_process_pin() {
         Some(&RetirementCause::ExpectedRemoval)
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
-    assert!(retirement_ready(RetirementCause::ExpectedRemoval, &engine.views[0]).unwrap());
+    assert!(retirement_ready(RetirementCause::ExpectedRemoval, &engine.view_table.views[0]).unwrap());
 }
 
 #[test]

@@ -8,7 +8,7 @@ fn collected_graph_install_backing_refusal_swaps_nothing() {
     drive_graph_case_to_install_step0(&mut case);
     let view = case.view;
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retiring view is claimed before install"
     );
     assert!(
@@ -21,9 +21,9 @@ fn collected_graph_install_backing_refusal_swaps_nothing() {
             .is_some(),
         "the pins loan is outstanding before install"
     );
-    let revision = case.engine.pinned.revision();
-    let modules = case.engine.modules.clone();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let modules = case.engine.publish.modules.clone();
+    let slots = case.engine.publish.plan.slots.clone();
     // Test-only seam: the backing sink is not ready at install.
     case.engine
         .graph.collected_graph
@@ -41,12 +41,12 @@ fn collected_graph_install_backing_refusal_swaps_nothing() {
         "the pins never swapped"
     );
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retired view stays claimed"
     );
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.modules, modules);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.modules, modules);
+    assert_eq!(case.engine.publish.plan.slots, slots);
 }
 
 #[test]
@@ -181,21 +181,21 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     assert!(lost.is_empty(), "every wide row must reconcile");
     assert_eq!(reconciled.len(), VIEWS as usize);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(96)).unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), 96);
+    assert_eq!(engine.publish.plan.slots.len(), 96);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -291,7 +291,7 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
     );
     let logical: Vec<_> = single
         .engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "global native retirement")
@@ -309,37 +309,37 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
     assert!(
         multi
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| owner.id() != multi.view)
     );
     assert!(
         single
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| owner.id() != single.view)
     );
     assert!(
-        !multi.engine.plan.is_active(multi.original_slot.index)
-            && !single.engine.plan.is_active(single.original_slot.index)
+        !multi.engine.publish.plan.is_active(multi.original_slot.index)
+            && !single.engine.publish.plan.is_active(single.original_slot.index)
     );
     assert_eq!(
         multi
             .engine
-            .views
+            .view_table.views
             .iter()
             .map(|owner| owner.id())
             .collect::<Vec<_>>(),
         single
             .engine
-            .views
+            .view_table.views
             .iter()
             .map(|owner| owner.id())
             .collect::<Vec<_>>(),
     );
-    assert_eq!(multi.engine.modules, single.engine.modules);
-    assert_eq!(multi.engine.plan.slots, single.engine.plan.slots);
+    assert_eq!(multi.engine.publish.modules, single.engine.publish.modules);
+    assert_eq!(multi.engine.publish.plan.slots, single.engine.publish.plan.slots);
     assert_eq!(
         multi.engine.selection.selection_claims.len(),
         single.engine.selection.selection_claims.len()
@@ -355,13 +355,13 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
     // forget path, so neither graph is forgotten. The Singles twin
     // keeps exactly its logical disclosure (no native call); the Multi
     // twin stays quiet.
-    assert!(multi.engine.counters.object_skips.is_empty());
+    assert!(multi.engine.publish.counters.object_skips.is_empty());
     assert_eq!(multi.engine.graph.collected_graph_reclaim_forgotten, 0);
     assert_eq!(single.engine.graph.collected_graph_reclaim_forgotten, 0);
     assert_eq!(
         single
             .engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .map(|skip| skip.subject.as_str())
@@ -374,7 +374,7 @@ fn collected_graph_singles_logical_retire_matches_multi_report() {
 fn slot_copy_is_exact() {
     let (child, engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    let mut source = engine.plan.slots[0].clone();
+    let mut source = engine.publish.plan.slots[0].clone();
     source
         .names
         .extend(["extra-a".to_string(), "extra-b".to_string()]);
@@ -383,7 +383,7 @@ fn slot_copy_is_exact() {
         .extend([plan::ModuleId(100), plan::ModuleId(101)]);
     let mut cursor = SlotCopy::new();
     let mut rows = Vec::with_capacity(2);
-    for slot in [&source, &engine.plan.slots[0]] {
+    for slot in [&source, &engine.publish.plan.slots[0]] {
         let mut done = false;
         for _ in 0..100_000 {
             if cursor.step(slot, &mut rows) {
@@ -394,7 +394,7 @@ fn slot_copy_is_exact() {
         assert!(done, "the copy must complete");
     }
     assert_eq!(rows.len(), 2);
-    for (copy, original) in rows.iter().zip([&source, &engine.plan.slots[0]]) {
+    for (copy, original) in rows.iter().zip([&source, &engine.publish.plan.slots[0]]) {
         assert_eq!(copy, &original.clone());
         assert_eq!(copy.object_path.capacity(), copy.object_path.len());
         assert_eq!(copy.names.capacity(), copy.names.len());
@@ -414,9 +414,9 @@ fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
     let generation = std::num::NonZeroU64::new(1).unwrap();
     for index in 0..views {
         let view = ProcessViewId(index);
-        let object = engine.modules[index as usize].object;
+        let object = engine.publish.modules[index as usize].object;
         let provider = engine
-            .pinned
+            .publish.pinned
             .owned_timing_key(object)
             .expect("every sizing object has a timing key");
         engine.selection.selection_bindings.insert(
@@ -534,29 +534,29 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
     assert!(lost.is_empty(), "every row must reconcile");
     assert_eq!(reconciled.len(), VIEWS as usize);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(8192)).unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), VIEWS as usize);
+    assert_eq!(engine.publish.plan.slots.len(), VIEWS as usize);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     // Hold the actual return close so even a worker which has not been
     // scheduled to finish cannot be mistaken for a stalled graph.
     let (entered_sender, entered) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
     let retirement = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                 entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -570,12 +570,12 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
     );
     session.global_retirement = Some(std::cell::RefCell::new(retirement));
     let view_of: Vec<ProcessViewId> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .map(|slot| {
-            let module = engine.plan.module_of_slot(slot.index).unwrap();
-            engine.modules[module.0 as usize].scanned.view
+            let module = engine.publish.plan.module_of_slot(slot.index).unwrap();
+            engine.publish.modules[module.0 as usize].scanned.view
         })
         .collect();
     assert_eq!(
@@ -587,14 +587,14 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         "each slot belongs to its own view: {view_of:?}"
     );
     let retired: Vec<u32> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .filter(|slot| view_of[slot.index as usize].0 < VIEWS - 1)
         .map(|slot| slot.index)
         .collect();
     let survivor = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| view_of[slot.index as usize].0 == VIEWS - 1)
@@ -612,8 +612,8 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
     engine
         .retire.pending_retirements
         .extend((0..VIEWS - 1).map(ProcessViewId));
-    let original_plan = engine.plan.clone();
-    let original_pins = engine.pinned.revision();
+    let original_plan = engine.publish.plan.clone();
+    let original_pins = engine.publish.pinned.revision();
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
             .graph.collected_graph
@@ -636,10 +636,10 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         Some(GraphPhase::NativePoll)
     );
     assert_eq!(
-        engine.plan, original_plan,
+        engine.publish.plan, original_plan,
         "Install waits for native closure"
     );
-    assert_eq!(engine.pinned.revision(), original_pins);
+    assert_eq!(engine.publish.pinned.revision(), original_pins);
     {
         let leaf = session.global_retirement.as_ref().unwrap().borrow();
         assert_eq!(leaf.released(), 1, "only the entry close completed");
@@ -659,21 +659,21 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
         &std::collections::BTreeSet::from([retired[2]]),
         "the partial member is deferred"
     );
-    assert!(engine.plan.is_active(survivor), "the sibling stays active");
+    assert!(engine.publish.plan.is_active(survivor), "the sibling stays active");
     assert!(leaf.has_slot_link(survivor), "the sibling stays attached");
     assert!(
-        !engine.plan.is_active(retired[2]),
+        !engine.publish.plan.is_active(retired[2]),
         "the deferred member retires logically"
     );
     assert!(
         leaf.has_slot_link(retired[2]),
         "the deferred member stays attached for terminal close"
     );
-    assert!(!engine.plan.is_active(whole[0]) && !engine.plan.is_active(whole[1]));
+    assert!(!engine.publish.plan.is_active(whole[0]) && !engine.publish.plan.is_active(whole[1]));
     assert!(!leaf.has_slot_link(whole[0]) && !leaf.has_slot_link(whole[1]));
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "global native retirement"

@@ -247,7 +247,8 @@ impl Engine {
         if !keys.is_empty() || retirements.is_empty() {
             return BTreeSet::new();
         }
-        let live: BTreeSet<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let live: BTreeSet<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         let proven: BTreeSet<ProcessViewId> = retirements
             .iter()
             .copied()
@@ -272,14 +273,15 @@ impl Engine {
         }
         let mut proven = BTreeSet::new();
         let mut unproven = BTreeSet::new();
-        for module in &self.modules {
+        for module in &self.publish.modules {
             if proven_gone.contains(&module.scanned.view) {
                 proven.insert(module.object);
             } else {
                 unproven.insert(module.object);
             }
         }
-        self.plan
+        self.publish
+            .plan
             .modules
             .iter()
             .filter(|module| proven.contains(&module.object) && !unproven.contains(&module.object))
@@ -318,7 +320,7 @@ impl Engine {
         let settled = match poll {
             RetirementPoll::Pending => false,
             RetirementPoll::Refused => {
-                if !self.counters.object_skips.iter().any(|skip| skip.subject == "global native retirement" && skip.reason == "original static ownership remains uncertain; replacement admission is blocked") {
+                if !self.publish.counters.object_skips.iter().any(|skip| skip.subject == "global native retirement" && skip.reason == "original static ownership remains uncertain; replacement admission is blocked") {
                     self.mark_partial(
                     "global native retirement",
                     "original static ownership remains uncertain; replacement admission is blocked",
@@ -351,7 +353,7 @@ impl Engine {
     /// counts proved final. Runs after every candidate application, so
     /// the merge it feeds always reads fresh session truth.
     pub(in crate::discovery::engine) fn refresh_revivable(&mut self, session: &dyn EngineSession) {
-        let retired = self.plan.retired_slots();
+        let retired = self.publish.plan.retired_slots();
         self.retire
             .revival_finalized
             .retain(|slot| retired.contains(&(*slot as usize)));
@@ -359,11 +361,11 @@ impl Engine {
             .revival_observed_detached
             .retain(|slot| retired.contains(&(*slot as usize)));
         let detailed = matches!(
-            self.plan.admission_policy(),
+            self.publish.plan.admission_policy(),
             plan::AdmissionPolicy::Detailed(_)
         );
         let mut detached_now = if detailed {
-            session.revival_detached(self.plan.retired_slots())
+            session.revival_detached(self.publish.plan.retired_slots())
         } else {
             BTreeSet::new()
         };
@@ -378,7 +380,7 @@ impl Engine {
         }
         let mut revivable = BTreeMap::new();
         if detailed && !pending {
-            for (key, remembered) in self.plan.retired_keys() {
+            for (key, remembered) in self.publish.plan.retired_keys() {
                 for semantic in [true, false] {
                     let Some(position) = remembered.get(semantic) else {
                         continue;
@@ -411,20 +413,25 @@ impl Engine {
             // cross-checked against the retired slot, so the clearance
             // can never disagree with the retirement memory.
             for (key, position) in &self.retire.withheld_revivable {
-                let shape = self.plan.retired_keys().get(key).and_then(|remembered| {
-                    if remembered.get(true) == Some(*position) {
-                        Some(true)
-                    } else if remembered.get(false) == Some(*position) {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                });
+                let shape = self
+                    .publish
+                    .plan
+                    .retired_keys()
+                    .get(key)
+                    .and_then(|remembered| {
+                        if remembered.get(true) == Some(*position) {
+                            Some(true)
+                        } else if remembered.get(false) == Some(*position) {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    });
                 let Some(semantic) = shape else {
                     continue;
                 };
-                if self.plan.retired_slots().contains(position)
-                    && self.plan.slots.get(*position).is_some_and(|slot| {
+                if self.publish.plan.retired_slots().contains(position)
+                    && self.publish.plan.slots.get(*position).is_some_and(|slot| {
                         plan::AttachKey::of(slot) == *key
                             && (slot.descriptor_index != 0) == semantic
                     })
@@ -436,19 +443,21 @@ impl Engine {
         // Seeds that no longer name a retired cell (revived, withdrawn,
         // or superseded) leave with it: bounded by the retired set.
         self.retire.withheld_revivable.retain(|key, position| {
-            self.plan
+            self.publish
+                .plan
                 .retired_keys()
                 .get(key)
                 .is_some_and(|remembered| remembered.contains(*position))
-                && self.plan.retired_slots().contains(position)
+                && self.publish.plan.retired_slots().contains(position)
                 && self
+                    .publish
                     .plan
                     .slots
                     .get(*position)
                     .is_some_and(|slot| plan::AttachKey::of(slot) == *key)
         });
         self.retire.revival_observed_detached = detached_now;
-        self.plan.set_revivable(revivable);
+        self.publish.plan.set_revivable(revivable);
     }
 
     pub(in crate::discovery::engine) fn promote_stale_execs(
@@ -459,6 +468,7 @@ impl Engine {
             .iter()
             .filter_map(|(view, cause)| {
                 let original_current = self
+                    .view_table
                     .views
                     .iter()
                     .find(|candidate| candidate.id() == *view)

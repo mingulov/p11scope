@@ -35,8 +35,9 @@ fn blocked_static_records_exact_slot_targets() {
     }
 
     let (_fixture, engine, _session) = initial_export_route();
-    let module = engine.modules[0].clone();
+    let module = engine.publish.modules[0].clone();
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
@@ -54,13 +55,19 @@ fn blocked_static_records_exact_slot_targets() {
     // never from the slot: point module 3 at a distinct object so the
     // split is visible. Module 9 has no row and falls back to the hook
     // object, exact for the ordinary same-object shape.
-    let mut summary = engine.plan.modules[0].clone();
+    let mut summary = engine.publish.plan.modules[0].clone();
     summary.id = ModuleId(3);
     summary.object = PinnedObjectId(70);
     plan.modules = vec![summary];
-    let hook_key = engine.pinned.owned_timing_key(PinnedObjectId(7));
+    let hook_key = engine.publish.pinned.owned_timing_key(PinnedObjectId(7));
     let mut outcome = ApplyOutcome::default();
-    block_unperformed_static(&mut plan, &delta, &owners, &engine.pinned, &mut outcome);
+    block_unperformed_static(
+        &mut plan,
+        &delta,
+        &owners,
+        &engine.publish.pinned,
+        &mut outcome,
+    );
     assert_eq!(
         outcome.static_failure_targets,
         BTreeSet::from([
@@ -111,7 +118,7 @@ fn blocked_static_records_exact_slot_targets() {
         "blocked slots deactivate"
     );
     assert_eq!(
-        delta_blocked_static(&delta, &owners, &plan.modules, &engine.pinned).targets,
+        delta_blocked_static(&delta, &owners, &plan.modules, &engine.publish.pinned).targets,
         outcome.static_failure_targets,
         "the delta helper agrees with the blocked set"
     );
@@ -130,16 +137,18 @@ fn resume_stride_does_not_pay_static_before_rederivation() {
         engine.attach_debt.closed_skip_debt.is_empty(),
         "control: the open batch owes nothing"
     );
-    let module = engine.modules[0].clone();
+    let module = engine.publish.modules[0].clone();
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
     let active: BTreeSet<u64> = engine
+        .publish
         .plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index) && slot.object == module.object)
+        .filter(|slot| engine.publish.plan.is_active(slot.index) && slot.object == module.object)
         .map(|slot| slot.file_offset)
         .collect();
     assert!(
@@ -228,15 +237,16 @@ fn tick_owe_predicate_refusals_and_open_applies_owe_nothing() {
 fn tick_owe_requests_only_live_views() {
     let (mut fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
-    let module = engine.modules[0].clone();
+    let module = engine.publish.modules[0].clone();
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "control: the view is dead"
     );
     let _ = skipped_export_requests();

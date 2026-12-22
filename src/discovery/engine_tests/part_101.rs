@@ -10,7 +10,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
     let admissions: Vec<_> = originals.iter().map(ProcessView::view_admission).collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();
     let mut engine = lifecycle_discovered(originals);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();
     engine.update_counter_snapshot(&session).unwrap();
     for child in &children {
@@ -20,7 +20,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
     assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.original_exited() == Ok(false))
     );
@@ -29,7 +29,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
 
     // Keep the SAME actual view locally while the Engine cannot obtain it.
     // An unavailable assessment is not a proved exit or an empty queue.
-    let retained = std::mem::take(&mut engine.views);
+    let retained = std::mem::take(&mut engine.view_table.views);
     let counters = session.counter_reads();
     let zero = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 0)
@@ -50,10 +50,10 @@ fn collected_finish_services_matched_leader_exit_assessments() {
         assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
         assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     }
-    engine.views = retained;
+    engine.view_table.views = retained;
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .zip(&admissions)
             .all(|(view, admission)| view.view_admission().same_allocation(admission))
@@ -63,7 +63,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
     }
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.original_exited() == Ok(true))
     );
@@ -91,7 +91,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
     assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| !views.contains(&owner.id()))
     );
@@ -117,7 +117,7 @@ fn collected_finish_services_matched_leader_exit_assessments() {
 fn collected_finish_incomplete_terminal_route() -> (Engine, ScriptedSession, LoaderContextId) {
     let pid = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     let (view, owner) = attach_live_loader_context(&mut engine, pid);
     let mut session = ScriptedSession::with_records([], 16);
     session.detach_exports = vec![terminal_export()];
@@ -350,15 +350,15 @@ impl CollectedFinishRetirementCase {
     fn new(fail_return: bool, leader_debt: bool) -> Self {
         let (child, mut engine, modules) = engine_with_one_accepted_provider();
         let child = SystemScopeChildGuard::new(child.into_inner());
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         let release =
             std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let gate = std::sync::Arc::clone(&release);
         let (entered_sender, entered) = std::sync::mpsc::channel();
         let (returned_sender, returned) = std::sync::mpsc::channel();
         let retirement = crate::attach::RetirementFixture::new(
-            &engine.plan.slots,
-            &engine.pinned,
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
             Box::new(move |owned, producer| {
                 if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                     entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -396,7 +396,7 @@ impl CollectedFinishRetirementCase {
             assert!(
                 engine
                     .leader_exit.pending_leader_exit_views
-                    .contains(&engine.views[0].id())
+                    .contains(&engine.view_table.views[0].id())
             );
         }
         let mut case = Self {
@@ -412,7 +412,7 @@ impl CollectedFinishRetirementCase {
         candidate
             .delta
             .retire
-            .push(case.engine.plan.slots[0].clone());
+            .push(case.engine.publish.plan.slots[0].clone());
         candidate.plan.deactivate(0);
         let outcome = case
             .engine
@@ -462,7 +462,7 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
                 || case.engine.retire.pending_global_retirement.is_none()
                 || case
                     .engine
-                    .counters
+                    .publish.counters
                     .object_skips
                     .iter()
                     .any(|skip| skip.subject == "global native retirement")
@@ -475,9 +475,9 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
             );
             std::thread::yield_now();
         };
-        assert_eq!(case.engine.pending_discovery_records.len(), 1);
+        assert_eq!(case.engine.intake.pending_discovery_records.len(), 1);
         assert_eq!(
-            case.engine.pending_discovery_records[0].record.hook_ts_ns,
+            case.engine.intake.pending_discovery_records[0].record.hook_ts_ns,
             551
         );
         if fail_return {
@@ -501,7 +501,7 @@ fn collected_finish_failed_ordinary_barrier_is_terminal_without_releasing_quaran
             assert!(native.blocking(), "failure retains original native custody");
             assert_eq!(native.poll(ticket), RetirementPoll::Refused);
             assert!(
-                native.begin(&case.engine.plan.slots).is_err(),
+                native.begin(&case.engine.publish.plan.slots).is_err(),
                 "replacement stays blocked"
             );
             drop(native);
@@ -538,8 +538,8 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
     // native receipt also cannot hide a different retained Engine assessment.
     for fail_return in [true, false] {
         let mut case = CollectedFinishRetirementCase::new(fail_return, true);
-        let view = case.engine.views[0].id();
-        let native = crate::attach::PidSessionFixture::new(&case.engine.views[0]);
+        let view = case.engine.view_table.views[0].id();
+        let native = crate::attach::PidSessionFixture::new(&case.engine.view_table.views[0]);
         native.terminal(); // Existing native continuity leaf refuses new mutations.
         case.session.pid_continuity = Some(std::cell::RefCell::new(native));
         assert!(case.session.mutation_stopped());
@@ -601,7 +601,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
                 assert!(case.engine.leader_exit.pending_leader_exit_views.contains(&view));
                 assert!(
                     case.engine
-                        .counters
+                        .publish.counters
                         .object_skips
                         .iter()
                         .any(|skip| skip.subject == "global native retirement"
@@ -666,7 +666,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
     let sibling_id = case.engine.allocate_view_id().unwrap();
     let sibling_view = ProcessView::open(sibling_id, sibling.pid()).unwrap();
     let sibling_admission = sibling_view.view_admission();
-    case.engine.views.push(sibling_view);
+    case.engine.view_table.views.push(sibling_view);
     let exit = collected_finish_leader_exit(sibling.pid());
     case.engine.dispatch_lifecycle_record(
         &mut case.session,
@@ -684,8 +684,8 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
     let assessments = case.engine.leader_exit.pending_leader_exit_views.clone();
     let assessment_order = case.engine.leader_exit.pending_leader_exit_order.clone();
     let scans = case.engine.turnover.deep_scans;
-    let slots = case.engine.plan.slots.len();
-    let pinned = case.engine.pinned.pinned().count();
+    let slots = case.engine.publish.plan.slots.len();
+    let pinned = case.engine.publish.pinned.pinned().count();
     let requests = case.engine.refresh_queue.snapshot_map_for_test();
     assert!(
         !requests.is_empty(),
@@ -696,7 +696,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
             .iter()
             .all(|(pid, request)| request.owner.is_some_and(|owner| case
                 .engine
-                .views
+                .view_table.views
                 .iter()
                 .any(|view| view.id() == owner && view.pid() == *pid)))
     );
@@ -736,7 +736,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), requests);
     assert!(
         case.engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == sibling_id)
             .unwrap()
@@ -747,7 +747,7 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
     sibling.reap().unwrap();
     assert_eq!(
         case.engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == sibling_id)
             .unwrap()
@@ -802,8 +802,8 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
         )
     );
     assert_eq!(case.engine.turnover.deep_scans, scans);
-    assert_eq!(case.engine.plan.slots.len(), slots);
-    assert_eq!(case.engine.pinned.pinned().count(), pinned);
+    assert_eq!(case.engine.publish.plan.slots.len(), slots);
+    assert_eq!(case.engine.publish.pinned.pinned().count(), pinned);
     assert_eq!(
         case.session
             .global_retirement
@@ -823,20 +823,20 @@ fn collected_finish_disposes_settled_retirement_frame_without_admission() {
 fn collected_finish_pending_graph_retains_actual_view_and_id() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let mut child = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    let admission = engine.views[0].view_admission();
-    let provider = engine.plan.slots[0].object;
-    assert!(engine.pinned.view_claims(view).is_some());
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let admission = engine.view_table.views[0].view_admission();
+    let provider = engine.publish.plan.slots[0].object;
+    assert!(engine.publish.pinned.view_claims(view).is_some());
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view)
     );
-    assert!(engine.pinned.summary(provider).is_some());
+    assert!(engine.publish.pinned.summary(provider).is_some());
     child.reap().unwrap();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     let mut session = ScriptedSession::default();
     engine.update_counter_snapshot(&session).unwrap();
     engine.dispatch_lifecycle_record(
@@ -851,7 +851,7 @@ fn collected_finish_pending_graph_retains_actual_view_and_id() {
         .unwrap();
     assert!(zero.pending && !zero.progressed);
     assert_eq!(session.counter_reads(), reads);
-    assert!(engine.views[0].view_admission().same_allocation(&admission));
+    assert!(engine.view_table.views[0].view_admission().same_allocation(&admission));
 
     let mut observed_graph = false;
     for _ in 0..32 {
@@ -859,14 +859,14 @@ fn collected_finish_pending_graph_retains_actual_view_and_id() {
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
             .unwrap();
         let graph_retained = engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view)
-            || engine.pinned.view_claims(view).is_some()
+            || engine.publish.pinned.view_claims(view).is_some()
             || engine.retire.pending_retirements.contains(&view);
         if graph_retained {
             observed_graph = true;
-            let actual_view_retained = engine.views.iter().any(|owner| {
+            let actual_view_retained = engine.view_table.views.iter().any(|owner| {
                 owner.id() == view && owner.view_admission().same_allocation(&admission)
             });
             // Exercise the actual allocator, not merely a numeric debt set.

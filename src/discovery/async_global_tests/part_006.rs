@@ -10,7 +10,7 @@
 fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
@@ -27,9 +27,9 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     for _ in 0..6 {
         engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
         refresh_inventory_with(&mut engine, &mut session);
-        let settled = engine.views.iter().any(|view| {
+        let settled = engine.view_table.views.iter().any(|view| {
             view.pid() == holder.pid()
-                && engine.modules.iter().any(|module| {
+                && engine.publish.modules.iter().any(|module| {
                     module.scanned.view == view.id() && !module.scanned.exports.is_empty()
                 })
         });
@@ -39,14 +39,14 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     }
     engine.tick.skip_tick_arm_for_test = false;
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == holder.pid())
         .map(|view| view.id())
         .expect("premise: tick 1 admitted the holder");
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view && !module.scanned.exports.is_empty()),
         "premise: the holder scan owns provider exports"
@@ -57,12 +57,12 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "no stale export gap for the skipped arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -93,12 +93,12 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
         .expect("the closed tick runs");
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "no stale export gap on the closed tick: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -116,12 +116,12 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "the re-arm attached with no gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     holder.close();
 }
@@ -134,7 +134,7 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
 fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
@@ -152,9 +152,9 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     for _ in 0..6 {
         engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
         refresh_inventory_with(&mut engine, &mut session);
-        let settled = engine.views.iter().any(|view| {
+        let settled = engine.view_table.views.iter().any(|view| {
             view.pid() == holder.pid()
-                && engine.modules.iter().any(|module| {
+                && engine.publish.modules.iter().any(|module| {
                     module.scanned.view == view.id() && !module.scanned.exports.is_empty()
                 })
         });
@@ -164,14 +164,14 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     }
     engine.tick.skip_tick_arm_for_test = false;
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == holder.pid())
         .map(|view| view.id())
         .expect("premise: the holder settled with provider modules");
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| { module.scanned.view == view && !module.scanned.exports.is_empty() }),
         "premise: admission outlasted holder startup"
@@ -184,13 +184,13 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     refresh_inventory_with(&mut engine, &mut session);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"),
         "an attempted arm files on open ticks: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -214,7 +214,7 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
 fn closed_tick_stride_deferral_resumes_without_loss() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
@@ -239,9 +239,9 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         }
         refresh_inventory_with(&mut engine, &mut session);
         let settled = pids.iter().all(|pid| {
-            engine.views.iter().any(|view| {
+            engine.view_table.views.iter().any(|view| {
                 view.pid() == *pid
-                    && engine.modules.iter().any(|module| {
+                    && engine.publish.modules.iter().any(|module| {
                         module.scanned.view == view.id() && !module.scanned.exports.is_empty()
                     })
             })
@@ -251,7 +251,7 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         }
     }
     engine.tick.skip_tick_arm_for_test = false;
-    assert_eq!(engine.views.len(), 3, "premise: all three admitted");
+    assert_eq!(engine.view_table.views.len(), 3, "premise: all three admitted");
     for pid in &pids {
         engine
             .refresh_queue
@@ -292,19 +292,19 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
     }
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "deferral files nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The next open tick arms and attaches all three with no gap.
     engine.getter.stamp_stride_for_test = None;
     refresh_inventory_with(&mut engine, &mut session);
     for pid in &pids {
         let view = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.pid() == *pid)
             .map(|view| view.id())
@@ -316,12 +316,12 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
     }
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "the re-arm attached with no gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     for holder in holders {
         holder.close();

@@ -221,10 +221,10 @@ fn two_processes_union_indices_of_one_inode() {
     let started = Instant::now();
     let mut engine = engine_over_pids(&[stage_a.pid, stage_b.pid]);
     assert_eq!(engine.plan().slots.len(), 27, "scan-only baseline");
-    assert_eq!(engine.modules.len(), 2, "one reconciled module per view");
+    assert_eq!(engine.publish.modules.len(), 2, "one reconciled module per view");
     // Same inode under both views: capture-local identity agrees.
     let keys: Vec<(u64, u64, u64)> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| {
             (
@@ -752,7 +752,7 @@ fn pre_capture_publication_stays_unresolved() {
     assert_eq!(engine.plan().slots.len(), 27);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .flat_map(|module| &module.scanned.tables)
             .all(|table| table.file_offset.is_some()),

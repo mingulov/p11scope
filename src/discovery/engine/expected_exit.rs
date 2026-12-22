@@ -141,7 +141,7 @@ impl Engine {
     /// marks it directly. PID scope only; other scopes never name one
     /// generation.
     pub(crate) fn note_owned_target_reaped(&mut self) {
-        if matches!(self.scope, Scope::Pid(_)) {
+        if matches!(self.inputs.scope, Scope::Pid(_)) {
             self.expected_exit.expected_target_exit = true;
         }
     }
@@ -162,10 +162,11 @@ impl Engine {
         if !self.module_only_active() {
             return false;
         }
-        let Scope::Pid(pid) = &self.scope else {
+        let Scope::Pid(pid) = &self.inputs.scope else {
             return false;
         };
-        self.views
+        self.view_table
+            .views
             .iter()
             .any(|view| view.pid() == *pid && view.original_exited() == Ok(true))
     }
@@ -181,7 +182,7 @@ impl Engine {
     /// capture continues when one member exits and stops only by its normal
     /// capture policy. One place decides that, so the two scopes cannot drift.
     pub(in crate::discovery::engine) fn arm_expected_target_exit(&mut self, view: ProcessViewId) {
-        if matches!(self.scope, Scope::Pid(_)) {
+        if matches!(self.inputs.scope, Scope::Pid(_)) {
             let blocked = self.snapshot_expected_target_exit_blocked(view);
             self.expected_exit.expected_target_exit_pending = Some(view);
             self.expected_exit.expected_target_exit_since = Some(std::time::Instant::now());
@@ -197,7 +198,7 @@ impl Engine {
         view: ProcessViewId,
     ) -> ExpectedTargetExitBlocked {
         ExpectedTargetExitBlocked {
-            views: self.views.len(),
+            views: self.view_table.views.len(),
             intents: self.retire.intents().len(),
             retirements: self.retire.queued().len(),
             ended: self.retire.ended().is_some(),
@@ -205,7 +206,7 @@ impl Engine {
             loader_ids: self.loader_registry.ids_for_view(view).len(),
             journal: self.terminal.draining(),
             batch: self.terminal.batch().is_some(),
-            records: self.pending_discovery_records.len(),
+            records: self.intake.pending_discovery_records.len(),
         }
     }
 

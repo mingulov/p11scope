@@ -173,8 +173,8 @@ impl Engine {
             GraphPhase::Intake => self.step_graph_intake(graph),
             GraphPhase::Freeze => {
                 graph.epoch = self.graph.graph_inputs_epoch;
-                graph.pins_revision = self.pinned.revision();
-                graph.plan_slots = self.plan.slots.len();
+                graph.pins_revision = self.publish.pinned.revision();
+                graph.plan_slots = self.publish.plan.slots.len();
                 graph.phase = GraphPhase::Selection;
                 Self::graph_idle(true)
             }
@@ -243,7 +243,7 @@ impl Engine {
             // so intents only leave through Intake and Consume.
             return idle;
         };
-        if self.views.iter().all(|owner| owner.id() != view) {
+        if self.view_table.views.iter().all(|owner| owner.id() != view) {
             // No ProcessView: drop the intent now; no ID release at Q.
             self.retire.settle_intent(view);
             return idle;
@@ -259,6 +259,7 @@ impl Engine {
             return idle;
         }
         let retained = self
+            .view_table
             .views
             .iter()
             .find(|owner| owner.id() == view)
@@ -384,10 +385,12 @@ impl Engine {
             self.refuse_graph_before_native(graph);
             return Self::graph_idle(true);
         };
-        match self
-            .pinned
-            .poll_conservative_copy(&mut graph.pins, selection, reserve, GRAPH_STRIDE)
-        {
+        match self.publish.pinned.poll_conservative_copy(
+            &mut graph.pins,
+            selection,
+            reserve,
+            GRAPH_STRIDE,
+        ) {
             Ok(GraphStep::Ready) => {
                 graph.phase = GraphPhase::RawCopy;
                 Self::graph_idle(true)

@@ -68,7 +68,9 @@ impl Engine {
         extra_views: &[&ProcessView],
         watch_view: Option<&ProcessView>,
     ) {
-        if self.owned_run_pid.is_none() || !matches!(self.scope, Scope::Cgroup { .. }) {
+        if self.owned_run.owned_run_pid.is_none()
+            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+        {
             return;
         }
         // Drain the backlog first (FIFO, under the same stride):
@@ -204,7 +206,11 @@ impl Engine {
                 // refuses loudly when the queue is full or its
                 // proving view is already gone.
                 if proof.view == Self::CARRIED_VIEW_ID
-                    || self.views.iter().any(|view| view.id() == proof.view)
+                    || self
+                        .view_table
+                        .views
+                        .iter()
+                        .any(|view| view.id() == proof.view)
                 {
                     continue;
                 }
@@ -239,7 +245,11 @@ impl Engine {
             // Fresh proofs attempt against live views: retention is
             // judged now (deferred proofs carry their defer-time
             // snapshot instead).
-            let proving_retained = self.views.iter().any(|view| view.id() == proof.view);
+            let proving_retained = self
+                .view_table
+                .views
+                .iter()
+                .any(|view| view.id() == proof.view);
             self.stage_owned_learn_proof(
                 pins,
                 proof,
@@ -287,7 +297,12 @@ impl Engine {
         if let Some(view) = watch_view {
             return loader_name_for_proving_view(view);
         }
-        if let Some(view) = self.views.iter().find(|view| view.id() == proof.view) {
+        if let Some(view) = self
+            .view_table
+            .views
+            .iter()
+            .find(|view| view.id() == proof.view)
+        {
             return loader_name_for_proving_view(view);
         }
         if let Some(view) = extra_views
@@ -333,8 +348,15 @@ impl Engine {
         // retention from the live view: the numeric id may recycle
         // before the drain, and the drain must judge the proving
         // generation, never the id's current holder.
-        let proving_retained = self.views.iter().any(|known| known.id() == view.id());
-        let is_direct_child = self.owned_run_pid.is_some_and(|owned| view.pid() == owned);
+        let proving_retained = self
+            .view_table
+            .views
+            .iter()
+            .any(|known| known.id() == view.id());
+        let is_direct_child = self
+            .owned_run
+            .owned_run_pid
+            .is_some_and(|owned| view.pid() == owned);
         self.learn
             .owned_learn_deferred
             .push_back(DeferredOwnedLearn {

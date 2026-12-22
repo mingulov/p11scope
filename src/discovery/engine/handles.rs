@@ -99,22 +99,23 @@ impl Engine {
     /// one row.
     #[cfg(test)]
     pub(crate) fn file_fixture_pins_for_test(&mut self) {
-        for input in self.scan_inputs.values_mut() {
+        for input in self.view_table.scan_inputs.values_mut() {
             input
                 .pins
                 .adopt_existing_handles_into(&mut self.handles.handle_table);
         }
-        for input in &mut self.manifest_inputs {
+        for input in &mut self.inputs.manifest_inputs {
             input
                 .pins
                 .adopt_existing_handles_into(&mut self.handles.handle_table);
         }
-        if let Some(prearm) = self.prearm_input.as_mut() {
+        if let Some(prearm) = self.inputs.prearm_input.as_mut() {
             prearm
                 .pins
                 .adopt_existing_handles_into(&mut self.handles.handle_table);
         }
-        self.pinned
+        self.publish
+            .pinned
             .adopt_existing_handles_into(&mut self.handles.handle_table);
     }
 
@@ -174,7 +175,9 @@ impl Engine {
         // reap first — like the baseline below, only while a retry
         // pends.
         self.handles.handle_table.prune(usize::MAX);
-        if self.handles.handle_table.len() < held_before || self.views.len() < views_before {
+        if self.handles.handle_table.len() < held_before
+            || self.view_table.views.len() < views_before
+        {
             self.handles.handles_freed_frame_owed = true;
         }
     }

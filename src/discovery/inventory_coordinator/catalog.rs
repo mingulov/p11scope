@@ -86,7 +86,7 @@ pub(super) fn native_module_info(
             vec![UNJUDGED_REASON.to_string()],
         )
     });
-    let summary = engine.pinned.summary(module.object);
+    let summary = engine.publish.pinned.summary(module.object);
     ModuleInfo {
         path: module.scanned.path.clone(),
         key,
@@ -171,7 +171,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.stop.is_stopped() {
             return self.stopped_pass_report("a catalog pass");
         }
-        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+        if matches!(self.engine.inputs.scope, Scope::Cgroup { .. }) {
             return self.observe_empty_pass(
                 guard,
                 identity,
@@ -883,7 +883,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // system-scope exit path relies on proven-interval containment
         // instead and never sees these turnovers.
         let reuses = self.adapter.take_pid_reuses();
-        if matches!(self.engine.scope, Scope::Pid(_)) {
+        if matches!(self.engine.inputs.scope, Scope::Pid(_)) {
             for (pid, at_ns) in reuses {
                 self.binder.note_pid_reuse(pid, at_ns);
             }

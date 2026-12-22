@@ -13,15 +13,15 @@ fn live_transport_failure_applies_prefix_and_gaps_instead_of_aborting() {
     engine
         .drain_discovery_shallow_from(&mut session, false)
         .expect("transport failure gaps, not aborts");
-    assert_eq!(engine.malformed_discovery, 2);
+    assert_eq!(engine.intake.malformed_discovery, 2);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -34,15 +34,15 @@ fn live_clean_prefix_applies_without_transport_gap() {
     engine
         .drain_discovery_shallow_from(&mut session, false)
         .expect("clean prefix applies");
-    assert_eq!(engine.malformed_discovery, 2);
+    assert_eq!(engine.intake.malformed_discovery, 2);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -91,13 +91,13 @@ fn newcomer_flood_does_not_starve_marked_backlog_two_attempts() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
 
     let mut listing = vec![initial, backlog];
     e06_write_listing(scope_dir.path(), &listing);
     opus_probe_refresh_with_permits(&mut engine, 0);
-    assert!(!engine.views.iter().any(|view| view.pid() == backlog));
+    assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
         engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked"
@@ -108,13 +108,13 @@ fn newcomer_flood_does_not_starve_marked_backlog_two_attempts() {
         listing.extend_from_slice(&fresh[tick * PER_TICK..(tick + 1) * PER_TICK]);
         e06_write_listing(scope_dir.path(), &listing);
         opus_probe_refresh_with_permits(&mut engine, PER_TICK);
-        if first_admitted.is_none() && engine.views.iter().any(|view| view.pid() == backlog) {
+        if first_admitted.is_none() && engine.view_table.views.iter().any(|view| view.pid() == backlog) {
             first_admitted = Some(tick + 1);
         }
     }
-    let views_before_quiet = engine.views.len();
+    let views_before_quiet = engine.view_table.views.len();
     opus_probe_refresh_with_permits(&mut engine, PER_TICK);
-    let admitted_when_quiet = engine.views.iter().any(|view| view.pid() == backlog);
+    let admitted_when_quiet = engine.view_table.views.iter().any(|view| view.pid() == backlog);
     eprintln!(
         "OPUS-PROBE-A ticks={TICKS} per_tick={PER_TICK} backlog_first_admitted_tick={first_admitted:?} views_after_flood={views_before_quiet} admitted_once_flood_stops={admitted_when_quiet}"
     );
@@ -142,13 +142,13 @@ fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
 
     let mut listing = vec![initial, backlog];
     e06_write_listing(scope_dir.path(), &listing);
     opus_probe_refresh_with_permits(&mut engine, 0);
-    assert!(!engine.views.iter().any(|view| view.pid() == backlog));
+    assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
         engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked"
@@ -159,7 +159,7 @@ fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
         listing.extend_from_slice(&fresh[tick * PER_TICK..(tick + 1) * PER_TICK]);
         e06_write_listing(scope_dir.path(), &listing);
         opus_probe_refresh_with_permits(&mut engine, PER_TICK);
-        if first_admitted.is_none() && engine.views.iter().any(|view| view.pid() == backlog) {
+        if first_admitted.is_none() && engine.view_table.views.iter().any(|view| view.pid() == backlog) {
             first_admitted = Some(tick + 1);
         }
     }
@@ -186,12 +186,12 @@ fn truly_new_pid_with_stale_mark_still_admits_first() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
 
     e06_write_listing(scope_dir.path(), &[initial, backlog]);
     opus_probe_refresh_with_permits(&mut engine, 0);
-    assert!(!engine.views.iter().any(|view| view.pid() == backlog));
+    assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
         engine.newcomer.newcomer_first_seen.contains_key(&backlog),
         "the deferred pid is marked backlog"
@@ -202,7 +202,7 @@ fn truly_new_pid_with_stale_mark_still_admits_first() {
     // new pid): classification must still see it as a newcomer.
     engine.newcomer.newcomer_first_seen.insert(newcomer, None);
     opus_probe_refresh_with_permits(&mut engine, 1);
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         kept.contains(&newcomer),
         "the truly new pid admits first despite its stale mark: {kept:?}"
@@ -234,7 +234,7 @@ fn scarce_tick_serves_fresh_pending_newcomer_before_older_backlog() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(1));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     // The retained view owns its provider, so no eviction can free a
     // slot: pending newcomers complete viewless (Lane-A P3) in window
@@ -296,7 +296,7 @@ fn scarce_tick_keeps_unattempted_fresh_newcomer_ahead_of_backlog() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(1));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     let mut listing = vec![owner_pid, older_pid, fresh_pid];
     listing.sort_unstable();
@@ -354,7 +354,7 @@ fn scarce_tick_provider_free_attempt_does_not_consume_last_slot() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(2));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 1, "one free slot below the cap");
+    assert_eq!(engine.view_table.views.len(), 1, "one free slot below the cap");
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     let mut listing = vec![owner_pid, sleep_pid, provider_pid];
     listing.sort_unstable();
@@ -366,11 +366,11 @@ fn scarce_tick_provider_free_attempt_does_not_consume_last_slot() {
     engine.scheduler.begin_deep_scan_tick(Some(150));
     opus_probe_refresh_with_permits(&mut engine, 4);
     assert!(
-        engine.views.iter().any(|view| view.pid() == provider_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == provider_pid),
         "the waiting provider pid takes the last slot in the same tick"
     );
     assert!(
-        !engine.views.iter().any(|view| view.pid() == sleep_pid),
+        !engine.view_table.views.iter().any(|view| view.pid() == sleep_pid),
         "the provider-free attempt consumed no view slot"
     );
     assert_eq!(engine.turnover.probationary_completions, 1);
@@ -399,7 +399,7 @@ fn scarce_tick_demotes_fresh_newcomer_after_one_carry_over_tick() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![provider], Some(1));
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(1_000);
     let mut listing = vec![owner_pid, older_pid, fresh_pid];
     listing.sort_unstable();
@@ -455,13 +455,13 @@ fn opus_r3_backlog_rotation_passes_failing_low_pid() {
         &[first_pid, failed_pid, mid_pid, later_pid],
     );
     opus_probe_refresh_with_permits(&mut engine, 0);
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     opus_probe_refresh_with_permits(&mut engine, 1);
-    let after1 = engine.views.len();
+    let after1 = engine.view_table.views.len();
     opus_probe_refresh_with_permits(&mut engine, 1);
-    let after2 = engine.views.len();
+    let after2 = engine.view_table.views.len();
     opus_probe_refresh_with_permits(&mut engine, 1);
-    let after3 = engine.views.len();
+    let after3 = engine.view_table.views.len();
     assert_eq!(
         after3, 2,
         "the fourth under-cap tick spends its permit on polling rescans"
@@ -471,7 +471,7 @@ fn opus_r3_backlog_rotation_passes_failing_low_pid() {
         "the third one-permit tick ran the polling round"
     );
     opus_probe_refresh_with_permits(&mut engine, 1);
-    let kept: BTreeSet<u32> = engine.views.iter().map(ProcessView::pid).collect();
+    let kept: BTreeSet<u32> = engine.view_table.views.iter().map(ProcessView::pid).collect();
     eprintln!(
         "OPUS-M16K after_tick1_views={after1} after_tick2_views={after2} after_tick3_views={after3} kept={kept:?} later={later_pid}"
     );
@@ -486,7 +486,7 @@ fn opus_r3_backlog_rotation_passes_failing_low_pid() {
 }
 
 fn opus_probe_view_pids(engine: &Engine) -> std::collections::BTreeSet<u32> {
-    engine.views.iter().map(|view| view.pid()).collect()
+    engine.view_table.views.iter().map(|view| view.pid()).collect()
 }
 
 /// First existing path among candidates, in order: the static-sleeper
@@ -653,15 +653,15 @@ fn reconcile_marked_waiter_vs_ungrouped_slice_settles_within_one_sweep() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     for _ in 0..40 {
-        if engine.views.len() >= cap {
+        if engine.view_table.views.len() >= cap {
             break;
         }
         refresh_inventory_once(&mut engine);
     }
-    assert_eq!(engine.views.len(), cap, "rotation fills the cap");
+    assert_eq!(engine.view_table.views.len(), cap, "rotation fills the cap");
     if engine.scheduler.over_cap_passes() % 2 == 1 {
         refresh_inventory_once(&mut engine);
-        assert_eq!(engine.views.len(), cap);
+        assert_eq!(engine.view_table.views.len(), cap);
     }
     let child = system_scope_spawn_loaded(&driver, &provider);
     let waiter = child.pid();
@@ -742,15 +742,15 @@ fn opus_r4_b4_fresh_waiters_settle_within_one_sweep() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     for _ in 0..40 {
-        if engine.views.len() >= cap {
+        if engine.view_table.views.len() >= cap {
             break;
         }
         refresh_inventory_once(&mut engine);
     }
-    assert_eq!(engine.views.len(), cap, "rotation fills the cap");
+    assert_eq!(engine.view_table.views.len(), cap, "rotation fills the cap");
     if engine.scheduler.over_cap_passes() % 2 == 1 {
         refresh_inventory_once(&mut engine);
-        assert_eq!(engine.views.len(), cap);
+        assert_eq!(engine.view_table.views.len(), cap);
     }
     let (waiters_g, _hold2) = opus_spawn_static_sleeps(20);
     let waiters: Vec<u32> = waiters_g.iter().map(|guard| guard.pid()).collect();
@@ -816,12 +816,12 @@ fn opus_r4_b4_owed_lead_never_hands_the_freed_slot_to_rotation() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     for _ in 0..40 {
-        if engine.views.len() >= cap {
+        if engine.view_table.views.len() >= cap {
             break;
         }
         refresh_inventory_once(&mut engine);
     }
-    assert_eq!(engine.views.len(), cap, "rotation fills the cap");
+    assert_eq!(engine.view_table.views.len(), cap, "rotation fills the cap");
     engine.scheduler.set_max_evictions_for_test(1);
     engine
         .scheduler
@@ -853,7 +853,7 @@ fn opus_r4_b4_owed_lead_never_hands_the_freed_slot_to_rotation() {
         let settled = opus_probe_view_pids(&engine).contains(waiter);
         eprintln!(
             "OPUS-B4H waiter={waiter} settled_in_its_sweep={settled} views={}",
-            engine.views.len()
+            engine.view_table.views.len()
         );
         outcomes.push(settled);
     }

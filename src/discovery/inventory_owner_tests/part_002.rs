@@ -90,7 +90,7 @@ fn reconciliation_commit_keeps_a_newer_requested_refresh_pending() {
     assert_eq!(second_commit.serviced_epoch, 2);
     assert!(!second_commit.refresh_pending);
     assert_actual_provider_facts(
-        &engine.modules,
+        &engine.publish.modules,
         fixture.provider_path(),
         "epoch-2 committed",
     );
@@ -166,7 +166,7 @@ fn handle_table_owner_scan_holds_len_within_cap() {
     // exercises only the table funnel.
     let modules = {
         let view = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == owner)
             .expect("the opened owner retains its view");
@@ -238,14 +238,14 @@ fn handle_table_owner_scan_holds_len_within_cap() {
         "prefill plus headroom admit, nothing more"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::discovery::identity::PIN_WAIT_SUBJECT
                 && skip
                     .reason
                     .contains(crate::discovery::identity::PIN_BUDGET_STOP_DETAIL)
         }),
         "the stop files its named budget gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Downstream: the partial receipt prepares and commits as
     // incomplete, preserving prior claims instead of certifying
@@ -311,7 +311,7 @@ fn handle_table_owner_scan_files_only_budget_stop_rows() {
     let owner = open(&mut engine);
     let modules = {
         let view = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == owner)
             .expect("the opened owner retains its view");
@@ -364,23 +364,23 @@ fn handle_table_owner_scan_files_only_budget_stop_rows() {
         panic!("a deferred owner scan stays partial, never complete");
     };
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::discovery::identity::PIN_WAIT_SUBJECT
                 && skip
                     .reason
                     .contains(crate::discovery::identity::PIN_BUDGET_STOP_DETAIL)
         }),
         "the stop files its named budget gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason == crate::discovery::scan::HINT_NOT_MAPPED_REASON }),
         "the non-budget scan skip is not newly published: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine.release_inventory_scan(&lease).unwrap();
     drop(live);

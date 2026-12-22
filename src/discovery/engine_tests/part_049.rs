@@ -72,7 +72,7 @@ fn scan_and_prearm_for_one_split_file_build_one_provider() {
     let (_dir, module, scan_pins, prearm, maps_key, fd_key) = split_prearm_join_fixture();
     let view = module.view;
     let mut discovered = lifecycle_discovered(Vec::new());
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         view,
         ScanInput {
             modules: vec![module],
@@ -80,34 +80,34 @@ fn scan_and_prearm_for_one_split_file_build_one_provider() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.prearm_input = Some(prearm);
+    discovered.inputs.prearm_input = Some(prearm);
     match rebuild_discovered(&mut discovered) {
         Ok(()) => {}
         Err(error) => panic!("expected one merged provider, rebuild bailed: {error:#}"),
     }
     assert_eq!(
-        discovered.plan.modules.len(),
+        discovered.publish.plan.modules.len(),
         1,
         "scan and pre-arm of one file plan one provider"
     );
-    assert_eq!(discovered.plan.modules[0].source, "scan+prearm");
+    assert_eq!(discovered.publish.plan.modules[0].source, "scan+prearm");
     assert!(
-        discovered.plan.modules[0].corroborated,
+        discovered.publish.plan.modules[0].corroborated,
         "two independent sources describing one object agree"
     );
-    let object = discovered.plan.modules[0].object;
+    let object = discovered.publish.plan.modules[0].object;
     assert_eq!(
-        discovered.pinned.summary(object).unwrap().key,
+        discovered.publish.pinned.summary(object).unwrap().key,
         maps_key,
         "the scan pin's maps key stays canonical downstream"
     );
     assert_eq!(
-        discovered.pinned.sources(object),
+        discovered.publish.pinned.sources(object),
         vec!["scan", "prearm"],
         "the re-filed pin carries both authorities, as on >= 6.8"
     );
     assert_eq!(
-        discovered.pinned.id_for_prearm(fd_key, PROVIDER_PATH),
+        discovered.publish.pinned.id_for_prearm(fd_key, PROVIDER_PATH),
         Some(object),
         "the pre-arm alias resolves to the scan pin under its own key"
     );
@@ -121,14 +121,14 @@ fn scan_and_prearm_for_one_split_file_build_one_provider() {
 fn live_scan_for_a_prearmed_split_file_joins_one_provider() {
     let (_dir, module, scan_pins, prearm, maps_key, _fd_key) = split_prearm_join_fixture();
     let mut discovered = lifecycle_discovered(Vec::new());
-    discovered.prearm_input = Some(prearm);
+    discovered.inputs.prearm_input = Some(prearm);
     rebuild_discovered(&mut discovered).unwrap();
     assert_eq!(
-        discovered.plan.modules.len(),
+        discovered.publish.plan.modules.len(),
         1,
         "pre-arm alone plans its provider before any mapping"
     );
-    let mut candidate_pins = discovered.pinned.clone();
+    let mut candidate_pins = discovered.publish.pinned.clone();
     let absorbed = candidate_pins.absorb(scan_pins);
     assert!(
         absorbed.is_empty(),
@@ -193,7 +193,7 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
     overlay_reback(&mut prearm_pins, &prearm_file);
     let view = module.view;
     let mut discovered = lifecycle_discovered(Vec::new());
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         view,
         ScanInput {
             modules: vec![module],
@@ -201,7 +201,7 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.prearm_input = Some(PrearmInput {
+    discovered.inputs.prearm_input = Some(PrearmInput {
         pins: prearm_pins.clone(),
         inputs: vec![PrearmPinnedInput {
             path: PROVIDER_PATH.to_string(),
@@ -212,21 +212,21 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
     });
     rebuild_discovered(&mut discovered).unwrap();
     assert_eq!(
-        discovered.plan.modules.len(),
+        discovered.publish.plan.modules.len(),
         2,
         "distinct files plan distinct providers"
     );
     let mut sources: Vec<&str> = discovered
-        .plan
+        .publish.plan
         .modules
         .iter()
         .map(|module| module.source)
         .collect();
     sources.sort_unstable();
     assert_eq!(sources, vec!["prearm", "scan"]);
-    let scan_object = discovered.modules[0].object;
+    let scan_object = discovered.publish.modules[0].object;
     let prearm_object = discovered
-        .pinned
+        .publish.pinned
         .id_for_prearm(other_fd_key, PROVIDER_PATH)
         .expect("the pre-arm alias keeps resolving");
     assert_ne!(
@@ -482,16 +482,16 @@ impl LoaderPlanningFixture {
 
     fn warm(&self, engine: &mut Engine) {
         if !engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == self.warm_loader.view)
         {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(self.warm_loader.view, std::process::id()).unwrap());
         }
-        let before_plan = engine.plan.clone();
-        let before_discovery = engine.discovery.clone();
+        let before_plan = engine.publish.plan.clone();
+        let before_discovery = engine.publish.discovery.clone();
         let (candidate, loader) = engine
             .loader_candidate(
                 self.warm_loader.view,
@@ -503,8 +503,8 @@ impl LoaderPlanningFixture {
             .unwrap();
         assert!(loader.is_some());
         apply_loader_planning_candidate(engine, candidate);
-        assert_eq!(engine.plan, before_plan);
-        assert_eq!(engine.discovery, before_discovery);
+        assert_eq!(engine.publish.plan, before_plan);
+        assert_eq!(engine.publish.discovery, before_discovery);
     }
 
     fn cold_engine(&self) -> Engine {
@@ -512,8 +512,8 @@ impl LoaderPlanningFixture {
         let (modules, skips) = bind_scanned_modules(&self.raw, &mut pins);
         assert!(skips.is_empty());
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.plan = plan::build_from_sources_scoped(
+        engine.inputs.scope = Scope::System;
+        engine.publish.plan = plan::build_from_sources_scoped(
             &modules,
             &[],
             &pins,
@@ -521,11 +521,11 @@ impl LoaderPlanningFixture {
             plan::AdmissionScope::Shared,
             false,
         );
-        engine.pinned = pins;
-        engine.modules = modules;
+        engine.publish.pinned = pins;
+        engine.publish.modules = modules;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in self
             .raw
@@ -534,7 +534,7 @@ impl LoaderPlanningFixture {
             .chain([self.loader.view, self.warm_loader.view])
         {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(view, std::process::id()).unwrap());
         }
         // A real consumed-EXEC refusal is historical input to both paired
@@ -554,21 +554,21 @@ impl LoaderPlanningFixture {
         // loader-only work; projection alone does not populate every planning
         // input of this manually constructed initial provider plan.
         let raw = engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| module.scanned.clone())
             .collect();
         let candidate = engine
-            .live_candidate(engine.pinned.clone(), raw, Vec::new())
+            .live_candidate(engine.publish.pinned.clone(), raw, Vec::new())
             .unwrap();
         apply_loader_planning_candidate(&mut engine, candidate);
-        assert_eq!(engine.plan.active_slot_count(), 6);
-        assert_eq!(engine.discovery.modules.len(), 2);
-        assert_eq!(engine.discovery.modules_skipped.len(), 1);
-        assert_eq!(engine.discovery_truncated, 1);
+        assert_eq!(engine.publish.plan.active_slot_count(), 6);
+        assert_eq!(engine.publish.discovery.modules.len(), 2);
+        assert_eq!(engine.publish.discovery.modules_skipped.len(), 1);
+        assert_eq!(engine.intake.discovery_truncated, 1);
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.subject == "live discovery refresh"
@@ -580,11 +580,11 @@ impl LoaderPlanningFixture {
 
     fn candidate(&self, engine: &mut Engine, full: bool) -> (LiveCandidate, PinnedObjectId) {
         let (candidate, loader) = if full {
-            let mut pins = engine.pinned.clone();
+            let mut pins = engine.publish.pinned.clone();
             let skips = pins.absorb(self.loader_pins.clone());
             assert!(skips.is_empty());
             let raw = engine
-                .modules
+                .publish.modules
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect();
@@ -644,36 +644,36 @@ fn apply_loader_planning_candidate(engine: &mut Engine, candidate: LiveCandidate
 }
 
 fn assert_loader_planning_evidence_equal(left: &Engine, right: &Engine) {
-    assert_eq!(left.plan, right.plan);
+    assert_eq!(left.publish.plan, right.publish.plan);
     assert_eq!(
-        serde_json::to_value(&left.discovery).unwrap(),
-        serde_json::to_value(&right.discovery).unwrap()
+        serde_json::to_value(&left.publish.discovery).unwrap(),
+        serde_json::to_value(&right.publish.discovery).unwrap()
     );
     assert_eq!(left.interface_selection(), right.interface_selection());
-    assert_eq!(left.counters.corroboration, right.counters.corroboration);
+    assert_eq!(left.publish.counters.corroboration, right.publish.counters.corroboration);
     assert_eq!(
-        left.counters.manifest_fallbacks,
-        right.counters.manifest_fallbacks
+        left.publish.counters.manifest_fallbacks,
+        right.publish.counters.manifest_fallbacks
     );
     assert_eq!(left.selection.selection_claims, right.selection.selection_claims);
     assert_eq!(left.selection.selection_tables, right.selection.selection_tables);
-    assert_eq!(left.discovery_truncated, right.discovery_truncated);
+    assert_eq!(left.intake.discovery_truncated, right.intake.discovery_truncated);
     assert_eq!(
         left.newcomer.newcomer_ages.dropped_unknown,
         right.newcomer.newcomer_ages.dropped_unknown
     );
     assert_eq!(
-        left.capture_facts.history.decoded,
-        right.capture_facts.history.decoded
+        left.publish.capture_facts.history.decoded,
+        right.publish.capture_facts.history.decoded
     );
-    assert_eq!(left.modules, right.modules);
-    assert_eq!(left.pinned.pinned().count(), right.pinned.pinned().count());
-    for pin in left.pinned.pinned() {
-        assert!(left.pinned.exactly_matches(pin.id, &right.pinned, pin.id));
-        assert_eq!(left.pinned.sources(pin.id), right.pinned.sources(pin.id));
+    assert_eq!(left.publish.modules, right.publish.modules);
+    assert_eq!(left.publish.pinned.pinned().count(), right.publish.pinned.pinned().count());
+    for pin in left.publish.pinned.pinned() {
+        assert!(left.publish.pinned.exactly_matches(pin.id, &right.publish.pinned, pin.id));
+        assert_eq!(left.publish.pinned.sources(pin.id), right.publish.pinned.sources(pin.id));
         assert!(std::ptr::eq(
-            left.pinned.file_for(pin.id).unwrap(),
-            right.pinned.file_for(pin.id).unwrap()
+            left.publish.pinned.file_for(pin.id).unwrap(),
+            right.publish.pinned.file_for(pin.id).unwrap()
         ));
     }
 }
@@ -683,14 +683,14 @@ fn loader_pin_reuse_uses_full_path_before_stationary_warmup() {
     let fixture = LoaderPlanningFixture::new();
     let mut engine = fixture.cold_engine();
     let mut reference = fixture.cold_engine();
-    let old_plan = engine.plan.clone();
+    let old_plan = engine.publish.plan.clone();
     let before = loader_planning_operation_counts(&engine);
     let (candidate, _) = fixture.candidate(&mut engine, false);
     let (full, _) = fixture.candidate(&mut reference, true);
     let outcome = apply_loader_planning_candidate(&mut engine, candidate);
     let full_outcome = apply_loader_planning_candidate(&mut reference, full);
     assert_eq!(outcome.changed, full_outcome.changed);
-    assert_eq!(engine.plan, old_plan);
+    assert_eq!(engine.publish.plan, old_plan);
     assert_loader_planning_evidence_equal(&engine, &reference);
     assert_eq!(
         loader_planning_operation_counts(&engine),
@@ -713,9 +713,9 @@ fn loader_pin_reuse_carries_one_stationary_snapshot_across_applies() {
         assert_loader_planning_evidence_equal(&engine, &reference);
         let cache = engine.publish.loader_plan_cache.as_ref().unwrap();
         assert_eq!(cache.revision, engine.publish.published_facts_revision);
-        assert_eq!(cache.plan.slots.len(), engine.plan.slots.len());
+        assert_eq!(cache.plan.slots.len(), engine.publish.plan.slots.len());
         assert_eq!(cache.plan.surfaces.len(), 2);
-        assert_eq!(engine.plan.surfaces.len(), 3);
+        assert_eq!(engine.publish.plan.surfaces.len(), 3);
         assert_eq!(loader_planning_operation_counts(&engine), before);
     }
 }
@@ -729,9 +729,9 @@ fn loader_pin_reuse_invalidates_on_standalone_projection_and_failed_publication(
         let revision = engine.publish.facts_revision;
         if failed_publication {
             // Reach the actual merge's manifest/ordinal preflight failure.
-            engine.manifest_ordinals.push(0);
+            engine.inputs.manifest_ordinals.push(0);
             assert!(engine.publish_current_capture_facts().is_err());
-            engine.manifest_ordinals.clear();
+            engine.inputs.manifest_ordinals.clear();
         } else {
             engine.project_capture_facts();
         }
@@ -746,9 +746,9 @@ fn loader_pin_reuse_invalidates_on_standalone_projection_and_failed_publication(
             (before.0 + 1, before.1 + 1)
         );
         assert!(engine.publish.loader_plan_cache.is_some());
-        assert_eq!(engine.plan.active_slot_count(), 6);
+        assert_eq!(engine.publish.plan.active_slot_count(), 6);
         assert_eq!(
-            engine.discovery_truncated, 1,
+            engine.intake.discovery_truncated, 1,
             "only the fixture's historical refusal"
         );
     }
@@ -764,11 +764,11 @@ fn loader_pin_reuse_invalidates_on_full_planning_and_initial_rebuild() {
             // The initial inventory inputs are empty in this live fixture.
             // Rebuilding replaces the provider input set before publication.
             rebuild_discovered(&mut engine).unwrap();
-            assert!(engine.modules.is_empty());
-            assert_eq!(engine.plan.active_slot_count(), 0);
+            assert!(engine.publish.modules.is_empty());
+            assert_eq!(engine.publish.plan.active_slot_count(), 0);
         } else {
             engine
-                .live_candidate(engine.pinned.clone(), fixture.raw.clone(), Vec::new())
+                .live_candidate(engine.publish.pinned.clone(), fixture.raw.clone(), Vec::new())
                 .unwrap();
         }
         assert!(engine.publish.loader_plan_cache.is_none());
@@ -794,8 +794,8 @@ fn loader_pin_reuse_does_not_carry_across_a_later_dirty_mutation() {
     engine.publish_current_capture_facts().unwrap();
     fixture.warm(&mut engine);
     assert!(engine.publish.loader_plan_cache.is_some());
-    let published_plan = engine.plan.clone();
-    let discovery = engine.discovery.clone();
+    let published_plan = engine.publish.plan.clone();
+    let discovery = engine.publish.discovery.clone();
     let before = loader_planning_operation_counts(&engine);
     let (candidate, _) = fixture.candidate(&mut engine, false);
     assert_eq!(loader_planning_operation_counts(&engine), before);
@@ -804,8 +804,8 @@ fn loader_pin_reuse_does_not_carry_across_a_later_dirty_mutation() {
     // genuine later mutation. Equality alone cannot carry the earlier proof.
     engine.mark_partial("loader cache control", "repeated dirty input");
     apply_loader_planning_candidate(&mut engine, candidate);
-    assert_eq!(engine.plan, published_plan);
-    assert_eq!(engine.discovery, discovery);
+    assert_eq!(engine.publish.plan, published_plan);
+    assert_eq!(engine.publish.discovery, discovery);
     assert!(engine.publish.loader_plan_cache.is_none());
     let (candidate, _) = fixture.candidate(&mut engine, false);
     apply_loader_planning_candidate(&mut engine, candidate);

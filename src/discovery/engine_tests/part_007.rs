@@ -148,26 +148,26 @@ fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
     ] {
         let (path, key, mut pins) = pin_set(name, minor);
         record_scan_ownership(&mut pins, view, key, path.to_str().unwrap());
-        let skipped = engine.pinned.absorb(pins);
+        let skipped = engine.publish.pinned.absorb(pins);
         assert!(skipped.is_empty(), "{skipped:?}");
     }
-    assert_eq!(engine.pinned.pinned().count(), 3);
+    assert_eq!(engine.publish.pinned.pinned().count(), 3);
     let mut retained_module = overlay_module(overlay_key(64));
     retained_module.path = dir.path().join("retained.so").display().to_string();
     retained_module.tables[0].entries = overlay_entries(&retained_module, first_offsets(1));
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&retained_module), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&retained_module), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(modules.len(), 1, "the retained view commits one module");
-    engine.modules = modules;
-    engine.plan = plan::build_from_reconciled_modules(&engine.modules);
+    engine.publish.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&engine.publish.modules);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     engine.publish.plan_rebuild_stable = true;
-    let committed = engine.pinned.clone();
+    let committed = engine.publish.pinned.clone();
     let (refresh_path, refresh_key, mut refresh_pins) = pin_set("refreshed-new.so", 66);
     record_scan_ownership(
         &mut refresh_pins,
@@ -309,7 +309,7 @@ fn empty_churn_moves_pins_exactly() {
         candidate.delta
     );
     assert_eq!(
-        candidate.modules, fast.engine.modules,
+        candidate.modules, fast.engine.publish.modules,
         "the committed modules ride along"
     );
     assert_eq!(
@@ -349,7 +349,7 @@ fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
         )
         .expect("empty churn with pins takes the fast path");
     assert!(
-        !Engine::pins_match_for_stability(&candidate.pinned, &built.engine.pinned),
+        !Engine::pins_match_for_stability(&candidate.pinned, &built.engine.publish.pinned),
         "the moved pins fail the stability comparison"
     );
     // The admitted view rides as extra_views, the production tick shape, so
@@ -448,8 +448,8 @@ fn prepend_queued_records_keeps_exact_fifo_order() {
 #[test]
 fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
     let (_fixture, mut engine, context, record, mut session) = armed_seed_route(1);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let mut pending_views = PendingViewRetirements::new();
     assert_eq!(
         engine.dispatch_lifecycle_record(
@@ -466,9 +466,9 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
     engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     assert_eq!(
-        engine.pending_discovery_records[0].record.case_id,
+        engine.intake.pending_discovery_records[0].record.case_id,
         record.case_id
     );
     assert_eq!(
@@ -487,7 +487,7 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
     assert_eq!(
@@ -501,7 +501,7 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
 fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
     for cancelled in [false, true] {
         let (_fixture, mut engine, context, mut add, mut session) = armed_seed_route(2);
-        let pid = engine.views[0].pid();
+        let pid = engine.view_table.views[0].pid();
         let mut pending_views = PendingViewRetirements::new();
         engine.dispatch_lifecycle_record(
             &mut ScriptedSession::default(),
@@ -536,7 +536,7 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
         }
         engine.drain_discovery_from(&mut session).unwrap();
         assert_eq!(engine.loader.pending_loader_scans.len(), 1);
-        assert_eq!(engine.pending_discovery_records.len(), 1);
+        assert_eq!(engine.intake.pending_discovery_records.len(), 1);
         assert!(engine.loader_registry.context(context).is_some());
         assert!(session.detached.is_empty());
         assert_eq!(engine.capture_facts().discovery_truncated, 0);
@@ -547,7 +547,7 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
             engine.drain_discovery_from(&mut session).unwrap();
         }
         assert_eq!(engine.loader.loader_records_accepted, 2);
-        assert!(engine.pending_discovery_records.is_empty());
+        assert!(engine.intake.pending_discovery_records.is_empty());
         assert!(engine.loader.pending_loader_scans.is_empty());
         assert_eq!(engine.capture_facts().discovery_truncated, 0);
         assert_eq!(
@@ -598,7 +598,7 @@ fn provider_loader_record_keeps_its_hit_unresolved() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
     // The live process still maps its provider: the rescan rediscovers it
     // as a new module, the late-load shape.
-    engine.modules.clear();
+    engine.publish.modules.clear();
     record.announced_count = 0;
     engine.update_counter_snapshot(&session).unwrap();
     let mut pending_views = PendingViewRetirements::new();
@@ -618,7 +618,7 @@ fn provider_loader_record_keeps_its_hit_unresolved() {
         .unwrap();
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "the rescan must rediscover the live provider or the twin is vacuous"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -687,10 +687,10 @@ fn transient_close_loader_record_keeps_its_hit_unresolved() {
 #[test]
 fn pause_protected_loader_record_exonerates_despite_new_provider() {
     let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
-    engine.modules.clear();
+    engine.publish.modules.clear();
     // Direct dispatch skips protection marking; set the held-record
     // outcome a pause-owned batch would have recorded.
-    engine.loader.paused_loader_views.insert(engine.views[0].id());
+    engine.loader.paused_loader_views.insert(engine.view_table.views[0].id());
     record.announced_count = 0;
     engine.update_counter_snapshot(&session).unwrap();
     let mut pending_views = PendingViewRetirements::new();
@@ -710,7 +710,7 @@ fn pause_protected_loader_record_exonerates_despite_new_provider() {
         .unwrap();
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -730,10 +730,10 @@ fn terminal_loader_record_ignores_stale_pause_proof() {
     let (_fixture, mut engine, context, mut record, mut session) = armed_seed_route(1);
     // The live process still maps its provider: the rescan rediscovers it
     // as a new module, the late-load shape.
-    engine.modules.clear();
+    engine.publish.modules.clear();
     // Stale proof: an earlier pause-owned batch left this view paused, and
     // no ordinary record has since marked it unpaused.
-    engine.loader.paused_loader_views.insert(engine.views[0].id());
+    engine.loader.paused_loader_views.insert(engine.view_table.views[0].id());
     record.announced_count = 0; // RT_CONSISTENT, unmatched.
     engine
         .begin_terminal_drain(context, Vec::new(), || Ok::<(), anyhow::Error>(()))
@@ -746,7 +746,7 @@ fn terminal_loader_record_ignores_stale_pause_proof() {
         .unwrap();
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "vacuous unless the scan rediscovers the provider"
     );
     assert_eq!(engine.loader_discovery().hits, 1);
@@ -766,8 +766,8 @@ fn terminal_loader_record_ignores_stale_pause_proof() {
 fn double_load_transition_keeps_its_hit_unresolved() {
     let (_fixture, mut engine, _context, _record, session) = armed_seed_route(1);
     engine.update_counter_snapshot(&session).unwrap();
-    let view = engine.views[0].id();
-    let mount_namespace = engine.views[0].mount_namespace();
+    let view = engine.view_table.views[0].id();
+    let mount_namespace = engine.view_table.views[0].mount_namespace();
     let module = |double_loaded| ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,
@@ -817,8 +817,8 @@ fn double_load_transition_keeps_its_hit_unresolved() {
 fn same_file_load_count_change_keeps_its_hit_unresolved() {
     let (_fixture, mut engine, _context, _record, session) = armed_seed_route(1);
     engine.update_counter_snapshot(&session).unwrap();
-    let view = engine.views[0].id();
-    let mount_namespace = engine.views[0].mount_namespace();
+    let view = engine.view_table.views[0].id();
+    let mount_namespace = engine.view_table.views[0].mount_namespace();
     let module = |double_loaded, same_file_loads| ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,

@@ -96,8 +96,9 @@ impl Engine {
                     .collect(),
             ),
         };
-        let receipt = session.apply_receipt(&self.plan, &hooks);
-        self.attach_debt.settle(&receipt, exporter, &self.pinned);
+        let receipt = session.apply_receipt(&self.publish.plan, &hooks);
+        self.attach_debt
+            .settle(&receipt, exporter, &self.publish.pinned);
     }
 
     /// An export attach of `view` cannot list its hooks yet: skipped, and
@@ -143,16 +144,19 @@ impl Engine {
         }
         for target in blocked {
             let views: Vec<(ProcessViewId, Option<u32>)> = self
+                .publish
                 .modules
                 .iter()
                 .filter(|module| {
                     module.object == target.publisher.object
                         || target.publisher.key.as_ref().is_some_and(|key| {
-                            self.pinned.owned_timing_key(module.object).as_ref() == Some(key)
+                            self.publish.pinned.owned_timing_key(module.object).as_ref()
+                                == Some(key)
                         })
                 })
                 .map(|module| {
                     let live = self
+                        .view_table
                         .views
                         .iter()
                         .find(|view| view.id() == module.scanned.view);
@@ -188,6 +192,7 @@ impl Engine {
         for (view, debt) in &self.attach_debt.closed_skip_debt {
             if debt.static_seeds.is_empty()
                 || !self
+                    .view_table
                     .views
                     .iter()
                     .any(|candidate| candidate.id() == *view && candidate.still_the_same())
@@ -195,9 +200,12 @@ impl Engine {
                 continue;
             }
             for seed in &debt.static_seeds {
-                let Some(module) = self.modules.iter().find(|module| {
+                let Some(module) = self.publish.modules.iter().find(|module| {
                     module.scanned.view == *view
-                        && match (&seed.key, self.pinned.owned_timing_key(module.object)) {
+                        && match (
+                            &seed.key,
+                            self.publish.pinned.owned_timing_key(module.object),
+                        ) {
                             (Some(want), Some(have)) => *want == have,
                             _ => module.object == seed.object,
                         }
@@ -247,7 +255,7 @@ impl Engine {
             return;
         }
         let mut due = Vec::new();
-        for view in &self.views {
+        for view in &self.view_table.views {
             if let Some(debt) = owed.get_mut(&view.id())
                 && debt.tail_request_owed
                 && view.still_the_same()
@@ -295,6 +303,7 @@ impl Engine {
     ) {
         let getters_pending = self.getter_manifest_active();
         let requested: Vec<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| {

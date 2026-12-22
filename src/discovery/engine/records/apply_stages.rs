@@ -33,7 +33,7 @@ impl Engine {
             });
             let replace_targets_start = crate::attach::monotonic_ns();
             let replacement = generation_checked_mutation(
-                || process_views_are_current(&self.views, extra_views, candidate_views),
+                || process_views_are_current(&self.view_table.views, extra_views, candidate_views),
                 || {
                     session.replace_targets(
                         &mut candidate.plan,
@@ -188,11 +188,17 @@ impl Engine {
         // registrations, never from updated replacement descriptors or
         // unaccepted candidate additions. Retain pins/modules/history.
         for index in ticket.retired_slots() {
-            if !self.plan.slots.iter().any(|slot| slot.index == *index) {
+            if !self
+                .publish
+                .plan
+                .slots
+                .iter()
+                .any(|slot| slot.index == *index)
+            {
                 self.mark_partial("global native retirement", "a retired original registration has no historical plan slot; its ownership cannot grant replacement authority");
             }
-            if self.plan.is_active(*index) {
-                self.plan.deactivate(*index);
+            if self.publish.plan.is_active(*index) {
+                self.publish.plan.deactivate(*index);
                 self.publish.note_plan_moved();
                 outcome.changed = true;
             }
@@ -201,6 +207,7 @@ impl Engine {
         // unpublished newcomers, need fresh ordinary discovery. Existing
         // requests keep their exact owner, serial and first arrival time.
         let owners: BTreeSet<_> = self
+            .publish
             .plan
             .slots
             .iter()
@@ -208,6 +215,7 @@ impl Engine {
             .flat_map(|slot| slot.module_ids.iter().copied())
             .collect();
         let objects: BTreeSet<_> = self
+            .publish
             .plan
             .modules
             .iter()
@@ -215,12 +223,14 @@ impl Engine {
             .map(|module| module.object)
             .collect();
         let views: BTreeSet<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| objects.contains(&module.object))
             .map(|module| module.scanned.view)
             .collect();
         let pids: BTreeSet<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| views.contains(&view.id()))
@@ -235,7 +245,7 @@ impl Engine {
             .plan
             .slots
             .iter()
-            .skip(self.plan.slots.len())
+            .skip(self.publish.plan.slots.len())
             .map(|slot| slot.index)
             .collect();
         for index in unlinked {
@@ -243,7 +253,7 @@ impl Engine {
         }
         candidate
             .plan
-            .withdraw_unlinked_additions(self.plan.slots.len());
+            .withdraw_unlinked_additions(self.publish.plan.slots.len());
         if outcome.changed {
             self.note_facts_mutated();
         }

@@ -50,7 +50,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
     coordinator.commit_batch(true).unwrap();
     let caller = coordinator.adapter().live_id(pid).unwrap();
     let owner = coordinator.owner_of(caller).unwrap();
-    let modules_before = coordinator.engine.modules.len();
+    let modules_before = coordinator.engine.publish.modules.len();
     assert!(modules_before > 0, "the owner committed real history");
     let complete_before = coordinator.engine.inventory_last_complete(owner).unwrap();
     assert!(
@@ -130,7 +130,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
         "the prepared old receipt dies with the image"
     );
     // History is retained, not rewritten.
-    assert_eq!(coordinator.engine.modules.len(), modules_before);
+    assert_eq!(coordinator.engine.publish.modules.len(), modules_before);
     assert_eq!(
         coordinator.engine.inventory_last_complete(owner).unwrap(),
         complete_before
@@ -202,7 +202,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
         .unwrap();
     assert!(commit2.complete, "the successor scan commits");
     assert!(
-        coordinator.engine.manifests.is_empty(),
+        coordinator.engine.inputs.manifests.is_empty(),
         "physical recovery needs no manifest"
     );
     assert_eq!(
@@ -213,7 +213,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
     assert!(
         coordinator
             .engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == owner2 && !module.scanned.path.is_empty()),
         "the successor scan names its modules"
@@ -221,7 +221,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
     assert!(
         coordinator
             .engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == owner),
         "the old owner's module history stays retained alongside"

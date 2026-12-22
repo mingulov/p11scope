@@ -765,7 +765,7 @@ fn system_args(hints: Vec<PathBuf>) -> CaptureArgs {
 fn assert_no_ambient_arms(engine: &Engine, owned: &BTreeSet<u32>, what: &str) {
     for (id, context) in engine.loader_registry.attached_contexts() {
         let view = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.id() == context.spec.view)
             .unwrap_or_else(|| panic!("{what}: context {} names a missing view", id.get()));

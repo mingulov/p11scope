@@ -9,9 +9,9 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
     let view = ProcessView::open(ProcessViewId(62), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(62), Some(view_exit_ns));
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     let assessment = settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
@@ -39,7 +39,7 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
 /// every session so far attached its static probes process-wide.
 fn wide_system_engine() -> Engine {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.leader_exit.static_probes_process_wide = Some(true);
     engine
 }
@@ -68,9 +68,9 @@ fn counted_leader_exit_loss(id: u32) -> (Engine, ParkedSleep, u64) {
     let view = ProcessView::open(ProcessViewId(id), child.pid()).unwrap();
     let exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(id), Some(exit_ns));
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     assert_eq!(
         settle_leader_exit_view(
@@ -93,7 +93,7 @@ fn terminal_drain_keeps_a_loss_whose_group_was_observed_after_the_leader_exit() 
     // userspace while the pid-bound links were dead, so a later whole-group
     // exit cannot withdraw that loss.
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(63);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     engine
         .apply_discovery_batch(
             &mut wide_session(),
@@ -106,7 +106,7 @@ fn terminal_drain_keeps_a_loss_whose_group_was_observed_after_the_leader_exit() 
         )
         .unwrap();
     child.close();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
     assert_eq!(
         engine.leader_exit.task_uprobe_link_losses, 1,
@@ -124,7 +124,7 @@ fn terminal_drain_withdraws_a_loss_whose_group_was_only_observed_before_the_exit
     // The healthy twin: records that precede the exit hook (even when
     // dispatched after it) say nothing about survivors.
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(64);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     engine
         .apply_discovery_batch(
             &mut wide_session(),
@@ -152,7 +152,7 @@ fn terminal_drain_keeps_a_pending_assessment_observed_after_the_exit() {
     let exit_ns = view.admitted_ns();
     let pid = view.pid();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(65), Some(exit_ns));
     engine.note_group_record(&group_record_at(DISCOVERY_KIND_EXEC, pid, exit_ns + 5));
     child.close();
@@ -168,9 +168,9 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(66), child.pid()).unwrap();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(66), None);
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
         &mut engine.leader_exit.counted_leader_exit_views,
@@ -187,7 +187,7 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
 /// removal, drop the retained view, release its id.
 fn remove_view_like_retirement(engine: &mut Engine, view: ProcessViewId) {
     engine.settle_leader_exits_at_removal([view]);
-    engine.views.retain(|candidate| candidate.id() != view);
+    engine.view_table.views.retain(|candidate| candidate.id() != view);
     engine.release_view_id(view);
 }
 
@@ -199,7 +199,7 @@ fn terminal_drain_withdraws_a_loss_whose_exited_view_was_removed() {
     let (mut engine, child, _) = counted_leader_exit_loss(67);
     child.close();
     remove_view_like_retirement(&mut engine, ProcessViewId(67));
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     engine.settle_terminal_drain();
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
@@ -209,7 +209,7 @@ fn terminal_drain_withdraws_a_loss_whose_exited_view_was_removed() {
 fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
     // Records still in flight when the view was dropped count too.
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(68);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     child.close();
     remove_view_like_retirement(&mut engine, ProcessViewId(68));
     engine.note_group_record(&group_record_at(
@@ -242,7 +242,7 @@ fn reuse_id_for_new_process(engine: &mut Engine, id: u32, exit_ns: u64) -> Parke
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(id), child.pid()).unwrap());
     engine.queue_leader_exit_assessment(ProcessViewId(id), Some(exit_ns));
     child
@@ -254,7 +254,7 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
     // goes back to the free list. A second process on the same id exits
     // cleanly. Its clean exit must not take back the first process's count.
     let (mut engine, first, exit_ns) = counted_leader_exit_loss(71);
-    let first_pid = engine.views[0].pid();
+    let first_pid = engine.view_table.views[0].pid();
     engine.note_group_record(&group_record_at(
         DISCOVERY_KIND_FUNCTION_LIST_RETURN,
         first_pid,
@@ -264,7 +264,7 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
     remove_view_like_retirement(&mut engine, ProcessViewId(71));
     let second = reuse_id_for_new_process(&mut engine, 71, exit_ns + 100);
     second.close();
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(true));
     settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
@@ -293,7 +293,7 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
     assert!(engine.leader_exit.counted_leader_exit_views.is_empty());
 
     let second = reuse_id_for_new_process(&mut engine, 72, exit_ns + 100);
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
@@ -328,8 +328,8 @@ fn release_view_id_clears_the_released_views_pin_records() {
     // Committed live pins for the view, plus a refused mark under a
     // second key from the view's own unfiled raw.
     let filed = test_fixture::view_pin(&module_v, 1, test_fixture::SHA, 1, false);
-    assert!(engine.pinned.absorb(filed).is_empty());
-    test_fixture::record_scan_ownership(&mut engine.pinned, view, key, test_fixture::PATH);
+    assert!(engine.publish.pinned.absorb(filed).is_empty());
+    test_fixture::record_scan_ownership(&mut engine.publish.pinned, view, key, test_fixture::PATH);
     let key2 = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 8, minor: 2 },
         inode: 56_317_451,
@@ -337,7 +337,7 @@ fn release_view_id_clears_the_released_views_pin_records() {
     let mut module2 = test_fixture::module(key2);
     module2.view = view;
     test_fixture::record_refusal(
-        &mut engine.pinned,
+        &mut engine.publish.pinned,
         view,
         &module2,
         key2,
@@ -345,20 +345,20 @@ fn release_view_id_clears_the_released_views_pin_records() {
         "TEST refused",
     );
     assert!(
-        engine.pinned.raw_ownership_views_for_test().contains(&view),
+        engine.publish.pinned.raw_ownership_views_for_test().contains(&view),
         "scan custody is staged"
     );
     assert!(
-        engine.pinned.refused_views_for_test().contains(&view),
+        engine.publish.pinned.refused_views_for_test().contains(&view),
         "the refusal mark is staged"
     );
     engine.release_view_id(view);
     assert!(
-        !engine.pinned.raw_ownership_views_for_test().contains(&view),
+        !engine.publish.pinned.raw_ownership_views_for_test().contains(&view),
         "release clears scan custody"
     );
     assert!(
-        !engine.pinned.refused_views_for_test().contains(&view),
+        !engine.publish.pinned.refused_views_for_test().contains(&view),
         "release clears refusal marks"
     );
 }
@@ -380,7 +380,7 @@ fn pid_scope_never_withdraws_a_leader_exit_loss() {
     // Under --pid and run every probe is bound to the leader's task, so
     // surviving threads leave no record the gate could see.
     let (mut engine, child, _) = counted_leader_exit_loss(74);
-    engine.scope = Scope::Pid(engine.views[0].pid());
+    engine.inputs.scope = Scope::Pid(engine.view_table.views[0].pid());
     child.close();
 
     engine.settle_terminal_drain();
@@ -420,7 +420,7 @@ fn a_system_batch_record_after_removal_keeps_the_removed_loss() {
     // Through the real batch path under system scope: a group record
     // stamped after the exit arrives once the view was already dropped.
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(77);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     child.close();
 
     remove_view_like_retirement(&mut engine, ProcessViewId(77));
@@ -494,12 +494,12 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
     let view = ProcessView::open(ProcessViewId(35), child.pid()).unwrap();
     let admitted = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
     engine.close_cgroup_admission(ProcessViewId(35), admitted);
     let pid = child.pid();
@@ -529,12 +529,12 @@ fn cgroup_exec_rejects_a_stale_retained_generation() {
 fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
     let view = ProcessView::open(ProcessViewId(36), std::process::id()).unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
     let removed = [ProcessViewId(36)].into_iter().collect();
 
@@ -559,7 +559,7 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
     rebuild_discovered(&mut engine).unwrap();
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "cgroup admission removal")
@@ -567,7 +567,7 @@ fn missing_removal_clock_drops_open_admission_and_latches_one_gap() {
         1
     );
     assert_eq!(
-        evidence_verdict(&engine.plan, &engine.pinned, &engine.counters).completeness,
+        evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters).completeness,
         "PARTIAL"
     );
 }
@@ -580,7 +580,7 @@ fn preattach_stale_removal_closes_admission_before_view_deletion() {
     let pid = view.pid();
     let admitted = view.admitted_ns();
     let mut engine = lifecycle_discovered(vec![view]);
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -665,7 +665,7 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
     assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "cgroup ingress tracking")
@@ -677,7 +677,7 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
 #[test]
 fn cgroup_unmatched_exit_overflow_latches_one_lower_bound() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -705,7 +705,7 @@ fn cgroup_unmatched_exit_overflow_latches_one_lower_bound() {
     assert_eq!(engine.pid_descendant_gaps(), after_overflow);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "cgroup ingress tracking")
@@ -734,7 +734,7 @@ fn kind7_exit(pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
 
 fn cgroup_generation_engine() -> Engine {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -746,7 +746,7 @@ fn cgroup_generation_engine() -> Engine {
 /// summaries without test-process views.
 fn armed_cgroup_engine() -> Engine {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),

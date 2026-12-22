@@ -504,20 +504,20 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     let view_a = ProcessViewId(0);
     let view_b = ProcessViewId(1);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_a, owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_b, foreign_pid).expect("foreign view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     // Fill to capacity on filler views over the owned pid (254 more
     // views, one context each): later rearms must recycle, never take
     // fresh ids.
     for _ in 0..(MAX_LOADER_CONTEXTS - 2) {
-        let view = ProcessViewId(engine.view_ids.next_view_id);
-        engine.view_ids.next_view_id += 1;
+        let view = ProcessViewId(engine.view_table.next_view_id);
+        engine.view_table.next_view_id += 1;
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(view, owned_pid).expect("filler view"));
     }
     let prepare_on = |engine: &mut Engine, view: ProcessViewId| {
@@ -535,7 +535,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     let id_b = prepare_on(&mut engine, view_b);
     assert_eq!(id_b.get(), 2, "{WHAT}: second id");
     for view in engine
-        .views
+        .view_table.views
         .iter()
         .skip(2)
         .map(ProcessView::id)
@@ -647,7 +647,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     // registered. Conservation breaks too, but the view set reports
     // first: a lost view is not a retirement.
     let start = suffix_tick_snapshot(&engine, None);
-    engine.views.retain(|view| view.id() != view_a);
+    engine.view_table.views.retain(|view| view.id() != view_a);
     let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert!(!census.views_stable);
     assert_eq!(
@@ -703,10 +703,10 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     let view_d = ProcessViewId(2);
     for view in [view_a, view_c, view_d] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(view, owned_pid).expect("owned view"));
     }
-    engine.view_ids.next_view_id = 100;
+    engine.view_table.next_view_id = 100;
     // Fill to capacity without views (registry mechanics only): later
     // prepares must recycle, never take fresh ids.
     for ordinal in 0..(MAX_LOADER_CONTEXTS - 2) {
@@ -771,7 +771,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     engine.loader_registry.remove(filler).unwrap();
     let view_e = ProcessViewId(3);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_e, owned_pid).expect("owned view"));
     let start = suffix_tick_snapshot(&engine, None);
     let rolled = prepare_on(&mut engine, view_e);
@@ -796,10 +796,10 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     let recycled = engine.allocate_view_id().unwrap();
     let view_f = recycled;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_f, owned_pid).expect("owned view"));
     let start = suffix_tick_snapshot(&engine, None);
-    engine.views.retain(|view| view.id() != view_f);
+    engine.view_table.views.retain(|view| view.id() != view_f);
     engine.release_view_id(view_f);
     let reused = engine.allocate_view_id().unwrap();
     assert_eq!(reused, view_f, "{WHAT}: the retired id is reused");
@@ -808,7 +808,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         replacement.still_the_same(),
         "{WHAT}: the pin cannot tell the generations apart"
     );
-    engine.views.push(replacement);
+    engine.view_table.views.push(replacement);
     let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.resident_view_events, 1);
     assert!(!census.views_stable);
@@ -839,7 +839,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // traced failures, so the tick still fails.
     let start = suffix_tick_snapshot(&engine, None);
     let skips_before = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live loader arming")
@@ -847,7 +847,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     engine.loader_arm_gap(view_a, "test gap reason").unwrap();
     engine.loader_arm_gap(view_a, "test gap reason").unwrap();
     let skips_after = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live loader arming")
@@ -868,9 +868,9 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // `arm_loader_or_partial` funnel records exactly one `Changed`
     // entry (not a failure) and advances the arm counter by one, so
     // every attempt has exactly one trace entry.
-    engine.scope = Scope::Pid(owned_pid);
+    engine.inputs.scope = Scope::Pid(owned_pid);
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == view_a)
         .expect("owned view still resident");

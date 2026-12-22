@@ -11,8 +11,8 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -24,8 +24,8 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
         &mut additions,
         &mut pending,
     );
-    assert!(!engine.modules.is_empty());
-    let reconciled = engine.modules[0].clone();
+    assert!(!engine.publish.modules.is_empty());
+    let reconciled = engine.publish.modules[0].clone();
     let object = reconciled.object;
     let so_id = object;
     let plan = plan::build_from_reconciled_modules(&[]);
@@ -50,8 +50,8 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             modules: Vec::new(),
             manifests: vec![manifest.clone()],
             ordinals: Vec::new(),
-            pins: engine.pinned.clone(),
-            facts: engine.capture_facts.clone(),
+            pins: engine.publish.pinned.clone(),
+            facts: engine.publish.capture_facts.clone(),
         },
         FailureMode {
             name: "module without opened identity",
@@ -66,15 +66,15 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             }],
             manifests: Vec::new(),
             ordinals: Vec::new(),
-            pins: engine.pinned.clone(),
-            facts: engine.capture_facts.clone(),
+            pins: engine.publish.pinned.clone(),
+            facts: engine.publish.capture_facts.clone(),
         },
         FailureMode {
             name: "module without stable ID",
             modules: vec![reconciled.clone()],
             manifests: Vec::new(),
             ordinals: Vec::new(),
-            pins: engine.pinned.clone(),
+            pins: engine.publish.pinned.clone(),
             facts: CaptureFacts::default(),
         },
         FailureMode {
@@ -90,8 +90,8 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             }],
             manifests: Vec::new(),
             ordinals: Vec::new(),
-            pins: engine.pinned.clone(),
-            facts: engine.capture_facts.clone(),
+            pins: engine.publish.pinned.clone(),
+            facts: engine.publish.capture_facts.clone(),
         },
         FailureMode {
             name: "entry target without identity",
@@ -109,16 +109,16 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             }],
             manifests: Vec::new(),
             ordinals: Vec::new(),
-            pins: engine.pinned.clone(),
-            facts: engine.capture_facts.clone(),
+            pins: engine.publish.pinned.clone(),
+            facts: engine.publish.capture_facts.clone(),
         },
         FailureMode {
             name: "manifest without pinned identity",
             modules: Vec::new(),
             manifests: vec![manifest],
             ordinals: vec![0],
-            pins: engine.pinned.clone(),
-            facts: engine.capture_facts.clone(),
+            pins: engine.publish.pinned.clone(),
+            facts: engine.publish.capture_facts.clone(),
         },
     ];
     for mode in modes {
@@ -180,8 +180,8 @@ fn merge_preflight_success_implies_identical_merge_results() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -195,18 +195,18 @@ fn merge_preflight_success_implies_identical_merge_results() {
     );
 
     let inputs = (
-        engine.plan.clone(),
-        engine.pinned.clone(),
-        engine.modules.clone(),
-        engine.manifests.clone(),
-        engine.manifest_ordinals.clone(),
-        engine.counters.clone(),
+        engine.publish.plan.clone(),
+        engine.publish.pinned.clone(),
+        engine.publish.modules.clone(),
+        engine.inputs.manifests.clone(),
+        engine.inputs.manifest_ordinals.clone(),
+        engine.publish.counters.clone(),
     );
     engine
-        .capture_facts
+        .publish.capture_facts
         .resolve_merge_inputs(&inputs.0, &inputs.1, &inputs.2, &inputs.3, &inputs.4)
         .expect("the preflight proves real candidate inputs");
-    let mut first = engine.capture_facts.clone();
+    let mut first = engine.publish.capture_facts.clone();
     first
         .merge_current(
             &inputs.0,
@@ -219,7 +219,7 @@ fn merge_preflight_success_implies_identical_merge_results() {
             &BTreeMap::new(),
         )
         .expect("the merge accepts real candidate inputs");
-    let mut second = engine.capture_facts.clone();
+    let mut second = engine.publish.capture_facts.clone();
     second
         .merge_current(
             &inputs.0,

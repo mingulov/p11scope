@@ -50,7 +50,7 @@ impl Engine {
         backend: BackendSelection,
     ) -> Result<Session> {
         self.note_graph_inputs_mutated();
-        self.owned_run_pid = Some(child.pid());
+        self.owned_run.owned_run_pid = Some(child.pid());
         let generation = OwnedPauseGeneration::from_owned_child(child);
         self.start_session_with(policy, Some(generation), Some(child), ring_bytes, backend)
     }
@@ -71,7 +71,8 @@ impl Engine {
         // The initial set is the views retained when arming starts, by ID:
         // servicing discovery between arms (below) can admit and retire
         // views, so positions are re-derived per view instead of walked.
-        let initial_ids: Vec<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let initial_ids: Vec<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         self.getter.begin_arming();
         let views = initial_ids.len() as u64;
         if self.module_only_active() {
@@ -110,11 +111,16 @@ impl Engine {
                     self.initial_arm_counts(views, stale, arms_before, attached),
                 );
             }
-            let Some(position) = self.views.iter().position(|view| view.id() == view_id) else {
+            let Some(position) = self
+                .view_table
+                .views
+                .iter()
+                .position(|view| view.id() == view_id)
+            else {
                 stale = stale.saturating_add(1);
                 continue;
             };
-            if !self.views[position].still_the_same() {
+            if !self.view_table.views[position].still_the_same() {
                 stale = stale.saturating_add(1);
                 continue;
             }
@@ -157,7 +163,7 @@ impl Engine {
             // so ambient churn cannot stretch arming without bound: at
             // the 256-view cap at most 32 batches interleave.
             let work_waiting = session.staged_discovery_len() > 0
-                || !self.pending_discovery_records.is_empty()
+                || !self.intake.pending_discovery_records.is_empty()
                 || !self.refresh_queue.is_empty()
                 || self.loader.scans_pending();
             if work_waiting && !stop_requested() {

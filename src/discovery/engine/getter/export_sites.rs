@@ -24,7 +24,7 @@ impl Engine {
             Some(id) => match self
                 .loader_registry
                 .context(id)
-                .and_then(|context| self.pinned.owned_timing_key(context.spec.loader))
+                .and_then(|context| self.publish.pinned.owned_timing_key(context.spec.loader))
             {
                 Some(key) => (LoaderAggregateKey::Bound(key), true),
                 None => {
@@ -59,7 +59,7 @@ impl Engine {
     /// no pause covers a getter return: calls in that window can be
     /// missed, so the capture always names it.
     pub(crate) fn getter_manifest_active(&self) -> bool {
-        manifests_name_getters(&self.manifests)
+        manifests_name_getters(&self.inputs.manifests)
     }
 
     pub(in crate::discovery::engine) fn process_export_record(
@@ -70,7 +70,7 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         if interface_list_is_truncated(record) {
-            self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+            self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
             self.mark_live_loss(
                 "live interface discovery",
                 "an interface-list invocation exceeded the fixed 16-record producer bound",
@@ -78,7 +78,12 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         self.note_getter_return(pid);
-        let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
+        let Some(position) = self
+            .view_table
+            .views
+            .iter()
+            .position(|view| view.pid() == pid)
+        else {
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),
@@ -102,7 +107,7 @@ impl Engine {
             Refused(&'static str),
         }
         let prep: ExportPrep = {
-            let view = &self.views[position];
+            let view = &self.view_table.views[position];
             (|| -> Result<ExportPrep, LoaderStepError> {
                 let maps = Self::read_maps(view, &mut self.budget).map_err(|error| {
                     classify_loader_step_error(
@@ -118,7 +123,13 @@ impl Engine {
                         error.to_string(),
                     )
                 })?;
-                match lower_export_record(view, &index, &self.hooks, record, &mut self.budget) {
+                match lower_export_record(
+                    view,
+                    &index,
+                    &self.inputs.hooks,
+                    record,
+                    &mut self.budget,
+                ) {
                     Err(error) => Err(classify_loader_step_error(
                         LoaderStep::Scan,
                         LoaderHelper::TargetParse,
@@ -135,9 +146,9 @@ impl Engine {
                         match lower_heap_publication_record(
                             view,
                             &index,
-                            &self.hooks,
+                            &self.inputs.hooks,
                             record,
-                            &self.modules,
+                            &self.publish.modules,
                             &mut self.budget,
                             None,
                         ) {
@@ -218,7 +229,7 @@ impl Engine {
                 .iter()
                 .filter(|name| {
                     !session.capture_policy().is_aggregate()
-                        || self.hooks.abi(name) != Some(HookAbi::Interface)
+                        || self.inputs.hooks.abi(name) != Some(HookAbi::Interface)
                 })
                 .collect();
             if actionable_exports.is_empty() {
@@ -274,10 +285,10 @@ impl Engine {
                 }
             }
             for name in actionable_exports {
-                let Some(abi) = self.hooks.abi(name) else {
+                let Some(abi) = self.inputs.hooks.abi(name) else {
                     continue;
                 };
-                let Some(hook_id) = self.hooks.id(name) else {
+                let Some(hook_id) = self.inputs.hooks.id(name) else {
                     continue;
                 };
                 let fact = snapshot.as_ref().and_then(|snapshot| {
@@ -371,7 +382,11 @@ impl Engine {
             }) {
                 return;
             }
-            let provider = match self.capture_facts.module_id_for_object(pinned, object) {
+            let provider = match self
+                .publish
+                .capture_facts
+                .module_id_for_object(pinned, object)
+            {
                 Ok(provider) => provider,
                 Err(error) => {
                     collected.required_seed_complete = false;
@@ -506,6 +521,7 @@ impl Engine {
                     return LoaderAttachResolution::NoneNoContext;
                 }
                 let deferred = self
+                    .view_table
                     .views
                     .iter()
                     .find(|candidate| candidate.id() == view)
@@ -528,6 +544,7 @@ impl Engine {
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
         let modules: Vec<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
@@ -580,7 +597,7 @@ impl Engine {
             }
         };
         self.note_loader_context_attached(view, LoaderContextGapSubject::Export);
-        let pinned = self.pinned.clone();
+        let pinned = self.publish.pinned.clone();
         let collected =
             self.collect_dynamic_export_work(*context, &modules, &pinned, session, false, &[]);
         let (retire, complete, skipped, attached) = self.attach_export_work(
@@ -612,7 +629,7 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
         closure: &mut PauseClosure,
     ) -> bool {
-        let views: Vec<_> = self.views.iter().map(ProcessView::id).collect();
+        let views: Vec<_> = self.view_table.views.iter().map(ProcessView::id).collect();
         let startup: Vec<_> = views
             .iter()
             .copied()
@@ -629,6 +646,7 @@ impl Engine {
         // mark. Stride-exhausted candidates defer past this attach with
         // their refresh already queued, like an H-1 deferral.
         let candidates: Vec<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| !self.getter.startup_arms_attempted.contains(&view.id()))

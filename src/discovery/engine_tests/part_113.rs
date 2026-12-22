@@ -107,7 +107,7 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     let dir = tempfile::tempdir().unwrap();
@@ -125,7 +125,7 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
     // closes its admission. Its later exit outside the scope cgroup
     // produces no ring record at all, so nothing else drops this PID.
     engine.close_cgroup_admission_at_removal(ProcessViewId(0));
-    engine.views.retain(|view| view.id() != ProcessViewId(0));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(0));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     let closed = engine.cgroup.admitted_cgroup_views[&ProcessViewId(0)]
         .closed_ns
@@ -163,12 +163,12 @@ fn missing_removal_clock_also_drops_short_lived_state() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     let dir = tempfile::tempdir().unwrap();
@@ -184,7 +184,7 @@ fn missing_removal_clock_also_drops_short_lived_state() {
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     let removed = [ProcessViewId(36)].into_iter().collect();
     engine.update_cgroup_admissions_at_removal(&removed, None);
-    engine.views.retain(|view| view.id() != ProcessViewId(36));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(36));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     let reused = exit_mappings_record(pid, admitted + 30);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
@@ -219,7 +219,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let (mut engine, _scope) = engine_over_cgroup_naming(&[pid]);
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     let dir = tempfile::tempdir().unwrap();
@@ -253,7 +253,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     // excludes it; the test view pins the live test process, so it
     // leaves the ledger directly). The PID is reused and the new
     // generation execs, re-seeding both tables.
-    engine.views.retain(|view| view.id() != ProcessViewId(0));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(0));
     engine.dispatch_lifecycle_record(
         &mut session,
         &gap_exe_exec_record(pid, admitted + 30, dev, ino, 7),
@@ -297,7 +297,7 @@ fn pid_target_exec_learns_exe_at_validation_without_prelearn() {
     let mut engine = Engine::empty();
     engine.arm_extensive(true, CapturePolicy::Allowlisted, None);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
     // The test process itself: its image links libc, and no scan ever
     // learned it here — only the validation-time learn may resolve it.
@@ -740,18 +740,18 @@ fn named_pid_race_reports_partial_instead_of_aborting() {
     };
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, None).expect("exited pid gaps, not aborts");
-    assert!(engine.plan.modules.is_empty());
+    assert!(engine.publish.plan.modules.is_empty());
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a provably gone pid is an ordinary end, not a recorded skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.scan_unavailable.is_none(),
+        engine.publish.counters.scan_unavailable.is_none(),
         "the view-open-gone subcase never scans: {:?}",
-        engine.counters.scan_unavailable
+        engine.publish.counters.scan_unavailable
     );
-    let evidence = evidence_verdict(&engine.plan, &engine.pinned, &engine.counters);
+    let evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     assert_eq!(evidence.completeness, "PARTIAL");
     let causes = evidence.gap_classes(false).observation.causes;
     assert!(
@@ -811,18 +811,18 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
     let scope = Scope::Pid(pid);
     let engine =
         Engine::discover(&args, &scope, Some(view)).expect("exited pid gaps at scan, not aborts");
-    assert!(engine.plan.modules.is_empty());
+    assert!(engine.publish.plan.modules.is_empty());
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a provably exited generation is an ordinary end: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.scan_unavailable.is_none(),
+        engine.publish.counters.scan_unavailable.is_none(),
         "the failed scan produced no unavailable outcome: {:?}",
-        engine.counters.scan_unavailable
+        engine.publish.counters.scan_unavailable
     );
-    let evidence = evidence_verdict(&engine.plan, &engine.pinned, &engine.counters);
+    let evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     assert_eq!(evidence.completeness, "PARTIAL");
     let causes = evidence.gap_classes(false).observation.causes;
     assert!(
@@ -872,6 +872,6 @@ fn named_pid_with_live_view_still_discovers() {
     };
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, Some(view)).expect("live pid discovers");
-    assert!(engine.counters.object_skips.is_empty());
+    assert!(engine.publish.counters.object_skips.is_empty());
     child.close();
 }

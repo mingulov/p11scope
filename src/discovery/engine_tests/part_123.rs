@@ -26,7 +26,7 @@ fn learned_staging_invalidates_a_stable_plan() {
     .unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.publish.plan_rebuild_stable = true;
     assert!(engine.discovery_shallow_idle());
     engine.set_learned_rx_for_test(rx);
@@ -48,7 +48,7 @@ fn learned_staging_invalidates_a_stable_plan() {
         .unwrap();
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("seed-provider.so")),
@@ -61,7 +61,7 @@ fn learned_staging_invalidates_a_stable_plan() {
         .unwrap();
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("seed-provider.so")),
@@ -118,7 +118,7 @@ fn learned_replaced_file_at_same_path_stages_fresh() {
     }
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(
@@ -180,7 +180,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
     .unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(
@@ -193,7 +193,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
         "a refused deleted file keeps no loader note"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -258,7 +258,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
     .unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // The unlink lands inside staging, past the entry check and
     // before the pin: exactly the window the entry check cannot see.
     engine.learn.learned_unlink_before_pin_for_test = Some(so.clone());
@@ -275,7 +275,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
         "a refused deleted file keeps no loader note"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -350,7 +350,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
     .unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(
@@ -363,7 +363,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
         "a refused replaced file keeps no loader note"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -389,11 +389,11 @@ fn learned_unavailable_files_a_named_gap() {
     tx.send(crate::fanotify::LearnMsg::Unavailable).unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -413,10 +413,10 @@ fn learned_unavailable_files_a_named_gap() {
     );
     // Other scopes never arm the drain.
     let mut pid_engine = Engine::empty();
-    pid_engine.scope = Scope::Pid(1);
+    pid_engine.inputs.scope = Scope::Pid(1);
     pid_engine.start_file_learning();
     assert!(pid_engine.learn.file_learner.is_none());
-    assert!(pid_engine.counters.object_skips.is_empty());
+    assert!(pid_engine.publish.counters.object_skips.is_empty());
 }
 
 /// File learning never arms for an owned `run`: `start_file_learning`
@@ -427,12 +427,12 @@ fn learned_unavailable_files_a_named_gap() {
 #[test]
 fn start_file_learning_is_noop_for_owned_run_tree() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.start_file_learning();
     assert!(
         engine.learn.file_learner.is_none(),
@@ -443,13 +443,13 @@ fn start_file_learning_is_noop_for_owned_run_tree() {
         "an owned run never opens the learn channel"
     );
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a no-op arming files no gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // A plain user cgroup (no owned run) likewise never arms.
     let mut cgroup_engine = Engine::empty();
-    cgroup_engine.scope = Scope::Cgroup {
+    cgroup_engine.inputs.scope = Scope::Cgroup {
         id: 2,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
@@ -471,12 +471,12 @@ fn start_file_learning_is_noop_for_owned_run_tree() {
 fn loader_exhaustion_names_once_and_watch_still_stages() {
     use crate::discovery::loader::{LoaderContextSpec, MAX_LOADER_CONTEXTS};
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     // Spend all 256 contexts through direct registry commits (pressure
     // precedent): each preflight+prepare mints one lifetime ID.
     let view = ProcessViewId(0);
@@ -524,7 +524,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
 
     wait_sleep_child_settled(sleeper.pid());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
     let mut session = ScriptedSession::default();
     let arms_before = engine.loader.loader_arms;
@@ -546,7 +546,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     sleeper.close();
 
     let exhaustion_rows = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {
@@ -557,7 +557,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     assert_eq!(
         exhaustion_rows, 1,
         "exhaustion names itself once, never twice: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Run-tree learning still stages despite the full registry.
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
@@ -600,22 +600,22 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
         OWNED_CHILD_CONTEXT_RESERVE,
     };
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
     let me = std::process::id();
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 2;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 2;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(sleeper.pid());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), sleeper.pid()).expect("sleeper view opens"));
     let fill = |engine: &mut Engine, count: usize| {
         use crate::discovery::loader::LoaderContextSpec;
@@ -669,13 +669,13 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
         "the child past the line still draws from the reserve"
     );
     // Outside owned runs nobody refuses, however full the registry.
-    engine.owned_run_pid = None;
+    engine.owned_run.owned_run_pid = None;
     assert!(
         engine.loader_reserve_refusal(ProcessViewId(1)).is_none(),
         "an unowned scope draws to capacity"
     );
-    engine.owned_run_pid = Some(me);
-    engine.scope = Scope::Pid(me);
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.inputs.scope = Scope::Pid(me);
     assert!(
         engine.loader_reserve_refusal(ProcessViewId(1)).is_none(),
         "a non-tree scope draws to capacity"
@@ -690,28 +690,28 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
 fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     use crate::discovery::loader::{MAX_LOADER_CONTEXTS, OWNED_CHILD_CONTEXT_RESERVE};
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
     let me = std::process::id();
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 3;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 3;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let first_sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(first_sleeper.pid());
-    engine.views.push(
+    engine.view_table.views.push(
         ProcessView::open(ProcessViewId(1), first_sleeper.pid()).expect("sleeper view opens"),
     );
     let second_sleeper =
         ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(second_sleeper.pid());
-    engine.views.push(
+    engine.view_table.views.push(
         ProcessView::open(ProcessViewId(2), second_sleeper.pid()).expect("sleeper view opens"),
     );
     let mut session = ScriptedSession::default();
@@ -792,7 +792,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     second_sleeper.close();
 
     let exhaustion_rows = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {
@@ -803,7 +803,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     assert_eq!(
         exhaustion_rows, 1,
         "the reserve refusal names itself once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -833,13 +833,13 @@ fn learned_staging_applies_without_a_discovery_batch() {
     .unwrap();
     let _drain_alive = &tx;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(
         !engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("seed-provider.so")),
@@ -849,7 +849,7 @@ fn learned_staging_applies_without_a_discovery_batch() {
     engine.apply_learned_staging(&mut session);
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.contains("seed-provider.so")),
@@ -871,7 +871,7 @@ fn system_kworker_exit_counts_no_descendant_gap() {
     // no host /proc involved.
     let dir = tempfile::tempdir().unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = dir.path().to_path_buf();
+    engine.inputs.proc_root = dir.path().to_path_buf();
     engine.newcomer.known_kernel_threads.insert(4242, 0);
     drain_newcomer_exit(&mut engine, 4242, 200);
     assert_eq!(
@@ -888,7 +888,7 @@ fn system_kworker_exit_counts_no_descendant_gap() {
 fn system_user_exit_still_counts_descendant_gap() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = system_generation_engine();
-    engine.proc_root = dir.path().to_path_buf();
+    engine.inputs.proc_root = dir.path().to_path_buf();
     drain_newcomer_exit(&mut engine, 4343, 200);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 }

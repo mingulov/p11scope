@@ -26,12 +26,13 @@ impl Engine {
         }
         self.note_graph_inputs_mutated();
         let Some(view) = self
+            .view_table
             .views
             .iter()
             .find(|view| view.pid() == child.pid())
             .map(ProcessView::id)
         else {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
             self.mark_partial(
                 "owned initial-set discovery",
                 "the owned child generation was absent after barrier release",
@@ -49,6 +50,7 @@ impl Engine {
         let mut no_terminal_selection_handoffs = TerminalSelectionHandoffs::new();
         if direct_stable && !self.loader_registry.ids_for_view(view).is_empty() {
             if let Some(initial) = self
+                .owned_run
                 .owned_initial_exec
                 .as_mut()
                 .filter(|initial| initial.view == view)
@@ -60,7 +62,7 @@ impl Engine {
                 required_complete: true,
             });
         }
-        self.owned_initial_exec = None;
+        self.owned_run.owned_initial_exec = None;
         if !self.loader_registry.ids_for_view(view).is_empty() {
             let (_, complete) = self.retire_loader_contexts(
                 view,
@@ -78,8 +80,8 @@ impl Engine {
             "the direct executable identity did not revalidate after exec; ordinary live discovery remains the fallback",
         );
         let mut changed = false;
-        for position in 0..self.views.len() {
-            if !self.views[position].still_the_same() {
+        for position in 0..self.view_table.views.len() {
+            if !self.view_table.views[position].still_the_same() {
                 continue;
             }
             changed |= self.arm_loader_or_partial(

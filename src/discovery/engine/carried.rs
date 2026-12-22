@@ -139,7 +139,7 @@ impl Engine {
     /// Fresh live tables the per-module live allowance dropped.
     #[cfg(test)]
     pub(crate) fn merge_live_tables_dropped(&self) -> u64 {
-        self.merge_live_tables_dropped
+        self.losses.merge_live_tables_dropped
     }
 
     /// Union one module and accumulate the per-module caps' counted
@@ -165,14 +165,15 @@ impl Engine {
     pub(super) fn absorb_merge_overflow(&mut self, overflow: MergeOverflow) {
         self.learn.note_tables_dropped(overflow.dropped);
         if overflow.live_dropped > 0 {
-            self.merge_live_tables_dropped = self
+            self.losses.merge_live_tables_dropped = self
+                .losses
                 .merge_live_tables_dropped
                 .saturating_add(overflow.live_dropped);
             self.mark_live_loss(MERGE_LIVE_OVERFLOW_SUBJECT, &merge_live_overflow_reason());
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
                     "p11scope: live table merge dropped {} live tables past the per-module live allowance ({} total)",
-                    overflow.live_dropped, self.merge_live_tables_dropped,
+                    overflow.live_dropped, self.losses.merge_live_tables_dropped,
                 );
             }
         }
@@ -200,7 +201,7 @@ impl Engine {
             && self.newcomer.no_arrivals()
             && self.refresh_queue.is_empty()
             && self.newcomer.none_held_back()
-            && self.views.len() < self.turnover.scan_limit()
+            && self.view_table.views.len() < self.turnover.scan_limit()
             && !self.carried.last_selection_deferred_any
     }
 
@@ -229,6 +230,7 @@ impl Engine {
         // O(1) key first: with no carriers the answer is false without
         // consulting the cache at all.
         if !self
+            .publish
             .modules
             .iter()
             .any(|module| module.scanned.view == Self::CARRIED_VIEW_ID)
@@ -241,10 +243,10 @@ impl Engine {
             marks_empty: self.newcomer.no_arrivals(),
             refresh_empty: self.refresh_queue.is_empty(),
             held_back_empty: self.newcomer.none_held_back(),
-            spare_capacity: self.views.len() < self.turnover.scan_limit(),
+            spare_capacity: self.view_table.views.len() < self.turnover.scan_limit(),
             selection_deferred: self.carried.last_selection_deferred_any,
-            modules_len: self.modules.len(),
-            views_len: self.views.len(),
+            modules_len: self.publish.modules.len(),
+            views_len: self.view_table.views.len(),
         };
         if let Some(cached) = self.carried.carried_drop_cache
             && cached.walk_complete == key.walk_complete
@@ -272,9 +274,11 @@ impl Engine {
                 .carried_drop_computations_for_test
                 .saturating_add(1);
         }
-        let live: BTreeSet<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
+        let live: BTreeSet<ProcessViewId> =
+            self.view_table.views.iter().map(ProcessView::id).collect();
         let mut live_by_object: BTreeMap<PinnedObjectId, Vec<&ScannedModule>> = BTreeMap::new();
         for module in self
+            .publish
             .modules
             .iter()
             .filter(|module| live.contains(&module.scanned.view))
@@ -286,6 +290,7 @@ impl Engine {
         }
         let absence_proven = self.carried_absence_proven();
         let verdict = self
+            .publish
             .modules
             .iter()
             .filter(|module| module.scanned.view == Self::CARRIED_VIEW_ID)
@@ -353,6 +358,7 @@ impl Engine {
                 .map(|binding| binding.object),
         );
         let manifest_referenced: BTreeSet<PinnedObjectId> = self
+            .publish
             .counters
             .manifest_fallbacks
             .iter()

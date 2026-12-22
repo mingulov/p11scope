@@ -31,7 +31,7 @@ impl Engine {
             // among them stays pending until its retry settles it (F1).
             if self.scheduler.tick_expired(tick_now()) {
                 for id in &ordered[index..] {
-                    if let Some(view) = self.views.iter().find(|view| view.id() == *id) {
+                    if let Some(view) = self.view_table.views.iter().find(|view| view.id() == *id) {
                         deferred_pids.insert(view.pid());
                     }
                 }
@@ -40,7 +40,7 @@ impl Engine {
                     reason: "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
                         .into(),
                 };
-                let views = &self.views;
+                let views = &self.view_table.views;
                 let deferred = ordered[index..]
                     .iter()
                     .map(|id| {
@@ -60,7 +60,12 @@ impl Engine {
                 skipped.push(record);
                 break;
             }
-            let Some(position) = self.views.iter().position(|view| view.id() == *view_id) else {
+            let Some(position) = self
+                .view_table
+                .views
+                .iter()
+                .position(|view| view.id() == *view_id)
+            else {
                 // A refresh set can name a view retired after the set was
                 // built (stale loader context): skip it and disclose PARTIAL
                 // instead of aborting the whole capture.
@@ -74,15 +79,15 @@ impl Engine {
             };
             self.scheduler.note_retained_view_attempt(view_id.0);
             let broad_admit = self.selection.broad_admit();
-            let cancel = self.cancel_flag.as_deref();
+            let cancel = self.inputs.cancel_flag.as_deref();
             // The scan takes this mark on entry (see the initial scan).
-            let held_pid = self.views[position].pid();
+            let held_pid = self.view_table.views[position].pid();
             self.budget
                 .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
             let (scan_result, counters) = Self::scan_retained_view(
-                &self.views[position],
-                &self.module_hints,
-                &self.hooks,
+                &self.view_table.views[position],
+                &self.inputs.module_hints,
+                &self.inputs.hooks,
                 &mut self.budget,
                 broad_admit,
                 &mut self.stage_timings,
@@ -92,7 +97,7 @@ impl Engine {
                 Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             );
             // 6.14 Option B: learn the refreshed generation's executable.
-            elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
+            elf_needed::learn_view_exe(&mut self.extensive, &self.view_table.views[position]);
             self.turnover.note_deep_scan();
             // A budget wait drops this view's rescan before it commits:
             // its pins stay retained, the refresh pends with its counted
@@ -116,7 +121,7 @@ impl Engine {
                 Ok((modules, pins, complete)) => {
                     if waited_for_handles {
                         drop(pins);
-                        let pid = self.views[position].pid();
+                        let pid = self.view_table.views[position].pid();
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         self.file_handles_wait_gap();
                         // Deliberately `continue`, where the loader
@@ -148,13 +153,13 @@ impl Engine {
                         let mut owed_tail: Vec<Skipped> = skipped.drain(skips_before..).collect();
                         Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);
                         skipped.extend(owed_tail);
-                        let pid = self.views[position].pid();
+                        let pid = self.view_table.views[position].pid();
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         deferred_pids.insert(pid);
                     }
                     self.note_scan_observed(
                         *view_id,
-                        self.views[position].view_admission(),
+                        self.view_table.views[position].view_admission(),
                         &modules,
                     );
                     // The deferred rescan ran: that exact view allocation
@@ -162,18 +167,18 @@ impl Engine {
                     // because the group was already ending did not see
                     // what the deferral postponed, so like a departed
                     // view it folds into the unsettled flag instead.
-                    let admission = self.views[position].view_admission();
+                    let admission = self.view_table.views[position].view_admission();
                     self.tick
                         .settle_quantum_deferral(*view_id, &admission, hollow_ending_scan);
                     scans.push((*view_id, modules, pins));
                 }
                 Err(error) => {
-                    let pid = self.views[position].pid();
+                    let pid = self.view_table.views[position].pid();
                     // A zombie is an exited generation even when the pin fell
                     // back to /proc identity: silent like a reaped exit
                     // instead of an unreadable-member skip.
                     let gone = process::scan_failure_gone(
-                        self.views[position].original_exited() == Ok(true),
+                        self.view_table.views[position].original_exited() == Ok(true),
                         pid,
                     );
                     failed_pids.insert(pid);
@@ -182,7 +187,7 @@ impl Engine {
                         pid,
                         gone,
                         &detail,
-                        &mut self.counters.noise,
+                        &mut self.publish.counters.noise,
                     ));
                 }
             }
@@ -200,7 +205,7 @@ impl Engine {
     /// admission-ledger entries are the one exception: they close at
     /// eviction like any other removal.
     pub(in crate::discovery::engine) fn exploratory_evictable(&self, id: ProcessViewId) -> bool {
-        let Some(view) = self.views.iter().find(|view| view.id() == id) else {
+        let Some(view) = self.view_table.views.iter().find(|view| view.id() == id) else {
             return false;
         };
         if !view.still_the_same() {
@@ -215,18 +220,24 @@ impl Engine {
         if self.getter.holds_context(id) {
             return false;
         }
-        if self.modules.iter().any(|module| module.scanned.view == id) {
+        if self
+            .publish
+            .modules
+            .iter()
+            .any(|module| module.scanned.view == id)
+        {
             return false;
         }
         if !self.loader_registry.ids_for_view(id).is_empty() {
             return false;
         }
-        if self.pinned.view_claims(id).is_some_and(|claims| {
+        if self.publish.pinned.view_claims(id).is_some_and(|claims| {
             !(claims.tables.is_empty() && claims.targets.is_empty() && claims.pins.is_empty())
         }) {
             return false;
         }
         if self
+            .view_table
             .scan_inputs
             .get(&id)
             .is_some_and(|input| !input.modules.is_empty())
@@ -247,6 +258,7 @@ impl Engine {
         }
         let pid = view.pid();
         if self
+            .intake
             .pending_discovery_records
             .iter()
             .any(|queued| (queued.record.pid_tgid >> 32) as u32 == pid)
@@ -285,6 +297,7 @@ impl Engine {
     /// whole unscanned set forward instead of churning one subset.
     pub(in crate::discovery::engine) fn exploratory_evictable_views(&self) -> Vec<ProcessViewId> {
         let mut victims: Vec<(u32, ProcessViewId)> = self
+            .view_table
             .views
             .iter()
             .filter(|view| self.exploratory_evictable(view.id()))
@@ -319,7 +332,7 @@ impl Engine {
         // pass check: rationing while newcomers are unserved, not overflow.
         // Unenumerated queue entries (stale or foreign EXECs) never block
         // polls; only members of this enumeration do.
-        let known: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
+        let known: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
         if pids
             .iter()
             .any(|pid| self.refresh_queue.contains_key(pid) && !known.contains(pid))
@@ -336,6 +349,7 @@ impl Engine {
                 continue;
             }
             let retained_exploratory = self
+                .view_table
                 .views
                 .iter()
                 .any(|view| view.pid() == pid && self.exploratory_evictable(view.id()));
@@ -382,6 +396,7 @@ impl Engine {
         let mut gained = false;
         for (view, modules, _) in scans {
             let Some(pid) = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == *view)
@@ -398,6 +413,7 @@ impl Engine {
         }
         for view in removed {
             if let Some(pid) = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == *view)
@@ -409,7 +425,7 @@ impl Engine {
         if gained {
             self.mark_live_loss("live discovery rotation", POLLED_PROVIDER_LOSS);
         }
-        let retained: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
+        let retained: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
         self.turnover.retain_polls(&retained);
     }
 
@@ -444,6 +460,7 @@ impl Engine {
                 .iter()
                 .map(|id| {
                     let pid = self
+                        .view_table
                         .views
                         .iter()
                         .find(|view| view.id() == *id)
@@ -456,7 +473,7 @@ impl Engine {
             }
         }
         for id in &victims {
-            if let Some(view) = self.views.iter().find(|view| view.id() == *id) {
+            if let Some(view) = self.view_table.views.iter().find(|view| view.id() == *id) {
                 self.scheduler.note_evicted(view.pid());
             }
         }
@@ -468,8 +485,10 @@ impl Engine {
             let proof = self
                 .retirement_proof_for(*id)
                 .unwrap_or(RetirementProof::OperatorRemoval);
-            self.pinned.retire_view_only_if_proven_gone(*id, proof);
-            self.scan_inputs.remove(id);
+            self.publish
+                .pinned
+                .retire_view_only_if_proven_gone(*id, proof);
+            self.view_table.scan_inputs.remove(id);
         }
         self.getter.drop_contexts(&victims);
         // Settle at the last moment before the drop (views and their
@@ -477,7 +496,9 @@ impl Engine {
         // disturbs them): a pending leader-exit assessment can only be
         // answered from the retiring view's own pidfd.
         self.settle_leader_exits_at_removal(victims.iter().copied());
-        self.views.retain(|view| !victims.contains(&view.id()));
+        self.view_table
+            .views
+            .retain(|view| !victims.contains(&view.id()));
         for id in &victims {
             self.release_view_id(*id);
         }
@@ -509,7 +530,7 @@ impl Engine {
             .get(&selected)
             .and_then(|request| request.owner);
         self.exploratory_evictable_views().into_iter().find(|id| {
-            let Some(view) = self.views.iter().find(|view| view.id() == *id) else {
+            let Some(view) = self.view_table.views.iter().find(|view| view.id() == *id) else {
                 return false;
             };
             if view.pid() == selected || Some(*id) == owner {
@@ -550,7 +571,12 @@ impl Engine {
         &mut self,
         pids: &[u32],
     ) -> (BTreeSet<u32>, bool) {
-        let known: BTreeSet<u32> = self.views.iter().map(|view| view.pid()).collect();
+        let known: BTreeSet<u32> = self
+            .view_table
+            .views
+            .iter()
+            .map(|view| view.pid())
+            .collect();
         let enumerated: BTreeSet<u32> = pids.iter().copied().collect();
         let pending: BTreeSet<u32> = enumerated
             .iter()
@@ -560,7 +586,7 @@ impl Engine {
         let mut desired = known.clone();
         desired.extend(pending.iter().copied());
         let max_scan_pids = self.turnover.scan_limit();
-        let subject = scope_label(&self.scope);
+        let subject = scope_label(&self.inputs.scope);
         match self.scheduler.begin_over_cap_pass() {
             InventoryCadence::Ordinary => {
                 // Cooling pids sit out the rotation window (queued refresh
@@ -583,7 +609,7 @@ impl Engine {
                     .collect();
                 // Retired-but-held IDs admit nothing, so they are not free.
                 let free_slots = max_scan_pids
-                    .saturating_sub(self.views.len())
+                    .saturating_sub(self.view_table.views.len())
                     .saturating_sub(self.held_view_id_count());
                 let window = DiscoveryScheduler::rotation_window(pids, &exclude, free_slots);
                 desired.extend(window.iter().copied());
@@ -614,7 +640,7 @@ impl Engine {
                 // outside reconciliation still displace nothing. Retired-
                 // but-held IDs admit nothing, so they are not free.
                 let free_slots = max_scan_pids
-                    .saturating_sub(self.views.len())
+                    .saturating_sub(self.view_table.views.len())
                     .saturating_sub(self.held_view_id_count());
                 let evictable = self.exploratory_evictable_views();
                 let evict_budget = evictable.len().min(self.scheduler.max_evictions_per_pass());
@@ -653,7 +679,8 @@ impl Engine {
                 let victim_pids: BTreeSet<u32> = victims
                     .iter()
                     .filter_map(|id| {
-                        self.views
+                        self.view_table
+                            .views
                             .iter()
                             .find(|view| view.id() == *id)
                             .map(|view| view.pid())
@@ -724,6 +751,7 @@ impl Engine {
             }
             if known.contains(&pid)
                 && self
+                    .view_table
                     .views
                     .iter()
                     .filter(|view| view.pid() == pid)
@@ -763,7 +791,7 @@ impl Engine {
             } else {
                 skip_dedup::ReconTail::Plain
             };
-            let subject = scope_label(&self.scope);
+            let subject = scope_label(&self.inputs.scope);
             self.mark_deferral(
                 &subject,
                 skip_dedup::DeferralReason::Reconciliation {
@@ -845,15 +873,15 @@ impl Engine {
         // `ProvedEntry`s in a dropped-at-return scratch that builds no
         // entries and inserts no rows. Modules and completeness still
         // flow for the provider-freedom verdict below.
-        let cancel = self.cancel_flag.as_deref();
+        let cancel = self.inputs.cancel_flag.as_deref();
         // The scan takes this mark on entry (see the initial scan).
         let held_pid = view.pid();
         self.budget
             .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
         let (scan_result, counters) = Self::scan_retained_view(
             &view,
-            &self.module_hints,
-            &self.hooks,
+            &self.inputs.module_hints,
+            &self.inputs.hooks,
             &mut self.budget,
             broad_admit,
             &mut self.stage_timings,
@@ -922,7 +950,7 @@ impl Engine {
     /// the count the carved-out `--cgroup` empty line names. Read at the
     /// empty-plan site only — later ticks admit and retire views.
     pub(crate) fn scanned_view_count(&self) -> usize {
-        self.views.len()
+        self.view_table.views.len()
     }
 
     /// Deep-scan executions driven by discovery and inventory (the E06
@@ -942,11 +970,15 @@ impl Engine {
     /// `rebuild_discovered` uses.
     pub(crate) fn scan_reconciled_snapshot(&self) -> (Vec<ReconciledModule>, PinnedObjects) {
         let mut scan_modules = Vec::new();
-        for input in self.scan_inputs.values() {
+        for input in self.view_table.scan_inputs.values() {
             scan_modules.extend(input.modules.clone());
         }
-        let (mut pinned, _aggregation_skips) =
-            PinnedObjects::aggregate_views(self.scan_inputs.values().map(|input| &input.pins));
+        let (mut pinned, _aggregation_skips) = PinnedObjects::aggregate_views(
+            self.view_table
+                .scan_inputs
+                .values()
+                .map(|input| &input.pins),
+        );
         let _ = canonicalize_scanned_overlays(&mut pinned);
         let (modules, _binding_skips) = bind_scanned_modules(&scan_modules, &mut pinned);
         (modules, pinned)

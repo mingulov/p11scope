@@ -4,7 +4,7 @@ fn selection_unknown_result_flags_remain_factual_without_authority() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
@@ -22,7 +22,7 @@ fn selection_unknown_result_flags_remain_factual_without_authority() {
         DiscoveryRecordOutcome::applied(false, true)
     );
     assert_eq!(
-        engine.capture_facts.history.selections[0]
+        engine.publish.capture_facts.history.selections[0]
             .result
             .as_ref()
             .unwrap()
@@ -31,14 +31,14 @@ fn selection_unknown_result_flags_remain_factual_without_authority() {
     );
     assert!(engine.selection.selection_claims.is_empty());
     assert!(engine.selection.selection_tables.is_empty());
-    assert!(!engine.capture_facts.history.selection_truncated);
+    assert!(!engine.publish.capture_facts.history.selection_truncated);
 }
 
 #[test]
 fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
-    let pid = engine.views[0].pid();
-    let provider = engine.pinned.summary(binding.object).unwrap().key;
+    let pid = engine.view_table.views[0].pid();
+    let provider = engine.publish.pinned.summary(binding.object).unwrap().key;
     let maps = parse_maps(&std::fs::read(format!("/proc/{pid}/maps")).unwrap()).unwrap();
     let map_index = MapIndex::new(&maps).expect("the target maps snapshot is valid");
     let address = maps
@@ -50,7 +50,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         Resolved::File { file_offset, .. } => file_offset,
         _ => unreachable!(),
     };
-    engine.modules[0].scanned.tables.push(ScannedTable {
+    engine.publish.modules[0].scanned.tables.push(ScannedTable {
         version: (3, 0),
         walk: "full",
         entries: Vec::new(),
@@ -62,9 +62,9 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         manifest_supported: false,
         extension_impossible: false,
     });
-    engine.modules[0].entry_objects.push(Vec::new());
-    engine.modules[0].forward_verified.push(Vec::new());
-    engine.modules[0].scanned.interfaces.extend([
+    engine.publish.modules[0].entry_objects.push(Vec::new());
+    engine.publish.modules[0].forward_verified.push(Vec::new());
+    engine.publish.modules[0].scanned.interfaces.extend([
         ScannedInterface {
             index: 0,
             name_class: "exact_standard",
@@ -83,7 +83,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         },
     ]);
     engine.publish_current_capture_facts().unwrap();
-    let before_plan = engine.plan.clone();
+    let before_plan = engine.publish.plan.clone();
 
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
@@ -105,7 +105,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         DiscoveryRecordOutcome::applied(false, true)
     );
 
-    let tuple = engine.capture_facts.history.selections.last().unwrap();
+    let tuple = engine.publish.capture_facts.history.selections.last().unwrap();
     assert_eq!(tuple.inventory_matches.len(), 3);
     assert_eq!(
         tuple
@@ -123,7 +123,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
             .all(|matched| matched.version_agrees)
     );
     let provider_module = tuple.module;
-    assert_eq!(engine.plan, before_plan);
+    assert_eq!(engine.publish.plan, before_plan);
 
     record.name_class = DISCOVERY_NAME_UNREADABLE;
     engine.process_selection_record(&QueuedDiscoveryRecord {
@@ -132,7 +132,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         terminal_exports: Vec::new(),
     });
     assert!(
-        engine.capture_facts.history.selections[1]
+        engine.publish.capture_facts.history.selections[1]
             .inventory_matches
             .iter()
             .all(|matched| !matched.name_agrees),
@@ -140,7 +140,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
     );
 
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
-    let losses = engine.capture_facts.history.losses.len();
+    let losses = engine.publish.capture_facts.history.losses.len();
     record.table_ptr = maps
         .iter()
         .find(|mapping| ObjectKey::of(mapping) != provider)
@@ -151,7 +151,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         terminal_owner: None,
         terminal_exports: Vec::new(),
     });
-    let foreign = engine.capture_facts.history.selections.last().unwrap();
+    let foreign = engine.publish.capture_facts.history.selections.last().unwrap();
     assert_eq!(
         foreign.module, provider_module,
         "the hook owner stays the provider"
@@ -160,16 +160,16 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         foreign.inventory_matches.is_empty(),
         "a returned pointer in another object never becomes an inventory match"
     );
-    assert_eq!(engine.capture_facts.history.losses.len(), losses + 1);
+    assert_eq!(engine.publish.capture_facts.history.losses.len(), losses + 1);
     assert!(
-        engine.capture_facts.history.losses.values().any(|loss| {
+        engine.publish.capture_facts.history.losses.values().any(|loss| {
             loss.reason == "a successful selection result matched no inventory table"
         })
     );
 
     record.table_ptr = address;
     let original_key = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_inventory
         .keys()
@@ -177,7 +177,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         .unwrap()
         .clone();
     let surfaces = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_inventory
         .remove(&original_key)
@@ -185,7 +185,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
     let mut wrong_offset = original_key;
     wrong_offset.file_offset = wrong_offset.file_offset.saturating_add(1);
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selection_inventory
         .insert(wrong_offset, surfaces);
@@ -195,7 +195,7 @@ fn c_get_interface_selection_exact_match_keeps_inventory_aliases() {
         terminal_exports: Vec::new(),
     });
     let unmatched = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .selections
         .iter()
@@ -323,7 +323,7 @@ fn terminal_selection_success_survives_view_loss_as_unmatched_fact() {
         .unwrap()
         .retired = true;
     engine.loader_registry.tombstone(binding.context).unwrap();
-    engine.views.clear();
+    engine.view_table.views.clear();
     let identity = DynamicExportIdentity {
         object: binding.object,
         file_offset: binding.file_offset,
@@ -344,10 +344,10 @@ fn terminal_selection_success_survives_view_loss_as_unmatched_fact() {
             .process_selection_record(&tagged_by_authority(binding.context, &[identity], record,)),
         DiscoveryRecordOutcome::applied(false, true)
     );
-    let tuple = engine.capture_facts.history.selections.last().unwrap();
+    let tuple = engine.publish.capture_facts.history.selections.last().unwrap();
     assert!(tuple.result.is_some());
     assert!(tuple.inventory_matches.is_empty());
-    assert!(engine.capture_facts.history.losses.values().any(|loss| {
+    assert!(engine.publish.capture_facts.history.losses.values().any(|loss| {
         loss.reason == "a terminal selection result had no stable live table assessment"
     }));
     assert!(engine.selection.selection_claims.is_empty());
@@ -387,7 +387,7 @@ fn selection_occurrences_keep_canonical_null_and_alias_ordinals() {
     engine.record_selection_occurrences(plan::ModuleId(7), provider, &table);
 
     let occurrences: Vec<_> = engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .decoded
         .iter()
@@ -422,7 +422,7 @@ fn selection_occurrences_keep_canonical_null_and_alias_ordinals() {
 #[test]
 fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
-    let provider = engine.pinned.owned_timing_key(binding.object).unwrap();
+    let provider = engine.publish.pinned.owned_timing_key(binding.object).unwrap();
     let result = SelectionRequest {
         name: SelectionNameClass::ExactStandard,
         version: SelectionVersionClass::V3_0,
@@ -464,13 +464,13 @@ fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
     );
     assert!(engine.selection.selection_claims.is_empty());
     assert_eq!(engine.selection.selection_tables, tables);
-    assert!(engine.capture_facts.history.selection_truncated);
+    assert!(engine.publish.capture_facts.history.selection_truncated);
 }
 
 #[test]
 fn selection_table_partial_attach_rolls_back_the_successful_prefix() {
     let (_fixture, mut engine, mut session, binding) = attached_selection_route();
-    let provider = engine.pinned.owned_timing_key(binding.object).unwrap();
+    let provider = engine.publish.pinned.owned_timing_key(binding.object).unwrap();
     let table = selection_only_table(
         &engine,
         binding,
@@ -487,7 +487,7 @@ fn selection_table_partial_attach_rolls_back_the_successful_prefix() {
         .propose_selection_claim(&binding, provider, &table, &result)
         .unwrap();
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -495,7 +495,7 @@ fn selection_table_partial_attach_rolls_back_the_successful_prefix() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -519,11 +519,11 @@ fn selection_table_partial_attach_rolls_back_the_successful_prefix() {
     assert!(engine.selection.selection_tables.is_empty());
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| matches!(slot.file_offset, 0x100 | 0x108))
-            .all(|slot| !engine.plan.is_active(slot.index))
+            .all(|slot| !engine.publish.plan.is_active(slot.index))
     );
     assert_eq!(session.attached_slots.last(), Some(&2));
     assert_eq!(
@@ -555,13 +555,13 @@ fn selection_candidate_preflight_refusal_keeps_claims_and_latch_unchanged() {
     let (claims, tables, pending) = engine
         .propose_selection_claim(
             &binding,
-            engine.pinned.owned_timing_key(binding.object).unwrap(),
+            engine.publish.pinned.owned_timing_key(binding.object).unwrap(),
             &table,
             &result,
         )
         .unwrap();
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -569,7 +569,7 @@ fn selection_candidate_preflight_refusal_keeps_claims_and_latch_unchanged() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -578,7 +578,7 @@ fn selection_candidate_preflight_refusal_keeps_claims_and_latch_unchanged() {
             &BTreeSet::new(),
         )
         .unwrap();
-    let before_plan = engine.plan.clone();
+    let before_plan = engine.publish.plan.clone();
     let mut session = ScriptedSession::refusing_preflight();
 
     let outcome = engine
@@ -586,7 +586,7 @@ fn selection_candidate_preflight_refusal_keeps_claims_and_latch_unchanged() {
         .unwrap();
 
     assert!(!outcome.selection_authorized);
-    assert_eq!(engine.plan, before_plan);
+    assert_eq!(engine.publish.plan, before_plan);
     assert!(engine.selection.selection_claims.is_empty());
     assert!(engine.selection.selection_tables.is_empty());
     assert!(session.attached_slots.is_empty());
@@ -607,7 +607,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
         version: SelectionVersionClass::V3_0,
         flags: 0,
     };
-    let provider = engine.pinned.owned_timing_key(binding.object).unwrap();
+    let provider = engine.publish.pinned.owned_timing_key(binding.object).unwrap();
     let (_, latched, _) = engine
         .propose_selection_claim(&binding, provider.clone(), &table, &result)
         .unwrap();
@@ -616,7 +616,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
         .propose_selection_claim(&binding, provider, &table, &result)
         .unwrap();
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -624,7 +624,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -633,7 +633,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
             &BTreeSet::new(),
         )
         .unwrap();
-    let mut session = ScriptedSession::losing_generation_at_attach(engine.views[0].pid());
+    let mut session = ScriptedSession::losing_generation_at_attach(engine.view_table.views[0].pid());
 
     let outcome = engine
         .apply_candidate(&mut session, candidate, &mut true, false, &[])
@@ -647,7 +647,7 @@ fn selection_rollback_does_not_restore_a_latch_after_generation_loss() {
 #[test]
 fn selection_inventory_keys_are_canonical_bounded_and_pruned() {
     let (_fixture, engine, _session, binding) = attached_selection_route();
-    let provider = engine.pinned.owned_timing_key(binding.object).unwrap();
+    let provider = engine.publish.pinned.owned_timing_key(binding.object).unwrap();
     let base = |table_file_offset, name, flags| InventorySurfaceBase {
         provider: provider.clone(),
         table_file_offset,
@@ -818,8 +818,8 @@ fn selection_assessment_rejects_remap_view_loss_and_pin_change() {
 #[test]
 fn initial_export_generation_loss_queues_retirement_before_readiness() {
     let (_fixture, mut engine, mut session) = initial_export_route();
-    let view = engine.views[0].id();
-    session.lose_generation_at_dynamic_attach(engine.views[0].pid());
+    let view = engine.view_table.views[0].id();
+    session.lose_generation_at_dynamic_attach(engine.view_table.views[0].pid());
     let mut additions_allowed = true;
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);

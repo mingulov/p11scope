@@ -24,7 +24,7 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -35,10 +35,10 @@ fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
     // Later live catch-up still succeeds (force consumed).
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -115,7 +115,7 @@ fn loader_candidate_internal_failure_stays_typed_fatal_with_site() {
 #[test]
 fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 7,
         object_skips: vec![Skipped {
@@ -144,21 +144,21 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     // Kept: the partial scan's telemetry and rows are recorded.
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(7),
         "partial scan telemetry is merged, never dropped"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery" && skip.reason == "test partial skip row"
         }),
         "partial skip rows are filed: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Rest: exactly one catch-up gap.
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -175,10 +175,10 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -198,7 +198,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
             context: peer_context,
         });
     let gaps_before = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -219,7 +219,7 @@ fn loader_catchup_scan_error_keeps_partial_rows_and_gaps_rest() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
@@ -359,7 +359,7 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -378,10 +378,10 @@ fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -429,7 +429,7 @@ fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
             Some("open /proc/42/exe: Too many open files (os error 24)");
     }
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 5,
         object_skips: vec![Skipped {
@@ -460,20 +460,20 @@ fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
     // bare fatal reaches the caller — exactly once, with nothing left
     // for later work to overwrite or strand.
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(5),
         "sealed telemetry keeps the partial scan"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "fatal seal marker row" })
             .count(),
         1,
         "sealed rows keep the partial scan exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -486,7 +486,7 @@ fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
 fn loader_silent_discard_files_nothing() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let pid = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == key.view)
         .expect("key view")
@@ -517,7 +517,7 @@ fn loader_silent_discard_files_nothing() {
     assert!(outcome.required_complete());
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason == "stale victim marker row" }),
@@ -532,7 +532,7 @@ fn loader_silent_discard_files_nothing() {
 fn loader_authority_pins_fstat_failure_is_typed_fatal() {
     let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -560,7 +560,7 @@ fn loader_authority_pins_fstat_failure_is_typed_fatal() {
 fn loader_authority_snapshot_failure_is_typed_fatal() {
     let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -588,7 +588,7 @@ fn loader_authority_snapshot_failure_is_typed_fatal() {
 fn loader_authority_tombstoned_context_proves_named_mismatch() {
     let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -633,7 +633,7 @@ fn loader_arm_authority_gap_files_despite_spent_budget() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -645,7 +645,7 @@ fn loader_arm_authority_gap_files_despite_spent_budget() {
             .count(),
         1,
         "the named authority gap is filed exactly once (exact subject and template): {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -732,7 +732,7 @@ fn lift_dispatch_outcome_preserves_typed_fatal_as_outer() {
 fn loader_authority_changed_generation_mismatches_via_production_pin() {
     let (mut fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -752,12 +752,12 @@ fn loader_authority_changed_generation_mismatches_via_production_pin() {
 fn loader_authority_unproven_generation_fails_per_process() {
     let (mut fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
-    let pid = engine.views[position].pid();
-    engine.views[position] = crate::process::start_time_pinned_process_view_for_test(key.view, pid)
+    let pid = engine.view_table.views[position].pid();
+    engine.view_table.views[position] = crate::process::start_time_pinned_process_view_for_test(key.view, pid)
         .expect("fallback view over the live child");
     fixture.child.kill().unwrap();
     let _ = fixture.child.wait();
@@ -783,7 +783,7 @@ fn loader_authority_unproven_generation_fails_per_process() {
 fn loader_authority_missing_loader_pin_fails_per_process() {
     let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -793,7 +793,7 @@ fn loader_authority_missing_loader_pin_fails_per_process() {
         .expect("armed context")
         .spec
         .loader;
-    engine.pinned.remove_pin_for_test(loader);
+    engine.publish.pinned.remove_pin_for_test(loader);
     match engine.loader_arm_scan_authority(position, key) {
         AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
             assert_eq!(gap.step(), LoaderStep::Pin);

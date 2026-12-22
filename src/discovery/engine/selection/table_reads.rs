@@ -371,6 +371,7 @@ impl Engine {
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
         let Some(pid) = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
@@ -392,7 +393,7 @@ impl Engine {
                 complete = false;
                 skipped = true;
                 skipped_hooks.insert(BlockedHookIdentity::of(
-                    &self.pinned,
+                    &self.publish.pinned,
                     work.object,
                     work.file_offset,
                 ));
@@ -405,7 +406,8 @@ impl Engine {
             let attach_dynamic_export_start = crate::attach::monotonic_ns();
             let attach = generation_checked_mutation(
                 || {
-                    self.views
+                    self.view_table
+                        .views
                         .iter()
                         .find(|candidate| candidate.id() == view)
                         .is_some_and(ProcessView::still_the_same)
@@ -417,7 +419,7 @@ impl Engine {
                         (work.object, work.file_offset),
                         work.cookie,
                         work.abi,
-                        &self.pinned,
+                        &self.publish.pinned,
                     )
                 },
             );

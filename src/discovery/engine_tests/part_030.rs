@@ -23,10 +23,10 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
@@ -60,12 +60,12 @@ fn module_only_owned_prearm_never_arms_loader() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
-    engine.module_only = vec![fixture._dir.path().join("seed-provider.so")];
+    engine.inputs.module_only = vec![fixture._dir.path().join("seed-provider.so")];
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;
     let outcome = engine
@@ -89,12 +89,12 @@ fn module_only_owned_prearm_never_arms_loader() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "owned initial-set discovery"),
         "skipped by mode, not a partial gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 /// Module-only revalidation is a no-op: no initial-set fallback runs,
@@ -114,12 +114,12 @@ fn module_only_owned_revalidate_never_falls_back() {
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
-    engine.module_only = vec![fixture._dir.path().join("seed-provider.so")];
+    engine.inputs.module_only = vec![fixture._dir.path().join("seed-provider.so")];
     let mut session = ScriptedSession::default();
     let outcome = engine
         .revalidate_owned_session_with(&child, &mut session, &mut Engine::collect_discovery_records)
@@ -127,12 +127,12 @@ fn module_only_owned_revalidate_never_falls_back() {
     assert!(!outcome.changed && outcome.required_complete);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "owned initial-set discovery"),
         "no fallback gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 #[test]
@@ -142,9 +142,9 @@ fn engine_retains_pid_reports_live_views_only() {
         !engine.retains_pid(std::process::id()),
         "an empty engine retains nothing"
     );
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
     assert!(
         engine.retains_pid(std::process::id()),
@@ -155,7 +155,7 @@ fn engine_retains_pid_reports_live_views_only() {
     wait_sleep_child_settled(sleeper.pid());
     let stale_pid = sleeper.pid();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), stale_pid).expect("sleeper view opens"));
     assert!(engine.retains_pid(stale_pid), "a live view retains its pid");
     sleeper.close();
@@ -171,9 +171,9 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
         engine.pid_target_pin(std::process::id()).is_none(),
         "an empty engine holds no pin"
     );
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
     let pin = engine
         .pid_target_pin(std::process::id())
@@ -181,7 +181,7 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
     assert_eq!(pin.pid(), std::process::id());
     assert!(pin.still_the_same(), "the live pin brackets its own view");
     assert!(
-        std::sync::Arc::ptr_eq(&pin, engine.views[0].retained_pin_arc()),
+        std::sync::Arc::ptr_eq(&pin, engine.view_table.views[0].retained_pin_arc()),
         "the accessor shares the view allocation, never a reopen"
     );
     assert!(engine.pid_target_pin(u32::MAX).is_none(), "no view, no pin");
@@ -189,35 +189,35 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
 #[test]
 fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
     let mut sleeper = SettledChild::spawn();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), sleeper.id()).expect("sleeper view opens"));
     // Provider-free under a generation-admitting scope: both gate.
     assert!(engine.loader_arming_gated(ProcessViewId(0)));
     assert!(engine.loader_arming_gated(ProcessViewId(1)));
     // Owned run tree (E1): every member arms so short-lived
     // descendants catch first use, not just the named child.
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     assert!(!engine.loader_arming_gated(ProcessViewId(0)));
     assert!(!engine.loader_arming_gated(ProcessViewId(1)));
     // Scopes the run does not own keep exploration: the same
     // provider-free members gate once ownership clears.
-    engine.owned_run_pid = None;
+    engine.owned_run.owned_run_pid = None;
     assert!(engine.loader_arming_gated(ProcessViewId(0)));
     assert!(engine.loader_arming_gated(ProcessViewId(1)));
     // Exact-PID scope never gates (base behavior, unaffected).
-    engine.scope = Scope::Pid(1);
-    engine.owned_run_pid = None;
+    engine.inputs.scope = Scope::Pid(1);
+    engine.owned_run.owned_run_pid = None;
     assert!(!engine.loader_arming_gated(ProcessViewId(0)));
     assert!(!engine.loader_arming_gated(ProcessViewId(1)));
     sleeper.kill().expect("kill sleeper");
@@ -234,12 +234,12 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     // Unbounded run budget: this test pins exact per-run scan counts,
     // and a wall budget is inherently load-sensitive (the budget
     // mechanism itself is pinned separately with a tight budget).
@@ -293,15 +293,15 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     );
     // Scopes the run does not own stay quiet (increasing clocks so
     // the throttle cannot vacate the gate assertions).
-    engine.owned_run_pid = None;
+    engine.owned_run.owned_run_pid = None;
     engine.owned_watch.owned_watch_unproven.clear();
     engine.owned_tree_watch(Some(100_000_000));
     assert!(
         engine.owned_watch.owned_watch_unproven.is_empty(),
         "an unowned cgroup scope stays quiet"
     );
-    engine.owned_run_pid = Some(me);
-    engine.scope = Scope::Pid(me);
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.inputs.scope = Scope::Pid(me);
     engine.owned_tree_watch(Some(200_000_000));
     assert!(
         engine.owned_watch.owned_watch_unproven.is_empty(),
@@ -321,15 +321,15 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 1;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.owned_tree_watch(Some(1_000));
     assert!(
@@ -395,15 +395,15 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n{ghost}\n"))
         .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
@@ -455,12 +455,12 @@ fn owned_tree_watch_backs_off_unproductive_members() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     // Unbounded run budget: this test pins exact per-run scan counts,
     // and a wall budget is inherently load-sensitive.
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
@@ -513,12 +513,12 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_file_bytes() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
@@ -570,12 +570,12 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_provider_metadata() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
@@ -667,12 +667,12 @@ fn owned_tree_watch_repeat_after_file_overwrite_rereads_the_file() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;
@@ -715,12 +715,12 @@ fn owned_tree_watch_repeat_getter_match_takes_full_path() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     engine
         .budget
@@ -863,12 +863,12 @@ fn owned_tree_watch_repeat_counts_its_hits() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(true));
     let first = 1_000u64;

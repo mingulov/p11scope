@@ -34,7 +34,7 @@ impl Engine {
             .first()
             .map(|module| module.view)
             .expect("seeded scan input names its view");
-        self.scan_inputs.insert(
+        self.view_table.scan_inputs.insert(
             view,
             ScanInput {
                 modules,
@@ -53,6 +53,6 @@ impl Engine {
     /// Puts a blank engine into module-only mode for cross-module tests
     /// that cannot name the private field.
     pub(crate) fn set_module_only_for_test(&mut self, files: Vec<PathBuf>) {
-        self.module_only = files;
+        self.inputs.module_only = files;
     }
 }

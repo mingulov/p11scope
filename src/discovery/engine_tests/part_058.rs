@@ -21,33 +21,33 @@ fn refresh_releases_view_ids_for_members_that_ended_before_scan() {
     // ended members burn exactly one mint between them.
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "tick 1: each allocated-but-never-admitted ID returns to the pool"
     );
     assert_eq!(
-        engine.view_ids.next_view_id, 1,
+        engine.view_table.next_view_id, 1,
         "tick 1: ended members do not advance the mint counter"
     );
     assert_eq!(
-        engine.view_ids.next_view_id as usize,
-        engine.views.len() + engine.view_ids.retired_view_ids.len(),
+        engine.view_table.next_view_id as usize,
+        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
         "tick 1: minted IDs balance: admitted + retired"
     );
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "tick 2: re-allocated from the pool and released again, no duplicates"
     );
     assert_eq!(
-        engine.view_ids.next_view_id, 1,
+        engine.view_table.next_view_id, 1,
         "tick 2: churn steady state holds the mint counter at one"
     );
     assert_eq!(
-        engine.view_ids.next_view_id as usize,
-        engine.views.len() + engine.view_ids.retired_view_ids.len(),
+        engine.view_table.next_view_id as usize,
+        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
         "tick 2: minted IDs balance: admitted + retired"
     );
 }
@@ -179,7 +179,7 @@ fn spawn_execed_sleep() -> ParkedSleep {
 
 fn capacity_exhausted(engine: &Engine) -> bool {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .any(|skip| skip.reason.starts_with("capture process-view capacity"))
@@ -203,7 +203,7 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
     for tick in 1..=ticks {
         refresh_inventory_with(&mut engine, &mut session);
         assert!(
-            engine.views.is_empty(),
+            engine.view_table.views.is_empty(),
             "tick {tick}: a refused candidate admits nothing"
         );
     }
@@ -211,7 +211,7 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
     assert!(
         !capacity_exhausted(&engine),
         "ticks past the capacity never exhaust it: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.turnover.deep_scans, ticks as u64,
@@ -223,21 +223,21 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
         "every tick returned at its first preflight"
     );
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: "live inventory transaction".into(),
             reason:
                 "candidate preflight failed; canonical identity, plan, and links were unchanged"
                     .into(),
         }),
         "the refusal exit published its gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "the one ID returns to the pool at every refusal"
     );
-    assert_eq!(engine.view_ids.next_view_id, 1, "no tick mints a second ID");
+    assert_eq!(engine.view_table.next_view_id, 1, "no tick mints a second ID");
 
     child.close();
 }
@@ -266,7 +266,7 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
         session.lose_generations_at_preflight([Some(pid)]);
         refresh_inventory_with(&mut engine, &mut session);
         assert!(
-            engine.views.is_empty(),
+            engine.view_table.views.is_empty(),
             "tick {tick}: a generation lost before admission is not admitted"
         );
         lost.push(pid);
@@ -275,7 +275,7 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
     assert!(
         !capacity_exhausted(&engine),
         "ticks past the capacity never exhaust it: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.turnover.deep_scans, ticks as u64,
@@ -287,13 +287,13 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
         "every tick returned at its first preflight"
     );
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: "live inventory generation".into(),
             reason: "an exact retained or newly opened process generation changed during inventory preflight"
                 .into(),
         }),
         "the stale exit published its loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         lost.iter()
@@ -302,11 +302,11 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
         engine.refresh_queue
     );
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "the dropped view's ID returns although its pid is queued again"
     );
-    assert_eq!(engine.view_ids.next_view_id, 1, "no tick mints a second ID");
+    assert_eq!(engine.view_table.next_view_id, 1, "no tick mints a second ID");
 }
 
 /// U-11, the post-retirement preflight exits. A candidate that passed its
@@ -325,55 +325,55 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
 
     session.refuse_preflights([false, true]);
     refresh_inventory_with(&mut engine, &mut session);
-    assert!(engine.views.is_empty(), "tick 1: nothing is admitted");
+    assert!(engine.view_table.views.is_empty(), "tick 1: nothing is admitted");
     assert_eq!(
         session.preflight_targets.borrow().len(),
         2,
         "tick 1 returned at its second preflight"
     );
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: "live inventory transaction".into(),
             reason: "post-retirement candidate preflight failed; conservative retirements were committed and additions were blocked"
                 .into(),
         }),
         "tick 1: the post-retirement refusal published its gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "tick 1: the refused newcomer's ID returns to the pool"
     );
-    assert_eq!(engine.view_ids.next_view_id, 1, "tick 1: one ID was minted");
+    assert_eq!(engine.view_table.next_view_id, 1, "tick 1: one ID was minted");
 
     session.lose_generations_at_preflight([None, Some(pid)]);
     refresh_inventory_with(&mut engine, &mut session);
-    assert!(engine.views.is_empty(), "tick 2: nothing is admitted");
+    assert!(engine.view_table.views.is_empty(), "tick 2: nothing is admitted");
     assert_eq!(
         session.preflight_targets.borrow().len(),
         4,
         "tick 2 returned at its second preflight"
     );
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: "live inventory generation".into(),
             reason: "an exact retained or newly opened process generation changed during post-retirement preflight"
                 .into(),
         }),
         "tick 2: the post-retirement stale exit published its loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&pid),
         "tick 2: the lost newcomer's pid is queued again"
     );
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "tick 2: the lost newcomer's ID returns to the pool"
     );
-    assert_eq!(engine.view_ids.next_view_id, 1, "tick 2: no second ID was minted");
+    assert_eq!(engine.view_table.next_view_id, 1, "tick 2: no second ID was minted");
 }
 
 /// U-11: a view the tick never admitted returns its ID only when nothing
@@ -392,13 +392,13 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
     let intended = ProcessViewId(claimed.0 + 2);
     let free = ProcessViewId(claimed.0 + 3);
     // The committed module moves to `listed`; its pin claims stay on `claimed`.
-    engine.modules[0].scanned.view = listed;
+    engine.publish.modules[0].scanned.view = listed;
     engine
         .retire.retirement_intents
         .insert(intended, RetirementCause::GenerationLost);
-    engine.view_ids.next_view_id = free.0 + 1;
-    assert!(engine.pinned.view_claims(claimed).is_some());
-    assert!(engine.pinned.view_claims(listed).is_none());
+    engine.view_table.next_view_id = free.0 + 1;
+    assert!(engine.publish.pinned.view_claims(claimed).is_some());
+    assert!(engine.publish.pinned.view_claims(listed).is_none());
 
     let pid = std::process::id();
     let leftovers = [claimed, listed, intended, free]
@@ -414,7 +414,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
     engine.release_unadmitted_views(leftovers);
 
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![free.0],
         "only the ID nothing names returns to the pool"
     );
@@ -440,9 +440,9 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
         "settlement drains the leftover intent"
     );
     assert!(
-        engine.view_ids.retired_view_ids.contains(&intended.0),
+        engine.view_table.retired_view_ids.contains(&intended.0),
         "the settled ID returns to the pool: {:?}",
-        engine.view_ids.retired_view_ids
+        engine.view_table.retired_view_ids
     );
     assert_eq!(
         engine.allocate_view_id().unwrap(),
@@ -457,7 +457,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
 /// so wall time never defers an admission.
 fn u07_engine(members: &[u32], providers: &[PathBuf]) -> (Engine, tempfile::TempDir) {
     let (mut engine, scope) = engine_over_cgroup_naming(members);
-    engine.module_hints = providers.to_vec();
+    engine.inputs.module_hints = providers.to_vec();
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     (engine, scope)
 }
@@ -488,12 +488,12 @@ fn u07_tick(engine: &mut Engine, session: &mut ScriptedSession, additions: &mut 
 /// inactive) slot indices.
 fn u07_provider_slots(engine: &Engine, provider: &str) -> (Vec<u32>, Vec<u32>) {
     engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .filter(|slot| slot.object_path.ends_with(provider))
         .map(|slot| slot.index)
-        .partition(|index| engine.plan.is_active(*index))
+        .partition(|index| engine.publish.plan.is_active(*index))
 }
 
 /// U-07. A foreign member that ends is an ordinary retirement, and the
@@ -513,7 +513,7 @@ fn a_foreign_exit_retired_in_the_same_tick_does_not_strand_a_newcomer() {
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
     let foreign_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == foreign.pid())
         .map(ProcessView::id)
@@ -530,11 +530,11 @@ fn a_foreign_exit_retired_in_the_same_tick_does_not_strand_a_newcomer() {
     u07_tick(&mut engine, &mut session, &mut additions);
 
     assert!(
-        engine.views.iter().all(|view| view.id() != foreign_view),
+        engine.view_table.views.iter().all(|view| view.id() != foreign_view),
         "tick 2 retires the ended foreign member"
     );
     let newcomer_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == newcomer.pid())
         .map(ProcessView::id)
@@ -572,9 +572,9 @@ fn a_foreign_exit_retired_in_the_same_tick_does_not_strand_a_newcomer() {
 fn a_conservative_replay_closes_the_tick_only_on_ownership_uncertainty() {
     for detach_fails in [false, true] {
         let (child, mut engine, _) = engine_with_one_accepted_provider();
-        let slots = engine.plan.slots.len();
+        let slots = engine.publish.plan.slots.len();
         assert_eq!(slots, 1, "the retired view owns one attached slot");
-        engine.retire.pending_retirements.insert(engine.views[0].id());
+        engine.retire.pending_retirements.insert(engine.view_table.views[0].id());
         let mut session = ScriptedSession::default();
         session.fail_slot_detaches([detach_fails]);
         let mut additions = true;
@@ -611,10 +611,10 @@ fn a_conservative_replay_closes_the_tick_only_on_ownership_uncertainty() {
                     .into(),
         };
         assert_eq!(
-            engine.counters.object_skips.contains(&blocked),
+            engine.publish.counters.object_skips.contains(&blocked),
             detach_fails,
             "detach failed: {detach_fails}; {:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
         child.close();
     }
@@ -628,7 +628,7 @@ fn a_conservative_replay_closes_the_tick_only_on_ownership_uncertainty() {
 #[test]
 fn a_conservative_replay_whose_detach_fails_before_mutation_closes_the_tick() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
-    engine.retire.pending_retirements.insert(engine.views[0].id());
+    engine.retire.pending_retirements.insert(engine.view_table.views[0].id());
     let mut session = ScriptedSession::default();
     session.fail_slot_detaches_before_mutation([true]);
     let mut additions = true;
@@ -647,9 +647,9 @@ fn a_conservative_replay_whose_detach_fails_before_mutation_closes_the_tick() {
             .into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&blocked),
+        engine.publish.counters.object_skips.contains(&blocked),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(!additions, "the failed detach closes the tick");
     child.close();
@@ -672,32 +672,32 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
     let mut additions = false;
     u07_tick(&mut engine, &mut session, &mut additions);
     assert!(
-        engine.views.is_empty(),
+        engine.view_table.views.is_empty(),
         "a closed tick publishes no newcomer: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| (view.id(), view.pid()))
             .collect::<Vec<_>>()
     );
     assert!(
-        engine.modules.is_empty(),
+        engine.publish.modules.is_empty(),
         "a closed tick commits no newcomer module: {:?}",
         engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| (module.scanned.view, &module.scanned.path))
             .collect::<Vec<_>>()
     );
     assert!(
-        engine.pinned.view_claims(ProcessViewId(0)).is_none(),
+        engine.publish.pinned.view_claims(ProcessViewId(0)).is_none(),
         "a closed tick commits no newcomer pin claim"
     );
     let (active, _) = u07_provider_slots(&engine, "u07-closed.so");
     assert!(active.is_empty(), "no newcomer slot is active: {active:?}");
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .all(|module| !module.path.ends_with("u07-closed.so")),
@@ -708,7 +708,7 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
         "a closed tick attaches nothing"
     );
     assert_eq!(
-        engine.view_ids.retired_view_ids,
+        engine.view_table.retired_view_ids,
         vec![0],
         "the unpublished newcomer's view ID returns to the pool"
     );
@@ -720,7 +720,7 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
     let mut additions = true;
     u07_tick(&mut engine, &mut session, &mut additions);
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == newcomer.pid())
         .map(ProcessView::id)
@@ -746,7 +746,7 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
 }
 
 fn has_additions_blocked_mark(engine: &Engine) -> bool {
-    engine.counters.object_skips.iter().any(|skip| {
+    engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live inventory transaction"
             && skip.reason
                 == "additions were blocked; newly observed process generations were left unpublished for a later tick"
@@ -778,7 +778,7 @@ fn closed_tick_with_provider_free_newcomer_marks_no_additions_blocked() {
     assert!(
         !has_additions_blocked_mark(&engine),
         "a checked-clean newcomer must not mark additions-blocked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&sleep.pid()),
@@ -802,7 +802,7 @@ fn closed_tick_with_provider_newcomer_still_marks_additions_blocked() {
     assert!(
         has_additions_blocked_mark(&engine),
         "a provider newcomer left unpublished must still mark additions-blocked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&child.pid()),
@@ -811,7 +811,7 @@ fn closed_tick_with_provider_newcomer_still_marks_additions_blocked() {
 }
 
 fn has_stop_time_newcomer_mark(engine: &Engine) -> bool {
-    engine.counters.object_skips.iter().any(|skip| {
+    engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live inventory transaction"
             && skip.reason
                 == "a new process mapped a provider after the capture began stopping; its calls were not observed"
@@ -824,7 +824,7 @@ fn has_stop_time_newcomer_mark(engine: &Engine) -> bool {
 /// instead of running the live shape under a stopped name.
 fn stopped_session_for(engine: &Engine) -> ScriptedSession {
     let anchor = engine
-        .views
+        .view_table.views
         .first()
         .expect("a retained view to anchor the stopped session");
     let mut continuity = crate::attach::PidSessionFixture::new(anchor);
@@ -860,7 +860,7 @@ fn stopped_tick_with_provider_newcomer_marks_unobserved_calls() {
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
-        engine.views.iter().any(|view| view.pid() == anchor.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == anchor.pid()),
         "tick 1 admits the anchor"
     );
 
@@ -873,12 +873,12 @@ fn stopped_tick_with_provider_newcomer_marks_unobserved_calls() {
     u07_tick(&mut engine, &mut stopped, &mut additions);
     assert!(!additions, "the stopped tick closes additions");
     assert!(
-        engine.views.iter().all(|view| view.pid() != newcomer.pid()),
+        engine.view_table.views.iter().all(|view| view.pid() != newcomer.pid()),
         "the stopped tick publishes no newcomer"
     );
     assert!(
         has_stop_time_newcomer_mark(&engine),
         "a provider newcomer dropped at stop must mark unobserved calls: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

@@ -11,7 +11,7 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
@@ -23,7 +23,7 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     sleeps[victim].reap().expect("the victim exits");
     refresh_inventory_once(&mut engine);
 
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     assert_eq!(kept, vec![pids[1]], "the exited view retires");
     assert!(
@@ -38,12 +38,12 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "no gained provider, no POLLED_PROVIDER_LOSS: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -61,7 +61,7 @@ fn optional_polling_waits_while_enumerated_newcomers_are_unserved() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids[..2]);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     let newcomer = pids[2];
     assert!(engine.request_refresh_consumed(newcomer, Some(1_000)));
 
@@ -93,13 +93,13 @@ fn a_polled_view_is_not_evictable_before_its_rescan() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
 
     let victim = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pids[0])
         .expect("the victim is retained")
@@ -110,7 +110,7 @@ fn a_polled_view_is_not_evictable_before_its_rescan() {
     );
     engine.evict_exploratory_views(&BTreeSet::from([victim]));
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         2,
         "the eviction attempt displaces nothing"
     );
@@ -141,7 +141,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
 
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     let loader_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == loader_pid)
         .unwrap()
@@ -155,7 +155,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
     }
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .any(|module| module.path.ends_with("unload-lazy.so")),
@@ -179,7 +179,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         refresh_inventory_once(&mut engine);
     }
     assert!(
-        engine.plan.modules.is_empty(),
+        engine.publish.plan.modules.is_empty(),
         "phase 2 replaces the modules with verified emptiness"
     );
     assert!(
@@ -211,7 +211,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     for frame in 1..=12 {
         refresh_inventory_once(&mut engine);
-        let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+        let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
         assert!(
             kept.contains(&loader_pid),
             "frame {frame}: the pinned view is always retained: {kept:?}"
@@ -269,7 +269,7 @@ fn exploratory_rotation_respects_per_pass_eviction_bound() {
     // Pin the wall tick quantum: the eviction pins below measure rotation
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 3);
+    assert_eq!(engine.view_table.views.len(), 3);
     engine.scheduler.set_max_evictions_for_test(1);
 
     let newcomers = e06_spawn_sleeps(3);
@@ -286,8 +286,8 @@ fn exploratory_rotation_respects_per_pass_eviction_bound() {
             engine.turnover.exploratory_evictions - evictions_before <= 1,
             "no tick evicts past the bound of one"
         );
-        assert_eq!(engine.views.len(), 3, "the cap binds throughout");
-        seen.extend(engine.views.iter().map(|view| view.pid()));
+        assert_eq!(engine.view_table.views.len(), 3, "the cap binds throughout");
+        seen.extend(engine.view_table.views.iter().map(|view| view.pid()));
     }
     for pid in &fresh {
         assert!(
@@ -315,11 +315,11 @@ fn rotation_covers_every_pid_within_a_finite_bound() {
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let mut seen: BTreeSet<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut seen: BTreeSet<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     for _ in 1..=24 {
         refresh_inventory_once(&mut engine);
-        assert_eq!(engine.views.len(), 2, "the cap binds throughout");
-        seen.extend(engine.views.iter().map(|view| view.pid()));
+        assert_eq!(engine.view_table.views.len(), 2, "the cap binds throughout");
+        seen.extend(engine.view_table.views.iter().map(|view| view.pid()));
     }
     for pid in &pids {
         assert!(
@@ -392,7 +392,7 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         256,
         "every member is admitted at the cap"
     );
@@ -404,7 +404,7 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
     let mut objects = BTreeMap::new();
     for name in ["scale-a.so", "scale-b.so", "scale-c.so"] {
         let modules: Vec<_> = engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.path.ends_with(name))
             .collect();
@@ -458,10 +458,10 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
     let mut first_seen = None;
     for frame in 1..=24 {
         refresh_inventory_once(&mut engine);
-        assert_eq!(engine.views.len(), 256, "frame {frame}: the cap binds");
+        assert_eq!(engine.view_table.views.len(), 256, "frame {frame}: the cap binds");
         if first_seen.is_none()
             && engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with("scale-d.so"))
@@ -481,7 +481,7 @@ fn e05_cross_module_admission_at_256_and_above_cap() {
     for name in ["scale-a.so", "scale-b.so", "scale-c.so"] {
         assert!(
             engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with(name)),
@@ -532,7 +532,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
     // wall time under parallel load.
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 256);
+    assert_eq!(engine.view_table.views.len(), 256);
 
     // E06 at scale: the unique provider has the highest pid, so slice
     // paging covers it no later than the fifth sweep.
@@ -542,10 +542,10 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
     let mut first_seen = None;
     for frame in 1..=24 {
         refresh_inventory_once(&mut engine);
-        assert_eq!(engine.views.len(), 256, "frame {frame}: the cap binds");
+        assert_eq!(engine.view_table.views.len(), 256, "frame {frame}: the cap binds");
         if first_seen.is_none()
             && engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with("scale-e.so"))
@@ -572,7 +572,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
     let mut f_seen = None;
     for frame in 1..=24 {
         refresh_inventory_once(&mut engine);
-        let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+        let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
         if frame >= 4 {
             for pid in &dead {
                 assert!(
@@ -583,7 +583,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
         }
         if f_seen.is_none()
             && engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with("scale-f.so"))
@@ -592,7 +592,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
         }
     }
     let live: BTreeSet<u32> = pids.iter().copied().collect();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         assert!(
             live.contains(&view.pid()),
             "every retained view maps a live generation: {}",
@@ -603,7 +603,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
     for name in ["scale-e.so", "scale-f.so"] {
         assert!(
             engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with(name)),
@@ -620,7 +620,7 @@ fn e06_e14_rotation_and_lifecycle_recovery_at_scale() {
 #[test]
 fn maps_sweep_refusal_is_reported_even_without_a_deep_scan_slot() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.budget.set_deadline(Some(0));
     let pid = std::process::id();
@@ -630,20 +630,20 @@ fn maps_sweep_refusal_is_reported_even_without_a_deep_scan_slot() {
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pid));
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "process maps sweep" && skip.reason.contains("unavailable")
         }),
         "a refused maps snapshot must remain unknown even when deep scanning cannot run: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    assert!(engine.views.is_empty());
-    assert!(engine.modules.is_empty());
+    assert!(engine.view_table.views.is_empty());
+    assert!(engine.publish.modules.is_empty());
 }
 
 #[test]
 fn maps_sweep_open_failure_is_not_a_successful_empty_snapshot() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     // Linux PIDs are positive signed integers: this name cannot identify a
     // process even if another test creates processes concurrently.
@@ -653,18 +653,18 @@ fn maps_sweep_open_failure_is_not_a_successful_empty_snapshot() {
     assert_eq!(selected, vec![pid], "unknown work remains eligible");
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pid));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "process maps sweep" && skip.reason.contains("unavailable")
         }),
         "open failure must not disappear as an empty maps list: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
 #[test]
 fn maps_sweep_success_does_not_invent_unavailable_evidence() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     let pid = std::process::id();
     let selected = engine.reconcile_slice(&[pid], &BTreeSet::new(), 1);
@@ -672,7 +672,7 @@ fn maps_sweep_success_does_not_invent_unavailable_evidence() {
     assert_eq!(selected, vec![pid]);
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pid));
     assert!(engine.budget.attempted_io_bytes() > 0);
-    assert!(engine.counters.object_skips.is_empty());
+    assert!(engine.publish.counters.object_skips.is_empty());
 }
 
 #[test]
@@ -827,7 +827,7 @@ fn maps_sweep_distinguishes_successful_eof_from_failed_io() {
 #[test]
 fn maps_sweep_failed_attempt_advances_without_counting_as_read() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_slice_pids_for_test(1);
     let pid = std::process::id();
@@ -838,7 +838,7 @@ fn maps_sweep_failed_attempt_advances_without_counting_as_read() {
         engine.reconcile_slice(&pids, &BTreeSet::new(), 1),
         vec![u32::MAX]
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.reason == "reconciliation sweep covered 0 of 2 observed processes and revalidated 0 retained generations; 1 deferred to the next sweep"
     }));
     assert_eq!(engine.scheduler.cursor_for_test(), Some(u32::MAX));
@@ -853,22 +853,22 @@ fn maps_sweep_failed_attempt_advances_without_counting_as_read() {
 #[test]
 fn maps_sweep_refusal_does_not_retire_a_retained_generation() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.budget.set_deadline(Some(0));
     let pid = std::process::id();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(7), pid).unwrap());
     assert!(
         engine
             .reconcile_slice(&[pid], &[pid].into_iter().collect(), 0)
             .is_empty()
     );
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].id(), ProcessViewId(7));
-    assert!(engine.views[0].still_the_same());
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].id(), ProcessViewId(7));
+    assert!(engine.view_table.views[0].still_the_same());
     assert!(engine.retire.pending_retirements.is_empty());
     assert!(engine.retire.retirement_intents.is_empty());
-    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), 1);
 }

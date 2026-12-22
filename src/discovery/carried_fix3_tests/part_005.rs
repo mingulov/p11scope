@@ -10,13 +10,13 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
     const PROOFS: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 34,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -68,13 +68,13 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
     let harvested = &proofs[PROOFS - 1].module;
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .module_aliased_under(harvested, Engine::RUN_LEARNED_VIEW_ID),
         "control: the harvest aliases land in the committed set"
     );
     // The commit installs the draining target wholesale: the absorbed
     // proving pins must survive that install, not just the drain.
-    engine.pinned = scratch;
+    engine.publish.pinned = scratch;
     assert_eq!(
         engine.learn.run_learned_modules.len(),
         1,
@@ -82,7 +82,7 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
     );
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .module_aliased_under(harvested, Engine::RUN_LEARNED_VIEW_ID),
         "the installed target keeps the harvested tables' bindable pins"
     );
@@ -98,13 +98,13 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
     // on the replaced-generation path), and nothing unions.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 35,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     let view_id = ProcessViewId(64);
     let view = ProcessView::open(view_id, me).expect("own view opens");
     let key = overlay_key(9993);
@@ -166,13 +166,13 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
         "conflicting tables never union"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "a deferred harvest conflicted with the draining store's different file \
                         at the same raw observation; its tables were refused"
         }),
         "the refusal names the identity conflict: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert_eq!(
         engine.learn.pending_learned.len(),
@@ -196,13 +196,13 @@ fn carried_fix5_newcomer_direct_child_stages_on_drain() {
     // its rows never commit.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 36,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     // Unlike the retained-child twin, the newcomer view never
     // commits: its rows may never exist.
@@ -294,13 +294,13 @@ fn carried_fix5_newcomer_direct_child_stages_at_shutdown() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 37,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     // The owned child itself, scanned before its first commit: a
     // newcomer view the fresh loop does not skip (it is not retained).
     let watch_id = engine.allocate_view_id().unwrap();
@@ -367,16 +367,16 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
     assert_eq!(TOTAL, super::OWNED_LEARN_DEFERRED_CAP);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 38,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(child_id, me).expect("the owned child view opens"));
     let child_view = ProcessView::open(child_id, me).expect("the proving view opens");
     let mut member = std::process::Command::new("sleep")
@@ -546,13 +546,13 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
     const STAGED: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 42,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut member = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -640,7 +640,7 @@ fn fix5_seed_sixty_five_carriers() -> (Engine, BTreeSet<PinnedObjectId>) {
     const CARRIERS: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_v = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_v = ProcessView::open(id_v, me).unwrap();
@@ -660,22 +660,22 @@ fn fix5_seed_sixty_five_carriers() -> (Engine, BTreeSet<PinnedObjectId>) {
     let seed = engine
         .inventory_candidate(&empty, &[], &[(view_v, modules, pins)], Vec::new(), &empty)
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_v, me).unwrap());
-    assert_eq!(engine.modules.len(), CARRIERS, "all carriers seed");
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_v, me).unwrap());
+    assert_eq!(engine.publish.modules.len(), CARRIERS, "all carriers seed");
     let exited = engine
         .inventory_candidate(&BTreeSet::from([id_v]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = exited.plan;
-    engine.pinned = exited.pinned;
-    engine.modules = exited.modules;
-    engine.views.retain(|view| view.id() != id_v);
+    engine.publish.plan = exited.plan;
+    engine.publish.pinned = exited.pinned;
+    engine.publish.modules = exited.modules;
+    engine.view_table.views.retain(|view| view.id() != id_v);
     engine.release_view_id(id_v);
     assert_eq!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
             .count(),
@@ -683,7 +683,7 @@ fn fix5_seed_sixty_five_carriers() -> (Engine, BTreeSet<PinnedObjectId>) {
         "all carriers ride their exit tick"
     );
     let objects: BTreeSet<PinnedObjectId> =
-        engine.modules.iter().map(|module| module.object).collect();
+        engine.publish.modules.iter().map(|module| module.object).collect();
     assert_eq!(objects.len(), CARRIERS, "distinct files pin distinctly");
     (engine, objects)
 }
@@ -701,7 +701,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     // Distinct rejected entry keys per carrier (shared keys could
     // merge carriers before the filter runs).
     let mut targets = BTreeSet::new();
-    for (index, module) in engine.modules.iter_mut().enumerate() {
+    for (index, module) in engine.publish.modules.iter_mut().enumerate() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             let target = overlay_key(9700 + index as u64);
             module.scanned.tables[0].entries[0].object = target;
@@ -713,7 +713,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
         CARRIERS,
         "every carrier names its own reject"
     );
-    engine.pinned.reapply_rejected_keys(&targets);
+    engine.publish.pinned.reapply_rejected_keys(&targets);
     // Absence stays unproven so normalization keeps every row and
     // only the rejection filter drops them.
     engine.newcomer.newcomer_first_seen.insert(424310, None);
@@ -722,7 +722,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
         .iter()
         .map(|id| {
             engine
-                .pinned
+                .publish.pinned
                 .weak_file_for_test(*id)
                 .expect("every carrier file shares")
         })
@@ -732,12 +732,12 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick1.plan;
-    engine.pinned = tick1.pinned;
-    engine.modules = tick1.modules;
+    engine.publish.plan = tick1.plan;
+    engine.publish.pinned = tick1.pinned;
+    engine.publish.modules = tick1.modules;
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| !objects.contains(&module.object)),
         "the rejection filter drops every carrier row at once"
@@ -755,7 +755,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     assert_eq!(
         objects
             .iter()
-            .filter(|id| engine.pinned.summary(**id).is_some())
+            .filter(|id| engine.publish.pinned.summary(**id).is_some())
             .count(),
         1,
         "one rejected pin rolls over to the next rebuild"
@@ -768,9 +768,9 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick2.plan;
-    engine.pinned = tick2.pinned;
-    engine.modules = tick2.modules;
+    engine.publish.plan = tick2.plan;
+    engine.publish.pinned = tick2.pinned;
+    engine.publish.modules = tick2.modules;
     assert_eq!(
         engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim of rejected pins"
@@ -778,7 +778,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     assert!(
         objects
             .iter()
-            .all(|id| engine.pinned.summary(*id).is_none()),
+            .all(|id| engine.publish.pinned.summary(*id).is_none()),
         "no rejected pin stalls past its rollover rebuild"
     );
     assert!(
@@ -794,7 +794,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     // one-stride-per-rebuild pace with rollover.
     const CARRIERS: usize = super::GRAPH_STRIDE + 1;
     let (mut engine, objects) = fix5_seed_sixty_five_carriers();
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
@@ -805,7 +805,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
         .iter()
         .map(|id| {
             engine
-                .pinned
+                .publish.pinned
                 .weak_file_for_test(*id)
                 .expect("every carrier file shares")
         })
@@ -815,12 +815,12 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick1.plan;
-    engine.pinned = tick1.pinned;
-    engine.modules = tick1.modules;
+    engine.publish.plan = tick1.plan;
+    engine.publish.pinned = tick1.pinned;
+    engine.publish.modules = tick1.modules;
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| !objects.contains(&module.object)),
         "strict binding drops every carrier row at once"
@@ -840,9 +840,9 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick2.plan;
-    engine.pinned = tick2.pinned;
-    engine.modules = tick2.modules;
+    engine.publish.plan = tick2.plan;
+    engine.publish.pinned = tick2.pinned;
+    engine.publish.modules = tick2.modules;
     assert_eq!(
         engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim of bind-dropped pins"
@@ -850,7 +850,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
     assert!(
         objects
             .iter()
-            .all(|id| engine.pinned.summary(*id).is_none()),
+            .all(|id| engine.publish.pinned.summary(*id).is_none()),
         "no bind-dropped pin stalls past its rollover rebuild"
     );
     assert!(

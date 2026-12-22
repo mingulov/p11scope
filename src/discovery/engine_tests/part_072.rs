@@ -14,8 +14,8 @@ fn e07_metadata_rescan_with_new_provider_preserves_existing_coverage() {
     }
     let existing = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![existing.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![existing.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -30,7 +30,7 @@ fn e07_metadata_rescan_with_new_provider_preserves_existing_coverage() {
     );
     let before = e07_active_targets(&engine);
     assert_eq!(before.len(), 1, "the first provider is covered: {before:?}");
-    let slots = engine.plan.slots.len();
+    let slots = engine.publish.plan.slots.len();
     assert!(slots > 0, "the first provider plans slots");
     assert!(
         engine.view_pins_unchanged(view_id),
@@ -40,7 +40,7 @@ fn e07_metadata_rescan_with_new_provider_preserves_existing_coverage() {
     // A second provider loads into the same process; the announcement
     // path rescans metadata-only and now observes both modules.
     let late = E07Provider::dlopen();
-    engine.module_hints = vec![existing.path.clone(), late.path.clone()];
+    engine.inputs.module_hints = vec![existing.path.clone(), late.path.clone()];
     e07_rescan_with_mode(
         &mut engine,
         &mut session,
@@ -55,7 +55,7 @@ fn e07_metadata_rescan_with_new_provider_preserves_existing_coverage() {
         "observing a new provider keeps the covered provider attached"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         slots,
         "no slot rows across the metadata announcement"
     );
@@ -117,8 +117,8 @@ fn e07_metadata_contradiction_in_one_provider_preserves_the_other() {
     let first = E07Provider::dlopen();
     let second = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![first.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![first.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -138,13 +138,13 @@ fn e07_metadata_contradiction_in_one_provider_preserves_the_other() {
         "the first provider is covered: {first_targets:?}"
     );
     let first_module = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the first provider module is retained")
         .object;
 
-    engine.module_hints = vec![first.path.clone(), second.path.clone()];
+    engine.inputs.module_hints = vec![first.path.clone(), second.path.clone()];
     e07_rescan(
         &mut engine,
         &mut session,
@@ -164,13 +164,13 @@ fn e07_metadata_contradiction_in_one_provider_preserves_the_other() {
         .copied()
         .expect("the second provider adds one target");
     let second_module = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id && module.object != first_module)
         .expect("the second provider module is retained")
         .object;
     let first_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| first_targets.contains(&(slot.object, slot.file_offset)))
@@ -182,7 +182,7 @@ fn e07_metadata_contradiction_in_one_provider_preserves_the_other() {
     // validate, but a fresh observation of the first provider no
     // longer merges into it.
     engine
-        .pinned
+        .publish.pinned
         .overwrite_test_entry(first_module, second_module);
     assert!(
         engine.view_pins_unchanged(view_id),
@@ -235,8 +235,8 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     let first = E07Provider::dlopen();
     let second = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![first.path.clone(), second.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![first.path.clone(), second.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -254,7 +254,7 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     let first_path = first.path.clone();
     let first_path_text = first_path.display().to_string();
     let first_module = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id && module.scanned.path == first_path_text)
         .expect("the first provider module is retained")
@@ -277,9 +277,9 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
 
     // A complete metadata snapshot now observes only the survivor.
     let (scan_result, _) = Engine::scan_retained_view_without_memory(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -311,7 +311,7 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
         "the surviving provider keeps its target: {surviving:?}"
     );
     assert!(
-        engine.modules.iter().all(|module| {
+        engine.publish.modules.iter().all(|module| {
             module.scanned.view != view_id || module.scanned.path != first_path_text
         }),
         "the metadata step retires the unloaded module's facts"
@@ -320,9 +320,9 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     // A complete memory snapshot agrees, and the deferred memory rescans
     // keep the survivor covered.
     let (scan_result, _) = Engine::scan_retained_view(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -356,12 +356,12 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     // The omitted provider's pins are reclaimed: its object leaves the
     // pin set and its file leaves discovery[].
     assert!(
-        engine.pinned.summary(old_id).is_none(),
+        engine.publish.pinned.summary(old_id).is_none(),
         "old_id={old_id:?} must be reclaimed after the deferred memory rescans"
     );
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .id_for_scanned(
                 &first_module.scanned,
                 first_module.scanned.key,
@@ -372,13 +372,13 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     );
     assert!(
         !engine
-            .pinned
+            .publish.pinned
             .pinned()
             .any(|pinned| pinned.path == first_path_text.as_str()),
         "the unloaded file must leave discovery[]"
     );
     assert!(
-        engine.pinned.check_unchanged().expect("pins revalidate"),
+        engine.publish.pinned.check_unchanged().expect("pins revalidate"),
         "pins validate before the unloaded file changes"
     );
 
@@ -392,7 +392,7 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
         })
         .expect("the unloaded file appends");
     assert!(
-        engine.pinned.check_unchanged().expect("pins revalidate"),
+        engine.publish.pinned.check_unchanged().expect("pins revalidate"),
         "changing the unloaded file must not fail global revalidation"
     );
 }
@@ -410,8 +410,8 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -426,7 +426,7 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     );
     let loads = |engine: &Engine| {
         engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == view_id)
             .expect("the provider module is retained")
@@ -458,7 +458,7 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
         &mut pending,
     );
     let module = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the provider module is retained after the unload");
@@ -484,8 +484,8 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     }
     let provider = E07Provider::dlopen();
     let mut engine = e07_engine();
-    engine.module_hints = vec![provider.path.clone()];
-    let view_id = engine.views[0].id();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
     let context = e07_loader_context(&mut engine, view_id);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -501,14 +501,14 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
     let objects: Vec<PinnedObjectId> = engine
-        .modules
+        .publish.modules
         .iter()
         .filter(|module| module.scanned.view == view_id)
         .map(|module| module.object)
         .collect();
-    let slots = engine.plan.slots.len();
+    let slots = engine.publish.plan.slots.len();
     assert!(slots > 0, "a late load must plan slots");
-    let indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
+    let indices: Vec<u32> = engine.publish.plan.slots.iter().map(|slot| slot.index).collect();
     let planned_slots = e07_active_slots(&engine);
     let attempts = engine.loader.loader_memory_scan_attempts;
     assert_eq!(attempts, 1, "the attach runs the loader seam once");
@@ -518,7 +518,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     // stable rescans and the retirement below. Two calls before the
     // stable loop, one per stable round: seven in total.
     let pid = std::process::id();
-    let mut calls = semantics::State::new(&engine.plan);
+    let mut calls = semantics::State::new(&engine.publish.plan);
     feed_slot_calls(&mut calls, pid, indices[0], 2);
 
     for round in 0..5 {
@@ -536,7 +536,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
             "rescan {round} runs the loader seam"
         );
         let round_objects: Vec<PinnedObjectId> = engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == view_id)
             .map(|module| module.object)
@@ -548,13 +548,13 @@ fn late_provider_loader_rescans_keep_stable_slots() {
             "the active target set stays stable"
         );
         assert_eq!(
-            engine.plan.slots.len(),
+            engine.publish.plan.slots.len(),
             slots,
             "no duplicate slot rows across loader rescans"
         );
-        let round_indices: Vec<u32> = engine.plan.slots.iter().map(|slot| slot.index).collect();
+        let round_indices: Vec<u32> = engine.publish.plan.slots.iter().map(|slot| slot.index).collect();
         assert_eq!(round_indices, indices, "slot indices stay stable");
-        calls.sync_plan(&engine.plan);
+        calls.sync_plan(&engine.publish.plan);
         feed_slot_calls(&mut calls, pid, indices[0], 1);
     }
     assert_eq!(
@@ -634,7 +634,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
         vec![indices[0]],
         "the retirement submits its exact slot identity once"
     );
-    calls.sync_plan(&engine.plan);
+    calls.sync_plan(&engine.publish.plan);
 
     // Post-retirement rescans re-report `changed` (the plan rebuild drops
     // historical surfaces and the projection restores them): pre-existing
@@ -653,7 +653,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
             "retired targets stay retired"
         );
         let round_objects: Vec<PinnedObjectId> = engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == view_id)
             .map(|module| module.object)
@@ -663,11 +663,11 @@ fn late_provider_loader_rescans_keep_stable_slots() {
             "post-change rescan {round} keeps pin IDs"
         );
         assert_eq!(
-            engine.plan.slots.len(),
+            engine.publish.plan.slots.len(),
             slots,
             "post-change rescan {round} adds no slot rows"
         );
-        calls.sync_plan(&engine.plan);
+        calls.sync_plan(&engine.publish.plan);
     }
     assert_eq!(
         session.detached_slots.iter().sum::<usize>(),
@@ -706,9 +706,9 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
     assert!(!view.still_the_same(), "the generation is stale");
 
     let mut engine = Engine::empty();
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 1;
-    engine.modules = vec![ReconciledModule {
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.publish.modules = vec![ReconciledModule {
         exports: Default::default(),
         getter_present: false,
         witness_fault: false,
@@ -738,7 +738,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
         entry_objects: Vec::new(),
         forward_verified: Vec::new(),
     }];
-    let before = engine.modules.clone();
+    let before = engine.publish.modules.clone();
     // A fake loader id is fine here: the stale scan errors before any
     // candidate admission could consult it.
     let context = {
@@ -790,9 +790,9 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
         format!("{error:#}").contains("exited"),
         "the refusal names the exited generation: {error:#}"
     );
-    assert_eq!(engine.modules, before, "nothing is retired on refusal");
-    assert_eq!(engine.views.len(), 1, "the view itself is untouched");
-    assert!(engine.plan.slots.is_empty());
+    assert_eq!(engine.publish.modules, before, "nothing is retired on refusal");
+    assert_eq!(engine.view_table.views.len(), 1, "the view itself is untouched");
+    assert!(engine.publish.plan.slots.is_empty());
 }
 
 /// Retention revalidation is per view and pin-exact: an untouched view
@@ -833,9 +833,9 @@ fn view_pin_revalidation_detects_replaced_files() {
         pin_scanned_view_objects(&view, std::slice::from_ref(&module), &mut budget).unwrap();
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.views.push(view);
-    engine.pinned = pins;
-    let view_id = engine.views[0].id();
+    engine.view_table.views.push(view);
+    engine.publish.pinned = pins;
+    let view_id = engine.view_table.views[0].id();
 
     assert!(
         engine.view_pins_unchanged(view_id),

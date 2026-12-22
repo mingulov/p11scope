@@ -129,7 +129,7 @@ fn member_stop_row(
 /// hold's assertions must not depend on the machine's speed.
 fn member_stop_engine() -> Engine {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.member_stops.pass_budget = Some(std::time::Duration::from_secs(30));
     engine.member_stops.member_budget = Some(std::time::Duration::from_secs(30));
     engine
@@ -174,7 +174,7 @@ fn member_stop_clears_non_provider_files_and_resumes_at_once() {
     assert!(member_resumed_for_test(pid), "the member runs again");
     assert_eq!(engine.learned_staged_files_for_test(), 0);
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "no gap row for a non-provider"
     );
 }
@@ -183,7 +183,7 @@ fn member_stop_clears_non_provider_files_and_resumes_at_once() {
 #[test]
 fn module_only_member_stops_never_service() {
     let mut engine = member_stop_engine();
-    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.inputs.module_only = vec![PathBuf::from("/opt/p.so")];
     let mut io = ScriptedMemberStops::default();
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -300,7 +300,7 @@ fn member_stop_bound_resumes_a_held_member_while_the_table_is_unreadable() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -381,7 +381,7 @@ fn member_still_stopped_for_test(pid: u32) -> bool {
 }
 fn files_the_first_use_row(engine: &Engine) -> bool {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -661,7 +661,7 @@ fn member_stop_hold_counts_from_the_kernel_stop() {
     io.rows.insert(pid, row);
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(
         &mut io,
         &mut session,
@@ -671,7 +671,7 @@ fn member_stop_hold_counts_from_the_kernel_stop() {
     assert!(member_resumed_for_test(pid), "the member runs again");
     assert_eq!(engine.member_stop_stats_for_test().timed_out, 1);
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -765,7 +765,7 @@ fn member_stop_refused_provider_is_no_attached_resume() {
     assert_eq!(stats.attached_resumes, 0, "{stats:?}");
     assert_eq!(stats.refused_resumes, 1, "{stats:?}");
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -821,7 +821,7 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
         "generation 1 stages"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key));
     // Generation 2: metadata only (bytes identical, ctime stepped).
@@ -848,11 +848,11 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
     // its pin scrubbed, so no slot can ever build for it.
     let staged_key = staged_key.expect("round 1 records its key");
     assert!(
-        engine.pinned.rejects(staged_key),
+        engine.publish.pinned.rejects(staged_key),
         "the conflicting absorb rejects the key"
     );
     assert!(
-        !engine.pinned.sweep_match_keys().contains_key(&staged_key),
+        !engine.publish.pinned.sweep_match_keys().contains_key(&staged_key),
         "a rejected key routes no pin"
     );
     // Resolve BEFORE the bound (10 ms after an intake at ~0).

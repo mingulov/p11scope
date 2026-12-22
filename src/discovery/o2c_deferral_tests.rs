@@ -12,14 +12,15 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
     let (mut fixture, mut engine, _first, _record, mut session) = armed_seed_route(0);
     let pid = fixture.spawn_peer();
     engine
+        .view_table
         .views
         .push(ProcessView::open(ProcessViewId(1), pid).unwrap());
     // Pid scope: the arming gate passes (the budget deferral is
     // scope-independent) and the refresh template below runs.
-    engine.scope = Scope::Pid(engine.views[0].pid());
+    engine.inputs.scope = Scope::Pid(engine.view_table.views[0].pid());
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let gaps_pre_first = engine.counters.object_skips.len();
+    let gaps_pre_first = engine.publish.counters.object_skips.len();
     let direct = engine.arm_loader_for_view(
         1,
         &mut session,
@@ -37,11 +38,11 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
         "a full table defers arming: {direct:?}"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_pre_first,
+        engine.publish.counters.object_skips.len() - gaps_pre_first,
         1,
         "the first budget-stop filing adds exactly one row"
     );
-    let gaps_before = engine.counters.object_skips.len();
+    let gaps_before = engine.publish.counters.object_skips.len();
     let outcome = engine
         .arm_loader_or_partial(
             1,
@@ -56,11 +57,12 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
         "the refresh pends for the next tick"
     );
     assert_eq!(
-        engine.counters.object_skips.len() - gaps_before,
+        engine.publish.counters.object_skips.len() - gaps_before,
         0,
         "the repeat deferral adds no new row"
     );
     let waits = engine
+        .publish
         .counters
         .object_skips
         .iter()
@@ -72,7 +74,7 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
     assert_eq!(
         waits, 1,
         "the one live wait row exists exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine.set_table_cap_for_test(1000);
     engine
@@ -98,9 +100,9 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
 #[test]
 fn deferred_pin_wait_arm_traces_the_pins_wait_site() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let pin_wait_skip = || Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(
@@ -145,10 +147,11 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
+        .view_table
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     sibling.inner_mut().kill().unwrap();
     let sibling_pid = sibling.pid();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -160,7 +163,7 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
         "the killed sibling is unreaped"
     );
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
     let floor = engine.arm_outcomes().len();

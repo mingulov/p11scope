@@ -12,7 +12,7 @@ fn batch_tail_skip_republishes_byte_identical_facts() {
     // to a later "idle" refresh (which then corroborates and changes the
     // facts).
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let generation = engine.views[0].id();
+    let generation = engine.view_table.views[0].id();
     fixture.load();
     engine.request_refresh(fixture.child.pid(), None);
     refresh_inventory_once(&mut engine);
@@ -21,17 +21,17 @@ fn batch_tail_skip_republishes_byte_identical_facts() {
     // The explicit successful publication already completed this revision.
     engine.publish_batch_tail(false).unwrap();
     assert_eq!(engine.tail_stats(), (0, 1));
-    let facts = serde_json::to_value(&engine.discovery).unwrap();
-    let plan = engine.plan.clone();
-    let pinned_revision = engine.pinned.revision();
+    let facts = serde_json::to_value(&engine.publish.discovery).unwrap();
+    let plan = engine.publish.plan.clone();
+    let pinned_revision = engine.publish.pinned.revision();
 
     // A quiet tail skips the recompute — observable only in the counter.
     engine.publish_batch_tail(false).unwrap();
     assert_eq!(engine.tail_stats(), (0, 2));
-    assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), facts);
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.pinned.revision(), pinned_revision);
-    assert_eq!(engine.views[0].id(), generation);
+    assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), facts);
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.pinned.revision(), pinned_revision);
+    assert_eq!(engine.view_table.views[0].id(), generation);
 
     // A dirtied input republishes: absorbed scan time alone (no `changed`)
     // forces the tail to run, so the skip can never hide a mutation.
@@ -49,12 +49,12 @@ fn batch_tail_skip_republishes_byte_identical_facts() {
     // The same skip fires on real idle batches, not just direct tail
     // calls: each refresh finds nothing to do and its tail skips, leaving
     // the published discovery JSON byte-identical.
-    let facts = serde_json::to_value(&engine.discovery).unwrap();
+    let facts = serde_json::to_value(&engine.publish.discovery).unwrap();
     for skips in [4u64, 5] {
         refresh_inventory_once(&mut engine);
         engine.publish_batch_tail(false).unwrap();
         assert_eq!(engine.tail_stats(), (1, skips));
-        assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), facts);
+        assert_eq!(serde_json::to_value(&engine.publish.discovery).unwrap(), facts);
     }
 
     // A clean publish still runs after the skips: newly absorbed scan
@@ -85,12 +85,12 @@ fn expired_tick_quantum_defers_refreshed_scans_with_requests_retained() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skipped| skipped.reason.contains("tick deep-scan quantum exhausted")),
         "the deferral publishes explicit evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -174,14 +174,14 @@ fn admitted_inventory_views_carry_the_mount_park_grant() {
         let old =
             crate::process::ProcessView::open(crate::process::ProcessViewId(501), sleep[0].pid())
                 .unwrap();
-        engine.views.push(old);
+        engine.view_table.views.push(old);
         if granted {
             let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
             engine.set_mount_park_reserver(pool.reserver());
         }
         assert!(
             engine
-                .views
+                .view_table.views
                 .iter()
                 .all(|view| view.mount_table_parking_granted() == granted),
             "granted={granted}: pre-existing views carry the grant iff set"
@@ -383,7 +383,7 @@ fn library_handle_budget_defers_newcomer_past_cap() {
             0,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             ProcessViewId(id),
             ScanInput {
                 modules: Vec::new(),
@@ -439,7 +439,7 @@ fn library_handle_headroom_admits_newcomer() {
             0,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             ProcessViewId(id),
             ScanInput {
                 modules: Vec::new(),

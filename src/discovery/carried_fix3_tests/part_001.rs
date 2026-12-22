@@ -7,7 +7,7 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
     let key = overlay_key(key_minor);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -25,12 +25,12 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -41,13 +41,13 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -62,7 +62,7 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
     assert!(engine.refresh_queue.is_empty(), "no refresh waits");
     assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
     assert!(
-        engine.views.len() < engine.turnover.max_scan_pids,
+        engine.view_table.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     (engine, object)
@@ -82,9 +82,9 @@ fn carried_fix3_incomplete_scope_walk_keeps_carrier() {
     let dir = tempfile::tempdir().expect("a scope directory");
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n0\n"))
         .expect("a cgroup.procs with an invisible member");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let id_p = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_p, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_p, me).unwrap());
     engine.publish.plan_rebuild_stable = true;
     refresh_inventory_once(&mut engine);
     assert!(
@@ -92,24 +92,24 @@ fn carried_fix3_incomplete_scope_walk_keeps_carrier() {
         "the tick stashes the partial walk"
     );
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "a partial walk keeps the carrier behind its invisible mapper"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "the riding carrier's pin stays while its row rides"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("listed as 0")
                 || skip
                     .reason
                     .contains("outside this observer's PID namespace")
         }),
         "the invisible member files as a named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Control: the same tick over a complete walk resumes detach.
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n"))
@@ -121,7 +121,7 @@ fn carried_fix3_incomplete_scope_walk_keeps_carrier() {
         "the complete walk stashes true"
     );
     assert!(
-        engine.modules.iter().all(|module| {
+        engine.publish.modules.iter().all(|module| {
             module.scanned.view != Engine::CARRIED_VIEW_ID || module.object != object
         }),
         "detach resumes on the first complete, serviced walk"
@@ -136,13 +136,13 @@ fn carried_fix3_replay_partial_walk_keeps_carrier() {
     // tick `skipped` vec), and a later complete replay resumes detach.
     let (mut engine, object) = fix3_seed_carrier(902);
     let me = std::process::id();
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let dir = tempfile::tempdir().expect("a scope directory");
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n0\n"))
         .expect("a cgroup.procs with an invisible member");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let id_p = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_p, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_p, me).unwrap());
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
@@ -152,20 +152,20 @@ fn carried_fix3_replay_partial_walk_keeps_carrier() {
         "the replay stashes the partial walk"
     );
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "a partial replay walk keeps the carrier"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("listed as 0")
                 || skip
                     .reason
                     .contains("outside this observer's PID namespace")
         }),
         "the replay files the invisible member as a named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Control: a complete replay resumes detach.
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n"))
@@ -178,7 +178,7 @@ fn carried_fix3_replay_partial_walk_keeps_carrier() {
         "the complete replay stashes true"
     );
     assert!(
-        engine.modules.iter().all(|module| {
+        engine.publish.modules.iter().all(|module| {
             module.scanned.view != Engine::CARRIED_VIEW_ID || module.object != object
         }),
         "a complete replay resumes detach"
@@ -346,7 +346,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
     let key = overlay_key(912);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     // Seed the carrier with the two-table shape.
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
@@ -365,12 +365,12 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -379,10 +379,10 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     engine.newcomer.newcomer_first_seen.remove(&424300);
     // Admit a live successor mapping the same file but linking the
@@ -403,12 +403,12 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
             &empty,
         )
         .unwrap();
-    engine.plan = admitted.plan;
-    engine.pinned = admitted.pinned;
-    engine.modules = admitted.modules;
-    engine.views.push(ProcessView::open(id_l, me).unwrap());
+    engine.publish.plan = admitted.plan;
+    engine.publish.pinned = admitted.pinned;
+    engine.publish.modules = admitted.modules;
+    engine.view_table.views.push(ProcessView::open(id_l, me).unwrap());
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the redirected carrier survives the commit (normalize keeps it)"
@@ -420,7 +420,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
     // Control: pointing the committed live link at the covering table
     // flips the mirror (direct committed-state edit, cache cleared via
     // the commit seam's refresh).
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == id_l {
             module.scanned.interfaces[0].table = Some(0);
         }
@@ -439,7 +439,7 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
     // commit epoch) recomputes exactly once.
     let (mut engine, object) = fix3_seed_carrier(920);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits"
@@ -526,8 +526,8 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         !cached.built_by_full_rebuild || cached.modules_unchanged,
         "cached shape"
     );
-    let named_before = engine.view_ids.named_view_ids.clone();
-    let held_before = engine.view_ids.held_view_ids.clone();
+    let named_before = engine.view_table.named_view_ids.clone();
+    let held_before = engine.view_table.held_view_ids.clone();
     let mut additions = true;
     let outcome = engine
         .apply_candidate(
@@ -548,11 +548,11 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         "the cached commit skips the rebuild"
     );
     assert_eq!(
-        engine.view_ids.named_view_ids, named_before,
+        engine.view_table.named_view_ids, named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.view_ids.held_view_ids, held_before,
+        engine.view_table.held_view_ids, held_before,
         "the held set stays exact without a rebuild"
     );
     // Control: a forced full rebuild refreshes (no skip).
@@ -602,7 +602,7 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
@@ -610,10 +610,10 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     // A descendant prover, not the run child itself (the child's own
     // files need no learning and skip): the owned pid is arbitrary
     // here, the proving view is live.
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     let prover = ProcessView::open(ProcessViewId(0), me).expect("own view opens");
-    engine.views.push(prover);
+    engine.view_table.views.push(prover);
     // Unnamed live proofs: naming must happen under credit, via the
     // committed proving view. Tableless modules isolate file-staging
     // pacing from the run-learned table harvest (which refuses past
@@ -718,7 +718,7 @@ fn carried_fix3_apply_producer_gates_naming_on_owned_runs() {
     // passed (as in production) so only the owned-run gate — not the
     // proven-view check — can explain zero builds.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let (candidate, view_v) = build_candidate(&mut engine);
     let mut additions = true;
     engine
@@ -744,12 +744,12 @@ fn carried_fix3_apply_producer_gates_naming_on_owned_runs() {
     );
     // Under an owned run the same shape names one stride.
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 8,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let (candidate, view_v) = build_candidate(&mut engine);
     let mut additions = true;
     engine
@@ -794,13 +794,13 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 9,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     // A short-lived member proves the batch, then exits before the
     // next round.
     let mut child = std::process::Command::new("sleep")

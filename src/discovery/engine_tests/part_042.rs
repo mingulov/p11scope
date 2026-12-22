@@ -66,7 +66,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
         "unproven stays loss, never exit-only"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery"
                 && skip.reason
                     == "a deferred loader memory scan failed during export-hook preparation"
@@ -80,10 +80,10 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     // Later live process still attached and counted.
     let peer_pid = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -105,7 +105,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     let mapping1 = spec1.mapping.as_ref().unwrap();
     let mut record1 = loader_record_for(context1, peer_pid);
     record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
-    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.hook_ts_ns = engine.view_table.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
@@ -239,7 +239,7 @@ fn missing_mapping_reject_counts_exit_only_when_proven_exited() {
         before_failures + 1,
         "exit-only grows with its context-failure total"
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader discovery"
             && skip.reason.contains("no longer resolved to a mapping")
     }));
@@ -274,7 +274,7 @@ fn missing_mapping_reject_stays_loss_without_exit_proof() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -298,11 +298,11 @@ fn missing_mapping_reject_stays_loss_without_exit_proof() {
 #[test]
 fn no_retained_view_reject_counts_exit_only_for_ended_origin() {
     let (mut fixture, mut engine, context, _record, mut session) = armed_seed_route(1);
-    let pid = engine.views[0].pid();
-    let admitted_ns = engine.views[0].admitted_ns();
+    let pid = engine.view_table.views[0].pid();
+    let admitted_ns = engine.view_table.views[0].admitted_ns();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let view = engine.views.remove(0);
+    let view = engine.view_table.views.remove(0);
     engine.note_ended_loader_origin(&view);
     // Settled removal: the empty view set is the expected end, so the
     // batch processes the late record instead of bailing.
@@ -335,7 +335,7 @@ fn no_retained_view_reject_counts_exit_only_for_ended_origin() {
         before_failures + 1,
         "exit-only grows with its context-failure total"
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader discovery"
             && skip.reason.contains("no retained process generation")
     }));
@@ -346,9 +346,9 @@ fn no_retained_view_reject_counts_exit_only_for_ended_origin() {
 #[test]
 fn no_retained_view_reject_stays_loss_without_recorded_origin() {
     let (_fixture, mut engine, context, _record, mut session) = armed_seed_route(1);
-    let pid = engine.views[0].pid();
-    let admitted_ns = engine.views[0].admitted_ns();
-    let view = engine.views.remove(0);
+    let pid = engine.view_table.views[0].pid();
+    let admitted_ns = engine.view_table.views[0].admitted_ns();
+    let view = engine.view_table.views.remove(0);
     engine.note_ended_loader_origin(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view.id());
     assert!(
@@ -373,11 +373,11 @@ fn no_retained_view_reject_stays_loss_without_recorded_origin() {
 #[test]
 fn no_retained_view_reject_stays_loss_when_hook_predates_admission() {
     let (mut fixture, mut engine, context, _record, mut session) = armed_seed_route(1);
-    let pid = engine.views[0].pid();
-    let admitted_ns = engine.views[0].admitted_ns();
+    let pid = engine.view_table.views[0].pid();
+    let admitted_ns = engine.view_table.views[0].admitted_ns();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let view = engine.views.remove(0);
+    let view = engine.view_table.views.remove(0);
     engine.note_ended_loader_origin(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view.id());
     assert_eq!(engine.retire.ended_loader_origins.len(), 1);
@@ -400,10 +400,10 @@ fn no_retained_view_reject_stays_loss_when_hook_predates_admission() {
 #[test]
 fn ended_loader_origins_record_only_in_pid_scope() {
     let (mut fixture, mut engine, _context, _record, _session) = armed_seed_route(1);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let view = engine.views.remove(0);
+    let view = engine.view_table.views.remove(0);
     engine.note_ended_loader_origin(&view);
     assert!(
         engine.retire.ended_loader_origins.is_empty(),
@@ -436,10 +436,10 @@ fn ended_loader_origin_production_calls_stay_wired() {
 #[test]
 fn no_retained_view_reject_stays_loss_for_unknown_pid() {
     let (mut fixture, mut engine, context, _record, mut session) = armed_seed_route(1);
-    let admitted_ns = engine.views[0].admitted_ns();
+    let admitted_ns = engine.view_table.views[0].admitted_ns();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let view = engine.views.remove(0);
+    let view = engine.view_table.views.remove(0);
     engine.note_ended_loader_origin(&view);
     engine.expected_exit.expected_target_exit_pending = Some(view.id());
     assert_eq!(engine.retire.ended_loader_origins.len(), 1);
@@ -472,7 +472,7 @@ fn zero_state_settlement_with_exit_proof_counts_exit_only_and_keeps_loss() {
         engine.timings.invalidated,
         "the exit-only zero-state keeps its live loss"
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("test zero-state exit")
     }));
@@ -536,7 +536,7 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
     assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -631,7 +631,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
         "unproven stays loss, never exit-only"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery"
                 && skip.reason
                     == "a zero-state opportunity did not complete its deferred loader memory scan"
@@ -645,10 +645,10 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     // Later live process still attached and counted.
     let peer_pid = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -670,7 +670,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     let mapping1 = spec1.mapping.as_ref().unwrap();
     let mut record1 = loader_record_for(context1, peer_pid);
     record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
-    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.hook_ts_ns = engine.view_table.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
@@ -772,14 +772,14 @@ fn newcomer_dead_and_live_arrive_together_dead_silent_live_admitted() {
     );
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == UNREADABLE_MEMBER_SUBJECT && skip.reason == UNREADABLE_MEMBER_REASON
         }),
         "a reaped newcomer earns silence, not an unreadable-member skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == pids[1]),
+        engine.view_table.views.iter().any(|view| view.pid() == pids[1]),
         "the live newcomer is admitted with its view retained"
     );
 }
@@ -829,7 +829,7 @@ fn mixed_exit_only_and_real_rejects_leave_comparable_growth() {
 #[test]
 fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
     let (_dir, mut engine, _context, record, mut session) = armed_seed_route(2);
-    engine.capture_facts.next_module_id = 7;
+    engine.publish.capture_facts.next_module_id = 7;
     let first = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
     assert!(first.required_complete);
@@ -841,15 +841,15 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
             .count(),
         1
     );
-    assert_eq!(engine.plan.entries_seen, 0);
-    assert!(engine.plan.surfaces.is_empty());
+    assert_eq!(engine.publish.plan.entries_seen, 0);
+    assert!(engine.publish.plan.surfaces.is_empty());
     let binding = engine
         .selection.selection_bindings
         .values()
         .next()
         .expect("the newly loader-discovered provider has a selection binding");
     let provider = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == binding.object)
@@ -858,15 +858,15 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
     assert_eq!(binding.provider, plan::ModuleId(7));
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .filter(|slot| engine.plan.is_active(slot.index))
+            .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
         1
     );
     assert_eq!(
-        engine.plan.slots[0].names,
+        engine.publish.plan.slots[0].names,
         ["C_GetFunctionList"],
         "the seed owns descriptor zero"
     );
@@ -889,10 +889,10 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .filter(|slot| engine.plan.is_active(slot.index))
+            .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
         1
     );

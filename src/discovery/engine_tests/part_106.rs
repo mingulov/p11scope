@@ -10,14 +10,14 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
     // incomplete stop with its existing disclosure and no trip.
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let mut child = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    let admission = engine.views[0].view_admission();
-    let original_slot = engine.plan.slots[0].clone();
-    let original_owner = engine.plan.module_of_slot(original_slot.index).unwrap();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let admission = engine.view_table.views[0].view_admission();
+    let original_slot = engine.publish.plan.slots[0].clone();
+    let original_owner = engine.publish.plan.module_of_slot(original_slot.index).unwrap();
     let retirement = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                 // Hostile closer: stall, then fail loudly if ever engaged.
@@ -32,7 +32,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
     let mut session = ScriptedSession::default();
     session.global_retirement = Some(std::cell::RefCell::new(retirement));
     child.reap().unwrap();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     engine.update_counter_snapshot(&session).unwrap();
     engine.dispatch_lifecycle_record(
         &mut session,
@@ -132,7 +132,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected native retirement")
@@ -141,7 +141,7 @@ fn collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop() {
         "the untouched disclosure ships exactly once"
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "global native retirement"
                 && skip.reason
                     == "original static ownership remains uncertain; replacement admission is blocked"
@@ -258,7 +258,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
     );
     assert_eq!(
         case.engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected native retirement")
@@ -267,7 +267,7 @@ fn collected_graph_slow_owed_cancel_returns_input_without_trip() {
         "the untouched disclosure ships exactly once"
     );
     assert!(
-        !case.engine.counters.object_skips.iter().any(|skip| {
+        !case.engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "global native retirement"
                 && skip.reason
                     == "original static ownership remains uncertain; replacement admission is blocked"
@@ -348,7 +348,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
     );
     let provider = case
         .engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(case.original_slot.object)
         .expect("the retired object has a timing key");
     case.engine.selection.selection_claims.insert(
@@ -386,7 +386,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
             targets: Vec::new(),
         },
     );
-    case.engine.scan_inputs.insert(
+    case.engine.view_table.scan_inputs.insert(
         view,
         ScanInput {
             modules: Vec::new(),
@@ -394,14 +394,14 @@ fn collected_graph_consume_disposes_every_view_owner() {
             counters: DiscoveryCounters::default(),
         },
     );
-    case.engine.exec_rearm_views.insert(view, None);
+    case.engine.view_table.exec_rearm_views.insert(view, None);
     drive_graph_case_to_drained(&mut case);
     assert!(
-        case.engine.views.iter().all(|owner| owner.id() != view),
+        case.engine.view_table.views.iter().all(|owner| owner.id() != view),
         "the retired view is gone"
     );
     assert!(
-        !case.engine.scan_inputs.contains_key(&view),
+        !case.engine.view_table.scan_inputs.contains_key(&view),
         "scan inputs are gone"
     );
     assert!(
@@ -437,7 +437,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
         "the attached context was detached"
     );
     assert!(
-        !case.engine.exec_rearm_views.contains_key(&view),
+        !case.engine.view_table.exec_rearm_views.contains_key(&view),
         "exec rearm markers are gone"
     );
     assert!(
@@ -466,7 +466,7 @@ fn collected_graph_pid_scope_matches_legacy_physical_gap_summary() {
     );
     system.release();
     let mut pid = CollectedFinishGraphCase::new(false);
-    pid.engine.scope = Scope::Pid(pid.child.pid());
+    pid.engine.inputs.scope = Scope::Pid(pid.child.pid());
     pid.child.reap().unwrap();
     pid.engine.update_counter_snapshot(&pid.session).unwrap();
     pid.engine.dispatch_lifecycle_record(
@@ -482,11 +482,11 @@ fn collected_graph_pid_scope_matches_legacy_physical_gap_summary() {
     assert!(
         system
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| owner.id() != system.view)
     );
-    assert!(pid.engine.views.iter().all(|owner| owner.id() != pid.view));
+    assert!(pid.engine.view_table.views.iter().all(|owner| owner.id() != pid.view));
     assert!(
         pid.engine.retire.ended_pid_retirement.is_none(),
         "no ended-PID proof is taken at Q"
@@ -511,7 +511,7 @@ fn collected_graph_retired_pin_file_stays_open_until_handoff_close() {
     let weak = {
         let held = case
             .engine
-            .pinned
+            .publish.pinned
             .retain_inventory_target(case.original_slot.object)
             .expect("the retired object retains");
         let file = held.retirement_lease();
@@ -562,8 +562,8 @@ fn collected_graph_retired_pin_file_stays_open_until_handoff_close() {
 fn collected_graph_reclaim_refusal_retains_and_finishes() {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let _accepted = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     assert!(
@@ -597,7 +597,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     );
     // A live pins clone between Reclaim credits mints a fresh copy
     // source, so the installed fence no longer matches.
-    engine.pinned = engine.pinned.clone();
+    engine.publish.pinned = engine.publish.pinned.clone();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
@@ -609,7 +609,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 1);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected graph reclamation")
@@ -617,7 +617,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
         1
     );
     assert!(
-        engine.views.iter().all(|owner| owner.id() != view),
+        engine.view_table.views.iter().all(|owner| owner.id() != view),
         "Consume still retired the view"
     );
     assert!(
@@ -639,12 +639,12 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
             .expect("a spare child"),
     );
     wait_sleep_child_settled(_spare.pid());
-    let bare = ProcessViewId(engine.view_ids.next_view_id);
+    let bare = ProcessViewId(engine.view_table.next_view_id);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(bare, _spare.pid()).expect("a live process view"));
-    engine.view_ids.next_view_id += 1;
-    engine.scan_inputs.insert(
+    engine.view_table.next_view_id += 1;
+    engine.view_table.scan_inputs.insert(
         bare,
         ScanInput {
             modules: Vec::new(),
@@ -679,7 +679,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
             .map(|graph| graph.reclaim_step),
         Some(1)
     );
-    engine.pinned = engine.pinned.clone();
+    engine.publish.pinned = engine.publish.pinned.clone();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
@@ -688,7 +688,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
     assert_eq!(engine.graph.collected_graph_reclaim_forgotten, 2);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "collected graph reclamation")
@@ -697,7 +697,7 @@ fn collected_graph_reclaim_refusal_retains_and_finishes() {
         "one disclosure for both refusals"
     );
     assert!(
-        engine.views.iter().all(|owner| owner.id() != bare),
+        engine.view_table.views.iter().all(|owner| owner.id() != bare),
         "Consume still retired the bare view"
     );
 }
@@ -725,7 +725,7 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
     assert!(reached, "Install before its first credit");
     let view = case.view;
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retiring view is claimed before install"
     );
     assert!(
@@ -738,9 +738,9 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
             .is_some(),
         "the pins loan is outstanding before install"
     );
-    let revision = case.engine.pinned.revision();
-    let modules = case.engine.modules.clone();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let modules = case.engine.publish.modules.clone();
+    let slots = case.engine.publish.plan.slots.clone();
     // Test-only seam: the plan sink refuses at install.
     case.engine
         .graph.collected_graph
@@ -759,12 +759,12 @@ fn collected_graph_install_checks_every_sink_before_swapping() {
         "the pins never swapped"
     );
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retired view stays claimed"
     );
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.modules, modules);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.modules, modules);
+    assert_eq!(case.engine.publish.plan.slots, slots);
 }
 
 /// No-half-swap helper: drive a graph case to Install before its first
@@ -798,7 +798,7 @@ fn collected_graph_install_pins_refusal_swaps_nothing() {
     drive_graph_case_to_install_step0(&mut case);
     let view = case.view;
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retiring view is claimed before install"
     );
     assert!(
@@ -811,9 +811,9 @@ fn collected_graph_install_pins_refusal_swaps_nothing() {
             .is_some(),
         "the pins loan is outstanding before install"
     );
-    let revision = case.engine.pinned.revision();
-    let modules = case.engine.modules.clone();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let modules = case.engine.publish.modules.clone();
+    let slots = case.engine.publish.plan.slots.clone();
     // Test-only seam: the pins sink is not ready at install.
     case.engine.graph.collected_graph.as_mut().expect("boxed").pins = PinnedConservativeCursor::new();
     assert!(case.service(1).pending);
@@ -824,12 +824,12 @@ fn collected_graph_install_pins_refusal_swaps_nothing() {
     // nothing and every canonical (pins, modules, plan) is unchanged.
     // (No loan assert: the surgery replaced the loaning cursor.)
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retired view stays claimed"
     );
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.modules, modules);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.modules, modules);
+    assert_eq!(case.engine.publish.plan.slots, slots);
 }
 
 #[test]
@@ -841,7 +841,7 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
     drive_graph_case_to_install_step0(&mut case);
     let view = case.view;
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retiring view is claimed before install"
     );
     assert!(
@@ -854,9 +854,9 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
             .is_some(),
         "the pins loan is outstanding before install"
     );
-    let revision = case.engine.pinned.revision();
-    let modules = case.engine.modules.clone();
-    let slots = case.engine.plan.slots.clone();
+    let revision = case.engine.publish.pinned.revision();
+    let modules = case.engine.publish.modules.clone();
+    let slots = case.engine.publish.plan.slots.clone();
     // Test-only seam: the rebind sink is not ready at install.
     case.engine.graph.collected_graph.as_mut().expect("boxed").rebind = ScannedRebindCursor::new();
     assert!(case.service(1).pending);
@@ -870,10 +870,10 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
         "the pins never swapped"
     );
     assert!(
-        case.engine.pinned.view_claims(view).is_some(),
+        case.engine.publish.pinned.view_claims(view).is_some(),
         "the retired view stays claimed"
     );
-    assert_eq!(case.engine.pinned.revision(), revision);
-    assert_eq!(case.engine.modules, modules);
-    assert_eq!(case.engine.plan.slots, slots);
+    assert_eq!(case.engine.publish.pinned.revision(), revision);
+    assert_eq!(case.engine.publish.modules, modules);
+    assert_eq!(case.engine.publish.plan.slots, slots);
 }

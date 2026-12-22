@@ -270,7 +270,7 @@ fn a_system_scope_queued_hook_hold_files_no_budget_payload() {
         let _storm = admit_hot_pid(&mut native.scene, 7, 1100);
         let _gated = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps while its stamps are complete.
         let at = native.stamps.tick();
@@ -423,7 +423,7 @@ fn a_system_scope_validator_hold_on_queued_hooks_files_no_budget_payload() {
         let _storm = admit_hot_pid(&mut native.scene, 7, 1100);
         let gated = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps while its stamps are
         // complete; the row snapshots the oldest holder.
@@ -669,7 +669,7 @@ fn a_system_scope_blind_drain_stops_intact_past_the_pool() {
         let _hot = admit_hot_pid(&mut native.scene, 7, 1100);
         let _doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // One batch queues 59 hot hooks, then 965 hooks of pid 9
         // before the queue overflows and blinds it.

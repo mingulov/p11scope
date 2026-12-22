@@ -4,7 +4,7 @@
 fn scan_engine_over_pids(pids: &[u32], broad_admit: bool) -> Engine {
     let hooks = HookRegistry::builtin();
     let mut engine = Engine::empty();
-    engine.hooks = hooks.clone();
+    engine.inputs.hooks = hooks.clone();
     engine.selection.broad_admit = broad_admit;
     for pid in pids {
         let id = engine.allocate_view_id().expect("view id");
@@ -22,7 +22,7 @@ fn scan_engine_over_pids(pids: &[u32], broad_admit: bool) -> Engine {
             &mut engine.stage_timings,
         )
         .expect("scan live child");
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             view.id(),
             ScanInput {
                 modules: found,
@@ -30,7 +30,7 @@ fn scan_engine_over_pids(pids: &[u32], broad_admit: bool) -> Engine {
                 counters,
             },
         );
-        engine.views.push(view);
+        engine.view_table.views.push(view);
     }
     engine
 }
@@ -418,7 +418,7 @@ fn actual_slot_names(engine: &Engine) -> std::collections::BTreeMap<(String, u64
 /// same view/address/content, rather than additional physical allocations.
 fn live_instances(engine: &Engine) -> Vec<(u64, (u8, u8), bool, bool)> {
     let mut observations: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| {
             module
@@ -487,7 +487,7 @@ fn assert_instance_entries(
         })
         .collect();
     let mut matches = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .filter(|table| {
@@ -564,7 +564,7 @@ fn same_allocation_observed_at_two_extents_is_one_live_instance() {
         "source observations do not manufacture another physical allocation"
     );
     let observations: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.tables)
         .filter(|observed| observed.address == table.addr)
@@ -632,7 +632,7 @@ fn no_active_wrappers_admits_only_templates_and_published_legacy() {
     assert_eq!(engine.plan().slots.len(), 28);
     assert_eq!(slot_object_keys(&engine).len(), 1, "provider only");
     assert!(
-        engine.modules.iter().all(|module| module
+        engine.publish.modules.iter().all(|module| module
             .scanned
             .tables
             .iter()
@@ -819,7 +819,7 @@ fn holes_admit_index_17_despite_free_0_to_3() {
     assert_instance_entries(&engine, &maps, heap17, true);
     assert_instance_entries(&engine, &maps, &publish.legacy, true);
     let unlinked_live = engine
-        .modules
+        .publish.modules
         .iter()
         .flat_map(|module| &module.scanned.interfaces)
         .filter(|interface| interface.table.is_none())

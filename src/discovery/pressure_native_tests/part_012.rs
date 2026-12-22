@@ -106,7 +106,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         "{WHAT}: no requests before the first drain"
     );
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "{WHAT}: no backlog before the first drain"
     );
 
@@ -190,7 +190,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
     );
     assert_no_ambient_arms(&engine, &owned, WHAT);
     let late_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == population.late_pid)
         .map(ProcessView::id)
@@ -205,7 +205,7 @@ fn pressure_live256_genuine_episode_admits_late_then_head() {
         vec![256],
         "{WHAT}: the late rearm holds ticket 256"
     );
-    if let Some(head_view) = engine.views.iter().find(|view| view.pid() == head_pid) {
+    if let Some(head_view) = engine.view_table.views.iter().find(|view| view.pid() == head_pid) {
         assert!(
             engine
                 .loader_registry
@@ -469,7 +469,7 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
     const WHAT: &str = "t8-fail-control";
     let mut engine = Engine::empty();
     assert!(
-        engine.views.is_empty(),
+        engine.view_table.views.is_empty(),
         "{WHAT}: the fail-control starts viewless"
     );
     assert!(
@@ -556,7 +556,7 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
         "{WHAT}: nothing is ruled out without an attempt"
     );
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: no deferral without all-blocked"
     );
     assert_eq!(

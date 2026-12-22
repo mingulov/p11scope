@@ -85,7 +85,7 @@ pub(in crate::discovery::engine) fn retain_named_view_pending(
     // request is accepted; the handles-first mark is filed by the
     // deferring break beside this call.
     let pid = view.pid();
-    discovered.views.push(view);
+    discovered.view_table.views.push(view);
     discovered.request_refresh(pid, crate::attach::monotonic_ns());
 }
 
@@ -190,10 +190,13 @@ pub(crate) struct PinEvidenceGap {
 /// first (folding base and scan-input noise into the aggregate), then
 /// flush here — one site pins both.
 pub(in crate::discovery::engine) fn flush_rebuilt_noise_to_totals(discovered: &mut Engine) {
-    discovered.noise_totals.merge(&discovered.counters.noise);
-    discovered.counters.noise.clear();
+    discovered
+        .losses
+        .noise_totals
+        .merge(&discovered.publish.counters.noise);
+    discovered.publish.counters.noise.clear();
     discovered.cgroup.base_noise_mut().clear();
-    for input in discovered.scan_inputs.values_mut() {
+    for input in discovered.view_table.scan_inputs.values_mut() {
         input.counters.noise.clear();
     }
 }
@@ -204,17 +207,17 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
     mut stale_views: impl FnMut(&[ProcessView]) -> Vec<ProcessViewId>,
     mut start: impl FnMut(&plan::AttachPlan, &PinnedObjects) -> Result<S>,
 ) -> Result<S> {
-    if named && discovered.views.len() != 1 {
+    if named && discovered.view_table.views.len() != 1 {
         // A named scope always carries its PID; anything else here is a
         // test fixture, which keeps the internal wording. A pid with no
         // live process fails typed, so the caller passes the one line
         // through instead of wrapping it in attach context.
-        if let Scope::Pid(pid) = &discovered.scope
+        if let Scope::Pid(pid) = &discovered.inputs.scope
             && crate::process::generation_gone(*pid)
         {
             return Err(crate::process::MissingNamedProcess { pid: *pid }.into());
         }
-        let message = match &discovered.scope {
+        let message = match &discovered.inputs.scope {
             Scope::Pid(pid) => missing_named_process_message(*pid),
             _ => "the named process generation was not retained through discovery".to_string(),
         };
@@ -223,7 +226,7 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
     // Before any session exists a stale view costs one plan rebuild, and each
     // pass removes at least one accepted view, so this is bounded by them.
     loop {
-        let stale = stale_views(&discovered.views);
+        let stale = stale_views(&discovered.view_table.views);
         if stale.is_empty() {
             break;
         }
@@ -233,8 +236,8 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
         remove_stale_views(discovered, &stale)?;
     }
 
-    let session = start(&discovered.plan, &discovered.pinned)?;
-    let stale = stale_views(&discovered.views);
+    let session = start(&discovered.publish.plan, &discovered.publish.pinned)?;
+    let stale = stale_views(&discovered.view_table.views);
     if stale.is_empty() {
         return Ok(session);
     }

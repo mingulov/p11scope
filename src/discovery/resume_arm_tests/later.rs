@@ -232,11 +232,19 @@ fn intent_covered_view_is_never_evicted_and_twin_evicts() {
     );
     engine.evict_exploratory_views(&BTreeSet::from([owner, sibling]));
     assert!(
-        engine.views.iter().any(|view| view.id() == owner),
+        engine
+            .view_table
+            .views
+            .iter()
+            .any(|view| view.id() == owner),
         "owner survives eviction"
     );
     assert!(
-        !engine.views.iter().any(|view| view.id() == sibling),
+        !engine
+            .view_table
+            .views
+            .iter()
+            .any(|view| view.id() == sibling),
         "twin evicts"
     );
     assert!(
@@ -273,6 +281,7 @@ fn changed_image_at_a_full_queue_keeps_the_intent() {
     engine.refresh_queue.set_relief_allowance_for_test(0);
     // The rescan observes a changed module set: same path, new file.
     let module = engine
+        .publish
         .modules
         .iter_mut()
         .find(|module| module.scanned.view == view)
@@ -313,13 +322,14 @@ fn resume_after_pid_reuse_drops_and_rerequests() {
     engine.record_resume_arm(view);
     let live = crate::process::process_start_time(pid).expect("live pid start");
     let position = engine
+        .view_table
         .views
         .iter()
         .position(|candidate| candidate.id() == view)
         .unwrap();
-    engine.views[position].restage_start_time_for_test(live.wrapping_add(1));
+    engine.view_table.views[position].restage_start_time_for_test(live.wrapping_add(1));
     assert!(
-        !engine.views[position].still_the_same(),
+        !engine.view_table.views[position].still_the_same(),
         "staged reuse reads Changed on a live pid"
     );
     let arms = engine.loader_arms();

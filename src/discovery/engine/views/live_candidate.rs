@@ -78,10 +78,11 @@ impl Engine {
         omission_gaps: &mut Vec<Skipped>,
     ) {
         for slot in self
+            .publish
             .plan
             .slots
             .iter()
-            .filter(|slot| self.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan.is_active(slot.index))
         {
             if candidate_plan
                 .slots
@@ -101,7 +102,7 @@ impl Engine {
                 continue;
             };
             if !omitted_key_has_live_owner(
-                &self.views,
+                &self.view_table.views,
                 candidate_pins,
                 exited_views,
                 &publisher.key,
@@ -124,9 +125,9 @@ impl Engine {
             };
             // The candidate is pinless for this slot (checked above);
             // the committed slot pin it replaces is the baseline.
-            let baseline = self.pinned.owned_timing_key(slot.object);
-            self.capture_facts.file_pin_omission_gap(
-                &self.plan,
+            let baseline = self.publish.pinned.owned_timing_key(slot.object);
+            self.publish.capture_facts.file_pin_omission_gap(
+                &self.publish.plan,
                 provenance,
                 skip,
                 omission_gaps,

@@ -31,12 +31,12 @@ fn async_global_settled_frame_rechecks_current_scope_instead_of_old_candidate() 
         .drain_discovery_shallow_from(&mut case.session, false)
         .unwrap();
     assert!(
-        case.engine.views.is_empty(),
+        case.engine.view_table.views.is_empty(),
         "fresh membership removed the original provider"
     );
-    assert!(case.engine.modules.is_empty());
+    assert!(case.engine.publish.modules.is_empty());
     assert_eq!(
-        case.engine.plan.slots.len(),
+        case.engine.publish.plan.slots.len(),
         1,
         "the old candidate's peer was never published"
     );
@@ -60,22 +60,22 @@ fn async_global_pending_records_keep_newer_exec_order_and_transport_loss() {
         original,
         "queued newer execs cannot settle or renew the old request early"
     );
-    assert_eq!(case.engine.pending_discovery_records.len(), 2);
+    assert_eq!(case.engine.intake.pending_discovery_records.len(), 2);
     assert_eq!(
-        case.engine.pending_discovery_records[0].record.pid_tgid >> 32,
+        case.engine.intake.pending_discovery_records[0].record.pid_tgid >> 32,
         u64::from(case.child.pid())
     );
     assert_eq!(
-        case.engine.pending_discovery_records[1].record.pid_tgid >> 32,
+        case.engine.intake.pending_discovery_records[1].record.pid_tgid >> 32,
         9_000_000
     );
     assert_eq!(
-        case.engine.malformed_discovery, 1,
+        case.engine.intake.malformed_discovery, 1,
         "real transport loss stays explicit behind the barrier"
     );
     assert!(
         case.engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.reason.contains("malformed private discovery")),
@@ -120,7 +120,7 @@ fn async_global_quiet_handoff_still_runs_one_fresh_scoped_scan_after_hint_consum
         "the owed frame must rescan actual current scope despite quiet queues"
     );
     assert_eq!(
-        case.engine.plan.slots.len(),
+        case.engine.publish.plan.slots.len(),
         1,
         "fresh scanning cannot replay the synthetic peer candidate"
     );
@@ -136,8 +136,8 @@ fn async_global_fix_round_fallback_first_scan_parks_other_held_view() {
     let peers = e06_spawn_sleeps(1);
     let other = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
     let other_id = other.id();
-    case.engine.views.push(other);
-    let first = case.scan_context(case.engine.views[0].id(), None);
+    case.engine.view_table.views.push(other);
+    let first = case.scan_context(case.engine.view_table.views[0].id(), None);
     let second = case.scan_context(other_id, None);
     // Service is freshest-first: the handoff-triggering scan carries the
     // newer hook timestamp so it is served first and parks the other.
@@ -187,9 +187,9 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     let dead_id = dead_view.id();
     let live_view = ProcessView::open(ProcessViewId(5), peers[1].pid()).unwrap();
     let live_id = live_view.id();
-    case.engine.views.push(dead_view);
-    case.engine.views.push(live_view);
-    let views0 = case.engine.views[0].id();
+    case.engine.view_table.views.push(dead_view);
+    case.engine.view_table.views.push(live_view);
+    let views0 = case.engine.view_table.views[0].id();
     // The stale deferral is created first so its key sorts first: key order
     // would serve (and hand off from) the stale scan, leaving the fresh one
     // pending. Serving the fresh one first proves freshest-first.
@@ -230,7 +230,7 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
         case.engine.original_exited(dead_id),
         "the evicted worker must be truly dead"
     );
-    let truncated = case.engine.discovery_truncated;
+    let truncated = case.engine.intake.discovery_truncated;
     case.engine.defer_loader_memory_scan(newcomer, 2000, 1);
     assert_eq!(
         case.engine.loader.pending_loader_scans.len(),
@@ -246,7 +246,7 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
         "the live newcomer's arrival is admitted"
     );
     assert_eq!(
-        case.engine.discovery_truncated,
+        case.engine.intake.discovery_truncated,
         truncated + 1,
         "the evicted scan counts its truncation"
     );
@@ -289,19 +289,19 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
 fn async_global_fix_round_nonpressure_backlog_handoff_keeps_fifo_over_one_quantum() {
     let mut case = Case::new();
     let _scope = case.bounded_scope();
-    let object = case.engine.plan.slots[0].object;
-    let key = case.engine.pinned.summary(object).unwrap().key;
-    let maps = Engine::read_maps(&case.engine.views[0], &mut case.engine.budget).unwrap();
+    let object = case.engine.publish.plan.slots[0].object;
+    let key = case.engine.publish.pinned.summary(object).unwrap().key;
+    let maps = Engine::read_maps(&case.engine.view_table.views[0], &mut case.engine.budget).unwrap();
     let mapping = maps
         .iter()
         .find(|mapping| mapping.permissions[2] == b'x' && ObjectKey::of(mapping) == key)
         .unwrap()
         .clone();
     let address = mapping.start + 1;
-    let context = case.scan_context(case.engine.views[0].id(), Some(mapping));
+    let context = case.scan_context(case.engine.view_table.views[0].id(), Some(mapping));
     let mut loader = loader_record_for(context.context, case.child.pid());
     loader.table_ptr = address;
-    loader.hook_ts_ns = case.engine.views[0].admitted_ns() + 1;
+    loader.hook_ts_ns = case.engine.view_table.views[0].admitted_ns() + 1;
     case.session.counters.loader_hits = 1;
     let mut records = vec![QueuedDiscoveryRecord {
         record: loader,
@@ -313,7 +313,7 @@ fn async_global_fix_round_nonpressure_backlog_handoff_keeps_fifo_over_one_quantu
         queued.record.hook_ts_ns = index;
         records.push(queued);
     }
-    case.engine.pending_discovery_records = records;
+    case.engine.intake.pending_discovery_records = records;
     let outcome = case
         .engine
         .service_backlog_quantum(&mut case.session)
@@ -328,7 +328,7 @@ fn async_global_fix_round_nonpressure_backlog_handoff_keeps_fifo_over_one_quantu
     assert!(!case.engine.pressure.pressure_rotation_pending && !case.engine.frame.frame_deferred);
     let actual: Vec<_> = case
         .engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .iter()
         .map(|queued| queued.record.hook_ts_ns)
         .collect();
@@ -397,14 +397,14 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
         assert_eq!(case.engine.publish.counter_snapshot.loader_state_read_failures, 7);
         assert!(
             case.engine
-                .plan
+                .publish.plan
                 .skipped
                 .iter()
                 .any(|skip| skip.reason.contains("loader-state read failures"))
         );
         assert!(
             case.engine
-                .plan
+                .publish.plan
                 .skipped
                 .iter()
                 .any(|skip| skip.reason.contains("could not reserve"))
@@ -422,7 +422,7 @@ fn async_global_fix_round_deferred_pending_refused_and_terminal_publish_fresh_co
             .is_err()
     );
     assert_eq!(
-        case.engine.pending_discovery_records.len(),
+        case.engine.intake.pending_discovery_records.len(),
         1,
         "failed loss reads must retain the undispatched prefix"
     );
@@ -444,12 +444,12 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_max_new_views_for_test(1);
 
     e06_write_listing(scope_dir.path(), &[initial, backlog_head, backlog_tail]);
     refresh_inventory_once(&mut engine);
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(kept.len(), 2, "one backlog pid admits: {kept:?}");
     assert!(
         kept.contains(&backlog_head),
@@ -470,7 +470,7 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
         "the fresh pid is an unmarked newcomer"
     );
     refresh_inventory_once(&mut engine);
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(kept.len(), 3, "one more pid admits: {kept:?}");
     assert!(
         kept.contains(&newcomer),
@@ -506,7 +506,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     // Deterministic counts: the wall-time quanta have their own tests, so
     // pin the tick quantum — 64 admission scans must never defer mid-window
     // under parallel-test load.
@@ -519,9 +519,9 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     listing.extend(backlog_pool.iter().copied());
     e06_write_listing(scope_dir.path(), &listing);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 9, "eight backlog pids admit");
+    assert_eq!(engine.view_table.views.len(), 9, "eight backlog pids admit");
     let views: std::collections::BTreeSet<u32> =
-        engine.views.iter().map(|view| view.pid()).collect();
+        engine.view_table.views.iter().map(|view| view.pid()).collect();
     let backlog: std::collections::BTreeSet<u32> = backlog_pool
         .iter()
         .copied()
@@ -547,7 +547,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     }
     refresh_inventory_once(&mut engine);
     let views: std::collections::BTreeSet<u32> =
-        engine.views.iter().map(|view| view.pid()).collect();
+        engine.view_table.views.iter().map(|view| view.pid()).collect();
     let fresh: std::collections::BTreeSet<u32> = fresh_pool.into_iter().collect();
     let fresh_admitted = views.intersection(&fresh).count();
     let backlog_admitted = views.intersection(&backlog).count();
@@ -562,13 +562,13 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
         "backlog keeps the rest of the batch"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
                     == "new processes pending beyond the tick admission limit; deferred to the next tick"
         }),
         "the deferral is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let deferred: std::collections::BTreeSet<u32> = fresh
         .union(&backlog)
@@ -623,10 +623,10 @@ fn async_global_pending_refresh_keeps_a_learned_staging_unapplied() {
 fn async_global_live_retire_opens_a_counted_coverage_window() {
     let (_child, mut engine, modules) = engine_with_one_accepted_provider();
     let mut candidate = peer_candidate(&mut engine, &modules);
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     let retired_modules: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     assert!(
         !retired_modules.is_empty(),
         "the retired slot names its module"
@@ -634,7 +634,7 @@ fn async_global_live_retire_opens_a_counted_coverage_window() {
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     let outcome = engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
@@ -644,7 +644,7 @@ fn async_global_live_retire_opens_a_counted_coverage_window() {
         "premise: the scripted detach commits"
     );
     assert!(
-        !engine.plan.is_active(0),
+        !engine.publish.plan.is_active(0),
         "premise: the retired slot leaves the active plan"
     );
     assert_eq!(
@@ -660,12 +660,12 @@ fn async_global_live_retire_opens_a_counted_coverage_window() {
     assert_eq!(window.end_ns, None, "nothing revived it yet");
     assert_eq!(engine.coverage_retired_slots(), 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
                 && skip.reason == crate::render::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let facts = engine.capture_facts();
     let record = facts
@@ -694,12 +694,12 @@ fn async_global_live_retire_opens_a_counted_coverage_window() {
 fn async_global_revived_module_closes_its_coverage_window() {
     let (_child, mut engine, modules) = engine_with_one_accepted_provider();
     let mut candidate = peer_candidate(&mut engine, &modules);
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     let mut additions = true;
     engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
@@ -709,8 +709,8 @@ fn async_global_revived_module_closes_its_coverage_window() {
         1,
         "premise: the retire opened its window"
     );
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules[..1]));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[..1]));
     let revive = engine.live_candidate(pins, modules.to_vec(), skipped);
     let revive = revive.expect("the intact pins offer a revive candidate");
     assert!(
@@ -749,16 +749,16 @@ fn async_global_partial_revive_keeps_the_dark_modules_window_open() {
         .apply_candidate(&mut session, peer, &mut additions, false, &[])
         .unwrap();
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         2,
         "premise: both providers hold a slot"
     );
-    let first = engine.plan.slots[0].index;
-    let second = engine.plan.slots[1].index;
+    let first = engine.publish.plan.slots[0].index;
+    let second = engine.publish.plan.slots[1].index;
     session.scripted_stamps.insert(first, 1);
     session.scripted_stamps.insert(second, 1);
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules));
     let mut retire = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .expect("the intact pins offer a candidate");
@@ -766,8 +766,8 @@ fn async_global_partial_revive_keeps_the_dark_modules_window_open() {
         retire.delta.new.is_empty() && retire.delta.replace.is_empty(),
         "premise: nothing is left to attach"
     );
-    retire.delta.retire.push(engine.plan.slots[0].clone());
-    retire.delta.retire.push(engine.plan.slots[1].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[0].clone());
+    retire.delta.retire.push(engine.publish.plan.slots[1].clone());
     retire.plan.deactivate(first);
     retire.plan.deactivate(second);
     let mut additions = true;
@@ -793,9 +793,9 @@ fn async_global_partial_revive_keeps_the_dark_modules_window_open() {
     );
     assert_eq!(engine.coverage_retired_slots(), 2);
     let one_mods: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules));
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules));
     let mut partial = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .expect("the intact pins offer a revive candidate");
@@ -829,10 +829,10 @@ fn async_global_partial_revive_keeps_the_dark_modules_window_open() {
         outcome.changed,
     );
     let live_mods: std::collections::BTreeSet<crate::plan::ModuleId> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index))
+        .filter(|slot| engine.publish.plan.is_active(slot.index))
         .flat_map(|slot| slot.module_ids.iter().copied())
         .collect();
     assert!(
@@ -861,8 +861,8 @@ fn async_global_partial_revive_keeps_the_dark_modules_window_open() {
             );
         }
     }
-    let mut pins = engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&engine.views[0], &modules));
+    let mut pins = engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules));
     let full = engine
         .live_candidate(pins, modules.to_vec(), skipped)
         .expect("the intact pins offer the second revive");

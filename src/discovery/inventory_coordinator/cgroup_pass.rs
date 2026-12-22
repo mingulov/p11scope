@@ -466,7 +466,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         observer: Option<crate::cgroup_stop_acceptance::Observer>,
         progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
-        let Scope::Cgroup { dir, .. } = &self.engine.scope else {
+        let Scope::Cgroup { dir, .. } = &self.engine.inputs.scope else {
             bail!("scoped cgroup collection requires a retained cgroup root");
         };
         let crate::discovery::scan::DiscoveryPolicy::Inventory(work) = self.engine.budget.policy()
@@ -502,8 +502,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             #[cfg(test)]
             scripted_member_gaps_only: None,
         };
-        let hints = self.engine.module_hints.clone();
-        let hooks = self.engine.hooks.clone();
+        let hints = self.engine.inputs.module_hints.clone();
+        let hooks = self.engine.inputs.hooks.clone();
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
         Ok(move || {
             crate::inspect_system::inventory_cgroup::collect(request, &hints, &hooks, policy)
@@ -527,7 +527,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                  successor admission, or retry"
             );
         }
-        let Scope::Cgroup { dir, .. } = &self.engine.scope else {
+        let Scope::Cgroup { dir, .. } = &self.engine.inputs.scope else {
             bail!("scoped cgroup collection cannot apply to a PID/System coordinator");
         };
         if !collection.issued_by(&self.cgroup_pass.cgroup_fence) {

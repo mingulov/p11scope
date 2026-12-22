@@ -136,7 +136,7 @@ impl Engine {
     /// own leftover passes dispatch normally, so a service pass can never
     /// nest inside the tick it is servicing.
     pub(super) fn pressure_head_pending(&self, queued: &QueuedDiscoveryRecord) -> bool {
-        if self.pause_owned_batch || self.tick.is_running() {
+        if self.owned_run.pause_owned_batch || self.tick.is_running() {
             return false;
         }
         self.record_needs_new_request(queued)
@@ -159,7 +159,7 @@ impl Engine {
         let mut protection = PressureProtection::default();
         for queued in parked
             .iter()
-            .chain(self.pending_discovery_records.iter())
+            .chain(self.intake.pending_discovery_records.iter())
             .chain(diverted.iter())
         {
             self.protect_queued_record(queued, &mut protection);
@@ -272,18 +272,19 @@ impl Engine {
         }
         if let Some(view) = request
             .owner
-            .and_then(|owner| self.views.iter().find(|view| view.id() == owner))
+            .and_then(|owner| self.view_table.views.iter().find(|view| view.id() == owner))
             && protection.pids.contains(&view.pid())
         {
             return false;
         }
         if protection.block_all {
-            return !self.views.iter().any(|view| view.pid() == pid)
-                && request
-                    .owner
-                    .is_none_or(|owner| !self.views.iter().any(|view| view.id() == owner));
+            return !self.view_table.views.iter().any(|view| view.pid() == pid)
+                && request.owner.is_none_or(|owner| {
+                    !self.view_table.views.iter().any(|view| view.id() == owner)
+                });
         }
         let mut views: Vec<ProcessViewId> = self
+            .view_table
             .views
             .iter()
             .filter(|view| view.pid() == pid)
@@ -291,7 +292,7 @@ impl Engine {
             .collect();
         if let Some(owner) = request.owner
             && !views.contains(&owner)
-            && self.views.iter().any(|view| view.id() == owner)
+            && self.view_table.views.iter().any(|view| view.id() == owner)
         {
             views.push(owner);
         }
@@ -355,6 +356,7 @@ impl Engine {
         diverted: &mut Vec<QueuedDiscoveryRecord>,
     ) -> Result<PressureServiceOutcome> {
         let held = self
+            .intake
             .pending_discovery_records
             .len()
             .saturating_add(parked_len)

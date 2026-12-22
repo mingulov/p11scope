@@ -474,7 +474,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             engine
                 .service_backlog_quantum(&mut session)
                 .unwrap_or_else(|error| panic!("{what}: settle service failed: {error:#}"));
-            let watched = engine.plan.slots.iter().any(|slot| {
+            let watched = engine.publish.plan.slots.iter().any(|slot| {
                 session
                     .instance_tracking()
                     .watched(slot.object)
@@ -489,8 +489,8 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             assert!(
                 std::time::Instant::now() < settle_deadline,
                 "{what}: fixture unwatched after 120s: views={} slots={} members={:?}",
-                engine.views.len(),
-                engine.plan.slots.len(),
+                engine.view_table.views.len(),
+                engine.publish.plan.slots.len(),
                 cgroup.members(what)
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -581,7 +581,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
         // counts either way), then remove the cgroup.
         holder_child.0.kill().expect("reap holder");
         holder_child.0.wait().expect("wait holder");
-        let skips = engine.counters.object_skips.clone();
+        let skips = engine.publish.counters.object_skips.clone();
         let outcome = (
             LiveExits {
                 gaps: engine.pid_descendant_gaps(),
@@ -713,14 +713,14 @@ fn system_scope_admits_new_generations_and_counts_unmatched_exits() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.views.push(first);
+    engine.inputs.scope = Scope::System;
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
 
     // A newly admitted generation counts exactly once, as in cgroup scope.
     let second = ProcessView::open(ProcessViewId(42), pid).unwrap();
-    engine.views.push(second);
+    engine.view_table.views.push(second);
     engine.record_cgroup_view_admissions([ProcessViewId(42)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 
@@ -739,7 +739,7 @@ fn system_scope_admits_new_generations_and_counts_unmatched_exits() {
 #[test]
 fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut pending = PendingViewRetirements::new();
     for index in 0..=MAX_SCAN_PIDS {
         let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -759,7 +759,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     assert!(engine.leader_exit.cgroup_ingress_overflow);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "system ingress tracking")
@@ -772,7 +772,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
 fn leader_exit_loss_closes_only_the_owned_selection_view() {
     let view = ProcessView::open(ProcessViewId(25), std::process::id()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let generation = NonZeroU64::new(1).unwrap();
     engine.selection.selection_bindings.insert(
         1,
@@ -812,7 +812,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|candidate| candidate.id() == ProcessViewId(25)),
         "the live ProcessView remains available for later whole-group exit evidence"
@@ -835,7 +835,7 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
     record.pid_tgid = u64::from(view.pid()) << 32;
     record.hook_ts_ns = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
 
     let first = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
@@ -856,7 +856,7 @@ fn leader_exit_batch_n_queues_and_batch_n_plus_1_settles() {
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|candidate| candidate.id() == ProcessViewId(27))
     );
@@ -884,10 +884,10 @@ fn inventory_scan_skips_views_retired_before_their_refresh() {
         "the retired view is a disclosed skip: {skipped:?}"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject.contains("process view 7") && skip.reason.contains("no longer retained")
         }),
         "the retired view forces PARTIAL: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

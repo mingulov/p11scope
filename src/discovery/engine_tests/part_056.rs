@@ -211,12 +211,12 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
     assert_eq!(engine.merge_live_tables_dropped(), 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == MERGE_LIVE_OVERFLOW_SUBJECT),
         "heuristic overflow marks no live gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // A live overflow counts on its own counter with the named gap.
     let mut full: Vec<ScannedTable> = (0..cap as u64).map(table).collect();
@@ -226,12 +226,12 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
     assert_eq!(engine.merge_tables_dropped(), 1);
     assert_eq!(engine.merge_live_tables_dropped(), 1);
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: MERGE_LIVE_OVERFLOW_SUBJECT.into(),
             reason: merge_live_overflow_reason(),
         }),
         "live overflow marks its named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -309,12 +309,12 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
     assert_eq!(engine.merge_tables_dropped(), 0);
     assert_eq!(engine.merge_live_tables_dropped(), 1);
     assert!(
-        engine.counters.object_skips.contains(&Skipped {
+        engine.publish.counters.object_skips.contains(&Skipped {
             subject: MERGE_LIVE_OVERFLOW_SUBJECT.into(),
             reason: merge_live_overflow_reason(),
         }),
         "carrier live overflow marks its named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 

@@ -44,9 +44,9 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
         .map(LiveChild::pid)
         .collect();
     let mut provider_views = BTreeSet::new();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         let owned_provider = engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view.id());
         if owned_provider {
@@ -75,7 +75,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
     owned_pids.sort_unstable();
     for pid in &owned_pids {
         let position = live_position(&engine, *pid, WHAT);
-        let view_id = engine.views[position].id();
+        let view_id = engine.view_table.views[position].id();
         assert!(
             !engine.loader_arming_gated(view_id),
             "{WHAT}: owned pid {pid} is provider-owned, not gated"
@@ -97,7 +97,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
             engine.loader_registry.ids_for_view(view_id).len(),
             1,
             "{WHAT}: owned pid {pid} must arm exactly one context; skips={:?} attach_calls={} minted={:?}",
-            engine.counters.object_skips,
+            engine.publish.counters.object_skips,
             session.dynamic_loader_attach_calls,
             minted_ids(&engine)
         );
@@ -113,7 +113,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
     // Fill the envelope to exactly 256 through direct registry commits
     // (registry mechanics, like the loader's own tests): tickets stay
     // capture-lifetime monotonic and each mints once.
-    let first_view = engine.views[live_position(&engine, owned_pids[0], WHAT)].id();
+    let first_view = engine.view_table.views[live_position(&engine, owned_pids[0], WHAT)].id();
     for _ in 3..=MAX_LOADER_CONTEXTS as u16 {
         let prepared = engine
             .loader_registry
@@ -149,12 +149,12 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
         .map(LiveChild::pid)
         .unwrap();
     match engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.pid() == head_pid && view.still_the_same())
     {
         Some(position) => {
-            let head_view = engine.views[position].id();
+            let head_view = engine.view_table.views[position].id();
             assert!(
                 engine.loader_arming_gated(head_view),
                 "{WHAT}: the head view stays gated"
@@ -266,9 +266,9 @@ fn pressure_ticket_ledger_records_every_prepare() {
         .map(LiveChild::pid)
         .collect();
     let mut provider_views = BTreeSet::new();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         let owned_provider = engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view.id());
         if owned_provider {
@@ -293,7 +293,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
     owned_pids.sort_unstable();
     for pid in &owned_pids {
         let position = live_position(&engine, *pid, WHAT);
-        let view_id = engine.views[position].id();
+        let view_id = engine.view_table.views[position].id();
         assert!(
             !engine.loader_arming_gated(view_id),
             "{WHAT}: owned pid {pid} is provider-owned, not gated"
@@ -341,7 +341,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
     for entry in &live_prepares {
         let view = entry.view.expect("{WHAT}: live prepare names its view");
         let pid = engine
-            .views
+            .view_table.views
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(|candidate| candidate.pid())
@@ -355,8 +355,8 @@ fn pressure_ticket_ledger_records_every_prepare() {
     // Envelope fill to 256 through recorded direct commits. Two synthetic
     // pids alternate views in blocks so the reason oracle sees all three
     // shapes: first per pid = initial, same view = rearm, new view = readmit.
-    let first_view = engine.views[live_position(&engine, owned_pids[0], WHAT)].id();
-    let second_view = engine.views[live_position(&engine, owned_pids[1], WHAT)].id();
+    let first_view = engine.view_table.views[live_position(&engine, owned_pids[0], WHAT)].id();
+    let second_view = engine.view_table.views[live_position(&engine, owned_pids[1], WHAT)].id();
     let hook = scopekit_elf::SymbolFact {
         virtual_address: 0x2100,
         file_offset: 0x2100,
@@ -492,11 +492,11 @@ fn pressure_ticket_ledger_records_every_prepare() {
         .map(LiveChild::pid)
         .unwrap();
     if let Some(position) = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.pid() == head_pid && view.still_the_same())
     {
-        let head_view = engine.views[position].id();
+        let head_view = engine.view_table.views[position].id();
         assert!(
             engine.loader_arming_gated(head_view),
             "{WHAT}: the head view stays gated"
@@ -570,9 +570,9 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
         .map(LiveChild::pid)
         .collect();
     let mut provider_views = BTreeSet::new();
-    for view in &engine.views {
+    for view in &engine.view_table.views {
         let owned_provider = engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view.id());
         if owned_provider {
@@ -601,7 +601,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
                pending_views: &mut PendingViewRetirements,
                pid: u32| {
         let position = live_position(engine, pid, WHAT);
-        let view_id = engine.views[position].id();
+        let view_id = engine.view_table.views[position].id();
         assert!(
             !engine.loader_arming_gated(view_id),
             "{WHAT}: owned pid {pid} is provider-owned, not gated"
@@ -622,7 +622,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live loader arming"),
@@ -630,7 +630,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
     );
 
     // Fill the envelope to exactly 256 through direct registry commits.
-    let first_view = engine.views[live_position(&engine, owned_pids[0], WHAT)].id();
+    let first_view = engine.view_table.views[live_position(&engine, owned_pids[0], WHAT)].id();
     for _ in 2..=MAX_LOADER_CONTEXTS as u16 {
         let prepared = engine
             .loader_registry
@@ -665,21 +665,21 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
         "{WHAT}: the 257th arm counts exactly one truncation"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader arming"
                 && skip
                     .reason
                     .contains("loader context capacity 256 is exhausted")
         }),
         "{WHAT}: the 257th arm names the capacity: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Engine->render seam pin: the skip the engine actually produced must
     // match the render allowlist byte-exactly and project to the named
     // public reason and text line. Wording drift at the producing literal
     // or a formatting change on the arm path fails here, not silently.
     let found = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| {

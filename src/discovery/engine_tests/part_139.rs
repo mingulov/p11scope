@@ -133,8 +133,8 @@ fn proven_empty_table_gap_still_owes_its_next_rescan() {
     let id = view.id();
     let provider = scanned.path.clone();
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(false);
-    engine.owned_run_pid = Some(pid);
-    engine.views.push(view);
+    engine.owned_run.owned_run_pid = Some(pid);
+    engine.view_table.views.push(view);
     for tick in 0..=OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         let (scans, failed, deferred, skipped) =
@@ -390,7 +390,7 @@ fn released_view_id_starts_a_fresh_gap_budget() {
         .find(|(view, _, _)| view.pid() == me)
         .expect("the admission staged the member");
     let id = view.id();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
@@ -443,7 +443,7 @@ pub(crate) fn table_gap_backstop_engine(
         extension_impossible: false,
     });
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    engine.modules = vec![ReconciledModule {
+    engine.publish.modules = vec![ReconciledModule {
         scanned: ScannedModule {
             table_decode_attempted: attempted,
             key_is_identity: false,
@@ -477,7 +477,7 @@ pub(crate) fn table_gap_backstop_engine(
         getter_present: false,
         witness_fault: false,
     }];
-    engine.plan.skipped = rows;
+    engine.publish.plan.skipped = rows;
     (_dir, engine)
 }
 
@@ -568,7 +568,7 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
 #[test]
 fn table_gap_backstop_skips_stopped_or_refused_decodes() {
     let (_dir, mut engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
-    engine.modules[0].scanned.tables_decode_stopped = true;
+    engine.publish.modules[0].scanned.tables_decode_stopped = true;
     assert!(
         engine.table_gap_backstop_skips().is_empty(),
         "a stopped or refused decode keeps its stop row only"
@@ -582,7 +582,7 @@ fn table_gap_backstop_skips_stopped_or_refused_decodes() {
 fn table_gap_backstop_names_unproven_unstopped_decodes() {
     let (_dir, engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
     assert!(
-        !engine.modules[0].scanned.tables_decode_stopped,
+        !engine.publish.modules[0].scanned.tables_decode_stopped,
         "the helper models an unstopped scan"
     );
     assert_eq!(
@@ -601,10 +601,10 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
     let (fixture, view, _, _) = loaded_seed_provider_with_seed_table(false, false);
     let library = fixture._dir.path().join("seed-provider.so");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(fixture.child.id());
-    engine.view_ids.next_view_id = 1;
-    engine.module_hints = vec![library];
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(fixture.child.id());
+    engine.view_table.next_view_id = 1;
+    engine.inputs.module_hints = vec![library];
+    engine.view_table.views.push(view);
     let reconcile = |scanned: ScannedModule| ReconciledModule {
         scanned,
         object: crate::discovery::identity::PinnedObjectId(7),
@@ -615,9 +615,9 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         witness_fault: false,
     };
     let (scan_result, _) = Engine::scan_retained_view_without_memory(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -637,16 +637,16 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         !found[0].table_decode_attempted,
         "metadata-only inventory claims no table decode attempt"
     );
-    engine.modules = vec![reconcile(found[0].clone())];
-    engine.plan.skipped = vec![];
+    engine.publish.modules = vec![reconcile(found[0].clone())];
+    engine.publish.plan.skipped = vec![];
     assert!(
         engine.table_gap_backstop_skips().is_empty(),
         "no gap is owed before any decode"
     );
     let (scan_result, _) = Engine::scan_retained_view(
-        &engine.views[0],
-        &engine.module_hints,
-        &engine.hooks,
+        &engine.view_table.views[0],
+        &engine.inputs.module_hints,
+        &engine.inputs.hooks,
         &mut engine.budget,
         false,
         &mut engine.stage_timings,
@@ -666,7 +666,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         found[0].table_decode_attempted,
         "the memory scan attempts the table decode"
     );
-    engine.modules = vec![reconcile(found[0].clone())];
+    engine.publish.modules = vec![reconcile(found[0].clone())];
     let skips = engine.table_gap_backstop_skips();
     assert_eq!(skips.len(), 1, "the attempted empty decode is owed its row");
     let state = semantics::State::new(engine.plan());
@@ -833,7 +833,7 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
         // end owes the backstop row for the run-time-built table unless
         // the retained decode stopped.
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-        engine.modules = vec![ReconciledModule {
+        engine.publish.modules = vec![ReconciledModule {
             scanned: found[0].clone(),
             object: crate::discovery::identity::PinnedObjectId(7),
             entry_objects: vec![],
@@ -842,7 +842,7 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
             getter_present: false,
             witness_fault: false,
         }];
-        engine.plan.skipped = vec![];
+        engine.publish.plan.skipped = vec![];
         let rows = engine.table_gap_backstop_skips();
         assert_eq!(
             rows.len(),
@@ -886,10 +886,10 @@ fn reconciliation_pass_through_preserves_decode_attempt_provenance() {
             "attempted={attempted}: reconciliation moves the bit untouched"
         );
         let mut engine = Engine::empty();
-        engine.plan = plan::build_from_reconciled_modules(&modules);
-        engine.plan.skipped = vec![];
-        engine.pinned = pins;
-        engine.modules = modules;
+        engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+        engine.publish.plan.skipped = vec![];
+        engine.publish.pinned = pins;
+        engine.publish.modules = modules;
         assert_eq!(
             engine.table_gap_backstop_skips().len(),
             usize::from(attempted),

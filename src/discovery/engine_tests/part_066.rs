@@ -2,7 +2,7 @@
 #[test]
 fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
     let (_fixture, mut engine, _session) = initial_export_route();
-    let path = engine.modules[0].scanned.path.clone();
+    let path = engine.publish.modules[0].scanned.path.clone();
     let function_offset = object_facts(Path::new(&path)).2;
     let mut manifest = valid_manifest_for(&[PathBuf::from(&path)], &[0; 67]);
     manifest.interface_list = Acquisition::Ok;
@@ -68,16 +68,16 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
         .map(|query| (query.request, query.rv, query.result, query.authority))
         .collect();
     let manifest_pins = pin_manifest_objects(&manifest).unwrap();
-    assert!(engine.pinned.absorb(manifest_pins.clone()).is_empty());
-    engine.manifests.push(manifest.clone());
-    engine.manifest_ordinals.push(17);
+    assert!(engine.publish.pinned.absorb(manifest_pins.clone()).is_empty());
+    engine.inputs.manifests.push(manifest.clone());
+    engine.inputs.manifest_ordinals.push(17);
 
     engine.publish_current_capture_facts().unwrap();
-    let first = engine.capture_facts.history.selections.clone();
-    let first_surfaces = engine.capture_facts.history.selection_surfaces.clone();
+    let first = engine.publish.capture_facts.history.selections.clone();
+    let first_surfaces = engine.publish.capture_facts.history.selection_surfaces.clone();
     engine.publish_current_capture_facts().unwrap();
 
-    assert_eq!(engine.capture_facts.history.selections, first);
+    assert_eq!(engine.publish.capture_facts.history.selections, first);
     assert_eq!(first.len(), 10, "all ten fixed manifest rows are imported");
     assert!(first.iter().all(|tuple| tuple.count == 1));
     assert_eq!(
@@ -103,10 +103,10 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
             })
     );
     assert_eq!(
-        engine.capture_facts.history.selection_surfaces,
+        engine.publish.capture_facts.history.selection_surfaces,
         first_surfaces
     );
-    assert!(engine.capture_facts.history.selection_truncated);
+    assert!(engine.publish.capture_facts.history.selection_truncated);
     let manifest_identities: BTreeSet<_> = first_surfaces
         .iter()
         .filter_map(|surface| surface.base.manifest_identity)
@@ -137,18 +137,18 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
             .contains("manifest_identity")
     );
 
-    let mut rendered = evidence_verdict(&engine.plan, &engine.pinned, &engine.counters);
+    let mut rendered = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     rendered.interface_selection = projected;
     rendered.verdict_with_selection(true);
     assert_eq!(rendered.completeness, "PARTIAL");
 
     // A second accepted manifest gets a distinct private ordinal, but a
     // repeated publication must not duplicate either its rows or matches.
-    engine.pinned.absorb(manifest_pins);
-    engine.manifests.push(manifest);
-    engine.manifest_ordinals.push(18);
+    engine.publish.pinned.absorb(manifest_pins);
+    engine.inputs.manifests.push(manifest);
+    engine.inputs.manifest_ordinals.push(18);
     engine.publish_current_capture_facts().unwrap();
-    let twice = engine.capture_facts.history.selections.clone();
+    let twice = engine.publish.capture_facts.history.selections.clone();
     assert_eq!(twice.len(), 11);
     assert!(twice.iter().all(|tuple| {
         if tuple.authority == SelectionAuthority::Inventory {
@@ -172,7 +172,7 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
     assert!(inventory_matches.contains(&Some((18, 16))));
     let reprojected = engine.interface_selection();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.capture_facts.history.selections, twice);
+    assert_eq!(engine.publish.capture_facts.history.selections, twice);
     assert_eq!(
         engine.interface_selection(),
         reprojected,
@@ -183,7 +183,7 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
     // offline rows leave only nine offline rows admitted.
     let (_bound_fixture, mut bound, _bound_session) = initial_export_route();
     for flags in 0..7 {
-        bound.capture_facts.record_selection(
+        bound.publish.capture_facts.record_selection(
             LiveSelectionTuple {
                 module: plan::ModuleId(0),
                 request: SelectionRequest {
@@ -200,7 +200,7 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
             false,
         );
     }
-    let bound_path = bound.modules[0].scanned.path.clone();
+    let bound_path = bound.publish.modules[0].scanned.path.clone();
     let bound_offset = object_facts(Path::new(&bound_path)).2;
     let mut bound_manifest = valid_manifest_for(&[PathBuf::from(&bound_path)], &[0; 67]);
     bound_manifest.selection_evidence = manifest_selection_evidence(
@@ -208,18 +208,18 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
         &[("C_Initialize", bound_offset)],
     );
     let bound_pins = pin_manifest_objects(&bound_manifest).unwrap();
-    assert!(bound.pinned.absorb(bound_pins).is_empty());
-    bound.manifests.push(bound_manifest);
-    bound.manifest_ordinals.push(19);
+    assert!(bound.publish.pinned.absorb(bound_pins).is_empty());
+    bound.inputs.manifests.push(bound_manifest);
+    bound.inputs.manifest_ordinals.push(19);
     bound.publish_current_capture_facts().unwrap();
-    assert_eq!(bound.capture_facts.history.selections.len(), 16);
-    assert!(bound.capture_facts.history.selection_truncated);
+    assert_eq!(bound.publish.capture_facts.history.selections.len(), 16);
+    assert!(bound.publish.capture_facts.history.selection_truncated);
 }
 
 #[test]
 fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
     let (_fixture, mut engine, _session) = initial_export_route();
-    let path = engine.modules[0].scanned.path.clone();
+    let path = engine.publish.modules[0].scanned.path.clone();
     let offset = object_facts(Path::new(&path)).2;
     let mut manifest = valid_manifest_for(&[PathBuf::from(&path)], &[0; 67]);
     manifest.selection_evidence =
@@ -229,9 +229,9 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
     manifest.selection_evidence.queries[5].helper_failure =
         Some(p11scope_manifest::manifest::SelectionFailure::NullOutput);
     let pins = pin_manifest_objects(&manifest).unwrap();
-    assert!(engine.pinned.absorb(pins).is_empty());
-    engine.manifests.push(manifest);
-    engine.manifest_ordinals.push(20);
+    assert!(engine.publish.pinned.absorb(pins).is_empty());
+    engine.inputs.manifests.push(manifest);
+    engine.inputs.manifest_ordinals.push(20);
 
     engine.publish_current_capture_facts().unwrap();
 
@@ -241,13 +241,13 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
     };
     assert_eq!(
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .losses
             .get(&(loss.subject.clone(), loss.reason.clone())),
         Some(&loss)
     );
-    let mut evidence = evidence_verdict(&engine.plan, &engine.pinned, &engine.counters);
+    let mut evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     evidence.interface_selection = engine.interface_selection();
     evidence.verdict_with_selection(true);
     assert_eq!(evidence.completeness, "PARTIAL");
@@ -263,8 +263,8 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
 fn identical_table_in_two_batches_burns_one_candidate() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     // This test binary is larger than the default per-object cap, which
     // would skip its own pin for an unrelated reason.
     engine.budget = CaptureWorkBudget::new(ScanLimits {
@@ -782,7 +782,7 @@ fn cached_pid_filter_reuses_classification_across_refreshes() {
         ],
     );
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![102]);
     for pid in &pids {
@@ -818,7 +818,7 @@ fn cached_pid_filter_reclassifies_on_pid_reuse() {
         ],
     );
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102, 103];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![102]);
     // Reuse destroys and recreates the pid directory (as procfs does),
@@ -860,7 +860,7 @@ fn cached_pid_filter_reclassifies_same_jiffy_reuse_kthread_to_user() {
         ],
     );
     let mut engine = Engine::empty();
-    engine.proc_root = proc_root.clone();
+    engine.inputs.proc_root = proc_root.clone();
     let pids = vec![101u32, 102];
     assert_eq!(engine.cached_user_process_pids(&pids), vec![102]);
     // Same-jiffy reuse: procfs destroys and recreates the directory

@@ -140,10 +140,10 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 2);
-    assert!(engine.plan.modules.is_empty());
+    assert_eq!(engine.view_table.views.len(), 2);
+    assert!(engine.publish.plan.modules.is_empty());
     let loader_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == loader_pid)
         .unwrap()
@@ -158,7 +158,7 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
         refresh_inventory_once(&mut engine);
         if upgraded.is_none()
             && engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .any(|module| module.path.ends_with("upgrade-lazy.so"))
@@ -191,15 +191,15 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
     // provider appeared in a process no loader hook watched, and calls to it
     // before the rescan went unobserved.
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery rotation" && skip.reason == POLLED_PROVIDER_LOSS
         }),
         "the gained provider's unobserved window is published: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery rotation"
@@ -207,16 +207,16 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
             .count(),
         1,
         "the gained provider publishes exactly once across all rounds: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("for polling rescan")),
         "queuing the poll itself is not a loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.turnover.polled_pids.is_empty(),
@@ -242,25 +242,25 @@ fn a_polling_rescan_of_provider_free_processes_is_not_a_loss() {
         refresh_inventory_once(&mut engine);
     }
 
-    assert_eq!(engine.views.len(), 2);
+    assert_eq!(engine.view_table.views.len(), 2);
     assert!(engine.turnover.polling_rescans_queued > 0, "the rounds did poll");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery rotation"),
         "a poll that found nothing is not a loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "no gained provider, no POLLED_PROVIDER_LOSS: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.turnover.polled_pids.is_empty(),
@@ -286,12 +286,12 @@ fn optional_polling_defers_at_a_full_refresh_queue_without_record_loss() {
     );
     assert!(engine.turnover.polled_pids.is_empty(), "no poll was admitted");
     assert_eq!(engine.turnover.polling_rescans_queued, 0);
-    assert_eq!(engine.discovery_truncated, 0, "optional work was deferred");
+    assert_eq!(engine.intake.discovery_truncated, 0, "optional work was deferred");
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
     assert_eq!(engine.frame.frame_deferrals, 1, "the delay stays explicit");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.subject != "live discovery refresh"),
@@ -320,7 +320,7 @@ fn optional_polling_stops_when_the_last_refresh_entry_is_taken() {
     }));
     assert_eq!(engine.turnover.polled_pids, BTreeSet::from([pids[0]]));
     assert_eq!(engine.turnover.polling_rescans_queued, 1);
-    assert_eq!(engine.discovery_truncated, 0, "the tail waits, never drops");
+    assert_eq!(engine.intake.discovery_truncated, 0, "the tail waits, never drops");
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
     assert_eq!(engine.frame.frame_deferrals, 1, "the waiting tail stays explicit");
 }
@@ -346,7 +346,7 @@ fn optional_polling_resumes_fairly_after_refresh_capacity_reopens() {
         assert_eq!(engine.scheduler.poll_order(&pids)[0], next);
 
         let view = engine
-            .views
+            .view_table.views
             .iter()
             .find(|view| view.pid() == pid)
             .unwrap()
@@ -361,7 +361,7 @@ fn optional_polling_resumes_fairly_after_refresh_capacity_reopens() {
 
     assert_eq!(engine.turnover.polling_rescans_queued, 3);
     assert!(engine.turnover.polled_pids.is_empty());
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 0);
 }
 
@@ -374,7 +374,7 @@ fn optional_polling_resumes_fairly_after_refresh_capacity_reopens() {
 #[test]
 fn genuine_exec_overflow_of_a_gone_member_files_refresh_queue_loss() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         engine.dispatch_lifecycle_record(
@@ -399,11 +399,11 @@ fn genuine_exec_overflow_of_a_gone_member_files_refresh_queue_loss() {
     );
 
     assert_eq!(engine.refresh_queue.snapshot_map_for_test(), requested);
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
@@ -415,7 +415,7 @@ fn genuine_exec_overflow_of_a_gone_member_files_refresh_queue_loss() {
         &exec_record_for(FAKE_PID_FLOOR),
         &mut pending,
     );
-    assert_eq!(engine.discovery_truncated, 1, "already-queued EXEC is free");
+    assert_eq!(engine.intake.discovery_truncated, 1, "already-queued EXEC is free");
 }
 
 /// R2 typed oracle: what one refused consumed request filed.
@@ -434,8 +434,8 @@ struct R2Refusal {
 fn r2_full_queue_engine(scope: Scope) -> (Engine, tempfile::TempDir) {
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
     let mut engine = Engine::empty();
-    engine.scope = scope;
-    engine.proc_root = proc_root.path().to_path_buf();
+    engine.inputs.scope = scope;
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         assert!(engine.request_refresh_consumed_for_view(
             FAKE_PID_FLOOR + offset,
@@ -444,19 +444,19 @@ fn r2_full_queue_engine(scope: Scope) -> (Engine, tempfile::TempDir) {
         ));
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     (engine, proc_root)
 }
 
 fn r2_refusal(engine: &Engine, accepted: bool) -> R2Refusal {
     R2Refusal {
         accepted,
-        truncated: engine.discovery_truncated,
+        truncated: engine.intake.discovery_truncated,
         dropped: engine.newcomer.newcomer_ages.dropped,
         dropped_unknown: engine.newcomer.newcomer_ages.dropped_unknown,
         max_dropped_age_ms: engine.newcomer.newcomer_ages.max_dropped_age_ms,
         refresh_rows: engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh")
@@ -709,7 +709,7 @@ fn backlog_quantum_record_then_exit_refusal_counts_the_original_loss() {
     exit.hook_ts_ns = 3_000_000;
     for record in [exec, exit] {
         engine
-            .pending_discovery_records
+            .intake.pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record,
                 terminal_owner: None,
@@ -747,7 +747,7 @@ fn backlog_quantum_stale_exit_before_record_hook_still_defers_unfinished() {
     exit.hook_ts_ns = 2_000_000;
     for record in [exec, exit] {
         engine
-            .pending_discovery_records
+            .intake.pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record,
                 terminal_owner: None,
@@ -786,8 +786,8 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
     let weak =
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
-    engine.views.push(weak);
-    engine.view_ids.next_view_id = 6_032;
+    engine.view_table.views.push(weak);
+    engine.view_table.next_view_id = 6_032;
     child
         .inner_mut()
         .kill()
@@ -838,8 +838,8 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
     let weak =
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
-    engine.views.push(weak);
-    engine.view_ids.next_view_id = 6_034;
+    engine.view_table.views.push(weak);
+    engine.view_table.next_view_id = 6_034;
     child
         .inner_mut()
         .kill()

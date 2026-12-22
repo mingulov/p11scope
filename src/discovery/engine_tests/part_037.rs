@@ -7,7 +7,7 @@ fn counter_policies_create_no_selection_bindings() {
         CounterMode::Latency,
     ] {
         let (_fixture, mut engine, mut session) = initial_export_route();
-        engine.modules[0].scanned.exports = vec!["C_GetInterface".into()];
+        engine.publish.modules[0].scanned.exports = vec!["C_GetInterface".into()];
         session.capture_policy = Some(CapturePolicy::Counter(mode));
         session.dynamic_attach_reports_added = true;
         let mut additions_allowed = true;
@@ -25,7 +25,7 @@ fn counter_policies_create_no_selection_bindings() {
         assert!(engine.selection.selection_bindings.is_empty(), "{mode:?}");
         assert_eq!(engine.selection.next_selection_binding_id, Some(1));
         assert!(closure.required_complete());
-        assert!(!engine.counters.object_skips.iter().any(|skip| {
+        assert!(!engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject.contains("selection") || skip.reason.contains("selection")
         }));
     }
@@ -159,10 +159,10 @@ fn selection_binding_start_failure_restores_capture_state() {
 #[test]
 fn selection_postcheck_failure_retains_attached_binding() {
     let (_fixture, mut engine, mut session) = initial_export_route();
-    engine.modules[0].scanned.exports = vec!["C_GetInterface".into()];
-    let view = engine.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetInterface".into()];
+    let view = engine.view_table.views[0].id();
     session.dynamic_attach_reports_added = true;
-    session.lose_generation_at_dynamic_attach(engine.views[0].pid());
+    session.lose_generation_at_dynamic_attach(engine.view_table.views[0].pid());
     let mut additions_allowed = true;
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
@@ -236,7 +236,7 @@ fn owned_run_selection_coverage() {
 
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.return_rv = 7;
@@ -449,7 +449,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    let context = engine.loader_registry.ids_for_view(engine.views[0].id())[0];
+    let context = engine.loader_registry.ids_for_view(engine.view_table.views[0].id())[0];
     let candidate = peer_candidate(&mut engine, &modules);
     assert!(
         engine
@@ -458,38 +458,38 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
             .accepted()
     );
     let first = engine
-        .modules
+        .publish.modules
         .iter()
-        .find(|module| module.object == engine.plan.modules[0].object)
+        .find(|module| module.object == engine.publish.plan.modules[0].object)
         .unwrap()
         .object;
     let second = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.object != first)
         .unwrap()
         .object;
-    let first_provider = engine.pinned.owned_timing_key(first).unwrap();
+    let first_provider = engine.publish.pinned.owned_timing_key(first).unwrap();
     let first_id = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == first)
         .unwrap()
         .id;
     let second_id = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == second)
         .unwrap()
         .id;
     let generation = NonZeroU64::new(17).unwrap();
-    let interface_hook = engine.hooks.id("C_GetInterface").unwrap();
+    let interface_hook = engine.inputs.hooks.id("C_GetInterface").unwrap();
     let first_binding = SelectionBindingFact {
         id: 1,
         context,
-        view: engine.views[0].id(),
+        view: engine.view_table.views[0].id(),
         object: first,
         file_offset: 0x10,
         hook_id: interface_hook,
@@ -514,7 +514,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
     for (binding_id, module) in [(1, first_id), (2, second_id)] {
         let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
         record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-        record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+        record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
         record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
         record.interface_index = DISCOVERY_VERSION_V3_0;
         record.return_rv = 1;
@@ -529,7 +529,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
         );
         assert_eq!(
             engine
-                .capture_facts
+                .publish.capture_facts
                 .history
                 .selections
                 .last()
@@ -540,7 +540,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
     }
 
     let table_key = SelectionTableKey {
-        view: engine.views[0].id(),
+        view: engine.view_table.views[0].id(),
         provider: first_provider.clone(),
         version: SelectionVersionClass::V3_0,
         flags: 0,
@@ -586,7 +586,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
         previous_tables: BTreeMap::new(),
     };
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -594,7 +594,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             [(table_key, table)].into_iter().collect(),
@@ -603,7 +603,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
             &BTreeSet::new(),
         )
         .unwrap();
-    assert!(candidate.plan.slots.len() >= engine.plan.slots.len());
+    assert!(candidate.plan.slots.len() >= engine.publish.plan.slots.len());
     assert_eq!(
         engine.selection.selection_bindings[&1].coverage,
         SelectionCoverageState::Uncovered
@@ -622,7 +622,7 @@ fn interface_list_truncation_preserves_selection_coverage() {
     engine.open_owned_selection(binding.id);
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.interface_index = 0;
     record.announced_count = u32::from(DISCOVERY_INTERFACES) + 1;
     let mut additions_allowed = true;
@@ -630,7 +630,7 @@ fn interface_list_truncation_preserves_selection_coverage() {
     let _ =
         engine.process_export_record(&record, &mut session, &mut additions_allowed, &mut pending);
 
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(
         engine.selection.selection_bindings[&binding.id].coverage,
         SelectionCoverageState::OwnedOpen(generation)
@@ -653,7 +653,7 @@ fn attributed_selection_loss_does_not_poison_another_provider() {
 
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = u8::MAX;
     record.binding_id = binding.id;
     assert_eq!(
@@ -688,12 +688,12 @@ fn c_get_interface_selection_never_mutates_inventory() {
         &mut closure,
     );
     let binding = *engine.selection.selection_bindings.values().next().unwrap();
-    let before_plan = engine.plan.clone();
-    let before_modules = engine.modules.clone();
-    let before_discovery = engine.discovery.clone();
+    let before_plan = engine.publish.plan.clone();
+    let before_modules = engine.publish.modules.clone();
+    let before_discovery = engine.publish.discovery.clone();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_NULL;
     record.return_rv = 1;
     record.binding_id = binding.id;
@@ -715,9 +715,9 @@ fn c_get_interface_selection_never_mutates_inventory() {
         .unwrap();
 
     assert_eq!(outcome, DiscoveryRecordOutcome::applied(false, true));
-    assert_eq!(engine.plan, before_plan);
-    assert_eq!(engine.modules, before_modules);
-    assert_eq!(engine.discovery, before_discovery);
+    assert_eq!(engine.publish.plan, before_plan);
+    assert_eq!(engine.publish.modules, before_modules);
+    assert_eq!(engine.publish.discovery, before_discovery);
 
     engine
         .selection.selection_bindings
@@ -737,7 +737,7 @@ fn c_get_interface_selection_never_mutates_inventory() {
         DiscoveryRecordOutcome::applied(false, true),
         "the exact terminal export snapshot remains historical authority"
     );
-    let skips = engine.counters.object_skips.len();
+    let skips = engine.publish.counters.object_skips.len();
     let ordinary = engine.process_selection_record(&QueuedDiscoveryRecord {
         record,
         terminal_owner: None,
@@ -748,16 +748,16 @@ fn c_get_interface_selection_never_mutates_inventory() {
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed),
         "a delayed ordinary record fails closed after retirement"
     );
-    assert_eq!(engine.counters.object_skips.len(), skips + 1);
+    assert_eq!(engine.publish.counters.object_skips.len(), skips + 1);
 }
 
 #[test]
 fn c_get_interface_selection_tuples_are_capture_bounded_and_counted() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
-    let before_plan = engine.plan.clone();
+    let before_plan = engine.publish.plan.clone();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
@@ -777,26 +777,26 @@ fn c_get_interface_selection_tuples_are_capture_bounded_and_counted() {
             DiscoveryRecordOutcome::applied(false, true)
         );
     }
-    assert_eq!(engine.capture_facts.history.selections.len(), 16);
-    assert!(engine.capture_facts.history.selections[0].result.is_some());
+    assert_eq!(engine.publish.capture_facts.history.selections.len(), 16);
+    assert!(engine.publish.capture_facts.history.selections[0].result.is_some());
     assert!(
-        engine.capture_facts.history.selections[0]
+        engine.publish.capture_facts.history.selections[0]
             .inventory_matches
             .is_empty()
     );
     record.request_flags = 0;
     engine.process_selection_record(&queued(record));
-    assert_eq!(engine.capture_facts.history.selections[0].count, 2);
-    engine.capture_facts.history.selections[0].count = u64::MAX;
+    assert_eq!(engine.publish.capture_facts.history.selections[0].count, 2);
+    engine.publish.capture_facts.history.selections[0].count = u64::MAX;
     engine.process_selection_record(&queued(record));
-    assert_eq!(engine.capture_facts.history.selections[0].count, u64::MAX);
+    assert_eq!(engine.publish.capture_facts.history.selections[0].count, u64::MAX);
 
     record.request_flags = 16;
     engine.process_selection_record(&queued(record));
-    assert_eq!(engine.capture_facts.history.selections.len(), 16);
-    assert!(engine.capture_facts.history.selection_truncated);
+    assert_eq!(engine.publish.capture_facts.history.selections.len(), 16);
+    assert!(engine.publish.capture_facts.history.selection_truncated);
     assert_eq!(
-        engine.plan, before_plan,
+        engine.publish.plan, before_plan,
         "selection tuples never mutate inventory"
     );
     assert!(engine.selection.selection_claims.is_empty());

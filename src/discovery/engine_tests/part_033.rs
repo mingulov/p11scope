@@ -22,15 +22,15 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     // The prover is never admitted (no retained view): the
     // short-lived-worker shape whose tables must persist anyway.
@@ -106,7 +106,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
     engine.learn_owned_proofs(&mut pins, &second);
     let candidate = engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -173,15 +173,15 @@ fn learned_tables_engine_with(
     let me = std::process::id();
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let mut module = fixture_module(key);
     module.view = ProcessViewId(9);
@@ -246,7 +246,7 @@ fn learned_tables_engine_with(
 fn learned_candidate_module_count(engine: &mut Engine) -> usize {
     engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -274,7 +274,7 @@ fn learned_tables_survive_proving_view_retirement() {
     );
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
             .is_some(),
         "the proving view owned pins to retire"
@@ -299,13 +299,13 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
     // earlier commit dropped the reserved aliases.
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .retire_view_only_if_proven_gone(Engine::RUN_LEARNED_VIEW_ID, RetirementProof::Exited)
             .is_some(),
         "the fixture harvest filed reserved aliases to strip"
     );
     // Tick assembly clones committed pins before the new harvest.
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     // A later prover re-proves the same file (same identity; the
     // generation-local addresses normalize away at harvest).
     let mut module = engine.learn.run_learned_modules[0].clone();
@@ -330,11 +330,11 @@ fn run_learned_harvest_aliases_survive_candidate_commit() {
         "the re-harvest binds pre-commit"
     );
     // Production finalize installs the pre-harvest candidate clone.
-    engine.pinned = candidate_pins;
+    engine.publish.pinned = candidate_pins;
     // Churn gap: the proving view retires with no successor.
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
             .is_some(),
         "the proving view owned pins to retire"
@@ -366,10 +366,10 @@ fn learned_tables_survive_proving_view_reuse_and_retirement() {
     let other_key = pins.pinned().next().expect("one pin").key;
     let other_path = other.to_string_lossy().into_owned();
     record_scan_ownership(&mut pins, ProcessViewId(9), other_key, &other_path);
-    let _ = engine.pinned.absorb(pins);
+    let _ = engine.publish.pinned.absorb(pins);
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::Exited)
             .is_some(),
         "the reused view owned pins to retire"
@@ -394,7 +394,7 @@ fn learned_tables_survive_proving_view_refresh() {
         1,
         "baseline: the learned module binds before the refresh"
     );
-    let _ = engine.pinned.replace_view_pins_proven(
+    let _ = engine.publish.pinned.replace_view_pins_proven(
         ProcessViewId(9),
         PinnedObjects::empty(),
         &[],
@@ -422,10 +422,10 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
     );
     // Catastrophic identity loss: every committed pin is gone, so the
     // learned module cannot bind whatever the pin lifetime does.
-    engine.pinned = PinnedObjects::empty();
+    engine.publish.pinned = PinnedObjects::empty();
     let candidate = engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -446,9 +446,9 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
                 .into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&row),
+        engine.publish.counters.object_skips.contains(&row),
         "the bind loss is counted: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         candidate.plan.skipped.contains(&row),
@@ -487,7 +487,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
     engine.learn.run_learned_modules[0].decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
     let candidate = engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -508,9 +508,9 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
                 .into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&row),
+        engine.publish.counters.object_skips.contains(&row),
         "the ABI bind loss is counted: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         candidate.plan.skipped.contains(&row),
@@ -612,9 +612,9 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
             .into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&row),
+        engine.publish.counters.object_skips.contains(&row),
         "the refusal names the table cap, not the file cap: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     sleeper.close();
 }
@@ -641,15 +641,15 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let path = backing.to_string_lossy().into_owned();
     let mut module = fixture_module(key);
@@ -699,11 +699,11 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
         // flip simulates learned tables reaching a system-scope
         // bind and pins that the bind refuses identically there.
         if let Some(scope) = scope {
-            engine.scope = scope;
+            engine.inputs.scope = scope;
         }
         let candidate = engine
             .live_candidate_with_pending(
-                engine.pinned.clone(),
+                engine.publish.pinned.clone(),
                 Vec::new(),
                 Vec::new(),
                 None,
@@ -724,7 +724,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
             vec!["C_Initialize"],
             "only the proven learned entry binds in {label} scope: {entries:?}"
         );
-        let skips = &engine.counters.object_skips;
+        let skips = &engine.publish.counters.object_skips;
         assert!(
             skips
                 .iter()
@@ -848,9 +848,9 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
         reason: "a provider file was replaced or deleted before staging; it was not learned".into(),
     };
     assert!(
-        engine.counters.object_skips.contains(&row),
+        engine.publish.counters.object_skips.contains(&row),
         "the generation refusal is loud and counted: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     let projected = crate::render::capture_skipped_out(&row);
     assert_eq!(projected.name, "learned provider file");

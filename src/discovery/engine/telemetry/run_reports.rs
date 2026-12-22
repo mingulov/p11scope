@@ -208,10 +208,10 @@ impl Engine {
     /// Diagnostics: default stderr keeps readiness and warnings only.
     pub fn report_discovery_noise(&mut self) {
         if crate::run::capture_diagnostics_on() {
-            self.counters.noise.report();
+            self.publish.counters.noise.report();
         }
-        self.noise_totals.merge(&self.counters.noise);
-        self.counters.noise.clear();
+        self.losses.noise_totals.merge(&self.publish.counters.noise);
+        self.publish.counters.noise.clear();
     }
 
     /// Complete per-class discovery retry counts (initial + live): the
@@ -219,8 +219,8 @@ impl Engine {
     /// Keyed by the stable noise label; only nonzero classes appear, so
     /// the report omits the key entirely when discovery never retried.
     pub fn discovery_retry_classes(&self) -> BTreeMap<String, u64> {
-        let mut totals = self.noise_totals.clone();
-        totals.merge(&self.counters.noise);
+        let mut totals = self.losses.noise_totals.clone();
+        totals.merge(&self.publish.counters.noise);
         totals
             .counts_by_label()
             .into_iter()

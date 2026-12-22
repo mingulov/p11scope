@@ -26,10 +26,10 @@ fn terminal_loader_batch_route_seeds_without_dynamic_attach() {
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .filter(|slot| engine.plan.is_active(slot.index))
+            .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
         1
     );
@@ -43,11 +43,11 @@ fn loader_batch_route_seed_target_failure_deactivates_slot() {
     let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
 
     assert!(!outcome.required_complete);
-    assert!(!engine.plan.is_active(0));
-    assert_eq!(engine.plan.slots[0].descriptor_index, 0);
-    assert_eq!(engine.plan.slots[0].names, ["C_GetFunctionList"]);
-    assert_eq!(engine.plan.entries_seen, 0);
-    assert!(engine.plan.surfaces.is_empty());
+    assert!(!engine.publish.plan.is_active(0));
+    assert_eq!(engine.publish.plan.slots[0].descriptor_index, 0);
+    assert_eq!(engine.publish.plan.slots[0].names, ["C_GetFunctionList"]);
+    assert_eq!(engine.publish.plan.entries_seen, 0);
+    assert!(engine.publish.plan.surfaces.is_empty());
     assert_eq!(
         session
             .attached_slots
@@ -72,11 +72,11 @@ fn failed_detach_blocks_fresh_attachment_in_a_later_loader_batch() {
         !session
             .attach_dynamic_export(
                 context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap()
             .0
@@ -91,7 +91,7 @@ fn failed_detach_blocks_fresh_attachment_in_a_later_loader_batch() {
         session.detach_failures(),
         ["scripted one-shot slot detach failed"]
     );
-    assert!(!engine.plan.is_active(0));
+    assert!(!engine.publish.plan.is_active(0));
     let first_target = session
         .preflight_targets
         .borrow()
@@ -149,20 +149,20 @@ fn failed_detach_blocks_fresh_attachment_in_a_later_loader_batch() {
         ["scripted one-shot slot detach failed"]
     );
 
-    session.preflight_targets(&[], &engine.pinned).unwrap();
+    session.preflight_targets(&[], &engine.publish.pinned).unwrap();
     session
-        .attach_targets(&[], &engine.pinned, &std::collections::BTreeSet::new())
+        .attach_targets(&[], &engine.publish.pinned, &std::collections::BTreeSet::new())
         .unwrap();
     assert_eq!(session.attached_slots.last(), Some(&0));
     assert_eq!(
         session
             .attach_dynamic_export(
                 context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap(),
         (false, None),
@@ -172,11 +172,11 @@ fn failed_detach_blocks_fresh_attachment_in_a_later_loader_batch() {
         !session
             .attach_dynamic_loader(
                 loader_identity.0,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 loader_identity.1,
                 loader_identity.2,
                 loader_identity.3,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap(),
         "an existing loader link remains a no-op after admission closes"
@@ -197,21 +197,21 @@ fn scripted_dynamic_retirement_removes_only_the_selected_context_ownership() {
         session
             .attach_dynamic_export(
                 owner,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap();
         session
             .attach_dynamic_loader(
                 owner,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 loader_identity.1,
                 loader_identity.2,
                 loader_identity.3,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap();
     }
@@ -223,11 +223,11 @@ fn scripted_dynamic_retirement_removes_only_the_selected_context_ownership() {
         session
             .attach_dynamic_export(
                 other_context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap(),
         (false, None),
@@ -237,11 +237,11 @@ fn scripted_dynamic_retirement_removes_only_the_selected_context_ownership() {
         !session
             .attach_dynamic_loader(
                 other_context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 loader_identity.1,
                 loader_identity.2,
                 loader_identity.3,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap(),
         "another context retains its valid loader-link no-op"
@@ -252,21 +252,21 @@ fn scripted_dynamic_retirement_removes_only_the_selected_context_ownership() {
     session
         .attach_dynamic_export(
             context,
-            engine.views[0].pid(),
+            engine.view_table.views[0].pid(),
             export_target,
             export_cookie,
             HookAbi::FunctionList,
-            &engine.pinned,
+            &engine.publish.pinned,
         )
         .unwrap();
     session
         .attach_dynamic_loader(
             context,
-            engine.views[0].pid(),
+            engine.view_table.views[0].pid(),
             loader_identity.1,
             loader_identity.2,
             loader_identity.3,
-            &engine.pinned,
+            &engine.publish.pinned,
         )
         .unwrap();
     assert_eq!(session.dynamic_attach_calls.len(), export_attempts + 1);
@@ -285,21 +285,21 @@ fn scripted_failed_dynamic_retirement_refuses_retired_identity_but_keeps_other_c
         session
             .attach_dynamic_export(
                 owner,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap();
         session
             .attach_dynamic_loader(
                 owner,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 loader_identity.1,
                 loader_identity.2,
                 loader_identity.3,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap();
     }
@@ -312,11 +312,11 @@ fn scripted_failed_dynamic_retirement_refuses_retired_identity_but_keeps_other_c
         session
             .attach_dynamic_export(
                 context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap_err()
             .to_string(),
@@ -325,11 +325,11 @@ fn scripted_failed_dynamic_retirement_refuses_retired_identity_but_keeps_other_c
     match session
         .attach_dynamic_loader(
             context,
-            engine.views[0].pid(),
+            engine.view_table.views[0].pid(),
             loader_identity.1,
             loader_identity.2,
             loader_identity.3,
-            &engine.pinned,
+            &engine.publish.pinned,
         )
         .unwrap_err()
     {
@@ -343,11 +343,11 @@ fn scripted_failed_dynamic_retirement_refuses_retired_identity_but_keeps_other_c
         session
             .attach_dynamic_export(
                 other_context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 export_target,
                 export_cookie,
                 HookAbi::FunctionList,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap(),
         (false, None)
@@ -356,11 +356,11 @@ fn scripted_failed_dynamic_retirement_refuses_retired_identity_but_keeps_other_c
         !session
             .attach_dynamic_loader(
                 other_context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 loader_identity.1,
                 loader_identity.2,
                 loader_identity.3,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap()
     );
@@ -399,7 +399,7 @@ fn exact_pinned_executable_export_collects_one_count_only_seed() {
     assert_eq!((cookie >> 24) as u8, 0);
     assert_eq!(
         cookie as u32 & 0x00ff_ffff,
-        engine.hooks.id("C_GetFunctionList").unwrap()
+        engine.inputs.hooks.id("C_GetFunctionList").unwrap()
     );
     let other_context = engine.collect_dynamic_export_work(
         LoaderContextId::from_case_id(1),
@@ -425,8 +425,8 @@ fn exact_pinned_executable_export_collects_one_count_only_seed() {
 fn overflowing_export_cookie_id_refuses_dynamic_work_with_partial_evidence() {
     let (_fixture, _view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.hooks = HookRegistry::with_overflowing_export_cookie_id();
-    assert_eq!(engine.hooks.id("C_GetFunctionList"), Some(0x0100_0000));
+    engine.inputs.hooks = HookRegistry::with_overflowing_export_cookie_id();
+    assert_eq!(engine.inputs.hooks.id("C_GetFunctionList"), Some(0x0100_0000));
     let candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .unwrap();
@@ -438,7 +438,7 @@ fn overflowing_export_cookie_id_refuses_dynamic_work_with_partial_evidence() {
     let overflow_reason = "an export hook identity did not fit the checked attachment cookie";
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == overflow_subject && skip.reason == overflow_reason })
@@ -460,7 +460,7 @@ fn overflowing_export_cookie_id_refuses_dynamic_work_with_partial_evidence() {
     assert_eq!(collected.count_only_seeds[0].object_path, module.path);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.subject == overflow_subject && skip.reason == overflow_reason })
@@ -479,16 +479,16 @@ fn seed_for_unadmitted_closure_skips_the_owner_check() {
     let mut engine = Engine::empty();
     let mut seed_pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut seed_pins);
-    engine.pinned = seed_pins;
+    engine.publish.pinned = seed_pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut counters = DiscoveryCounters::default();
     let plan = build_current_plan(
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -572,16 +572,16 @@ fn seed_for_unknown_or_refused_object_keeps_the_owner_check() {
     let mut engine = Engine::empty();
     let mut seed_pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut seed_pins);
-    engine.pinned = seed_pins;
+    engine.publish.pinned = seed_pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut counters = DiscoveryCounters::default();
     let mut plan = build_current_plan(
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -656,16 +656,16 @@ fn seed_loop_skips_an_unadmitted_closure_seed_benignly() {
     let mut engine = Engine::empty();
     let mut seed_pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut seed_pins);
-    engine.pinned = seed_pins;
+    engine.publish.pinned = seed_pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut counters = DiscoveryCounters::default();
     let plan = build_current_plan(
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -682,7 +682,7 @@ fn seed_loop_skips_an_unadmitted_closure_seed_benignly() {
         object_path: closure.path.clone(),
         file_offset: 60384,
     };
-    let mut candidate = seed_loop_candidate(plan, engine.pinned);
+    let mut candidate = seed_loop_candidate(plan, engine.publish.pinned);
     let mut loop_engine = Engine::empty();
     let complete = loop_engine.place_count_only_seeds(&mut candidate, &[seed], true);
     assert!(complete, "the closure seed leaves the batch complete");
@@ -691,9 +691,9 @@ fn seed_loop_skips_an_unadmitted_closure_seed_benignly() {
         "the closure seed takes no slot"
     );
     assert!(
-        loop_engine.counters.object_skips.is_empty(),
+        loop_engine.publish.counters.object_skips.is_empty(),
         "the closure seed marks no partial: {:?}",
-        loop_engine.counters.object_skips
+        loop_engine.publish.counters.object_skips
     );
 }
 
@@ -709,16 +709,16 @@ fn seed_loop_still_fails_a_non_closure_seed_without_an_owner() {
     let mut engine = Engine::empty();
     let mut seed_pins = overlay_pins(&[(closure.key, OVERLAY_SHA, 1)]);
     own_all_raws(&mut seed_pins);
-    engine.pinned = seed_pins;
+    engine.publish.pinned = seed_pins;
     let (modules, skipped) =
-        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.pinned);
+        bind_scanned_modules(std::slice::from_ref(&closure), &mut engine.publish.pinned);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut counters = DiscoveryCounters::default();
     let plan = build_current_plan(
         &modules,
         &[],
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         &mut counters,
         &mut BTreeSet::new(),
         &BTreeSet::new(),
@@ -735,7 +735,7 @@ fn seed_loop_still_fails_a_non_closure_seed_without_an_owner() {
         object_path: "/opt/unknown-provider.so".to_string(),
         file_offset: 60384,
     };
-    let mut candidate = seed_loop_candidate(plan, engine.pinned);
+    let mut candidate = seed_loop_candidate(plan, engine.publish.pinned);
     let mut loop_engine = Engine::empty();
     let complete = loop_engine.place_count_only_seeds(&mut candidate, &[seed], true);
     assert!(
@@ -746,8 +746,8 @@ fn seed_loop_still_fails_a_non_closure_seed_without_an_owner() {
         candidate.delta.new.is_empty(),
         "the failed seed takes no slot"
     );
-    assert_eq!(loop_engine.counters.object_skips.len(), 1);
-    let skipped = &loop_engine.counters.object_skips[0];
+    assert_eq!(loop_engine.publish.counters.object_skips.len(), 1);
+    let skipped = &loop_engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, "live export hook");
     assert!(
         skipped
@@ -778,7 +778,7 @@ fn expired_deadline_names_live_export_snapshot_refusal() {
     assert!(collected.count_only_seeds.is_empty());
     assert!(collected.dynamic.is_empty());
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live export hook" && skip.reason.contains(SCAN_DEADLINE_REASON)
     }));
 }
@@ -804,7 +804,7 @@ fn absent_pinned_export_marks_seed_incomplete_without_allocating_a_slot() {
     assert!(!collected.required_seed_complete);
     assert!(collected.count_only_seeds.is_empty());
     assert!(collected.dynamic.is_empty());
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live export hook"
             && !skip.reason.contains(&module.path)
             && !skip.reason.contains("offset")
@@ -815,7 +815,7 @@ fn absent_pinned_export_marks_seed_incomplete_without_allocating_a_slot() {
 fn static_seed_attach_failure_detaches_and_deactivates_seed_slot() {
     let (_fixture, view, module, pins) = loaded_seed_provider();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut candidate = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
         .unwrap();
@@ -861,12 +861,12 @@ fn static_seed_attach_failure_detaches_and_deactivates_seed_slot() {
     assert!(!outcome.required_complete());
     assert_eq!(session.attached_slots, [1]);
     assert_eq!(session.detached_slots, [0, 1]);
-    assert!(!engine.plan.is_active(slot.index));
-    assert_eq!(engine.plan.slots[slot.index as usize].descriptor_index, 0);
+    assert!(!engine.publish.plan.is_active(slot.index));
+    assert_eq!(engine.publish.plan.slots[slot.index as usize].descriptor_index, 0);
     assert_eq!(
-        engine.plan.slots[slot.index as usize].names,
+        engine.publish.plan.slots[slot.index as usize].names,
         ["C_GetFunctionList"]
     );
-    assert_eq!(engine.plan.entries_seen, 0);
-    assert!(engine.plan.surfaces.is_empty());
+    assert_eq!(engine.publish.plan.entries_seen, 0);
+    assert!(engine.publish.plan.surfaces.is_empty());
 }

@@ -7,13 +7,13 @@ fn capture_loop_failure_names_its_gap() {
     engine.note_capture_loop_failure();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "capture loop"
                 && skip.reason.contains("failed before the stop")),
         "the failure publishes a named gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -28,12 +28,12 @@ fn handoff_failure_records_the_passed_sentence() {
         "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure",
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
+        engine.publish.counters.object_skips.iter().any(|skip| skip.subject
             == "exec handoff"
             && skip.reason
                 == "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure"),
         "the failure publishes the seal's sentence verbatim: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -70,7 +70,7 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
         peak = peak.max(
             session
                 .staged_discovery_len()
-                .saturating_add(engine.pending_discovery_records.len())
+                .saturating_add(engine.intake.pending_discovery_records.len())
                 .saturating_add(engine.terminal.terminal_batch.as_ref().map_or(0, TerminalBatch::len))
                 .saturating_add(local),
         );
@@ -82,7 +82,7 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
     engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.frame.frame_work_budget_ns = u64::MAX;
-    assert_eq!(engine.pending_discovery_records.len(), PENDING);
+    assert_eq!(engine.intake.pending_discovery_records.len(), PENDING);
     assert!(
         session.dequeues.is_empty(),
         "the deferring pull consumed its script"
@@ -141,7 +141,7 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
     assert_eq!((nested.records.len(), nested.malformed), (NESTED, 0));
     assert_eq!(session.dequeues.len(), deque_before - NESTED);
     let total =
-        engine.pending_discovery_records.len() + tail.len() + xfer.len() + nested.records.len();
+        engine.intake.pending_discovery_records.len() + tail.len() + xfer.len() + nested.records.len();
     assert_eq!(
         total, DISCOVERY_HELD_CAP,
         "the division reaches exactly 4,096"
@@ -254,14 +254,14 @@ fn combined_cap_scenario(precharge: u64) -> (Engine, tempfile::TempDir) {
 
     // Zero credits everywhere, nothing lost, peak exact.
     assert_eq!(session.staged_discovery_len(), 0);
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert!(engine.terminal.terminal_batch.is_none());
     assert!(
         session.dequeues.is_empty(),
         "the restaged ring fully drained"
     );
     assert_eq!(engine.discovery_held_len(), 0);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     assert_eq!(
         peak, DISCOVERY_HELD_CAP,
         "peak reaches exactly 4,096, never past it"
@@ -485,7 +485,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
     engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.frame.frame_work_budget_ns = u64::MAX;
-    assert_eq!(engine.pending_discovery_records.len(), DISCOVERY_HELD_CAP);
+    assert_eq!(engine.intake.pending_discovery_records.len(), DISCOVERY_HELD_CAP);
     session.dequeues.extend((0..500).map(|index| {
         let mut record = exec_record_for(6_000_000 + index);
         record.hook_ts_ns = u64::MAX;
@@ -499,7 +499,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
         "the stuck state records explicit unfinished backlog"
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "unfinished terminal work fails strict lossless"
     );
     assert_eq!(
@@ -508,7 +508,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
         "the unread suffix is never touched: no 4,097th read"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         DISCOVERY_HELD_CAP,
         "the held prefix stays queued and unsettled"
     );
@@ -524,22 +524,22 @@ fn discovery_capacity_block_is_not_terminal_empty() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "terminal discovery drain"
                 && skip.reason.contains("never observed empty")),
         "the stop publishes never-empty evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.reason != UNFINISHED_DEFERRAL_LOSS),
         "no final-drain settle claim on a blocked drain: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // Twin: exactly 4,096 scripted records and an independently empty
@@ -554,7 +554,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
             Ok(Some(crate::events::DiscoveryItem::Record(record)))
         }));
     engine.drain_discovery_terminal_from(&mut session).unwrap();
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert!(session.dequeues.is_empty(), "the ring drained exactly");
     assert_eq!(
         engine.refresh_queue.last_serial_for_test(),
@@ -562,7 +562,7 @@ fn discovery_capacity_block_is_not_terminal_empty() {
         "every acquired record dispatched exactly once"
     );
     assert_eq!(engine.terminal_capacity_backlog_for_test(), 0);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     assert!(
         engine.terminal_batch_for_test().is_none(),
         "completion needs no terminal batch here"
@@ -576,10 +576,10 @@ fn discovery_capacity_block_is_not_terminal_empty() {
 fn attach_live_loader_context(engine: &mut Engine, pid: u32) -> (ProcessViewId, LoaderContextId) {
     use scopekit_elf::SymbolFact;
 
-    let id = ProcessViewId(engine.view_ids.next_view_id);
+    let id = ProcessViewId(engine.view_table.next_view_id);
     let view = ProcessView::open(id, pid).expect("a live process view");
-    engine.views.push(view);
-    engine.view_ids.next_view_id += 1;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id += 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -638,9 +638,9 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     engine.frame.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.frame.frame_work_budget_ns = u64::MAX;
-    assert_eq!(engine.pending_discovery_records.len(), 3_840);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 3_840);
     assert_eq!(
-        engine.loader_registry.ids_for_view(engine.views[0].id()),
+        engine.loader_registry.ids_for_view(engine.view_table.views[0].id()),
         [owner],
         "the deferring drain retires nothing unasked"
     );
@@ -687,7 +687,7 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     let changed = engine.drain_discovery_terminal_from(&mut session).unwrap();
     assert!(!changed, "the stuck drain applies nothing");
     assert_eq!(engine.terminal_capacity_backlog_for_test(), 1);
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(
         session.dequeues.len(),
         spare_before,
@@ -711,8 +711,8 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     let (mut engine, _dir) = Engine::retiring_loader_context(pid);
     assert!(engine.budget.charge(WORK_CEILING - 256));
     let mut session = ScriptedSession::default();
-    let owner = engine.loader_registry.ids_for_view(engine.views[0].id())[0];
-    let view = engine.views[0].id();
+    let owner = engine.loader_registry.ids_for_view(engine.view_table.views[0].id())[0];
+    let view = engine.view_table.views[0].id();
     engine
         .begin_terminal_drain(owner, Vec::new(), || Ok::<(), anyhow::Error>(()))
         .unwrap()
@@ -752,12 +752,12 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     assert_eq!((batch.record_count(), batch.complete()), (256, false));
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("remains queued")),
         "the retry announces its retained batch: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     engine
         .apply_discovery_batch_with(&mut session, Vec::new(), 0, false, true, &mut nested, None)
@@ -779,14 +779,14 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     assert_eq!(engine.dispatched_loader_records(), 0);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("cleaned without replay")),
         "the cleanup publishes its own loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    let truncated_after_cleanup = engine.discovery_truncated;
+    let truncated_after_cleanup = engine.intake.discovery_truncated;
     assert!(
         !engine.budget.charge(1),
         "the retained 256 charged exactly once across the retry"
@@ -795,40 +795,40 @@ fn discovery_terminal_capacity_failure_is_visible_and_finite() {
     // Later cleanup cannot erase the failure: settling keeps every sticky
     // count and keeps every location empty.
     engine.settle_terminal_drain();
-    assert_eq!(engine.discovery_truncated, truncated_after_cleanup);
+    assert_eq!(engine.intake.discovery_truncated, truncated_after_cleanup);
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("cleaned without replay")),
         "settling keeps the cleanup loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(engine.discovery_held_len(), 0);
     assert_eq!(session.staged_discovery_len(), 0);
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert_eq!(engine.loader_context_state_for_test(owner), None);
 }
 
 fn continuity_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
     let (fixture, engine, mut session) = exec_rearm_pid_route();
-    let mut continuity = crate::attach::PidSessionFixture::new(&engine.views[0]);
+    let mut continuity = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
     continuity
-        .attach(&engine.plan.slots, &engine.pinned)
+        .attach(&engine.publish.plan.slots, &engine.publish.pinned)
         .unwrap();
-    assert_eq!(continuity.identities().len(), engine.plan.slots.len());
+    assert_eq!(continuity.identities().len(), engine.publish.plan.slots.len());
     session.pid_continuity = Some(std::cell::RefCell::new(continuity));
     (fixture, engine, session)
 }
 
 fn assert_proven_named_exit_has_no_new_physical_gap(queued_exit: bool) {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let historical_slots = engine.plan.slots.len();
-    let historical_entries = engine.plan.entries_seen;
+    let pid = engine.view_table.views[0].pid();
+    let historical_slots = engine.publish.plan.slots.len();
+    let historical_entries = engine.publish.plan.entries_seen;
     assert!(historical_slots > 0);
-    assert_eq!(engine.plan.active_slot_count(), historical_slots);
+    assert_eq!(engine.publish.plan.active_slot_count(), historical_slots);
     assert_eq!(session.physical_gap_summary().episodes, 0);
 
     let mut leader: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -839,7 +839,7 @@ fn assert_proven_named_exit_has_no_new_physical_gap(queued_exit: bool) {
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     assert_eq!(
-        engine.views[0].original_generation_state().unwrap(),
+        engine.view_table.views[0].original_generation_state().unwrap(),
         crate::process::OriginalGenerationState::Exited,
         "the retained original group ended before the retirement"
     );
@@ -857,12 +857,12 @@ fn assert_proven_named_exit_has_no_new_physical_gap(queued_exit: bool) {
     };
     apply_ordinary_batch(&mut engine, &mut session, records).unwrap();
     assert!(engine.expected_target_exit());
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(engine.retire.pending_retirements.is_empty());
     assert!(engine.retire.retirement_intents.is_empty());
-    assert_eq!(engine.plan.active_slot_count(), 0);
-    assert_eq!(engine.plan.slots.len(), historical_slots);
-    assert_eq!(engine.plan.entries_seen, historical_entries);
+    assert_eq!(engine.publish.plan.active_slot_count(), 0);
+    assert_eq!(engine.publish.plan.slots.len(), historical_slots);
+    assert_eq!(engine.publish.plan.entries_seen, historical_entries);
     assert!(
         session
             .pid_continuity

@@ -33,11 +33,11 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     assert!(pins.absorb(manifest_pins).is_empty());
 
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(view.pid());
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
-    engine.manifests.push(manifest.clone());
-    engine.manifest_ordinals.push(0);
+    engine.inputs.scope = Scope::Pid(view.pid());
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
+    engine.inputs.manifests.push(manifest.clone());
+    engine.inputs.manifest_ordinals.push(0);
     let mut session = ScriptedSession::default();
     let initial = engine
         .live_candidate(pins, vec![module.clone()], Vec::new())
@@ -47,7 +47,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
         .unwrap();
     let shared_inventory = base + 10;
     let inventory = engine
-        .plan
+        .publish.plan
         .slots
         .iter_mut()
         .find(|slot| slot.file_offset == shared_inventory)
@@ -56,7 +56,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     inventory.descriptor_index = 0;
     inventory.semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
     let inventory = inventory.clone();
-    let inventory_tables = engine.plan.modules[0].tables.clone();
+    let inventory_tables = engine.publish.plan.modules[0].tables.clone();
     let extra = base + 80;
     let removed_inventory = base + 1;
     manifest.surfaces[0]
@@ -105,9 +105,9 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     manifest.selection_evidence = selection;
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
-    engine.manifests[0] = manifest;
+    engine.inputs.manifests[0] = manifest;
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![module], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![module], Vec::new())
         .unwrap();
 
     assert_eq!(candidate.delta.new.len(), 3, "null entries do not attach");
@@ -165,7 +165,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
         committed_inventory.semantics,
         p11scope_ebpf_common::SlotSemantics::COUNT_ONLY
     );
-    let evidence = evidence_verdict(&candidate.plan, &candidate.pinned, &engine.counters);
+    let evidence = evidence_verdict(&candidate.plan, &candidate.pinned, &engine.publish.counters);
     assert!(evidence.semantic_unverified_slots > 0);
     assert_eq!(
         serde_json::to_value(&evidence).unwrap()["completeness"],
@@ -200,7 +200,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     expected_inventory.aliased = expected_inventory.names.len() >= 2;
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .find(|slot| slot.file_offset == shared_inventory)
@@ -209,33 +209,33 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
         "rollback removes only the failed manifest alias from inventory"
     );
     let shared = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.file_offset == extra)
         .unwrap();
-    assert!(engine.plan.is_active(shared.index));
+    assert!(engine.publish.plan.is_active(shared.index));
     assert_eq!(shared.names, ["C_GetSlotList"]);
     assert!(
             engine
-                .plan
+                .publish.plan
                 .slots
                 .iter()
                 .filter(|slot| matches!(slot.file_offset, offset if offset == extra + 1 || offset == extra + 2))
-                .all(|slot| !engine.plan.is_active(slot.index)),
+                .all(|slot| !engine.publish.plan.is_active(slot.index)),
             "a later failure rolls back the successful selection-only prefix"
         );
     assert_eq!(session.detached_slots.last(), Some(&1));
     assert_eq!(session.detached_slot_indices.last(), Some(&vec![earlier]));
     assert_eq!(session.attached_slots.last(), Some(&3));
-    let evidence = evidence_verdict(&engine.plan, &engine.pinned, &engine.counters);
+    let evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
     assert_eq!(
         serde_json::to_value(&evidence).unwrap()["completeness"],
         "PARTIAL"
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.subject == "offline interface selection")
@@ -255,12 +255,12 @@ fn manifest_selection_tables_lower_during_initial_rebuild() {
 
     let mut discovered = lifecycle_discovered(Vec::new());
     discovered
-        .manifest_inputs
+        .inputs.manifest_inputs
         .push(manifest_input_from_pinning("initial.json", manifest));
     rebuild_discovered(&mut discovered).unwrap();
 
     let slot = discovered
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.file_offset == base + 80)
@@ -270,7 +270,7 @@ fn manifest_selection_tables_lower_during_initial_rebuild() {
         p11scope_ebpf_common::SlotSemantics::COUNT_ONLY
     );
     assert!(!slot.semantic_authorized);
-    assert_eq!(discovered.plan.modules[0].tables.len(), 1);
+    assert_eq!(discovered.publish.plan.modules[0].tables.len(), 1);
 }
 #[test]
 fn manifest_selection_table_without_a_candidate_provider_adds_nothing() {
@@ -482,7 +482,7 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     assert_eq!(input.stale[0].reason, ManifestStaleReason::OpenStale);
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let mut discovered = lifecycle_discovered(vec![view]);
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         ProcessViewId(0),
         ScanInput {
             modules: vec![scan],
@@ -490,16 +490,16 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs.push(input);
+    discovered.inputs.manifest_inputs.push(input);
 
     rebuild_discovered(&mut discovered).unwrap();
 
-    assert!(discovered.manifests.is_empty());
-    assert_eq!(discovered.plan.modules.len(), 1);
-    assert_eq!(discovered.plan.modules[0].source, "scan");
+    assert!(discovered.inputs.manifests.is_empty());
+    assert_eq!(discovered.publish.plan.modules.len(), 1);
+    assert_eq!(discovered.publish.plan.modules[0].source, "scan");
     assert!(
         discovered
-            .plan
+            .publish.plan
             .slots
             .iter()
             .any(|slot| slot.file_offset == base),
@@ -507,7 +507,7 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     );
     assert!(
         discovered
-            .plan
+            .publish.plan
             .slots
             .iter()
             .all(|slot| slot.file_offset != base + 80),
@@ -515,8 +515,8 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     );
 }
 fn selection_provider_address(engine: &Engine, binding: SelectionBindingFact) -> u64 {
-    let provider = engine.pinned.summary(binding.object).unwrap().key;
-    parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+    let provider = engine.publish.pinned.summary(binding.object).unwrap().key;
+    parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
         .unwrap()
         .into_iter()
         .find(|mapping| ObjectKey::of(mapping) == provider)
@@ -538,7 +538,7 @@ fn armed_seed_route_with_retained_provider(
 ) {
     let (fixture, engine, mut session) = initial_export_route();
     session.counters.loader_hits = loader_hits;
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
     let spec = engine
         .loader_registry
@@ -549,9 +549,9 @@ fn armed_seed_route_with_retained_provider(
     let mapping = spec.mapping.as_ref().unwrap();
     let mut record = loader_record_for(context, pid);
     record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
-    record.hook_ts_ns = engine.views[0].admitted_ns();
+    record.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "the route must retain the seed provider or no-change twins are vacuous"
     );
     (fixture, engine, context, record, session)
@@ -568,9 +568,9 @@ fn armed_seed_route(
     let (fixture, view, _module, _pins) = loaded_seed_provider();
     let pid = view.pid();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.counters.loader_hits = loader_hits;
     engine
@@ -591,7 +591,7 @@ fn armed_seed_route(
     let mapping = spec.mapping.as_ref().unwrap();
     let mut record = loader_record_for(context, pid);
     record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
-    record.hook_ts_ns = engine.views[0].admitted_ns();
+    record.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     (fixture, engine, context, record, session)
 }
 #[test]
@@ -612,11 +612,11 @@ fn loader_readiness_requires_committed_attachment_and_exact_session_link() {
     session
         .attach_dynamic_export(
             context,
-            engine.views[0].pid(),
+            engine.view_table.views[0].pid(),
             (link.1, link.2),
             link.3,
             HookAbi::FunctionList,
-            &engine.pinned,
+            &engine.publish.pinned,
         )
         .unwrap();
     assert_eq!(
@@ -652,11 +652,11 @@ fn loader_readiness_prepared_context_with_installed_link_is_not_committed() {
     session
         .attach_dynamic_loader(
             pending,
-            engine.views[0].pid(),
+            engine.view_table.views[0].pid(),
             spec.loader,
             spec.hook.file_offset,
             cookie,
-            &engine.pinned,
+            &engine.publish.pinned,
         )
         .unwrap();
     assert_eq!(engine.active_loader_hook_count(&session), 0);
@@ -667,7 +667,7 @@ fn loader_readiness_prepared_context_with_installed_link_is_not_committed() {
 fn loader_readiness_refuses_retiring_gone_or_unowned_views() {
     let (mut fixture, mut engine, context, _record, session) = armed_seed_route(0);
     assert_eq!(engine.active_loader_hook_count(&session), 1);
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.queue_retirement(
         view,
         RetirementCause::ExecRefresh,
@@ -678,20 +678,20 @@ fn loader_readiness_refuses_retiring_gone_or_unowned_views() {
     assert_eq!(engine.budget.attempted_io_bytes(), before);
     engine.retire.retirement_intents.clear();
     assert_eq!(engine.active_loader_hook_count(&session), 1);
-    let pin = engine.pinned.clone();
+    let pin = engine.publish.pinned.clone();
     engine
-        .pinned
+        .publish.pinned
         .retire_view_only_if_proven_gone(view, RetirementProof::Exited)
         .unwrap();
     assert_eq!(engine.active_loader_hook_count(&session), 0);
-    engine.pinned = pin;
-    let owner = engine.views.pop().unwrap();
+    engine.publish.pinned = pin;
+    let owner = engine.view_table.views.pop().unwrap();
     assert_eq!(engine.active_loader_hook_count(&session), 0);
-    engine.views.push(owner);
+    engine.view_table.views.push(owner);
     assert_eq!(engine.active_loader_hook_count(&session), 1);
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    assert!(!engine.views[0].still_the_same());
+    assert!(!engine.view_table.views[0].still_the_same());
     assert!(
         engine
             .loader_registry
@@ -706,9 +706,9 @@ fn loader_readiness_counts_two_independent_current_contexts() {
     let (mut fixture, mut engine, first, _record, mut session) = armed_seed_route(0);
     let pid = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid).unwrap());
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine
         .arm_loader_for_view(
             1,
@@ -743,11 +743,11 @@ fn loader_readiness_revalidates_the_current_held_loader_mapping() {
         session
             .attach_dynamic_loader(
                 context,
-                engine.views[0].pid(),
+                engine.view_table.views[0].pid(),
                 spec.loader,
                 spec.hook.file_offset,
                 cookie,
-                &engine.pinned,
+                &engine.publish.pinned,
             )
             .unwrap();
         engine.loader_registry.mark_attached(context).unwrap();
@@ -761,8 +761,8 @@ fn loader_readiness_rechecks_original_pin_after_current_locator() {
     use std::rc::Rc;
     let (_fixture, view, _module, _pins) = loaded_seed_provider_with_owned_loader(true);
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(view.pid());
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(view.pid());
+    engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     engine
         .arm_loader_or_partial(
@@ -775,9 +775,9 @@ fn loader_readiness_rechecks_original_pin_after_current_locator() {
     assert_eq!(engine.active_loader_hook_count(&session), 1);
     let link = session.dynamic_loader_links[0];
     let loader = link.1;
-    let file = engine.pinned.file_for(loader).unwrap().try_clone().unwrap();
+    let file = engine.publish.pinned.file_for(loader).unwrap().try_clone().unwrap();
     let before = FileSnapshot::read(&file).unwrap();
-    assert!(engine.pinned.object_unchanged(loader).unwrap());
+    assert!(engine.publish.pinned.object_unchanged(loader).unwrap());
     let mode = file.metadata().unwrap().permissions().mode();
     let queried = Rc::new(Cell::new(false));
     let changed = queried.clone();
@@ -793,8 +793,8 @@ fn loader_readiness_rechecks_original_pin_after_current_locator() {
         "the metadata change must follow the first original-pin check"
     );
     assert_eq!(session.dynamic_loader_links, [link]);
-    assert!(engine.views[0].still_the_same());
-    assert!(!engine.pinned.object_unchanged(loader).unwrap());
+    assert!(engine.view_table.views[0].still_the_same());
+    assert!(!engine.publish.pinned.object_unchanged(loader).unwrap());
     assert_eq!(
         count, 0,
         "matching new locator snapshots cannot replace the original pin"
@@ -809,9 +809,9 @@ fn mapped_loader_record(engine: &mut Engine, context: LoaderContextId) -> Discov
         .unwrap()
         .spec
         .clone();
-    let key = engine.pinned.summary(spec.loader).unwrap().key;
+    let key = engine.publish.pinned.summary(spec.loader).unwrap().key;
     let view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == spec.view)
         .unwrap();
@@ -853,10 +853,10 @@ fn owned_prearmed_seed_route(
     )
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(child.pid());
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(child.pid());
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
     let mut session = ScriptedSession::default();
     session.dynamic_loader_reports_added = true;

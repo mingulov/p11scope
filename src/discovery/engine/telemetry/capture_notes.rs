@@ -59,7 +59,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn note_object_skips(&mut self, skipped: Vec<Skipped>) {
         attribution::note_all(&skipped);
         for skip in skipped {
-            if skip_dedup::object_skips_upsert(&mut self.counters.object_skips, skip) {
+            if skip_dedup::object_skips_upsert(&mut self.publish.counters.object_skips, skip) {
                 self.note_facts_mutated();
             }
         }
@@ -106,7 +106,8 @@ impl Engine {
     /// (no batch locals outstanding) it is exact; the run loop uses it to
     /// size staging quanta and readiness against the shared allowance.
     pub(crate) fn discovery_held_len(&self) -> usize {
-        self.pending_discovery_records
+        self.intake
+            .pending_discovery_records
             .len()
             .saturating_add(self.terminal.batch().map_or(0, TerminalBatch::len))
     }
@@ -118,7 +119,7 @@ impl Engine {
             HEAP_HISTORY_VALUE, HEAP_MAP_ENTRY, HistoryLens, HistoryRows, counter_row,
         };
         use std::mem::size_of;
-        let history = self.capture_facts.visible_history();
+        let history = self.publish.capture_facts.visible_history();
         HistoryLens {
             rows: HistoryRows {
                 modules: counter_row(
@@ -257,7 +258,7 @@ impl Engine {
             || self.retire.frame_owed()
             || self.frame.fresh_blocked()
             || self.pressure.head_parked()
-            || !self.pending_discovery_records.is_empty()
+            || !self.intake.pending_discovery_records.is_empty()
             || staged_len > 0
     }
 
@@ -265,7 +266,7 @@ impl Engine {
     /// counter capture mints its preparation, stage and read reservers
     /// here; no counter lease comes from another pool.
     pub(crate) fn counter_reserver(&self) -> SemanticResourceReserver {
-        self.counter_pool.reserver()
+        self.inputs.counter_pool.reserver()
     }
 
     /// Records quiescence staging hitting the shared discovery allowance
@@ -274,7 +275,7 @@ impl Engine {
     /// remainder stays unread, so it cannot be inventoried — and the strict
     /// lossless verdict must fail on it.
     pub(crate) fn note_quiesced_discovery_overflow(&mut self) {
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.mark_live_loss(
             "terminal discovery quiescence",
             "quiescence staging reached the shared discovery allowance with at least one record still unread; terminal work is unfinished",
@@ -304,7 +305,7 @@ impl Engine {
     /// unfinished work and keeps the committed plan: the seal proceeds
     /// from partial state instead of suppressing the report.
     pub(crate) fn note_terminal_discovery_failure(&mut self) {
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.mark_live_loss(
             "terminal discovery drain",
             "the terminal discovery batch could not be published; terminal work is unfinished",

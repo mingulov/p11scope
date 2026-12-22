@@ -26,10 +26,10 @@ impl RefreshFairnessFixture {
         let scope = crate::scope::cgroup(listing.path()).unwrap();
         let args = e06_cgroup_args(listing.path(), providers.clone(), Some(4));
         let mut engine = Engine::discover(&args, &scope, None).unwrap();
-        assert!(!engine.plan.slots.is_empty(), "a real initial provider");
+        assert!(!engine.publish.plan.slots.is_empty(), "a real initial provider");
         assert!(
             engine
-                .modules
+                .publish.modules
                 .iter()
                 .any(|module| { module.scanned.path == providers[0].display().to_string() })
         );
@@ -97,14 +97,14 @@ fn refresh_completion_interleaving(same_pid: bool) {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.pid() == newcomer_pid)
     );
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| { module.scanned.path == fixture.providers[1].display().to_string() }),
         "the newcomer really published its distinct physical provider"
@@ -140,12 +140,12 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
     let newcomer = fixture.children[1].pid();
     e06_write_listing(fixture.listing.path(), &[retained, newcomer]);
     fixture.engine.frame.frame_work_budget_ns = 0;
-    let slots_before = fixture.engine.plan.slots.len();
+    let slots_before = fixture.engine.publish.plan.slots.len();
     let late_provider = fixture.providers[1].display().to_string();
     let admitted = |engine: &Engine| {
-        engine.views.iter().any(|view| view.pid() == newcomer)
+        engine.view_table.views.iter().any(|view| view.pid() == newcomer)
             && engine
-                .modules
+                .publish.modules
                 .iter()
                 .any(|module| module.scanned.path == late_provider)
     };
@@ -170,14 +170,14 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
         "the third consecutive deferring frame runs its tick: the late provider is admitted"
     );
     assert!(
-        fixture.engine.plan.slots.len() > slots_before,
+        fixture.engine.publish.plan.slots.len() > slots_before,
         "the late provider is planned for attach in the same tick"
     );
     assert!(
         fixture.engine.pending_discovery_records_for_test() >= 3,
         "deferred records stay queued for the next frame, none dropped"
     );
-    assert_eq!(fixture.engine.discovery_truncated, 0);
+    assert_eq!(fixture.engine.intake.discovery_truncated, 0);
     fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     frame(&mut fixture.engine, 3);
     assert_eq!(
@@ -245,15 +245,15 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     let mut listed = vec![retained, newcomer];
     listed.extend(peers.iter().copied());
     e06_write_listing(fixture.listing.path(), &listed);
-    let mut next_id = fixture.engine.view_ids.next_view_id;
+    let mut next_id = fixture.engine.view_table.next_view_id;
     for peer in &peers {
         fixture
             .engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(next_id), *peer).unwrap());
         next_id += 1;
     }
-    fixture.engine.view_ids.next_view_id = next_id;
+    fixture.engine.view_table.next_view_id = next_id;
     for peer in &peers {
         assert!(fixture.engine.request_refresh_consumed(*peer, Some(1_000)));
     }
@@ -272,16 +272,16 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     let serials_before = fixture.engine.refresh_queue.snapshot_map_for_test();
     let late_provider = fixture.providers[1].display().to_string();
     let admitted = |engine: &Engine| {
-        engine.views.iter().any(|view| view.pid() == newcomer)
+        engine.view_table.views.iter().any(|view| view.pid() == newcomer)
             && engine
-                .modules
+                .publish.modules
                 .iter()
                 .any(|module| module.scanned.path == late_provider)
     };
     let head_pid = 6_000_000u32;
     let head_first = |engine: &Engine| {
         engine
-            .pending_discovery_records
+            .intake.pending_discovery_records
             .first()
             .is_some_and(|queued| (queued.record.pid_tgid >> 32) as u32 == head_pid)
     };
@@ -363,7 +363,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
         "the starvation tick leaves the parked head queued first"
     );
     assert_eq!(
-        fixture.engine.discovery_truncated, 0,
+        fixture.engine.intake.discovery_truncated, 0,
         "no record was refused along the way"
     );
 }
@@ -395,8 +395,8 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     // defer the post-retirement rescan past the 200ms default and skip
     // the arm while the (retained) request waits for the next frame.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         engine.dispatch_lifecycle_record(
@@ -425,11 +425,11 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
             Some(&RetirementCause::ExecRefresh)
         );
     }
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     assert!(engine.loader_registry.context(context).is_some());
     assert!(
         session.detached.is_empty(),
@@ -439,14 +439,14 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     engine.refresh_queue.remove_for_test(&FAKE_PID_FLOOR);
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert_eq!(engine.loader.loader_records_accepted, 1);
     assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert_eq!(
         session.detached.iter().filter(|id| **id == context).count(),
         1
     );
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
     let armed = engine.loader_registry.ids_for_view(view);
     assert_eq!(armed.len(), 1);
     assert_ne!(armed[0], context);
@@ -477,7 +477,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert_eq!(engine.loader.loader_records_accepted, 1);
-    assert_eq!(engine.discovery_truncated, 0);
+    assert_eq!(engine.intake.discovery_truncated, 0);
 
     let settled_scans = engine.turnover.deep_scans;
     let settled_memory_scans = engine.loader.loader_memory_scan_attempts;
@@ -502,8 +502,8 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     let mut fixture = RefreshFairnessFixture::new();
     let mut session = ScriptedSession::default();
     let engine = &mut fixture.engine;
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     engine
         .arm_loader_or_partial(
             0,
@@ -515,7 +515,7 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     let context = engine.loader_registry.ids_for_view(view)[0];
     engine.frame.frame_work_budget_ns = u64::MAX;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert!(!engine.plan.slots.is_empty());
+    assert!(!engine.publish.plan.slots.is_empty());
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         engine.dispatch_lifecycle_record(
             &mut ScriptedSession::default(),
@@ -558,8 +558,8 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     assert!(!engine.retire.retirement_intents.contains_key(&view));
     assert!(!engine.refresh_queue.contains_key(&pid));
     assert!(!engine.loader_registry.ids_for_view(view).is_empty());
-    assert!(!engine.plan.slots.is_empty());
-    assert_eq!(engine.discovery_truncated, 0);
+    assert!(!engine.publish.plan.slots.is_empty());
+    assert_eq!(engine.intake.discovery_truncated, 0);
     let after = engine.turnover.deep_scans;
     let detached = session.detached.len();
     assert!(
@@ -578,8 +578,8 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
 #[test]
 fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     let (_fixture, mut engine, context, record, mut session) = armed_seed_route(1);
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let mut pending = PendingViewRetirements::new();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         engine.dispatch_lifecycle_record(
@@ -606,7 +606,7 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     engine.frame.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
     engine.drain_discovery_from(&mut session).unwrap();
-    assert_eq!(engine.pending_discovery_records.len(), 1);
+    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
     engine.refresh_queue.remove_for_test(&FAKE_PID_FLOOR);
     engine.frame.frame_work_budget_ns = u64::MAX;
 
@@ -615,12 +615,12 @@ fn refresh_retry_rearm_defers_under_zero_tick_quantum_then_arms() {
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("tick deep-scan quantum exhausted")),
         "the deferral publishes explicit evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.contains_key(&pid),
@@ -670,7 +670,7 @@ fn refresh_serial_exhaustion_refuses_without_reuse() {
         engine.refresh_queue.snapshot_map_for_test(),
         BTreeMap::from([(42, last.clone())])
     );
-    assert_eq!(engine.discovery_truncated, 2);
+    assert_eq!(engine.intake.discovery_truncated, 2);
     assert_eq!(engine.newcomer.newcomer_ages.dropped, 1);
     assert_eq!(engine.newcomer.newcomer_ages.max_dropped_age_ms, Some(10));
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
@@ -681,12 +681,12 @@ fn refresh_serial_exhaustion_refuses_without_reuse() {
         BTreeMap::from([(42, last.clone())])
     );
     assert_eq!(
-        engine.discovery_truncated, 2,
+        engine.intake.discovery_truncated, 2,
         "a retry is not another consumed record"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason.contains("serials were exhausted") })
@@ -716,7 +716,7 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     let view = binding.view;
     assert!(binding.attached);
     assert_eq!(binding.abi, HookAbi::Interface);
-    assert!(!engine.modules.is_empty());
+    assert!(!engine.publish.modules.is_empty());
     assert!(engine.request_refresh_consumed(pid, Some(30)));
     assert_eq!(engine.refresh_queue[&pid].owner, Some(view));
     engine.clear_refresh_for_view(view, pid);
@@ -724,14 +724,14 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     // The actual lowering route refuses to join the fresh record to the
     // retained old generation. A later timestamp alone cannot establish
     // this distinction for an EXEC already matched by lifecycle_retirement.
-    engine.views = vec![crate::process::reused_process_view_for_test(view, pid).unwrap()];
+    engine.view_table.views = vec![crate::process::reused_process_view_for_test(view, pid).unwrap()];
     assert_eq!(
-        engine.views[0].original_generation_state(),
+        engine.view_table.views[0].original_generation_state(),
         Ok(crate::process::OriginalGenerationState::Reused),
     );
     let mut selection = successful_selection_record(pid, binding.id, 0);
     selection.hook_ts_ns = crate::attach::monotonic_ns().unwrap();
-    assert!(selection.hook_ts_ns >= engine.views[0].admitted_ns());
+    assert!(selection.hook_ts_ns >= engine.view_table.views[0].admitted_ns());
     let outcome = engine
         .process_selection_lowering(
             &selection,
@@ -753,7 +753,7 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     );
     assert_eq!(engine.refresh_queue[&pid].clone(), replacement);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live interface selection"
                 && skip.reason.contains("no retained process generation")
         }),
@@ -783,16 +783,16 @@ fn refresh_completion_clears_only_serviced_stale_requests() {
     );
     assert!(fixture.engine.refresh_queue.is_empty());
     assert_eq!(fixture.engine.turnover.deep_scans, scans);
-    assert!(!fixture.engine.plan.slots.is_empty());
+    assert!(!fixture.engine.publish.plan.slots.is_empty());
 }
 
 #[test]
 fn matched_lifecycle_refresh_keeps_owner_for_proven_exit() {
     let mut fixture = RefreshFairnessFixture::new();
     let pid = fixture.children[0].pid();
-    let view = fixture.engine.views[0].id();
-    fixture.engine.scope = Scope::Pid(pid);
-    assert!(!fixture.engine.plan.slots.is_empty());
+    let view = fixture.engine.view_table.views[0].id();
+    fixture.engine.inputs.scope = Scope::Pid(pid);
+    assert!(!fixture.engine.publish.plan.slots.is_empty());
     assert!(fixture.engine.request_refresh(pid, Some(10_000_000)));
     let first = fixture.engine.refresh_queue[&pid].clone();
     let mut pending = PendingViewRetirements::new();
@@ -806,7 +806,7 @@ fn matched_lifecycle_refresh_keeps_owner_for_proven_exit() {
     assert!(renewed.serial > first.serial);
     assert_eq!(renewed.first_seen_ns, first.first_seen_ns);
     fixture.children[0].reap().unwrap();
-    assert_eq!(fixture.engine.views[0].original_exited(), Ok(true));
+    assert_eq!(fixture.engine.view_table.views[0].original_exited(), Ok(true));
     fixture.engine.dispatch_lifecycle_record(
         &mut ScriptedSession::default(),
         &exec_record_for(pid),
@@ -821,7 +821,7 @@ fn matched_lifecycle_refresh_keeps_owner_for_proven_exit() {
     assert!(
         fixture
             .engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.subject != "live discovery generation" })
@@ -845,7 +845,7 @@ fn retained_refresh_failures_rotate_with_one_scan_quantum() {
     let failed_view = ProcessView::open(ProcessViewId(0), failing[0].pid()).unwrap();
     failing[0].reap().unwrap();
     let successful_view = ProcessView::open(ProcessViewId(1), fixture.children[0].pid()).unwrap();
-    fixture.engine.views = vec![failed_view, successful_view];
+    fixture.engine.view_table.views = vec![failed_view, successful_view];
     fixture.engine.scheduler.set_tick_quantum_ns_for_test(1);
     let views = BTreeSet::from([ProcessViewId(0), ProcessViewId(1)]);
     let mut successful = Vec::new();

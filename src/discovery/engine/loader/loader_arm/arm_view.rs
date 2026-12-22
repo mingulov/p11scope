@@ -12,14 +12,14 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> std::result::Result<bool, LoaderArmFailure> {
-        let view_id = self.views[position].id();
+        let view_id = self.view_table.views[position].id();
         if !self.loader_registry.ids_for_view(view_id).is_empty() {
             return Ok(false);
         }
-        let pid = self.views[position].pid();
+        let pid = self.view_table.views[position].pid();
         if Self::loader_exe_is_gone(pid)
             && !(process::process_is_zombie(pid)
-                && self.views[position].original_exited() == Ok(false))
+                && self.view_table.views[position].original_exited() == Ok(false))
         {
             return Err(LoaderArmFailure::NotArmable);
         }
@@ -32,18 +32,20 @@ impl Engine {
                 .unwrap_or("No such file or directory (os error 2)");
             return Err(LoaderArmFailure::ordinary(anyhow!("{reason}")));
         }
-        let Some(locator) = Self::loader_locator(&self.views[position], &mut self.budget)? else {
+        let Some(locator) =
+            Self::loader_locator(&self.view_table.views[position], &mut self.budget)?
+        else {
             return Err(LoaderArmFailure::NotArmable);
         };
         let loader_path = locator.authority.loader_path.clone();
         let loader_module = mapped_object(
-            &self.views[position],
+            &self.view_table.views[position],
             &locator.authority.loader_maps[0],
             &loader_path,
         );
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(
-            &self.views[position],
+            &self.view_table.views[position],
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
@@ -190,6 +192,7 @@ impl Engine {
             let silent_deny =
                 outcome.silent_proven_exit_abort || (outcome.accepted() && !outcome.detach_failed);
             let still_valid = self
+                .view_table
                 .views
                 .get(position)
                 .is_some_and(|view| view.id() == view_id && view.still_the_same());
@@ -209,13 +212,13 @@ impl Engine {
         let attach_dynamic_loader_start = crate::attach::monotonic_ns();
         let attach = generation_checked_mutation(
             || {
-                if !self.views[position].still_the_same() {
+                if !self.view_table.views[position].still_the_same() {
                     return false;
                 }
                 // Loader-scoped: the locator re-proof below re-proves the
                 // executable/interpreter identity; only this loader's pin
                 // gates its own attach.
-                match self.pinned.check_object_unchanged(loader) {
+                match self.publish.pinned.check_object_unchanged(loader) {
                     Ok(true) => {}
                     Ok(false) => return false,
                     Err(error) => {
@@ -225,7 +228,7 @@ impl Engine {
                         return false;
                     }
                 }
-                match Self::loader_locator(&self.views[position], &mut self.budget) {
+                match Self::loader_locator(&self.view_table.views[position], &mut self.budget) {
                     Ok(Some(current)) => {
                         current.authority == locator.authority
                             && current.maps.contains(&loader_mapping)
@@ -244,7 +247,7 @@ impl Engine {
                     loader,
                     hook.file_offset,
                     cookie,
-                    &self.pinned,
+                    &self.publish.pinned,
                 )
             },
         );
@@ -264,10 +267,10 @@ impl Engine {
                 if let Some(key) = fresh_loader_facts {
                     self.budget.note_loader_elf_facts(key, loader_facts);
                 }
-                if matches!(self.scope, Scope::Pid(_))
+                if matches!(self.inputs.scope, Scope::Pid(_))
                     && self.frame.is_live()
-                    && !self.pause_owned_batch
-                    && self.capture_facts.staged.is_none()
+                    && !self.owned_run.pause_owned_batch
+                    && self.publish.capture_facts.staged.is_none()
                 {
                     let key = PendingLoaderScanKey {
                         view: view_id,
@@ -354,7 +357,7 @@ impl Engine {
             // ending: its retirement is queued as an expected removal and the
             // capture ends the ordinary way. Only a replaced or unprovable
             // generation fails the named capture.
-            if matches!(self.scope, Scope::Pid(_)) && !self.original_exited(view_id) {
+            if matches!(self.inputs.scope, Scope::Pid(_)) && !self.original_exited(view_id) {
                 return Err(LoaderArmFailure::ordinary(anyhow!(
                     "the named process generation changed during loader attachment"
                 )));

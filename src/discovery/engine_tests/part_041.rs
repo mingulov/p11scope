@@ -29,7 +29,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     assert!(engine.loader.pending_loader_scans.is_empty());
     assert!(
         !engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == ProcessViewId(0)),
         "graceful completion retires the dead view after filing its loss (fatal abort stranded it retained)"
@@ -42,7 +42,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -64,10 +64,10 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     // (no new loss), proving the capture continued past the failure.
     let peer_pid = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -89,7 +89,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     let mapping1 = spec1.mapping.as_ref().unwrap();
     let mut record1 = loader_record_for(context1, peer_pid);
     record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
-    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.hook_ts_ns = engine.view_table.views[peer_position].admitted_ns();
     record1.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
     assert_eq!(engine.loader.pending_loader_scans.len(), 1);
@@ -111,7 +111,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     // provider, so re-attaching would duplicate work by design.)
     assert_eq!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == ProcessViewId(1))
             .count(),
@@ -129,7 +129,7 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.id() == ProcessViewId(1)),
         "the later process stays retained"
@@ -704,14 +704,14 @@ fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
     // The target stays alive (no kill): the forced failure models a live
     // target the scan could not read (transient /proc pressure).
     engine.loader.fail_next_loader_memory_scan = true;
-    let truncated_before = engine.discovery_truncated;
+    let truncated_before = engine.intake.discovery_truncated;
     let exit_before = engine.capture_facts().exit_ended_truncations();
 
     let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("a live target's deferred scan failure must not abort the capture");
     assert!(!outcome.required_complete);
     assert!(engine.loader.pending_loader_scans.is_empty());
-    assert!(engine.discovery_truncated > truncated_before);
+    assert!(engine.intake.discovery_truncated > truncated_before);
     assert_eq!(
         engine.capture_facts().exit_ended_truncations(),
         exit_before,
@@ -719,7 +719,7 @@ fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {

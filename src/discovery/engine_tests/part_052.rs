@@ -16,7 +16,7 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
     let build = || {
         let mut engine = Engine::empty();
-        engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+        engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
         // The twin compares decisions, not wall-time budgets: an infinite
         // tick quantum keeps deep-scan admission deterministic under load.
         engine.scheduler.set_quantum_ns_for_test(u64::MAX);
@@ -28,12 +28,12 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         engine.scheduler.note_evicted(p3);
         engine.turnover.max_scan_pids = 2;
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-        engine.view_ids.next_view_id = 2;
+        engine.view_table.next_view_id = 2;
         assert!(engine.request_refresh_consumed(p3, Some(1_000)));
         engine
     };
@@ -140,9 +140,9 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         2,
     );
     for engine in [&fast, &full] {
-        assert_eq!(engine.views.len(), 2);
-        assert!(engine.views.iter().any(|view| view.pid() == p3));
-        assert!(engine.views.iter().any(|view| view.pid() == p4));
+        assert_eq!(engine.view_table.views.len(), 2);
+        assert!(engine.view_table.views.iter().any(|view| view.pid() == p3));
+        assert!(engine.view_table.views.iter().any(|view| view.pid() == p4));
         assert!(!engine.refresh_queue.contains_key(&p3));
         assert!(!engine.refresh_queue.contains_key(&p4));
     }
@@ -172,7 +172,7 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         3,
     );
     for engine in [&fast, &full] {
-        assert!(engine.views.iter().all(|view| view.pid() != p4));
+        assert!(engine.view_table.views.iter().all(|view| view.pid() != p4));
     }
     // Tick 7: a refresh rescan of a retained view rebuilds on both; the
     // rescan carries no modules, so the fast path again reuses the committed
@@ -209,15 +209,15 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     recorder.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     recorder.turnover.max_scan_pids = 2;
     recorder
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
     recorder
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    recorder.view_ids.next_view_id = 2;
+    recorder.view_table.next_view_id = 2;
     assert!(recorder.request_refresh_consumed(p3, Some(1_000)));
     refresh_inventory_once(&mut recorder);
-    let mut recorded: Vec<Skipped> = recorder.counters.object_skips.clone();
+    let mut recorded: Vec<Skipped> = recorder.publish.counters.object_skips.clone();
     assert!(
         !recorded.is_empty(),
         "the recorded idle tick merged real skips"
@@ -325,7 +325,7 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     apply_loader_planning_candidate(&mut fast, candidate);
     apply_loader_planning_candidate(&mut full, rebuilt);
     assert_tick_evidence_equal(&fast, &full);
-    assert_eq!(fast.plan, full.plan);
+    assert_eq!(fast.publish.plan, full.publish.plan);
     assert!(fast.publish.plan_rebuild_stable && full.publish.plan_rebuild_stable);
 }
 
@@ -335,8 +335,8 @@ fn loader_only_pin_reuses_provider_plan() {
     let fixture = LoaderPlanningFixture::new();
     let mut engine = fixture.engine();
     let mut reference = fixture.engine();
-    let old_plan = engine.plan.clone();
-    let old_discovery = engine.discovery.clone();
+    let old_plan = engine.publish.plan.clone();
+    let old_discovery = engine.publish.discovery.clone();
     let before = loader_planning_operation_counts(&engine);
     let reference_before = loader_planning_operation_counts(&reference);
     let (candidate, loader) = fixture.candidate(&mut engine, false);
@@ -353,38 +353,38 @@ fn loader_only_pin_reuses_provider_plan() {
     let outcome = apply_loader_planning_candidate(&mut engine, candidate);
     let full_outcome = apply_loader_planning_candidate(&mut reference, full);
     assert_eq!(outcome.changed, full_outcome.changed);
-    assert_eq!(engine.plan, old_plan);
-    assert_eq!(engine.discovery, old_discovery);
+    assert_eq!(engine.publish.plan, old_plan);
+    assert_eq!(engine.publish.discovery, old_discovery);
     assert_eq!(loader, reference_loader);
     assert_loader_planning_evidence_equal(&engine, &reference);
-    let claims = engine.pinned.view_claims(fixture.loader.view).unwrap();
+    let claims = engine.publish.pinned.view_claims(fixture.loader.view).unwrap();
     assert!(claims.pins.contains(&loader));
     assert!(claims.tables.is_empty() && claims.targets.is_empty());
     assert!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .all(|module| module.object != loader)
     );
-    assert!(engine.plan.slots.iter().all(|slot| slot.object != loader));
-    let provider = engine.modules[0].object;
-    let peer = engine.modules[1].object;
+    assert!(engine.publish.plan.slots.iter().all(|slot| slot.object != loader));
+    let provider = engine.publish.modules[0].object;
+    let peer = engine.publish.modules[1].object;
     assert_ne!(provider, peer);
     assert_eq!(
-        engine.pinned.summary(provider).unwrap().sha256,
-        engine.pinned.summary(peer).unwrap().sha256
+        engine.publish.pinned.summary(provider).unwrap().sha256,
+        engine.publish.pinned.summary(peer).unwrap().sha256
     );
     assert_ne!(
         engine
-            .pinned
+            .publish.pinned
             .file_for(provider)
             .unwrap()
             .metadata()
             .unwrap()
             .ino(),
         engine
-            .pinned
+            .publish.pinned
             .file_for(peer)
             .unwrap()
             .metadata()
@@ -393,7 +393,7 @@ fn loader_only_pin_reuses_provider_plan() {
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object == provider)
@@ -402,7 +402,7 @@ fn loader_only_pin_reuses_provider_plan() {
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object == peer)
@@ -410,18 +410,18 @@ fn loader_only_pin_reuses_provider_plan() {
         3
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "only the fixture's historical refusal"
     );
     assert_eq!(loader_planning_operation_counts(&engine), before);
 }
 
 fn add_published_loader_planning_state(engine: &mut Engine) {
-    let module = &engine.modules[0];
+    let module = &engine.publish.modules[0];
     let object = module.object;
-    let provider = engine.pinned.owned_timing_key(object).unwrap();
+    let provider = engine.publish.pinned.owned_timing_key(object).unwrap();
     engine
-        .counters
+        .publish.counters
         .corroboration
         .push(([object].into_iter().collect(), "single_source"));
     engine.selection.selection_tables.insert(
@@ -449,7 +449,7 @@ fn add_published_loader_planning_state(engine: &mut Engine) {
         },
     );
     let tuple = LiveSelectionTuple {
-        module: engine.plan.modules[0].id,
+        module: engine.publish.plan.modules[0].id,
         request: SelectionRequest {
             name: SelectionNameClass::Null,
             version: SelectionVersionClass::Null,
@@ -461,8 +461,8 @@ fn add_published_loader_planning_state(engine: &mut Engine) {
         authority: SelectionAuthority::None,
         count: 0,
     };
-    engine.capture_facts.record_selection(tuple.clone(), false);
-    engine.capture_facts.record_selection(tuple, false);
+    engine.publish.capture_facts.record_selection(tuple.clone(), false);
+    engine.publish.capture_facts.record_selection(tuple, false);
     engine.note_facts_mutated();
     engine.publish_current_capture_facts().unwrap();
 }
@@ -476,7 +476,7 @@ fn loader_pin_reuse_preserves_published_proof_and_selection_state() {
     add_published_loader_planning_state(&mut reference);
     fixture.warm(&mut engine);
     fixture.warm(&mut reference);
-    assert!(!engine.counters.corroboration.is_empty());
+    assert!(!engine.publish.counters.corroboration.is_empty());
     assert!(!engine.selection.selection_tables.is_empty());
     assert_eq!(engine.interface_selection().tuples[0].count, 2);
     let before = loader_planning_operation_counts(&engine);
@@ -505,14 +505,14 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
     add_published_loader_planning_state(&mut reference);
     fixture.warm(&mut engine);
     fixture.warm(&mut reference);
-    let held_fd = engine.pinned.file_for(loader).unwrap().as_raw_fd();
+    let held_fd = engine.publish.pinned.file_for(loader).unwrap().as_raw_fd();
     let owned: Vec<_> = fixture
         .raw
         .iter()
         .map(|module| {
             (
                 module.view,
-                engine.pinned.view_claims(module.view).unwrap().clone(),
+                engine.publish.pinned.view_claims(module.view).unwrap().clone(),
             )
         })
         .collect();
@@ -520,7 +520,7 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
     loader_module.view = ProcessViewId(225);
     for paired in [&mut engine, &mut reference] {
         paired
-            .views
+            .view_table.views
             .push(ProcessView::open(loader_module.view, std::process::id()).unwrap());
     }
     // A fresh opened FD names the same physical loader in another process view.
@@ -544,20 +544,20 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
     let local = pins
         .id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
         .unwrap();
-    assert!(pins.exactly_matches(local, &engine.pinned, loader));
+    assert!(pins.exactly_matches(local, &engine.publish.pinned, loader));
     assert!(!std::ptr::eq(
         pins.file_for(local).unwrap(),
-        engine.pinned.file_for(loader).unwrap()
+        engine.publish.pinned.file_for(loader).unwrap()
     ));
     let before = loader_planning_operation_counts(&engine);
     let (candidate, retained_loader) = engine
         .loader_candidate(loader_module.view, &loader_module, &pins, local, Vec::new())
         .unwrap();
     assert_eq!(retained_loader, Some(loader));
-    let mut full_pins = reference.pinned.clone();
+    let mut full_pins = reference.publish.pinned.clone();
     assert!(full_pins.absorb(pins).is_empty());
     let raw = reference
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -565,20 +565,20 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
         .live_candidate(full_pins, raw, Vec::new())
         .unwrap();
     full.views.insert(loader_module.view);
-    let old_plan = engine.plan.clone();
+    let old_plan = engine.publish.plan.clone();
     let outcome = apply_loader_planning_candidate(&mut engine, candidate);
     let full_outcome = apply_loader_planning_candidate(&mut reference, full);
     assert_eq!(outcome.changed, full_outcome.changed);
-    assert_eq!(engine.plan, old_plan);
+    assert_eq!(engine.publish.plan, old_plan);
     assert_loader_planning_evidence_equal(&engine, &reference);
-    assert_eq!(engine.pinned.file_for(loader).unwrap().as_raw_fd(), held_fd);
+    assert_eq!(engine.publish.pinned.file_for(loader).unwrap().as_raw_fd(), held_fd);
     for view in [fixture.loader.view, loader_module.view] {
-        let claims = engine.pinned.view_claims(view).unwrap();
+        let claims = engine.publish.pinned.view_claims(view).unwrap();
         assert!(claims.pins.contains(&loader));
         assert!(claims.tables.is_empty() && claims.targets.is_empty());
     }
     for (view, before) in &owned {
-        let after = engine.pinned.view_claims(*view).unwrap();
+        let after = engine.publish.pinned.view_claims(*view).unwrap();
         assert_eq!(after.tables, before.tables);
         assert_eq!(after.targets, before.targets);
         assert_eq!(
@@ -590,7 +590,7 @@ fn loader_pin_reuse_adds_a_view_to_an_existing_exact_loader() {
     // Without rebinding, even the private duplicate pin-claim multiplicity
     // remains untouched; each provider view keeps precisely its old claims.
     for (view, before) in owned {
-        assert_eq!(engine.pinned.view_claims(view), Some(&before));
+        assert_eq!(engine.publish.pinned.view_claims(view), Some(&before));
     }
 }
 
@@ -599,13 +599,13 @@ fn loader_pin_reuse_preserves_owed_retired_slot_reattachment() {
     let fixture = LoaderPlanningFixture::new();
     let mut engine = fixture.engine();
     let mut reference = fixture.engine();
-    let retired = engine.plan.slots[0].index;
-    let allocated = engine.plan.slots.len();
+    let retired = engine.publish.plan.slots[0].index;
+    let allocated = engine.publish.plan.slots.len();
     for paired in [&mut engine, &mut reference] {
-        paired.plan.deactivate(retired);
+        paired.publish.plan.deactivate(retired);
         paired.note_facts_mutated();
         paired.publish_current_capture_facts().unwrap();
-        assert_eq!(paired.plan.active_slot_count(), 5);
+        assert_eq!(paired.publish.plan.active_slot_count(), 5);
     }
     let before = loader_planning_operation_counts(&engine);
     let (candidate, _) = fixture.candidate(&mut engine, false);
@@ -616,9 +616,9 @@ fn loader_pin_reuse_preserves_owed_retired_slot_reattachment() {
     apply_loader_planning_candidate(&mut engine, candidate);
     apply_loader_planning_candidate(&mut reference, full);
     assert_loader_planning_evidence_equal(&engine, &reference);
-    assert_eq!(engine.plan.active_slot_count(), 6);
-    assert!(!engine.plan.is_active(retired));
-    assert_eq!(engine.plan.slots.len(), allocated + 1);
+    assert_eq!(engine.publish.plan.active_slot_count(), 6);
+    assert!(!engine.publish.plan.is_active(retired));
+    assert_eq!(engine.publish.plan.slots.len(), allocated + 1);
     assert_eq!(
         loader_planning_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
@@ -630,16 +630,16 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
     let fixture = LoaderPlanningFixture::new();
     let (mut engine, provider_module, provider, _) = engine_with_overlay(104);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(provider_module.view, std::process::id()).unwrap());
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     let settled = engine
         .live_candidate(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             vec![provider_module.clone()],
             Vec::new(),
         )
@@ -647,12 +647,12 @@ fn loader_pin_reuse_falls_back_for_cross_overlay_canonicalization() {
     apply_loader_planning_candidate(&mut engine, settled);
     fixture.warm(&mut engine);
     assert_eq!(engine.publish.facts_revision, engine.publish.published_facts_revision);
-    assert!(!engine.pinned.has_overlay_uncertainty());
+    assert!(!engine.publish.pinned.has_overlay_uncertainty());
     let mut loader_module = overlay_module(overlay_key(102));
     loader_module.tables.clear();
     loader_module.exports.clear();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(loader_module.view, std::process::id()).unwrap());
     let mut loader_pins = overlay_view_pin(&loader_module, 999, OVERLAY_SHA, 1, true);
     own_all_raws(&mut loader_pins);
@@ -741,8 +741,8 @@ fn assert_publish_deferral_cache_equal(deferred: &Engine, full: &Engine) {
 fn assert_publish_deferral_evidence_equal(deferred: &Engine, full: &Engine) {
     assert_loader_planning_evidence_equal(deferred, full);
     assert_publish_deferral_history_equal(
-        &deferred.capture_facts.history,
-        &full.capture_facts.history,
+        &deferred.publish.capture_facts.history,
+        &full.publish.capture_facts.history,
     );
     assert_eq!(deferred.publish.facts_revision, full.publish.facts_revision);
     assert_eq!(
@@ -782,8 +782,8 @@ fn clean_deferral_pair(fixture: &LoaderPlanningFixture) -> (Engine, Engine) {
         let (modules, skips) = bind_scanned_modules(&raw, &mut pins);
         assert!(skips.is_empty());
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.plan = plan::build_from_sources_scoped(
+        engine.inputs.scope = Scope::System;
+        engine.publish.plan = plan::build_from_sources_scoped(
             &modules,
             &[],
             &pins,
@@ -791,11 +791,11 @@ fn clean_deferral_pair(fixture: &LoaderPlanningFixture) -> (Engine, Engine) {
             plan::AdmissionScope::Shared,
             false,
         );
-        engine.pinned = pins;
-        engine.modules = modules;
+        engine.publish.pinned = pins;
+        engine.publish.modules = modules;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in raw
             .iter()
@@ -803,7 +803,7 @@ fn clean_deferral_pair(fixture: &LoaderPlanningFixture) -> (Engine, Engine) {
             .chain([fixture.loader.view, fixture.warm_loader.view])
         {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(view, std::process::id()).unwrap());
         }
         let mut pending = PendingViewRetirements::new();
@@ -817,15 +817,15 @@ fn clean_deferral_pair(fixture: &LoaderPlanningFixture) -> (Engine, Engine) {
         engine.refresh_queue.clear_for_test();
         engine.publish_current_capture_facts().unwrap();
         let raw = engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| module.scanned.clone())
             .collect();
         let candidate = engine
-            .live_candidate(engine.pinned.clone(), raw, Vec::new())
+            .live_candidate(engine.publish.pinned.clone(), raw, Vec::new())
             .unwrap();
         apply_loader_planning_candidate(&mut engine, candidate);
-        assert_eq!(engine.plan.active_slot_count(), 6);
+        assert_eq!(engine.publish.plan.active_slot_count(), 6);
         fixture.warm(&mut engine);
         engine
     };

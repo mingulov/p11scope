@@ -200,16 +200,16 @@ fn mo_merge_engine(
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), 1);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view, std::process::id()).unwrap());
     engine
 }
@@ -242,7 +242,7 @@ fn merge_ownership_e1_refresh_multi_row_link_drops() {
     );
     // Owned run: rescanned modules union into the retained module instead
     // of replacing it, so the refresh exercises the merge seam.
-    engine.owned_run_pid = Some(424242);
+    engine.owned_run.owned_run_pid = Some(424242);
     let rescan = mo_merge_module(
         view,
         key,
@@ -301,7 +301,7 @@ fn merge_ownership_e1_repeated_refresh_coalesces_history() {
     );
     // Owned run: rescanned modules union into the retained module instead
     // of replacing it, so each refresh exercises the merge seam.
-    engine.owned_run_pid = Some(424242);
+    engine.owned_run.owned_run_pid = Some(424242);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     for round in 0..3u64 {
         let address = if round % 2 == 0 { 0x2000 } else { 0x1000 };
@@ -317,12 +317,12 @@ fn merge_ownership_e1_repeated_refresh_coalesces_history() {
         let candidate = engine
             .inventory_candidate(&empty, &refreshed, &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = candidate.plan;
-        engine.pinned = candidate.pinned;
-        engine.modules = candidate.modules;
+        engine.publish.plan = candidate.plan;
+        engine.publish.pinned = candidate.pinned;
+        engine.publish.modules = candidate.modules;
     }
     let merged = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view)
         .expect("the refreshed module binds through the unions");
@@ -358,7 +358,7 @@ fn mo_apply_lowered(engine: &mut Engine, lowered: &ScannedModule, mount_id: u64)
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == lowered.view)
         .expect("the engine retains the observed view");
@@ -404,7 +404,7 @@ fn merge_ownership_e4_lowered_multi_row_link_drops() {
     );
     mo_apply_lowered(&mut engine, &lowered, 1000);
     let merged = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view)
         .expect("the lowered module joined the committed state");
@@ -452,7 +452,7 @@ fn merge_ownership_e4_repeated_lowering_coalesces_history() {
         mo_apply_lowered(&mut engine, &lowered, 1000 + round);
     }
     let merged = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view)
         .expect("the lowered module joined the committed state");
@@ -533,23 +533,23 @@ fn admission_owner1_inventory_candidate_keeps_peer_and_binds_no_refused_module()
         let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&raw), &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
-        engine.plan = plan::build_from_reconciled_modules(&modules);
-        engine.pinned = pins;
-        engine.modules = modules;
+        engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+        engine.publish.pinned = pins;
+        engine.publish.modules = modules;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         engine.publish_current_capture_facts().unwrap();
-        assert_eq!(engine.plan.active_slot_count(), 4);
+        assert_eq!(engine.publish.plan.active_slot_count(), 4);
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(raw.view, std::process::id()).unwrap());
         let mut session = ScriptedSession::default();
         session
             .attach_targets(
-                &engine.plan.slots,
-                &engine.pinned,
+                &engine.publish.plan.slots,
+                &engine.publish.pinned,
                 &std::collections::BTreeSet::new(),
             )
             .unwrap();
@@ -609,7 +609,7 @@ fn admission_owner1_inventory_candidate_keeps_peer_and_binds_no_refused_module()
             .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
             .unwrap();
         assert_eq!(
-            engine.plan.active_slot_count(),
+            engine.publish.plan.active_slot_count(),
             4,
             "[{leg}] every proven slot stays active"
         );
@@ -637,7 +637,7 @@ fn admission_owner1_rebuild_keeps_peer_and_binds_no_refused_module() {
             _ => admission_owner1_unproven_fresh(),
         };
         let mut engine = Engine::empty();
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             raw.view,
             ScanInput {
                 modules: vec![raw.clone()],
@@ -649,7 +649,7 @@ fn admission_owner1_rebuild_keeps_peer_and_binds_no_refused_module() {
             object_skips: skips,
             ..Default::default()
         };
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             newcomer.view,
             ScanInput {
                 modules: vec![newcomer],
@@ -659,7 +659,7 @@ fn admission_owner1_rebuild_keeps_peer_and_binds_no_refused_module() {
         );
         rebuild_discovered(&mut engine).unwrap();
         let bound_views: Vec<ProcessViewId> = engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| module.scanned.view)
             .collect();
@@ -669,12 +669,12 @@ fn admission_owner1_rebuild_keeps_peer_and_binds_no_refused_module() {
             "[{leg}] only the proving view binds: {bound_views:?}"
         );
         assert_eq!(
-            engine.pinned.pinned().count(),
+            engine.publish.pinned.pinned().count(),
             1,
             "[{leg}] the proven pin survives the failed view"
         );
         assert!(
-            !engine.pinned.rejects(raw.key),
+            !engine.publish.pinned.rejects(raw.key),
             "[{leg}] the key stays admitted"
         );
     }
@@ -694,7 +694,7 @@ fn admission_owner1_snapshot_binds_no_refused_module() {
             _ => admission_owner1_unproven_fresh(),
         };
         let mut engine = Engine::empty();
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             raw.view,
             ScanInput {
                 modules: vec![raw.clone()],
@@ -706,7 +706,7 @@ fn admission_owner1_snapshot_binds_no_refused_module() {
             object_skips: skips,
             ..Default::default()
         };
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             newcomer.view,
             ScanInput {
                 modules: vec![newcomer],
@@ -736,7 +736,7 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
     let key = overlay_key(778);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -754,12 +754,12 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -768,13 +768,13 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -837,22 +837,22 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
         admission2.stale_views
     );
     // Commit the newcomer: admitted, carrier still visible and claimless.
-    engine.plan = churn.plan;
-    engine.pinned = churn.pinned;
-    engine.modules = churn.modules;
-    engine.views.push(ProcessView::open(id_n, me).unwrap());
+    engine.publish.plan = churn.plan;
+    engine.publish.pinned = churn.pinned;
+    engine.publish.modules = churn.modules;
+    engine.view_table.views.push(ProcessView::open(id_n, me).unwrap());
     assert!(
-        engine.views.iter().any(|view| view.id() == id_n),
+        engine.view_table.views.iter().any(|view| view.id() == id_n),
         "the checked-clean newcomer commits"
     );
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier stays visible beside the admission"
     );
     assert!(
-        engine.pinned.view_claims(Engine::CARRIED_VIEW_ID).is_none(),
+        engine.publish.pinned.view_claims(Engine::CARRIED_VIEW_ID).is_none(),
         "the carrier stays claimless beside the admission"
     );
     // Forced-full twin: the same currency through the full rebuild.

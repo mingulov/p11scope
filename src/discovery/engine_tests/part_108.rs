@@ -104,28 +104,28 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     // union (4096 views x 2 tables) with one binding/claim/table per view.
     // The Detailed 512 ceiling never models system scale.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(8192)).unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), 8192);
+    assert_eq!(engine.publish.plan.slots.len(), 8192);
     assert!(
         matches!(
-            engine.plan.admission_policy(),
+            engine.publish.plan.admission_policy(),
             plan::AdmissionPolicy::Inventory(_)
         ),
         "the sizing plan carries the Inventory policy"
     );
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     // A non-blocking native carrier over all slots.
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
@@ -191,7 +191,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     eprintln!(
         "sizing: peak={peak} above_baseline={} credits={credits} elapsed={elapsed:?} slots={}",
         peak - baseline,
-        engine.plan.slots.len()
+        engine.publish.plan.slots.len()
     );
     assert!(
         peak <= COLLECTED_GRAPH_POOL_BYTES * 3 / 4,
@@ -284,21 +284,21 @@ fn collected_graph_charge_covers_requested_heap() {
     assert!(lost.is_empty(), "every twin row must reconcile");
     assert_eq!(reconciled.len(), VIEWS as usize);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(64)).unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), 64);
+    assert_eq!(engine.publish.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -441,28 +441,28 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         );
     }
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(2 * u64::from(VIEWS + CARRIED)))
                 .unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), 2 * (VIEWS + CARRIED) as usize);
+    assert_eq!(engine.publish.plan.slots.len(), 2 * (VIEWS + CARRIED) as usize);
     engine.bind_plan_module_ids_for_test();
     for index in 0..VIEWS {
-        engine.views.push(
+        engine.view_table.views.push(
             ProcessView::open(ProcessViewId(index), std::process::id())
                 .expect("every live view opens"),
         );
     }
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -550,12 +550,12 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         }
         let view = ProcessViewId(index);
         let module = engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == view)
             .unwrap_or_else(|| panic!("the live row still binds: {view:?}"));
         let claims = engine
-            .pinned
+            .publish.pinned
             .view_claims(view)
             .unwrap_or_else(|| panic!("the live view installed its claims: {view:?}"));
         assert_eq!(
@@ -591,36 +591,36 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
     for carried in 0..CARRIED {
         let view = ProcessViewId(CARRIED_BASE + carried);
         assert!(
-            engine.pinned.view_claims(view).is_none(),
+            engine.publish.pinned.view_claims(view).is_none(),
             "the carried view owns no installed claims: {view:?}"
         );
         let module = engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == view)
             .unwrap_or_else(|| panic!("the carried row still binds: {view:?}"));
         assert!(
-            engine.pinned.summary(module.object).is_some(),
+            engine.publish.pinned.summary(module.object).is_some(),
             "the carried pin stays resolvable: {view:?}"
         );
         assert!(
             engine
-                .plan
+                .publish.plan
                 .slots
                 .iter()
-                .any(|slot| engine.plan.is_active(slot.index) && slot.object == module.object),
+                .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == module.object),
             "the carried slot stays attached: {view:?}"
         );
     }
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != ProcessViewId(RETIRED)),
         "the retired row leaves the installed modules"
     );
     assert!(
-        engine.pinned.view_claims(ProcessViewId(RETIRED)).is_none(),
+        engine.publish.pinned.view_claims(ProcessViewId(RETIRED)).is_none(),
         "the retired view owns no installed claims"
     );
 }
@@ -689,21 +689,21 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     assert!(lost.is_empty(), "every twin row must reconcile");
     assert_eq!(reconciled.len(), VIEWS as usize);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned = pins;
-    engine.modules = reconciled;
-    engine.plan = plan::build_from_sources_for_policy(
-        &engine.modules,
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned = pins;
+    engine.publish.modules = reconciled;
+    engine.publish.plan = plan::build_from_sources_for_policy(
+        &engine.publish.modules,
         &[],
-        &engine.pinned,
+        &engine.publish.pinned,
         plan::AdmissionPolicy::Inventory(
             crate::capacity::inventory_endpoint_budget(Some(64)).unwrap(),
         ),
     );
-    assert_eq!(engine.plan.slots.len(), 64);
+    assert_eq!(engine.publish.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_ids.next_view_id = VIEWS;
+    engine.view_table.next_view_id = VIEWS;
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -843,8 +843,8 @@ fn facts_provider_pair(view: &ProcessView) -> Vec<ScannedModule> {
 fn facts_two_provider_engine() -> (SystemScopeChildGuard, Engine, Vec<ScannedModule>) {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let guard = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let modules = facts_provider_pair(&engine.views[0]);
+    engine.inputs.scope = Scope::System;
+    let modules = facts_provider_pair(&engine.view_table.views[0]);
     let candidate = peer_candidate(&mut engine, &modules);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -852,7 +852,7 @@ fn facts_two_provider_engine() -> (SystemScopeChildGuard, Engine, Vec<ScannedMod
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .unwrap();
     assert!(outcome.accepted(), "the peer provider is accepted whole");
-    assert_eq!(engine.plan.slots.len(), 2);
+    assert_eq!(engine.publish.plan.slots.len(), 2);
     (guard, engine, modules)
 }
 
@@ -860,9 +860,9 @@ fn facts_two_provider_engine() -> (SystemScopeChildGuard, Engine, Vec<ScannedMod
 /// so the replay's re-admission is the idempotent fixpoint it is in
 /// production (claims are always older than the last tick there).
 fn facts_admit_selection_rows(engine: &mut Engine) {
-    let pins = engine.pinned.clone();
+    let pins = engine.publish.pinned.clone();
     let raw = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();

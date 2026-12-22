@@ -9,8 +9,8 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7005), pid).expect("track the sleeper");
     let old_start = view.start_time();
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 7006;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 7006;
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);
@@ -25,7 +25,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
         1,
         old_start.unwrap_or(0).wrapping_add(100),
     );
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
         engine.newcomer.newcomer_first_seen.contains_key(&pid),
@@ -47,12 +47,12 @@ fn tick_still_marks_zombie_leader_with_live_threads() {
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     let procdir = tempfile::tempdir().expect("fixture proc root");
     write_proc_stat_fixture(procdir.path(), pid, "Z", 4194304, 2, 100);
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the zombie leader is processed, never skipped.
     let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
-    let admitted = engine.views.iter().any(|view| view.pid() == pid);
+    let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
         "zombie leader with live threads must still be processed (mark/admit)"
@@ -122,7 +122,7 @@ int main(void) {
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     refresh_inventory_once(&mut engine);
     let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
-    let admitted = engine.views.iter().any(|view| view.pid() == pid);
+    let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
         "real zombie leader with a live worker must still be processed (mark/admit)"
@@ -158,10 +158,10 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid_a, pid_b]);
     for (id, pid) in [(7101u32, pid_a), (7102, pid_a), (7103, pid_b)] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(id), pid).expect("track the sleeper"));
     }
-    engine.view_ids.next_view_id = 7104;
+    engine.view_table.next_view_id = 7104;
     engine.seed_initial_cgroup_views();
     assert_eq!(
         engine.cgroup.admitted_cgroup_pid_counts,
@@ -179,9 +179,9 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     assert_mirrored(&engine, "re-seed");
     // One more admission through the record path.
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(7104), pid_b).expect("track the sleeper"));
-    engine.view_ids.next_view_id = 7105;
+    engine.view_table.next_view_id = 7105;
     engine.record_cgroup_view_admissions([ProcessViewId(7104)]);
     assert_eq!(
         engine.cgroup.admitted_cgroup_pid_counts,
@@ -220,9 +220,9 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     assert_mirrored(&engine, "remove-last");
     // Overwrite a recycled view ID with a different pid (profile/trace
     // reuse path): the old pid's count drops and the new pid's rises.
-    engine.views.retain(|view| view.id() != ProcessViewId(7101));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(7101));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(7101), pid_b).expect("track the sleeper"));
     engine.record_cgroup_view_admissions([ProcessViewId(7101)]);
     assert_eq!(
@@ -250,7 +250,7 @@ fn drain_newcomer_exit(engine: &mut Engine, pid: u32, hook_ts: u64) {
 /// walk classifies nothing. Tests that need classification fixtures
 /// call `note_scope_walk` directly with their own `proc_root`.
 fn walk_scope(engine: &mut Engine, live: &[u32], start: u64) {
-    engine.proc_root = test_empty_proc_root();
+    engine.inputs.proc_root = test_empty_proc_root();
     let live: BTreeSet<u32> = live.iter().copied().collect();
     engine.note_scope_walk(&live, Some(start), Some(start + 5));
 }
@@ -264,7 +264,7 @@ fn test_empty_proc_root() -> PathBuf {
 }
 fn system_generation_engine() -> Engine {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine
 }
 
@@ -302,10 +302,10 @@ fn history_memory_lens_moves_with_recorded_sets() {
     let outcome = apply_publication_candidate(&mut published, &raw);
     assert!(outcome.changed);
     assert_eq!(published.memory_history_lens().rows.decoded.len, 2);
-    insert_selection_loss(&mut published.capture_facts.history, "test loss");
+    insert_selection_loss(&mut published.publish.capture_facts.history, "test loss");
     assert_eq!(published.memory_history_lens().rows.losses.len, 1);
     // Direct mapping pins for the remaining sets.
-    let history = &mut engine.capture_facts.history;
+    let history = &mut engine.publish.capture_facts.history;
     history.modules.insert(
         crate::plan::ModuleId(0),
         crate::render::DiscoveredModule {
@@ -657,7 +657,7 @@ fn system_finish_sweep_counts_each_pending_generation_once() {
 #[test]
 fn cgroup_boundary_unavailability_latches_one_ingress_sentinel() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -678,12 +678,12 @@ fn cgroup_same_pid_unseen_generation_after_closed_interval_counts_once() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -707,12 +707,12 @@ fn cgroup_live_sibling_exec_refreshes_after_leader_interval_closed() {
     let pid = view.pid();
     let admitted = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
     engine.close_cgroup_admission(ProcessViewId(34), admitted);
     let mut exec: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -735,7 +735,7 @@ fn cgroup_exec_reopens_before_same_batch_leader_exit() {
     let view = ProcessView::open(ProcessViewId(38), pid).unwrap();
     let admitted = view.admitted_ns();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.seed_initial_cgroup_views();
     engine.close_cgroup_admission(ProcessViewId(38), admitted);
     let mut exec: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -773,7 +773,7 @@ fn a_view_retired_after_its_group_exited_is_not_a_link_loss() {
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(40), child.pid()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(40), None);
     child.close();
     engine.settle_leader_exits_at_removal([ProcessViewId(40)]);
@@ -805,7 +805,7 @@ fn a_view_retired_while_its_group_lives_is_still_a_link_loss() {
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(42), child.pid()).unwrap();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(42), None);
     engine.settle_leader_exits_at_removal([ProcessViewId(42)]);
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
@@ -825,11 +825,11 @@ fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     let view = ProcessView::open(ProcessViewId(60), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(60), Some(view_exit_ns));
     // `Ok(false)` from a live group stands in for a sample landing
     // mid-teardown: the timeout-0 pidfd poll cannot tell them apart.
-    let polled = engine.views[0].original_exited();
+    let polled = engine.view_table.views[0].original_exited();
     assert_eq!(polled, Ok(false));
     let assessment = settle_leader_exit_view(
         &mut engine.leader_exit.pending_leader_exit_views,
@@ -841,7 +841,7 @@ fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     child.close();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
     assert_eq!(
         engine.leader_exit.task_uprobe_link_losses, 0,
@@ -863,10 +863,10 @@ fn terminal_drain_prunes_a_pending_assessment_whose_group_exited() {
     let view = ProcessView::open(ProcessViewId(61), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
     let mut engine = wide_system_engine();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(61), Some(view_exit_ns));
     child.close();
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     engine.settle_terminal_drain();
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
     assert_eq!(

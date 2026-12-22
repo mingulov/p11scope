@@ -11,9 +11,9 @@ fn collected_finish_refusal_computes_no_waiter_proof() {
     let pid = child.pid();
     let view = ProcessViewId(6_041);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view, pid).expect("live view"));
-    engine.view_ids.next_view_id = 6_042;
+    engine.view_table.next_view_id = 6_042;
     engine.graph.collected_finish_actions = Some(1);
     let before = crate::process::generation_probe_test::count();
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
@@ -86,7 +86,7 @@ fn refresh_queue_full_consumed_retained_view_defers_unfinished() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let me = std::process::id();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(5_000), me).unwrap());
     let accepted = engine.request_refresh_consumed(me, Some(4_000_000));
     assert_eq!(
@@ -114,15 +114,15 @@ fn refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained view is live"
     );
     child.close();
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained generation died"
     );
     // The pid is reused: a live successor answers under the same number.
@@ -420,8 +420,8 @@ fn wait_sleep_child_zombie(pid: u32) {
 fn relief_full_queue_engine() -> (Engine, tempfile::TempDir) {
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.proc_root = proc_root.path().to_path_buf();
+    engine.inputs.scope = Scope::System;
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
     for offset in 0..MAX_PENDING_REFRESH as u32 {
         assert!(engine.request_refresh_consumed(FAKE_PID_FLOOR + offset, Some(1_000)));
     }
@@ -439,14 +439,14 @@ fn relief_refuses_a_dead_view_waiter_and_files_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(5_001);
-    engine.views.push(ProcessView::open(view, pid).unwrap());
+    engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained view is live"
     );
     child.close();
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained generation died"
     );
     let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), view);
@@ -498,7 +498,7 @@ fn relief_admits_a_live_view_waiter() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let me = std::process::id();
     let view = ProcessViewId(5_000);
-    engine.views.push(ProcessView::open(view, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(view, me).unwrap());
     let victim = FAKE_PID_FLOOR;
     assert!(
         engine.refresh_queue.contains_key(&victim),
@@ -668,7 +668,7 @@ fn relief_admits_unknown_hook_waiter() {
 #[test]
 fn relief_refuses_a_recorded_zombie_waiter_and_files_loss() {
     let (mut engine, _proc) = relief_full_queue_engine();
-    engine.proc_root = std::path::PathBuf::from("/proc");
+    engine.inputs.proc_root = std::path::PathBuf::from("/proc");
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
@@ -697,7 +697,7 @@ fn relief_refuses_a_recorded_zombie_waiter_and_files_loss() {
 #[test]
 fn relief_admits_an_unrecorded_zombie_waiter() {
     let (mut engine, _proc) = relief_full_queue_engine();
-    engine.proc_root = std::path::PathBuf::from("/proc");
+    engine.inputs.proc_root = std::path::PathBuf::from("/proc");
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
@@ -729,11 +729,11 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
     child.close();
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "fixture precondition: the retained generation died"
     );
     engine.dispatch_lifecycle_record(
@@ -789,8 +789,8 @@ fn mixed_dead_owner_is_not_rescued_by_live_sibling() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     let accepted =
         engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
     child.close();
@@ -814,8 +814,8 @@ fn mixed_dead_owner_skips_relief_despite_victims() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     let victim = FAKE_PID_FLOOR;
     let accepted =
         engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
@@ -846,8 +846,8 @@ fn mixed_viewless_hook_ordered_loss_despite_live_sibling() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
     child.close();
@@ -871,8 +871,8 @@ fn mixed_viewless_hook_ordered_skips_relief_despite_victims() {
     let (mut engine, _proc) = relief_full_queue_engine();
     let (child, dead, live) = mixed_generation_views();
     let pid = live.pid();
-    engine.views.push(dead);
-    engine.views.push(live);
+    engine.view_table.views.push(dead);
+    engine.view_table.views.push(live);
     let victim = FAKE_PID_FLOOR;
     engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);

@@ -7,8 +7,8 @@ fn facts_attach_collected_carrier(engine: &Engine, fail_return: bool) -> FactsCo
     let (entered_sender, entered) = std::sync::mpsc::channel();
     let (returned_sender, returned) = std::sync::mpsc::channel();
     let retirement = crate::attach::RetirementFixture::new_collected(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == crate::attach::ProducerProgram::UProbe("p11_return") {
                 entered_sender.send(()).map_err(|error| error.to_string())?;
@@ -47,18 +47,18 @@ fn facts_queue_rejected_key(
     object: PinnedObjectId,
 ) {
     use crate::discovery::identity::test_fixture::real_scan_pin;
-    let summary = engine.pinned.summary(object).unwrap();
+    let summary = engine.publish.pinned.summary(object).unwrap();
     let key = summary.key;
     let sha256 = summary.sha256.to_string();
     let dir = tempfile::tempdir().unwrap();
     let peer = dir.path().join("different-kernel-file.so");
-    std::fs::copy(engine.pinned.attach_path_for(object).unwrap(), &peer).unwrap();
+    std::fs::copy(engine.publish.pinned.attach_path_for(object).unwrap(), &peer).unwrap();
     let conflicting = real_scan_pin(&peer, Some(key), 991, &sha256);
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(conflicting);
     assert!(pins.rejects(key) && !skipped.is_empty());
     let raw = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -83,7 +83,7 @@ fn facts_inject_pair1_rows(
     survivor: PinnedObjectId,
     rejected: PinnedObjectId,
 ) {
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let generation = std::num::NonZeroU64::new(1).unwrap();
     let spec = LoaderContextSpec {
         view,
@@ -99,15 +99,15 @@ fn facts_inject_pair1_rows(
     let context = engine.loader_registry.prepare(context).unwrap();
     engine.loader_registry.mark_attached(context).unwrap();
     let survivor_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == survivor)
         .unwrap()
         .clone();
-    let survivor_provider = engine.pinned.owned_timing_key(survivor).unwrap();
+    let survivor_provider = engine.publish.pinned.owned_timing_key(survivor).unwrap();
     let survivor_module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == survivor)
@@ -165,15 +165,15 @@ fn facts_inject_pair1_rows(
     // Drops: a rejected-target claim with and without a binding, a
     // retired binding's claim, an inactive target and a stale view.
     let rejected_slot = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .find(|slot| slot.object == rejected)
         .unwrap()
         .clone();
-    let rejected_provider = engine.pinned.owned_timing_key(rejected).unwrap();
+    let rejected_provider = engine.publish.pinned.owned_timing_key(rejected).unwrap();
     let rejected_module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == rejected)
@@ -320,14 +320,14 @@ fn facts_inject_pair1_rows(
         },
     );
     engine
-        .counters
+        .publish.counters
         .corroboration
         .push(([survivor].into_iter().collect(), "agreed"));
     engine
-        .counters
+        .publish.counters
         .corroboration
         .push(([rejected].into_iter().collect(), "agreed"));
-    engine.counters.manifest_fallbacks.push(ManifestFallback {
+    engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
         manifest: 0,
         object: 0,
         reason: ManifestStaleReason::IdentityMismatch,
@@ -338,7 +338,7 @@ fn facts_inject_pair1_rows(
             required_targets: BTreeMap::new(),
         },
     });
-    engine.counters.manifest_fallbacks.push(ManifestFallback {
+    engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
         manifest: 0,
         object: 1,
         reason: ManifestStaleReason::IdentityMismatch,
@@ -349,11 +349,11 @@ fn facts_inject_pair1_rows(
             required_targets: BTreeMap::new(),
         },
     });
-    engine.counters.object_skips.push(Skipped {
+    engine.publish.counters.object_skips.push(Skipped {
         subject: "scan gap probe".into(),
         reason: "not mapped in the target".into(),
     });
-    engine.counters.object_skips.push(Skipped {
+    engine.publish.counters.object_skips.push(Skipped {
         subject: "old loss".into(),
         reason: "stale but kept".into(),
     });
@@ -362,13 +362,13 @@ fn facts_inject_pair1_rows(
 /// T5 helper: selection, corroboration, fallback and skip rows for the
 /// pair-2 twin. The only view retires, so every row drops.
 fn facts_inject_pair2_rows(engine: &mut Engine) {
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let generation = std::num::NonZeroU64::new(1).unwrap();
-    let object = engine.plan.slots[0].object;
-    let slot = engine.plan.slots[0].clone();
-    let provider = engine.pinned.owned_timing_key(object).unwrap();
+    let object = engine.publish.plan.slots[0].object;
+    let slot = engine.publish.plan.slots[0].clone();
+    let provider = engine.publish.pinned.owned_timing_key(object).unwrap();
     let module = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == object)
@@ -419,10 +419,10 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
         );
     }
     engine
-        .counters
+        .publish.counters
         .corroboration
         .push(([object].into_iter().collect(), "agreed"));
-    engine.counters.manifest_fallbacks.push(ManifestFallback {
+    engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
         manifest: 0,
         object: 0,
         reason: ManifestStaleReason::IdentityMismatch,
@@ -433,7 +433,7 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
             required_targets: BTreeMap::new(),
         },
     });
-    engine.counters.object_skips.push(Skipped {
+    engine.publish.counters.object_skips.push(Skipped {
         subject: "old loss".into(),
         reason: "stale but kept".into(),
     });
@@ -455,32 +455,32 @@ fn facts_assert_twins_match(graph: &Engine, twin: &Engine, label: &str) {
         "{label}: tables"
     );
     assert_eq!(
-        graph.counters.corroboration, twin.counters.corroboration,
+        graph.publish.counters.corroboration, twin.publish.counters.corroboration,
         "{label}: corroboration"
     );
     assert_eq!(
-        graph.counters.manifest_fallbacks, twin.counters.manifest_fallbacks,
+        graph.publish.counters.manifest_fallbacks, twin.publish.counters.manifest_fallbacks,
         "{label}: fallbacks"
     );
     assert_eq!(
-        graph.counters.object_skips, twin.counters.object_skips,
+        graph.publish.counters.object_skips, twin.publish.counters.object_skips,
         "{label}: object skips, in order"
     );
-    assert_eq!(graph.plan, twin.plan, "{label}: plan");
-    assert_eq!(graph.modules, twin.modules, "{label}: modules");
+    assert_eq!(graph.publish.plan, twin.publish.plan, "{label}: plan");
+    assert_eq!(graph.publish.modules, twin.publish.modules, "{label}: modules");
     assert_eq!(
-        graph.pinned.revision(),
-        twin.pinned.revision(),
+        graph.publish.pinned.revision(),
+        twin.publish.pinned.revision(),
         "{label}: pins revision"
     );
     assert_eq!(
-        graph.pinned.has_overlay_uncertainty(),
-        twin.pinned.has_overlay_uncertainty(),
+        graph.publish.pinned.has_overlay_uncertainty(),
+        twin.publish.pinned.has_overlay_uncertainty(),
         "{label}: overlay uncertainty"
     );
-    for view in graph.views.iter().map(|owner| owner.id()) {
-        let left = graph.pinned.view_claims(view);
-        let right = twin.pinned.view_claims(view);
+    for view in graph.view_table.views.iter().map(|owner| owner.id()) {
+        let left = graph.publish.pinned.view_claims(view);
+        let right = twin.publish.pinned.view_claims(view);
         match (left, right) {
             (Some(left), Some(right)) => {
                 assert_eq!(left.tables, right.tables, "{label}: claim tables");
@@ -490,31 +490,31 @@ fn facts_assert_twins_match(graph: &Engine, twin: &Engine, label: &str) {
             _ => panic!("{label}: claim presence differs for {view:?}"),
         }
     }
-    let left_history = graph.capture_facts.visible_history();
-    let right_history = twin.capture_facts.visible_history();
+    let left_history = graph.publish.capture_facts.visible_history();
+    let right_history = twin.publish.capture_facts.visible_history();
     assert_eq!(
         format!("{left_history:?}"),
         format!("{right_history:?}"),
         "{label}: capture history"
     );
     assert_eq!(
-        graph.discovery.modules, twin.discovery.modules,
+        graph.publish.discovery.modules, twin.publish.discovery.modules,
         "{label}: published modules"
     );
     assert_eq!(
-        graph.discovery.manifest_object_fallbacks, twin.discovery.manifest_object_fallbacks,
+        graph.publish.discovery.manifest_object_fallbacks, twin.publish.discovery.manifest_object_fallbacks,
         "{label}: published fallbacks"
     );
     assert_eq!(
-        graph.discovery.modules_skipped, twin.discovery.modules_skipped,
+        graph.publish.discovery.modules_skipped, twin.publish.discovery.modules_skipped,
         "{label}: published skips"
     );
     assert_eq!(
-        graph.discovery.conflicts, twin.discovery.conflicts,
+        graph.publish.discovery.conflicts, twin.publish.discovery.conflicts,
         "{label}: published conflicts"
     );
     assert_eq!(
-        graph.discovery.uncorroborated, twin.discovery.uncorroborated,
+        graph.publish.discovery.uncorroborated, twin.publish.discovery.uncorroborated,
         "{label}: published uncorroborated"
     );
     assert!(
@@ -534,14 +534,14 @@ fn collected_graph_matches_conservative_reference() {
     // and fallback; the ambiguity skip and the invalidation disclosure
     // land in both counters in row order.
     let (_guard, mut engine, _) = facts_two_provider_engine();
-    let survivor = engine.plan.slots[0].object;
-    let rejected = engine.plan.slots[1].object;
+    let survivor = engine.publish.plan.slots[0].object;
+    let rejected = engine.publish.plan.slots[1].object;
     facts_inject_pair1_rows(&mut engine, survivor, rejected);
     facts_admit_selection_rows(&mut engine);
     let mut setup_session = ScriptedSession::default();
     facts_queue_rejected_key(&mut engine, &mut setup_session, rejected);
-    assert!(engine.manifests.is_empty());
-    assert!(!engine.pinned.has_overlay_uncertainty());
+    assert!(engine.inputs.manifests.is_empty());
+    assert!(!engine.publish.pinned.has_overlay_uncertainty());
     let (mut session, release, entered, _returned) = facts_attach_collected_carrier(&engine, false);
     drive_graph_until(&mut engine, &mut session, |_, session, outcome| {
         assert!(outcome.pending);
@@ -566,15 +566,15 @@ fn collected_graph_matches_conservative_reference() {
     );
 
     let (_twin_guard, mut twin, _) = facts_two_provider_engine();
-    let twin_survivor = twin.plan.slots[0].object;
-    let twin_rejected = twin.plan.slots[1].object;
+    let twin_survivor = twin.publish.plan.slots[0].object;
+    let twin_rejected = twin.publish.plan.slots[1].object;
     facts_inject_pair1_rows(&mut twin, twin_survivor, twin_rejected);
     facts_admit_selection_rows(&mut twin);
     let mut twin_setup = ScriptedSession::default();
     facts_queue_rejected_key(&mut twin, &mut twin_setup, twin_rejected);
-    let twin_truncated_before = twin.capture_facts.visible_history().selection_truncated;
+    let twin_truncated_before = twin.publish.capture_facts.visible_history().selection_truncated;
     let twin_selection_losses_before: Vec<_> = twin
-        .capture_facts
+        .publish.capture_facts
         .visible_history()
         .losses
         .keys()
@@ -593,12 +593,12 @@ fn collected_graph_matches_conservative_reference() {
     // No prune conflict, latch conflict, admission failure or provider
     // loss fires: the only history effects are the invalidation tombs.
     assert_eq!(
-        twin.capture_facts.visible_history().selection_truncated,
+        twin.publish.capture_facts.visible_history().selection_truncated,
         twin_truncated_before,
         "pair 1 replay raises no selection conflict"
     );
     let twin_selection_losses_after: Vec<_> = twin
-        .capture_facts
+        .publish.capture_facts
         .visible_history()
         .losses
         .keys()
@@ -625,7 +625,7 @@ fn collected_graph_matches_conservative_reference() {
     let mut case = CollectedFinishGraphCase::new(false);
     facts_inject_pair2_rows(&mut case.engine);
     case.child.reap().unwrap();
-    assert_eq!(case.engine.views[0].original_exited(), Ok(true));
+    assert_eq!(case.engine.view_table.views[0].original_exited(), Ok(true));
     case.engine.update_counter_snapshot(&case.session).unwrap();
     case.engine.dispatch_lifecycle_record(
         &mut case.session,
@@ -672,9 +672,9 @@ fn facts_lowered_self_export() -> (ProcessView, ScannedModule) {
 fn collected_finish_lowered_original_is_consumed_without_pin_io() {
     let (view, lowered) = facts_lowered_self_export();
     let mut engine = Engine::empty();
-    engine.views.push(view);
-    let revision = engine.pinned.revision();
-    let modules = engine.modules.len();
+    engine.view_table.views.push(view);
+    let revision = engine.publish.pinned.revision();
+    let modules = engine.publish.modules.len();
     engine.graph.collected_finish_actions = Some(1);
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -690,7 +690,7 @@ fn collected_finish_lowered_original_is_consumed_without_pin_io() {
         )
         .unwrap();
     assert_eq!(
-        engine.pinned.revision(),
+        engine.publish.pinned.revision(),
         revision,
         "no pin I/O runs under the terminal stop"
     );
@@ -704,10 +704,10 @@ fn collected_finish_lowered_original_is_consumed_without_pin_io() {
         ),
         "the record is consumed, not complete"
     );
-    assert_eq!(engine.modules.len(), modules, "no module is bound");
-    assert!(engine.plan.slots.is_empty(), "no slot is added");
+    assert_eq!(engine.publish.modules.len(), modules, "no module is bound");
+    assert!(engine.publish.plan.slots.is_empty(), "no slot is added");
     let skips: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live export discovery")
@@ -726,16 +726,16 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     engine.turnover.max_scan_pids = 2;
     let selected = fixture.spawn_peer();
     wait_peer_mapped(selected, "seed-provider.so");
-    engine.scope = Scope::Pid(selected);
+    engine.inputs.scope = Scope::Pid(selected);
     let headpeer = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
 
     wait_sleep_child_settled(headpeer.pid());
     let head_pid = headpeer.pid();
     assert!(head_pid != selected);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
     // Departed pressure: every filled request is ownerless and departed,
     // so during live operation relief could evict one for the live heads
@@ -757,7 +757,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     let mut records = vec![refresh_exec(head_pid), refresh_exec(second_pid)];
     let mut collect = Engine::collect_discovery_records;
     let deep_scans = engine.turnover.deep_scans;
-    let truncated = engine.discovery_truncated;
+    let truncated = engine.intake.discovery_truncated;
     let mut credits = 0usize;
     for _ in 0..64 {
         // Each drive is one service call with a fresh action budget.
@@ -774,14 +774,14 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
             .expect("the collected pass keeps the batch alive");
         credits += 1;
         if records.is_empty()
-            && engine.pending_discovery_records.is_empty()
+            && engine.intake.pending_discovery_records.is_empty()
             && !engine.pressure.pressure_rotation_pending
         {
             break;
         }
     }
     assert!(
-        records.is_empty() && engine.pending_discovery_records.is_empty(),
+        records.is_empty() && engine.intake.pending_discovery_records.is_empty(),
         "the head disposes within two credits, not {credits}"
     );
     assert!(credits <= 2, "the head disposes within two credits");
@@ -791,7 +791,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     );
     assert_eq!(engine.turnover.deep_scans, deep_scans, "no scan runs");
     assert!(
-        engine.views.iter().any(|view| view.pid() == head_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == head_pid),
         "the protected view survives"
     );
     assert_eq!(
@@ -811,12 +811,12 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     // No service pass runs under the collected finish, so neither refused
     // consumed head can ever be retried: each is dropped work (run-path R2).
     assert_eq!(
-        engine.discovery_truncated,
+        engine.intake.discovery_truncated,
         truncated + 2,
         "the full map refuses each head with its loss record"
     );
     let losses: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live discovery refresh")

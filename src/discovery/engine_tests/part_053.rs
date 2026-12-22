@@ -110,11 +110,11 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     );
     own_all_raws(&mut late_pins);
     for engine in [&mut deferred, &mut full] {
-        assert!(engine.pinned.absorb(late_pins.clone()).is_empty());
+        assert!(engine.publish.pinned.absorb(late_pins.clone()).is_empty());
         let (mut bound, skips) =
-            bind_scanned_modules(std::slice::from_ref(&late_module), &mut engine.pinned);
+            bind_scanned_modules(std::slice::from_ref(&late_module), &mut engine.publish.pinned);
         assert!(skips.is_empty());
-        engine.modules.append(&mut bound);
+        engine.publish.modules.append(&mut bound);
     }
     let mut deferred_counts = publish_operation_counts(&deferred);
     let mut full_counts = publish_operation_counts(&full);
@@ -166,20 +166,20 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     own_all_raws(&mut base_loader_pins);
     let pair = || {
         let mut engine = Engine::empty();
-        engine.plan = base.plan.clone();
-        engine.pinned = base.pinned.clone();
-        engine.modules = base.modules.clone();
+        engine.publish.plan = base.publish.plan.clone();
+        engine.publish.pinned = base.publish.pinned.clone();
+        engine.publish.modules = base.publish.modules.clone();
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(provider_module.view, std::process::id()).unwrap());
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         engine.publish_current_capture_facts().unwrap();
         let settled = engine
             .live_candidate(
-                engine.pinned.clone(),
+                engine.publish.pinned.clone(),
                 vec![provider_module.clone()],
                 Vec::new(),
             )
@@ -187,7 +187,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         apply_loader_planning_candidate(&mut engine, settled);
         fixture.warm(&mut engine);
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(loader_module.view, std::process::id()).unwrap());
         let mut loader_pins = base_loader_pins.clone();
         let (_, skips) =
@@ -251,7 +251,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     for engine in [&deferred, &full] {
         let cache = engine.publish.loader_plan_cache.as_ref().unwrap();
         assert_eq!(cache.plan.surfaces.len(), 2);
-        assert_eq!(engine.plan.surfaces.len(), 3);
+        assert_eq!(engine.publish.plan.surfaces.len(), 3);
     }
     let mut deferred_counts = publish_operation_counts(&deferred);
     let mut full_counts = publish_operation_counts(&full);
@@ -282,7 +282,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     wait_sleep_child_settled(child.pid());
     for engine in [&mut deferred, &mut full] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(100), child.pid()).unwrap());
     }
     child.close();
@@ -331,8 +331,8 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let mut deferred = fixture.engine();
     let mut full = fixture.engine();
     full.set_disable_publish_deferral_for_test(true);
-    deferred.capture_facts.begin_stage().unwrap();
-    full.capture_facts.begin_stage().unwrap();
+    deferred.publish.capture_facts.begin_stage().unwrap();
+    full.publish.capture_facts.begin_stage().unwrap();
     let mut deferred_counts = publish_operation_counts(&deferred);
     let mut full_counts = publish_operation_counts(&full);
     apply_both(
@@ -347,14 +347,14 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         0,
     );
     for engine in [&deferred, &full] {
-        assert!(engine.capture_facts.staged.is_some());
+        assert!(engine.publish.capture_facts.staged.is_some());
     }
     assert_publish_deferral_history_equal(
-        deferred.capture_facts.staged.as_ref().unwrap(),
-        full.capture_facts.staged.as_ref().unwrap(),
+        deferred.publish.capture_facts.staged.as_ref().unwrap(),
+        full.publish.capture_facts.staged.as_ref().unwrap(),
     );
-    deferred.capture_facts.rollback_stage();
-    full.capture_facts.rollback_stage();
+    deferred.publish.capture_facts.rollback_stage();
+    full.publish.capture_facts.rollback_stage();
     assert_publish_deferral_evidence_equal(&deferred, &full);
     // Step 8: unresolvable merge inputs refuse identically on both: the
     // preflight (which runs the same resolve checks as the gate) rejects
@@ -364,8 +364,8 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let mut deferred = fixture.engine();
     let mut full = fixture.engine();
     full.set_disable_publish_deferral_for_test(true);
-    deferred.manifest_ordinals.push(0);
-    full.manifest_ordinals.push(0);
+    deferred.inputs.manifest_ordinals.push(0);
+    full.inputs.manifest_ordinals.push(0);
     let mut deferred_counts = publish_operation_counts(&deferred);
     let mut full_counts = publish_operation_counts(&full);
     for full_side in [false, true] {
@@ -405,7 +405,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
-        engine.counters.object_skips.push(Skipped {
+        engine.publish.counters.object_skips.push(Skipped {
             subject: "ghost.so".to_string(),
             reason: "not mapped in the target".to_string(),
         });
@@ -448,18 +448,18 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     for engine in [&mut deferred, &mut full] {
         for offset in 0..4u32 {
             engine
-                .pending_discovery_records
+                .intake.pending_discovery_records
                 .push(QueuedDiscoveryRecord {
                     record: exec_record_for(FAKE_PID_FLOOR + offset),
                     terminal_owner: None,
                     terminal_exports: Vec::new(),
                 });
         }
-        assert!(!engine.pending_discovery_records.is_empty());
+        assert!(!engine.intake.pending_discovery_records.is_empty());
     }
     assert_publish_deferral_evidence_equal(&deferred, &full);
     for engine in [&mut deferred, &mut full] {
-        let mut queued = std::mem::take(&mut engine.pending_discovery_records);
+        let mut queued = std::mem::take(&mut engine.intake.pending_discovery_records);
         let mut collect = Engine::collect_discovery_records;
         engine
             .process_discovery_records(
@@ -483,16 +483,16 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
-        let subject = engine.plan.modules[0].path.clone();
+        let subject = engine.publish.plan.modules[0].path.clone();
         assert!(
             !engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.subject == subject),
             "the contradicted gap is a new counter"
         );
-        engine.counters.object_skips.push(Skipped {
+        engine.publish.counters.object_skips.push(Skipped {
             subject,
             reason: "not mapped in the target".to_string(),
         });
@@ -553,8 +553,8 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     use crate::render::PrearmWatchEnd;
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
-    let module = deferred.plan.modules[0].clone();
-    assert_eq!(module.object, full.plan.modules[0].object);
+    let module = deferred.publish.plan.modules[0].clone();
+    assert_eq!(module.object, full.publish.plan.modules[0].object);
     for engine in [&mut deferred, &mut full] {
         engine
             .prearm_watch.prearm
@@ -563,7 +563,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
         // Converge both histories on the live watch render first, so the
         // step below twins the transition, not watch creation.
         engine.publish_current_capture_facts().unwrap();
-        let live = engine.capture_facts.history.modules[&module.id]
+        let live = engine.publish.capture_facts.history.modules[&module.id]
             .watch
             .expect("the merge renders the live watch");
         assert_eq!(live.ended_by, None);
@@ -588,7 +588,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     );
     // Non-vacuity: the ended watch actually landed in merged history.
     for engine in [&deferred, &full] {
-        let ended = engine.capture_facts.history.modules[&module.id]
+        let ended = engine.publish.capture_facts.history.modules[&module.id]
             .watch
             .as_ref()
             .expect("history renders the ended watch");
@@ -641,10 +641,10 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let fixture = LoaderPlanningFixture::new();
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
-        let module = engine.plan.modules[0].object;
+        let module = engine.publish.plan.modules[0].object;
         assert!(
             engine
-                .plan
+                .publish.plan
                 .modules
                 .iter()
                 .filter(|m| m.object == module)
@@ -652,11 +652,11 @@ fn publish_deferral_matches_full_publication_step_for_step() {
                 == 1,
             "the proof module is unique in the plan"
         );
-        engine.counters.manifest_fallbacks.push(ManifestFallback {
+        engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
             manifest: 0,
             object: 0,
             reason: ManifestStaleReason::IdentityMismatch,
-            replacement: engine.modules[0].object,
+            replacement: engine.publish.modules[0].object,
             proof: BoundFallbackProof {
                 module,
                 tables: Vec::new(),
@@ -680,7 +680,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     );
     for engine in [&deferred, &full] {
         assert_eq!(
-            engine.counters.manifest_fallbacks.len(),
+            engine.publish.counters.manifest_fallbacks.len(),
             1,
             "the bound fallback survives the rebuild (no invalidation path)"
         );
@@ -718,22 +718,22 @@ fn loader_pin_reuse_falls_back_when_old_pin_source_authority_changes() {
     let (mut engine, raw, provider, _) = engine_with_overlay(6);
     for view in [raw.view, fixture.loader.view] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(view, std::process::id()).unwrap());
     }
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     let settled = engine
-        .live_candidate(engine.pinned.clone(), vec![raw.clone()], Vec::new())
+        .live_candidate(engine.publish.pinned.clone(), vec![raw.clone()], Vec::new())
         .unwrap();
     apply_loader_planning_candidate(&mut engine, settled);
     fixture.warm(&mut engine);
-    let old_plan = engine.plan.clone();
-    let held_fd = engine.pinned.file_for(provider).unwrap().as_raw_fd();
-    assert_eq!(engine.pinned.sources(provider), ["scan"]);
+    let old_plan = engine.publish.plan.clone();
+    let held_fd = engine.publish.pinned.file_for(provider).unwrap().as_raw_fd();
+    assert_eq!(engine.publish.pinned.sources(provider), ["scan"]);
     let mut incoming = fixture.loader_pins.clone();
     assert!(
         incoming
@@ -762,9 +762,9 @@ fn loader_pin_reuse_falls_back_when_old_pin_source_authority_changes() {
         held_fd
     );
     apply_loader_planning_candidate(&mut engine, candidate);
-    assert_eq!(engine.plan, old_plan);
+    assert_eq!(engine.publish.plan, old_plan);
     assert_eq!(
-        engine.discovery.modules[0].objects[0].sources,
+        engine.publish.discovery.modules[0].objects[0].sources,
         ["scan", "manifest"]
     );
     assert_eq!(
@@ -786,7 +786,7 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
     ] {
         let mut engine = fixture.engine();
         match input {
-            "staged" => engine.capture_facts.begin_stage().unwrap(),
+            "staged" => engine.publish.capture_facts.begin_stage().unwrap(),
             "partial" => engine.mark_partial("loader reuse control", "unpublished later gap"),
             "scan" => {
                 engine.absorb_scan_counters(DiscoveryCounters {
@@ -796,17 +796,17 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
             }
             "corroboration" => {
                 engine
-                    .counters
+                    .publish.counters
                     .corroboration
                     .push(([PinnedObjectId(u32::MAX)].into_iter().collect(), "agreed"));
                 engine.publish_current_capture_facts().unwrap();
             }
             "fallback" => {
-                engine.counters.manifest_fallbacks.push(ManifestFallback {
+                engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
                     manifest: 0,
                     object: 0,
                     reason: ManifestStaleReason::IdentityMismatch,
-                    replacement: engine.modules[0].object,
+                    replacement: engine.publish.modules[0].object,
                     proof: BoundFallbackProof {
                         module: PinnedObjectId(u32::MAX),
                         tables: Vec::new(),
@@ -832,27 +832,27 @@ fn loader_pin_reuse_falls_back_for_unsettled_or_invalid_inputs() {
             "{input}"
         );
         apply_loader_planning_candidate(&mut engine, candidate);
-        assert_eq!(engine.plan.active_slot_count(), 6);
+        assert_eq!(engine.publish.plan.active_slot_count(), 6);
         assert_eq!(
-            engine.discovery_truncated, 1,
+            engine.intake.discovery_truncated, 1,
             "only the fixture's historical refusal"
         );
         match input {
             "staged" => {
-                assert!(engine.capture_facts.staged.is_some());
+                assert!(engine.publish.capture_facts.staged.is_some());
                 assert!(engine.publish.loader_plan_cache.is_none());
-                engine.capture_facts.rollback_stage();
+                engine.publish.capture_facts.rollback_stage();
             }
             "partial" => assert!(
                 engine
-                    .plan
+                    .publish.plan
                     .skipped
                     .iter()
                     .any(|skip| skip.reason == "unpublished later gap")
             ),
-            "scan" => assert_eq!(engine.discovery.scan_ms, 19),
-            "corroboration" => assert!(engine.counters.corroboration.is_empty()),
-            "fallback" => assert!(engine.counters.manifest_fallbacks.is_empty()),
+            "scan" => assert_eq!(engine.publish.discovery.scan_ms, 19),
+            "corroboration" => assert!(engine.publish.counters.corroboration.is_empty()),
+            "fallback" => assert!(engine.publish.counters.manifest_fallbacks.is_empty()),
             "selection" => assert!(engine.selection.selection_tables.is_empty()),
             _ => unreachable!(),
         }

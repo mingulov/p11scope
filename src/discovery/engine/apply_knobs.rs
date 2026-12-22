@@ -6,6 +6,20 @@
 use super::*;
 
 pub(in crate::discovery::engine) struct ApplyTestKnobs {
+    /// Test-only control for first-candidate reuse. Production always
+    /// reuses a proved-identical First candidate; tests default to the
+    /// full twin so candidate build-count pins keep their meaning, and
+    /// the equivalence twins force either mode per engine (`None`
+    /// follows the process-wide environment variable the gate reads).
+    pub(crate) candidate_reuse_for_test: Option<bool>,
+    /// Test-only loader-arm attempt outcomes, in attempt order (see
+    /// [`ArmOutcomeRecord`]). Never in release bytes.
+    pub(crate) arm_outcomes: Vec<ArmOutcomeRecord>,
+    /// Test-only: force the post-ready initial-arming window to this many
+    /// milliseconds. `None` measures the real clock. Scripted completions
+    /// arm in microseconds, so the window twin pins a nonzero window
+    /// through this seam instead of racing the clock.
+    pub(crate) initial_arming_window_ms_for_test: Option<u64>,
     /// Test-only staging: file one typed deferral between the tick's
     /// First and Final candidate builds. Same shape, new counts: the
     /// row count is unchanged, so only a fence comparing rows (not
@@ -52,6 +66,9 @@ impl ApplyTestKnobs {
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
+            candidate_reuse_for_test: None,
+            arm_outcomes: Vec::new(),
+            initial_arming_window_ms_for_test: None,
             restage_deferral_between_builds_for_test: None,
             fail_next_apply_for_test: false,
             fail_next_apply_reason_for_test: None,

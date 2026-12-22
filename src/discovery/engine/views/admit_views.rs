@@ -17,7 +17,7 @@ impl Engine {
     ) -> Result<ManifestPinning, ManifestPinError> {
         pin_manifest_objects_deferred_in_views_with_prior_and_filing(
             manifest,
-            &self.views,
+            &self.view_table.views,
             budget,
             prior_objects,
             prior_bytes,
@@ -255,7 +255,7 @@ impl Engine {
                 Ok(view) => {
                     // An admitted view is retained across passes: its
                     // owner's grant lets its mount-table read park.
-                    if let Some(reserver) = &self.mount_park_reserver {
+                    if let Some(reserver) = &self.inputs.mount_park_reserver {
                         view.grant_mount_table_parking(reserver.share());
                     }
                     view
@@ -272,7 +272,7 @@ impl Engine {
                         pid,
                         gone,
                         &format!("the process generation could not be retained: {error}"),
-                        &mut self.counters.noise,
+                        &mut self.publish.counters.noise,
                     ));
                     continue;
                 }
@@ -291,14 +291,14 @@ impl Engine {
             // scan can no longer retain past the cap; shares file no
             // new row.
             let admits_before = self.handles.table().stats().admits;
-            let cancel = self.cancel_flag.as_deref();
+            let cancel = self.inputs.cancel_flag.as_deref();
             // The scan takes this mark on entry (see the initial scan).
             self.budget
                 .set_scan_view_held(self.member_stops.held.contains_key(&pid));
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
-                &self.module_hints,
-                &self.hooks,
+                &self.inputs.module_hints,
+                &self.inputs.hooks,
                 &mut self.budget,
                 broad_admit,
                 &mut self.stage_timings,
@@ -421,7 +421,7 @@ impl Engine {
                     // ordinary admission below.
                     let fills_last_slot = self.inventory.is_none()
                         && max_scan_pids > 0
-                        && self.views.len() + new_views.len() + 1 >= max_scan_pids;
+                        && self.view_table.views.len() + new_views.len() + 1 >= max_scan_pids;
                     let waiter_follows = complete
                         && modules.is_empty()
                         && fills_last_slot
@@ -475,7 +475,7 @@ impl Engine {
                         pid,
                         gone,
                         &format!("the process generation could not be scanned: {error:#}"),
-                        &mut self.counters.noise,
+                        &mut self.publish.counters.noise,
                     ));
                 }
             }
@@ -514,8 +514,12 @@ impl Engine {
     ) {
         for (view, _, _) in views {
             let id = view.id();
-            let still_named = self.modules.iter().any(|module| module.scanned.view == id)
-                || self.pinned.view_claims(id).is_some()
+            let still_named = self
+                .publish
+                .modules
+                .iter()
+                .any(|module| module.scanned.view == id)
+                || self.publish.pinned.view_claims(id).is_some()
                 || self.retire.intents().contains_key(&id);
             if !still_named {
                 self.release_view_id(id);
@@ -529,15 +533,23 @@ impl Engine {
     /// ID for every surviving group and refuses `Identity` without one.
     #[cfg(test)]
     pub(crate) fn bind_plan_module_ids_for_test(&mut self) {
-        for module in &self.plan.modules {
+        for module in &self.publish.plan.modules {
             let key = self
+                .publish
                 .pinned
                 .owned_timing_key(module.object)
                 .expect("plan modules have exact opened identity");
-            self.capture_facts.module_ids.insert(key.clone(), module.id);
-            self.capture_facts.module_keys.insert(module.id, key);
+            self.publish
+                .capture_facts
+                .module_ids
+                .insert(key.clone(), module.id);
+            self.publish
+                .capture_facts
+                .module_keys
+                .insert(module.id, key);
             let next = module.id.0.saturating_add(1);
-            self.capture_facts.next_module_id = self.capture_facts.next_module_id.max(next);
+            self.publish.capture_facts.next_module_id =
+                self.publish.capture_facts.next_module_id.max(next);
         }
     }
 

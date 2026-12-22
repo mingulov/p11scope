@@ -7,9 +7,9 @@
 #[test]
 fn automatic_exec_named_pid_exit_after_an_in_place_slot_update_has_no_physical_gap() {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let extra = plan::ModuleId(engine.plan.modules.len() as u32 + 7);
+    let extra = plan::ModuleId(engine.publish.plan.modules.len() as u32 + 7);
     {
-        let slot = &mut engine.plan.slots[0];
+        let slot = &mut engine.publish.plan.slots[0];
         slot.module_ids.push(extra);
         slot.names.push("C_GetFunctionList".into());
         slot.names.sort();
@@ -19,7 +19,7 @@ fn automatic_exec_named_pid_exit_after_an_in_place_slot_update_has_no_physical_g
     fixture.child.wait().unwrap();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     assert!(engine.expected_target_exit());
-    assert_eq!(engine.plan.active_slot_count(), 0);
+    assert_eq!(engine.publish.plan.active_slot_count(), 0);
     assert!(
         session
             .pid_continuity
@@ -44,10 +44,10 @@ fn automatic_exec_named_pid_exit_after_an_in_place_slot_update_has_no_physical_g
 #[test]
 fn automatic_exec_named_pid_end_receipt_follows_the_attached_target_only() {
     let (mut fixture, engine, session) = continuity_route();
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let owner = &engine.views[0];
+    let owner = &engine.view_table.views[0];
     assert!(
         session
             .prepare_ended_pid_retirement(owner, &slots)
@@ -94,7 +94,7 @@ fn automatic_exec_named_pid_matched_exit_does_not_create_physical_gap() {
 fn automatic_exec_named_pid_proven_exit_preserves_earlier_physical_gap_history() {
     for history in ["recovered", "open", "unknown", "unknown recovered"] {
         let (mut fixture, mut engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
+        let slots = engine.publish.plan.slots.clone();
         {
             let mut continuity = session.pid_continuity.as_mut().unwrap().borrow_mut();
             if history.starts_with("unknown") {
@@ -113,7 +113,7 @@ fn automatic_exec_named_pid_proven_exit_preserves_earlier_physical_gap_history()
                 .as_mut()
                 .unwrap()
                 .borrow_mut()
-                .attach(&slots, &engine.pinned)
+                .attach(&slots, &engine.publish.pinned)
                 .unwrap();
             engine.sync_physical_gap(&session);
         }
@@ -127,8 +127,8 @@ fn automatic_exec_named_pid_proven_exit_preserves_earlier_physical_gap_history()
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert!(engine.expected_target_exit());
         assert!(engine.retire.ended_pid_retirement.is_none());
-        assert_eq!(engine.plan.active_slot_count(), 0);
-        assert_eq!(engine.plan.slots.len(), slots.len());
+        assert_eq!(engine.publish.plan.active_slot_count(), 0);
+        assert_eq!(engine.publish.plan.slots.len(), slots.len());
         assert_eq!(session.physical_gap_summary(), previous, "{history}");
         if history == "recovered" {
             assert_physical_gap_public_categories(
@@ -157,27 +157,27 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
         "partial pair",
     ] {
         let (mut fixture, mut engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
-        let foreign_owner = ProcessView::open(engine.views[0].id(), fixture.child.id()).unwrap();
+        let slots = engine.publish.plan.slots.clone();
+        let foreign_owner = ProcessView::open(engine.view_table.views[0].id(), fixture.child.id()).unwrap();
         let mut foreign_session = if refusal == "foreign domain" {
-            let mut other = crate::attach::PidSessionFixture::new(&engine.views[0]);
-            other.attach(&slots, &engine.pinned).unwrap();
+            let mut other = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
+            other.attach(&slots, &engine.publish.pinned).unwrap();
             Some(other)
         } else {
             None
         };
         assert!(
             session
-                .prepare_ended_pid_retirement(&engine.views[0], &slots)
+                .prepare_ended_pid_retirement(&engine.view_table.views[0], &slots)
                 .is_none(),
             "a current original group cannot mint terminal retirement authority"
         );
         fixture.child.kill().unwrap();
         fixture.child.wait().unwrap();
         let proof = session
-            .prepare_ended_pid_retirement(&engine.views[0], &slots)
+            .prepare_ended_pid_retirement(&engine.view_table.views[0], &slots)
             .unwrap();
-        let owner = engine.views.remove(0);
+        let owner = engine.view_table.views.remove(0);
         let mut expected_episodes = 1;
         match refusal {
             "foreign domain" => {
@@ -192,7 +192,7 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
                         .native_failures
                         .insert((slots[0].index, "p11_return"));
                 }
-                continuity.attach(&slots, &engine.pinned).unwrap();
+                continuity.attach(&slots, &engine.publish.pinned).unwrap();
                 if refusal == "changed registrations" {
                     assert!(!continuity.gap_summary().open);
                     expected_episodes = 2;
@@ -235,10 +235,10 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
         );
         engine.sync_physical_gap(&session);
         record_object_skips(
-            &mut engine.plan,
-            &engine.counters.object_skips,
+            &mut engine.publish.plan,
+            &engine.publish.counters.object_skips,
             &mut engine
-                .capture_facts
+                .publish.capture_facts
                 .visible_history_mut()
                 .scan_gap_tombstones,
         );
@@ -254,10 +254,10 @@ fn automatic_exec_named_pid_end_receipt_rechecks_original_pin_current_reused_or_
         Err("original pidfd poll failed".to_string()),
     ] {
         let (mut fixture, engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
+        let slots = engine.publish.plan.slots.clone();
         fixture.child.kill().unwrap();
         fixture.child.wait().unwrap();
-        let owner = &engine.views[0];
+        let owner = &engine.view_table.views[0];
         let proof = session.prepare_ended_pid_retirement(owner, &slots).unwrap();
         session
             .pid_continuity
@@ -282,7 +282,7 @@ fn automatic_exec_named_pid_end_receipt_narrows_to_a_retired_subset() {
     // physical gap, the same as a whole-plan exit.
     for narrowed in [false, true] {
         let (mut fixture, engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
+        let slots = engine.publish.plan.slots.clone();
         assert!(
             slots.len() >= 2,
             "the route needs a kept and a retired slot"
@@ -290,7 +290,7 @@ fn automatic_exec_named_pid_end_receipt_narrows_to_a_retired_subset() {
         let retired = &slots[1..];
         fixture.child.kill().unwrap();
         fixture.child.wait().unwrap();
-        let owner = &engine.views[0];
+        let owner = &engine.view_table.views[0];
         let whole = session.prepare_ended_pid_retirement(owner, &slots).unwrap();
         assert!(whole.covers_exactly(&slots));
         assert!(!whole.covers_exactly(retired));
@@ -315,26 +315,26 @@ fn automatic_exec_named_pid_end_receipt_narrows_to_a_retired_subset() {
 #[test]
 fn automatic_exec_named_pid_end_receipt_refuses_replacement_endpoint_selection() {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let mut replacement = engine.plan.slots.clone();
+    let mut replacement = engine.publish.plan.slots.clone();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
     let proof = session
-        .prepare_ended_pid_retirement(&engine.views[0], &replacement)
+        .prepare_ended_pid_retirement(&engine.view_table.views[0], &replacement)
         .unwrap();
     // A replacement target cannot borrow the retired original endpoint's proof,
     // even when it keeps that slot's cookie and the caller's original custody.
     replacement[0].file_offset += 8;
     session
-        .detach_ended_pid_slots(&replacement, &engine.views[0], &proof)
+        .detach_ended_pid_slots(&replacement, &engine.view_table.views[0], &proof)
         .unwrap();
     assert_eq!(session.physical_gap_summary().episodes, 1);
     assert!(session.physical_gap_summary().open);
     engine.sync_physical_gap(&session);
     record_object_skips(
-        &mut engine.plan,
-        &engine.counters.object_skips,
+        &mut engine.publish.plan,
+        &engine.publish.counters.object_skips,
         &mut engine
-            .capture_facts
+            .publish.capture_facts
             .visible_history_mut()
             .scan_gap_tombstones,
     );
@@ -347,7 +347,7 @@ fn automatic_exec_named_pid_spurious_report_then_proven_exit_ends_gracefully() {
     // declined (nothing sticks), so a genuine exit afterwards ends the
     // capture gracefully instead of failing on the earlier false report.
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let mut pending = PendingViewRetirements::new();
     engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
     assert!(
@@ -377,8 +377,8 @@ fn automatic_exec_named_pid_spurious_report_then_proven_exit_ends_gracefully() {
 fn cold_leader_exit_bound_route() -> (TabledSeedProvider, Engine, ScriptedSession, DiscoveryRecord)
 {
     let (mut fixture, mut engine, mut session) = continuity_route();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let mut leader: DiscoveryRecord = unsafe { std::mem::zeroed() };
     leader.kind = DISCOVERY_KIND_LEADER_EXIT;
     leader.pid_tgid = (u64::from(pid) << 32) | u64::from(pid);
@@ -417,13 +417,13 @@ fn cold_leader_exit_bound_route() -> (TabledSeedProvider, Engine, ScriptedSessio
     let outcome = engine.service_backlog_quantum(&mut session).unwrap();
     assert!(outcome.progressed);
     assert!(engine.leader_exit.pending_leader_exit_views.contains(&view));
-    assert_eq!(engine.views[0].original_exited(), Ok(false));
-    assert!(engine.views[0].still_the_same());
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(false));
+    assert!(engine.view_table.views[0].still_the_same());
     let request = &engine.refresh_queue[&pid];
     assert_eq!(request.owner, Some(view));
     assert!(request.serial > 0);
     assert!(request.exec_binding.is_some());
-    assert_eq!(engine.exec_rearm_views[&view], Some(request.serial));
+    assert_eq!(engine.view_table.exec_rearm_views[&view], Some(request.serial));
     assert_eq!(
         exec.case_id,
         p11scope_ebpf_common::DISCOVERY_EXEC_TASK_REPLACED
@@ -434,11 +434,11 @@ fn cold_leader_exit_bound_route() -> (TabledSeedProvider, Engine, ScriptedSessio
 #[test]
 fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame() {
     let (_fixture, mut engine, mut session, _exec) = cold_leader_exit_bound_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
-    let original_admission = engine.views[0].view_admission();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let original_admission = engine.view_table.views[0].view_admission();
     let request = engine.refresh_queue[&pid].clone();
-    let entries_before = engine.plan.entries_seen;
+    let entries_before = engine.publish.plan.entries_seen;
     let early_unknown_before = engine.newcomer.newcomer_ages.dropped_unknown;
     let native_before = session
         .pid_continuity
@@ -452,13 +452,13 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
     assert!(!outcome.required_complete, "the loss remains explicit");
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
-    assert!(engine.views[0].still_the_same());
+    assert!(engine.view_table.views[0].still_the_same());
     assert!(
-        engine.views[0]
+        engine.view_table.views[0]
             .view_admission()
             .same_allocation(&original_admission)
     );
-    assert_eq!(engine.plan.entries_seen, entries_before);
+    assert_eq!(engine.publish.plan.entries_seen, entries_before);
     assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, early_unknown_before);
     assert_eq!(
         session
@@ -501,8 +501,8 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
 fn automatic_exec_cold_leader_exit_immediate_frame_keeps_refusals_closed() {
     for refusal in ["absent", "unbound", "older", "equal", "foreign", "closed"] {
         let (_fixture, mut engine, mut session, exec) = cold_leader_exit_bound_route();
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         match refusal {
             "absent" => {
                 engine.refresh_queue.remove_for_test(&pid);
@@ -562,8 +562,8 @@ fn automatic_exec_cold_leader_exit_immediate_frame_keeps_refusals_closed() {
 #[test]
 fn automatic_exec_cold_leader_exit_later_bound_exec_recovers() {
     let (_fixture, mut engine, mut session, _exec) = cold_leader_exit_bound_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let request = engine.refresh_queue[&pid].clone();
     let registrations = session
         .pid_continuity
@@ -599,7 +599,7 @@ fn automatic_exec_cold_leader_exit_later_bound_exec_recovers() {
     );
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
-    assert!(engine.views[0].still_the_same());
+    assert!(engine.view_table.views[0].still_the_same());
     assert_eq!(
         session
             .pid_continuity
@@ -673,7 +673,7 @@ fn automatic_exec_cold_leader_exit_later_bound_exec_recovers() {
         "actual complete new pairs close the physical gap"
     );
     assert!(!engine.refresh_queue.contains_key(&pid));
-    assert!(!engine.exec_rearm_views.contains_key(&view));
+    assert!(!engine.view_table.exec_rearm_views.contains_key(&view));
     assert_eq!(engine.leader_exit.task_uprobe_link_losses, 1);
     assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
 }

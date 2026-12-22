@@ -6,16 +6,16 @@
 #[test]
 fn initial_exports_stride_deferral_skips_attach_without_loss() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view_a = engine.views[0].id();
+    let view_a = engine.view_table.views[0].id();
     let me_pid = std::process::id();
     let view_b = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_b, me_pid).unwrap());
-    let mut module_b = engine.modules[0].clone();
+    let mut module_b = engine.publish.modules[0].clone();
     module_b.scanned.view = view_b;
-    engine.modules.push(module_b);
-    engine.view_ids.next_view_id = 5;
+    engine.publish.modules.push(module_b);
+    engine.view_table.next_view_id = 5;
     for pid in [child.pid(), me_pid] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
@@ -45,12 +45,12 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "deferral files nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -61,21 +61,21 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
 #[test]
 fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view_a = engine.views[0].id();
+    let view_a = engine.view_table.views[0].id();
     let view_b = ProcessViewId(4);
     let fallback =
         crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
             .expect("a fallback-pinned view on a live pid");
-    engine.views.push(fallback);
-    let mut module_b = engine.modules[0].clone();
+    engine.view_table.views.push(fallback);
+    let mut module_b = engine.publish.modules[0].clone();
     module_b.scanned.view = view_b;
-    engine.modules.push(module_b);
-    engine.view_ids.next_view_id = 5;
+    engine.publish.modules.push(module_b);
+    engine.view_table.next_view_id = 5;
     let candidates: Vec<(ProcessViewId, u32, bool)> = [view_a, view_b]
         .iter()
         .map(|id| {
             let view = engine
-                .views
+                .view_table.views
                 .iter()
                 .find(|candidate| candidate.id() == *id)
                 .expect("pushed view");
@@ -127,8 +127,8 @@ fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
 #[test]
 fn startup_attempt_set_clears_on_release_for_reused_ids() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let template = engine.modules[0].clone();
+    let view = engine.view_table.views[0].id();
+    let template = engine.publish.modules[0].clone();
     engine.loader.fail_next_loader_locate_for_test = true;
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
@@ -143,7 +143,7 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
     // The generation exits with no committed rows naming it, then the
     // release frees the ID (models settled post-exit prune).
     child.close();
-    engine.modules.retain(|module| module.scanned.view != view);
+    engine.publish.modules.retain(|module| module.scanned.view != view);
     engine.release_view_id(view);
     assert!(
         !engine.getter.startup_arms_attempted.contains(&view),
@@ -151,11 +151,11 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
     );
     // Newcomer under the reused ID, never presented.
     let me_pid = std::process::id();
-    engine.views.retain(|candidate| candidate.id() != view);
-    engine.views.push(ProcessView::open(view, me_pid).unwrap());
+    engine.view_table.views.retain(|candidate| candidate.id() != view);
+    engine.view_table.views.push(ProcessView::open(view, me_pid).unwrap());
     let mut module = template;
     module.scanned.view = view;
-    engine.modules.push(module);
+    engine.publish.modules.push(module);
     engine.attach_initial_exports(
         &mut session,
         &mut true,
@@ -171,12 +171,12 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "no stale gap for the newcomer: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -187,8 +187,8 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
 #[test]
 fn skipped_arm_stamp_never_triggers_queue_relief() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     for fake in 0..256u32 {
         assert!(
             engine.request_refresh(3_000_000 + fake, crate::attach::monotonic_ns()),
@@ -197,7 +197,7 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     }
     assert_eq!(engine.refresh_queue.len(), 256);
     let allowance_before = engine.refresh_queue.relief_allowance_for_test();
-    let pinfd = engine.views[0].uses_pidfd_pin();
+    let pinfd = engine.view_table.views[0].uses_pidfd_pin();
     let deferred = engine.stamp_skipped_arm_marks(
         &[(view, pid, pinfd)],
         crate::discovery::engine::GRAPH_STRIDE,
@@ -228,13 +228,13 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"),
         "the honest gap stands: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -242,9 +242,9 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
 #[test]
 fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    let pinfd = engine.views[0].uses_pidfd_pin();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let pinfd = engine.view_table.views[0].uses_pidfd_pin();
     // A zero bound drives the only candidate straight into the
     // over-stride branch with no queue entry to re-drive on.
     let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)], 0);
@@ -268,13 +268,13 @@ fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"),
         "the honest gap stands: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     child.close();
 }
@@ -333,7 +333,7 @@ fn exit_rescan_tally(
 fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     use crate::discovery::exit_rescan::ExitRescan;
     let mut engine = Engine::empty();
-    engine.plan = exit_rescan_plan_with_table(42);
+    engine.publish.plan = exit_rescan_plan_with_table(42);
     let attached = exit_rescan_provider_key(42);
     let unattached = exit_rescan_provider_key(43);
     let ledger = engine.budget.exit_rescans_mut();
@@ -444,7 +444,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
 fn exit_rescan_with_calls_is_named_even_when_fully_attached() {
     use crate::discovery::exit_rescan::ExitRescan;
     let mut engine = Engine::empty();
-    engine.plan = exit_rescan_plan_with_table(42);
+    engine.publish.plan = exit_rescan_plan_with_table(42);
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
         ProcessViewId(1),
         700,
@@ -466,8 +466,8 @@ fn exit_rescan_with_calls_is_named_even_when_fully_attached() {
 fn exit_rescan_tableless_planned_file_is_not_covered() {
     use crate::discovery::exit_rescan::ExitRescan;
     let mut engine = Engine::empty();
-    engine.plan = exit_rescan_plan_with_table(42);
-    engine.plan.modules[0].tables.clear();
+    engine.publish.plan = exit_rescan_plan_with_table(42);
+    engine.publish.plan.modules[0].tables.clear();
     engine.budget.exit_rescans_mut().hold(ExitRescan::new(
         ProcessViewId(1),
         700,
@@ -488,7 +488,7 @@ fn exit_rescan_tableless_planned_file_is_not_covered() {
 fn exit_rescan_list_is_capped_and_counts_the_rest() {
     use crate::discovery::exit_rescan::ExitRescan;
     let mut engine = Engine::empty();
-    engine.plan = exit_rescan_plan_with_table(42);
+    engine.publish.plan = exit_rescan_plan_with_table(42);
     let total = render::EXIT_RESCAN_LIST_LIMIT as u32 + 1;
     for index in 0..total {
         let pid = 900 - index;
@@ -751,10 +751,10 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
     let mut engine = Engine::empty();
     let (pid, scan_ns) = exit_cut_live_shape(ProcessViewId(9302), &mut engine);
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(parked(pid, scan_ns - 1));
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(parked(pid + 1, scan_ns + 5));
     engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
     assert!(
@@ -767,7 +767,7 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
     // witness.
     let mut deletion = parked(pid, scan_ns + 3);
     deletion.record.announced_count = 2;
-    engine.pending_discovery_records.push(deletion);
+    engine.intake.pending_discovery_records.push(deletion);
     engine.settle_exit_rescans(Vec::new());
     assert!(
         engine.exit_rescan_skips().is_empty(),
@@ -780,13 +780,13 @@ fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
     let (added_pid, added_scan) = exit_cut_live_shape(ProcessViewId(9304), &mut added);
     let mut adding = parked(added_pid, added_scan + 4);
     adding.record.announced_count = 1;
-    added.pending_discovery_records.push(adding);
+    added.intake.pending_discovery_records.push(adding);
     added.settle_exit_rescans(vec![exit_rescan_tally(added_pid, u64::MAX / 2, Some(0))]);
     assert_eq!(added.exit_rescan_evidence().processes, 1);
 
     // RT_CONSISTENT (state 0, the mapping precedes it) is a witness.
     engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .push(parked(pid, scan_ns + 5));
     engine.settle_exit_rescans(Vec::new());
     let evidence = engine.exit_rescan_evidence();

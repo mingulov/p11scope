@@ -14,7 +14,7 @@ fn cgroup_review_exec_between_collect_and_apply_invalidates_stale_job() {
     scene.project(pid, 60);
     scene.coordinator.commit_batch(false).unwrap();
     std::fs::write(scene._dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
-    scene.coordinator.engine.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
+    scene.coordinator.engine.inputs.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
     scene
         .coordinator
         .begin_capture_coverage(CaptureScopeCoverage::Cgroup);

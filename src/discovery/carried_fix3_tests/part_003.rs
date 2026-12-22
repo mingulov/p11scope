@@ -9,13 +9,13 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
     const PROOFS: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 27,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -88,7 +88,7 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
     let harvested = &proofs[PROOFS - 1].module;
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .module_aliased_under(harvested, Engine::RUN_LEARNED_VIEW_ID),
         "the harvested tables keep their bindable pins across the proving view's exit"
     );
@@ -144,15 +144,15 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
     );
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 21,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let mut module = super::owned_proof_module_without_tables(pin_f.key);
     module.view = ProcessViewId(0);
@@ -249,13 +249,13 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 25,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -299,7 +299,7 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
         "the freed watch id recycles to the next admission"
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(reused, me).expect("the owned child view opens"));
     engine.learn.pending_learned.clear();
     engine.learn_owned_proofs_with_views(&mut pins, &[], &[], None);
@@ -349,13 +349,13 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 26,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -403,7 +403,7 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
         "the freed watch id recycles to the next admission"
     );
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(reused, successor).expect("the successor view opens"));
     engine.learn.pending_learned.clear();
     engine.learn_owned_proofs_with_views(&mut pins, &[], &[], None);
@@ -444,12 +444,12 @@ fn carried_fix4_stale_newcomer_queues_paced_proofs() {
         .expect("a short-lived newcomer");
     let newcomer = child.id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 22,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_v = engine.allocate_view_id_for_newcomer(newcomer).unwrap();
     let view_v = ProcessView::open(id_v, newcomer).unwrap();
@@ -490,7 +490,7 @@ fn carried_fix4_stale_newcomer_queues_paced_proofs() {
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != id_v),
         "the stale apply commits no newcomer row"
@@ -538,12 +538,12 @@ fn carried_fix4_preflight_failure_queues_paced_proofs() {
         .expect("a newcomer");
     let newcomer = child.id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 23,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_v = engine.allocate_view_id_for_newcomer(newcomer).unwrap();
     let view_v = ProcessView::open(id_v, newcomer).unwrap();
@@ -580,7 +580,7 @@ fn carried_fix4_preflight_failure_queues_paced_proofs() {
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != id_v),
         "the refused apply commits no newcomer row"
@@ -608,13 +608,13 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
     const PROOFS: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 28,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut pins = PinnedObjects::empty();
     let mut proofs = Vec::with_capacity(PROOFS);
     for index in 0..PROOFS {
@@ -656,12 +656,12 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason.contains("proving view is gone") }),
         "the refusal names the gone prover: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -707,13 +707,13 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
     assert_eq!(objects.len(), PROOFS, "every backing file pins distinctly");
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 24,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -767,11 +767,11 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason == crate::render::LEARNED_FIRST_RUN_REASON }),
         "the transient prover's staging files its honest first-use row: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }

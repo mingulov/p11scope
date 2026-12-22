@@ -97,7 +97,7 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
         "the staging lands"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -132,7 +132,7 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
         manifest_supported: false,
         extension_impossible: false,
     }];
-    let mut working = engine.pinned.clone();
+    let mut working = engine.publish.pinned.clone();
     working.reapply_rejected_keys(&std::collections::BTreeSet::from([entry_key]));
     assert!(working.rejects(entry_key), "the entry key rejects");
     assert!(!working.rejects(staged_key), "the module key stays live");
@@ -190,7 +190,7 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -225,14 +225,14 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         "stamps landed: the attach side holds"
     );
     // Sanity: the staged key is rejected nowhere durable yet.
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // The trial: a newcomer whose pins reject the staged key, run
     // through real newcomer isolation (baseline + trial builds).
-    let mut trial_pins = engine.pinned.clone();
+    let mut trial_pins = engine.publish.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     let mut new_views = vec![(view, vec![module], trial_pins)];
     let saved = engine.retire.pending_rejected_keys.clone();
@@ -310,7 +310,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -334,15 +334,15 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         engine.provider_attached_for_test((dev, ino), &session),
         "stamps landed: the attach side holds"
     );
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // The mixed trial: A healthy, B binds the rejected staged key and
     // then fails.
-    let pins_a = engine.pinned.clone();
-    let mut pins_b = engine.pinned.clone();
+    let pins_a = engine.publish.pinned.clone();
+    let mut pins_b = engine.publish.pinned.clone();
     pins_b.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
     let pid_b = view2.pid();
@@ -441,7 +441,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -461,15 +461,15 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         engine.provider_attached_for_test((dev, ino), &session),
         "stamps landed: the attach side holds"
     );
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // Crafted newcomers: A healthy, B binds the rejected staged key
     // and then fails (post-bind poison).
-    let pins_a = engine.pinned.clone();
-    let mut pins_b = engine.pinned.clone();
+    let pins_a = engine.publish.pinned.clone();
+    let mut pins_b = engine.publish.pinned.clone();
     pins_b.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view2.pid());
     let pid_a = view1.pid();
@@ -505,7 +505,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     );
     // The tail consumes the newcomer vec into admitted views: the
     // survivor commits, the broken newcomer is excluded.
-    let admitted: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let admitted: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         admitted.contains(&pid_a),
         "the healthy newcomer is admitted: {admitted:?}"
@@ -569,7 +569,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -589,11 +589,11 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
         engine.provider_attached_for_test((dev, ino), &session),
         "stamps landed: the attach side holds"
     );
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     // First-build pollution: the failed first build queued the key;
     // the pre-first-build set is empty.
     engine.retire.pending_rejected_keys.insert(staged_key);
-    let mut trial_pins = engine.pinned.clone();
+    let mut trial_pins = engine.publish.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     let mut new_views = vec![(view, vec![module], trial_pins)];
     let saved = std::collections::BTreeSet::new();
@@ -667,7 +667,7 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -687,13 +687,13 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
         engine.provider_attached_for_test((dev, ino), &session),
         "stamps landed: the attach side holds"
     );
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
         "nothing pending"
     );
     // One newcomer: binds the rejected staged key, then fails.
-    let mut trial_pins = engine.pinned.clone();
+    let mut trial_pins = engine.publish.pinned.clone();
     trial_pins.reapply_rejected_keys(&std::collections::BTreeSet::from([staged_key]));
     engine.apply_knobs.fail_candidate_with_pid_after_bind_for_test = Some(view.pid());
     let mut new_views = vec![(view, vec![module], trial_pins)];
@@ -762,17 +762,17 @@ fn member_stop_trial_all_broken_keeps_the_baseline_pending() {
         "the staging lands"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     // Baseline pending: the key was queued before the isolation.
     engine.retire.pending_rejected_keys.insert(staged_key);
     let saved = engine.retire.pending_rejected_keys.clone();
     // One poisoned newcomer: excluded before its bind.
     engine.apply_knobs.fail_candidate_with_pid_for_test = Some(view.pid());
-    let mut new_views = vec![(view, vec![module], engine.pinned.clone())];
+    let mut new_views = vec![(view, vec![module], engine.publish.pinned.clone())];
     let mut skipped = Vec::new();
     let mut tick: fn() -> Option<u64> = || None;
     let isolation = engine.isolate_broken_newcomers(
@@ -832,7 +832,7 @@ fn member_stop_pending_rejection_beats_live_slots() {
         "no stamps: the hold waits for its attach"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");

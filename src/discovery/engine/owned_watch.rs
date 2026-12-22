@@ -127,6 +127,7 @@ impl Engine {
     /// keeps the child's epoch armed through exactly this window.
     pub(crate) fn owned_publication_pending(&self, pid: u32) -> bool {
         let views: BTreeSet<_> = self
+            .view_table
             .views
             .iter()
             .filter(|view| view.pid() == pid)
@@ -136,16 +137,18 @@ impl Engine {
             return true;
         }
         let objects: BTreeSet<_> = self
+            .publish
             .modules
             .iter()
             .filter(|module| views.contains(&module.scanned.view))
             .map(|module| module.object)
             .collect();
-        self.plan
+        self.publish
+            .plan
             .provisional_objects()
             .filter(|object| objects.contains(object))
             .any(|object| {
-                !self.modules.iter().any(|module| {
+                !self.publish.modules.iter().any(|module| {
                     module.object == object
                         && views.contains(&module.scanned.view)
                         && module
@@ -166,7 +169,7 @@ impl Engine {
 
     /// Handed-back run-tree survivors measured at run end (run-lane only).
     pub(crate) fn run_tree_handed_back(&self) -> u64 {
-        self.run_tree_handed_back
+        self.owned_run.run_tree_handed_back
     }
 
     /// Whether this capture owns its run tree: owned runs learn
@@ -176,12 +179,12 @@ impl Engine {
     /// them, even though their descendant gaps still gate the
     /// verdict like every other lane.
     pub(crate) fn is_owned_run(&self) -> bool {
-        self.owned_run_pid.is_some()
+        self.owned_run.owned_run_pid.is_some()
     }
 
     pub(super) fn mark_owned_selection_pending(&mut self, generation: NonZeroU64) {
         let prior_selection_loss = {
-            let history = self.capture_facts.visible_history();
+            let history = self.publish.capture_facts.visible_history();
             history.selection_truncated
                 || history
                     .losses
@@ -192,7 +195,7 @@ impl Engine {
             || self.publish.counters().export_state_failures > 0
             || self.publish.counters().export_bounded_read_failures > 0
             || self.publish.counters().abi_refusals > 0
-            || self.malformed_discovery > 0;
+            || self.intake.malformed_discovery > 0;
         self.selection
             .begin_owned(if prior_selection_loss || transport_loss {
                 SelectionCoverageState::Uncovered
@@ -229,7 +232,9 @@ impl Engine {
             // already pinned and attached before release.
             return;
         }
-        if self.owned_run_pid.is_none() || !matches!(self.scope, Scope::Cgroup { .. }) {
+        if self.owned_run.owned_run_pid.is_none()
+            || !matches!(self.inputs.scope, Scope::Cgroup { .. })
+        {
             return;
         }
         let Some(now_ns) = now_ns.or_else(crate::attach::monotonic_ns) else {
@@ -243,13 +248,13 @@ impl Engine {
             return;
         }
         self.owned_watch.owned_watch_last_ns = Some(now_ns);
-        let (pids, _) = scope_pids(&self.scope);
+        let (pids, _) = scope_pids(&self.inputs.scope);
         let live: BTreeSet<u32> = pids.into_iter().filter(|pid| *pid != 0).collect();
         // Retained pid set, built once: members the frames own (their
         // admission scans and loader hooks prove them) never join the
         // rotation, and members that gain a retained view below leave
         // it, so the watch never scans them twice.
-        let retained: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
+        let retained: BTreeSet<u32> = self.view_table.views.iter().map(ProcessView::pid).collect();
         // Forget departed members, so a later pid reuse notices fresh.
         // (An exit and reuse inside one watch interval inherits the old
         // first-seen time; the frames still own that generation and its
@@ -296,7 +301,7 @@ impl Engine {
             // so they still get a fresh clock).
             let selected = select_user_pids_lazily(
                 &unseen,
-                |pid| pid_is_user_process(&self.proc_root, pid),
+                |pid| pid_is_user_process(&self.inputs.proc_root, pid),
                 room,
             );
             for pid in selected {
@@ -355,7 +360,7 @@ impl Engine {
                     && entry.next_eligible_ns > now_ns
                     && entry.image.is_some()
                 {
-                    let image = owned_watch_member_image(&self.proc_root, pid);
+                    let image = owned_watch_member_image(&self.inputs.proc_root, pid);
                     if image.is_some() && image != entry.image {
                         entry.unproductive = 0;
                         entry.next_eligible_ns = 0;
@@ -427,7 +432,7 @@ impl Engine {
             candidate
                 .pinned
                 .summary(id)
-                .or_else(|| self.pinned.summary(id))
+                .or_else(|| self.publish.pinned.summary(id))
                 .map(|summary| summary.sha256)
                 .filter(|sha256| !sha256.is_empty())
         };
@@ -440,16 +445,20 @@ impl Engine {
         // objects: a module first seen in this candidate has no entry
         // objects bound yet (they bind in a later candidate), while the
         // static pre-arm slots it supersedes sit on the module file itself.
-        self.modules.iter().chain(&candidate.modules).any(|module| {
-            self.owned_run_view(module.scanned.view)
-                && (same_file(module.object)
-                    || module
-                        .entry_objects
-                        .iter()
-                        .flatten()
-                        .copied()
-                        .any(same_file))
-        })
+        self.publish
+            .modules
+            .iter()
+            .chain(&candidate.modules)
+            .any(|module| {
+                self.owned_run_view(module.scanned.view)
+                    && (same_file(module.object)
+                        || module
+                            .entry_objects
+                            .iter()
+                            .flatten()
+                            .copied()
+                            .any(same_file))
+            })
     }
 
     /// The owned direct child's view when this tick's arming should
@@ -465,11 +474,12 @@ impl Engine {
         view_ids: &[ProcessViewId],
         order: &mut Vec<usize>,
     ) -> Option<ProcessViewId> {
-        let owned = self.owned_run_pid?;
-        if !matches!(self.scope, Scope::Cgroup { .. }) {
+        let owned = self.owned_run.owned_run_pid?;
+        if !matches!(self.inputs.scope, Scope::Cgroup { .. }) {
             return None;
         }
         let child = self
+            .view_table
             .views
             .iter()
             .find(|view| view.pid() == owned && view.still_the_same())
@@ -490,6 +500,7 @@ impl Engine {
     /// lookahead: the same checks without consuming the one-shot prearm.
     pub(super) fn owned_initial_exec_would_acknowledge(&self, view: ProcessViewId) -> bool {
         let Some(initial) = self
+            .owned_run
             .owned_initial_exec
             .filter(|initial| initial.view == view)
         else {
@@ -497,9 +508,10 @@ impl Engine {
         };
         initial.revalidated
             && self.publish.counters().ring_loss == 0
-            && self.malformed_discovery == 0
-            && self.discovery_truncated == 0
+            && self.intake.malformed_discovery == 0
+            && self.intake.discovery_truncated == 0
             && self
+                .view_table
                 .views
                 .iter()
                 .any(|retained| retained.id() == view && retained.still_the_same())
@@ -517,8 +529,9 @@ impl Engine {
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
-                        && (self.pinned.summary(context.spec.loader).is_none()
+                        && (self.publish.pinned.summary(context.spec.loader).is_none()
                             || self
+                                .publish
                                 .pinned
                                 .check_object_unchanged(context.spec.loader)
                                 .unwrap_or(false))
@@ -527,6 +540,7 @@ impl Engine {
 
     pub(super) fn acknowledge_owned_initial_exec(&mut self, view: ProcessViewId) -> bool {
         let Some(initial) = self
+            .owned_run
             .owned_initial_exec
             .filter(|initial| initial.view == view)
         else {
@@ -534,12 +548,13 @@ impl Engine {
         };
         // Consume even a refused acknowledgment. A later identity recheck
         // cannot turn a later EXEC into the original barrier handoff.
-        self.owned_initial_exec = None;
+        self.owned_run.owned_initial_exec = None;
         initial.revalidated
             && self.publish.counters().ring_loss == 0
-            && self.malformed_discovery == 0
-            && self.discovery_truncated == 0
+            && self.intake.malformed_discovery == 0
+            && self.intake.discovery_truncated == 0
             && self
+                .view_table
                 .views
                 .iter()
                 .any(|retained| retained.id() == view && retained.still_the_same())
@@ -557,8 +572,9 @@ impl Engine {
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
-                        && (self.pinned.summary(context.spec.loader).is_none()
+                        && (self.publish.pinned.summary(context.spec.loader).is_none()
                             || self
+                                .publish
                                 .pinned
                                 .check_object_unchanged(context.spec.loader)
                                 .unwrap_or(false))

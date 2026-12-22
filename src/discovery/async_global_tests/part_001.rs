@@ -20,13 +20,13 @@ impl Case {
         // setup below, then moves into the `Self` under construction
         // (whose ParkedSleep field owns kill+wait on drop), so no
         // panic can intervene before an owner exists.
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         let release = Arc::new((Mutex::new(false), Condvar::new()));
         let gate = Arc::clone(&release);
         let (sender, entered) = mpsc::channel();
         let fixture = RetirementFixture::new(
-            &engine.plan.slots,
-            &engine.pinned,
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
             Box::new(move |owned: OwnedLink, producer| {
                 if producer == ProducerProgram::UProbe("p11_return") {
                     sender.send(()).map_err(|error| error.to_string())?;
@@ -66,7 +66,7 @@ impl Case {
         candidate
             .delta
             .retire
-            .push(self.engine.plan.slots[0].clone());
+            .push(self.engine.publish.plan.slots[0].clone());
         candidate.plan.deactivate(0);
         candidate
     }
@@ -74,11 +74,11 @@ impl Case {
     fn hold_pending(&mut self) {
         let ticket = self
             .session
-            .begin_global_static_retirement(&self.engine.plan.slots)
+            .begin_global_static_retirement(&self.engine.publish.plan.slots)
             .unwrap()
             .unwrap();
         for index in ticket.retired_slots() {
-            self.engine.plan.deactivate(*index);
+            self.engine.publish.plan.deactivate(*index);
         }
         self.engine.retire.pending_global_retirement = Some(ticket);
         self.entered.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -91,7 +91,7 @@ impl Case {
 
     fn bounded_scope(&mut self) -> tempfile::TempDir {
         let (bounded, directory) = engine_over_cgroup_naming(&[self.child.pid()]);
-        self.engine.scope = bounded.scope;
+        self.engine.inputs.scope = bounded.inputs.scope;
         self.engine.frame.frame_work_budget_ns = u64::MAX;
         directory
     }
@@ -113,7 +113,7 @@ impl Case {
         view: ProcessViewId,
         mapping: Option<MapEntry>,
     ) -> PendingLoaderScanKey {
-        let object = self.engine.plan.slots[0].object;
+        let object = self.engine.publish.plan.slots[0].object;
         let offset = mapping
             .as_ref()
             .map_or(0x1000, |mapping| mapping.file_offset + 1);
@@ -161,13 +161,13 @@ fn async_global_cgroup_departure_defers_conservative_replay_until_actual_close()
     engine.frame.frame_work_budget_ns = u64::MAX;
     let pid = fixture.child.id();
     let peer = fixture.peers[0].id();
-    let original = engine.views[0].id();
-    let original_admission = engine.views[0].view_admission();
-    let sibling = engine.views[1].view_admission();
-    let slots = engine.plan.slots.len();
+    let original = engine.view_table.views[0].id();
+    let original_admission = engine.view_table.views[0].view_admission();
+    let sibling = engine.view_table.views[1].view_admission();
+    let slots = engine.publish.plan.slots.len();
     let attachments = session.attached_slots.iter().sum::<usize>();
     let detaches = session.detached_slot_indices.len();
-    let held = engine.pinned.pinned().count();
+    let held = engine.publish.pinned.pinned().count();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     struct ReleaseOnDrop(Arc<(Mutex<bool>, Condvar)>);
     impl Drop for ReleaseOnDrop {
@@ -180,8 +180,8 @@ fn async_global_cgroup_departure_defers_conservative_replay_until_actual_close()
     let gate = Arc::clone(&release);
     let (sender, entered) = mpsc::channel();
     session.global_retirement = Some(RefCell::new(RetirementFixture::new(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         Box::new(move |owned, producer| {
             if producer == ProducerProgram::UProbe("p11_return") {
                 sender.send(()).map_err(|error| error.to_string())?;
@@ -216,11 +216,11 @@ fn async_global_cgroup_departure_defers_conservative_replay_until_actual_close()
     assert!(!outcome.required_complete);
     entered.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(engine.retire.pending_retirements.contains(&original));
-    assert_eq!(engine.pinned.pinned().count(), held);
+    assert_eq!(engine.publish.pinned.pinned().count(), held);
     assert_eq!(session.attached_slots.iter().sum::<usize>(), attachments);
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.view_admission().same_allocation(&sibling))
     );
@@ -236,7 +236,7 @@ fn async_global_cgroup_departure_defers_conservative_replay_until_actual_close()
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert!(engine.retire.pending_retirements.contains(&original));
         assert_eq!(engine.turnover.deep_scans, scans);
-        assert_eq!(engine.plan.slots.len(), slots);
+        assert_eq!(engine.publish.plan.slots.len(), slots);
         assert_eq!(session.attached_slots.iter().sum::<usize>(), attachments);
     }
     drop(release_guard);
@@ -246,7 +246,7 @@ fn async_global_cgroup_departure_defers_conservative_replay_until_actual_close()
     });
     assert!(engine.take_immediate_exec_recovery_frame());
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
-    let admitted = engine.views.iter().find(|view| view.pid() == pid).unwrap();
+    let admitted = engine.view_table.views.iter().find(|view| view.pid() == pid).unwrap();
     assert!(
         !admitted
             .view_admission()
@@ -265,7 +265,7 @@ fn async_global_owned_only_retire_detaches_synchronously_without_ticket() {
     // capture always did) instead of parking an async global ticket, so
     // the refresh tick completes inside the pause deadline.
     let mut case = Case::new();
-    case.engine.owned_run_pid = Some(case.child.pid());
+    case.engine.owned_run.owned_run_pid = Some(case.child.pid());
     let candidate = case.candidate();
     let outcome = case
         .engine
@@ -308,13 +308,13 @@ fn async_global_owned_only_retire_covers_split_identity_prearm_pin() {
     // parking an async global ticket (on 6.6 the ticket parked the tick
     // incomplete, the pause went partial, and first-burst calls raced).
     let mut case = Case::new();
-    case.engine.owned_run_pid = Some(case.child.pid());
-    let slot_object = case.engine.plan.slots[0].object;
-    let summary = case.engine.pinned.summary(slot_object).unwrap();
+    case.engine.owned_run.owned_run_pid = Some(case.child.pid());
+    let slot_object = case.engine.publish.plan.slots[0].object;
+    let summary = case.engine.publish.pinned.summary(slot_object).unwrap();
     let (path, sha) = (summary.path.to_string(), summary.sha256.to_string());
     assert!(!sha.is_empty(), "the accepted pin carries a digest");
     assert!(
-        case.engine.modules[0]
+        case.engine.publish.modules[0]
             .entry_objects
             .iter()
             .flatten()
@@ -328,11 +328,11 @@ fn async_global_owned_only_retire_covers_split_identity_prearm_pin() {
     split_key.device.minor = split_key.device.minor.wrapping_add(1);
     let mut split = real_scan_pin(std::path::Path::new(&path), Some(split_key), 2, &sha);
     own_all_raws(&mut split);
-    let skips = case.engine.pinned.absorb(split);
+    let skips = case.engine.publish.pinned.absorb(split);
     assert!(skips.is_empty(), "{skips:?}");
     let split_pin = case
         .engine
-        .pinned
+        .publish.pinned
         .id_for_scanned(&fixture_module(split_key), split_key, &path)
         .unwrap();
     assert_ne!(split_pin, slot_object, "the split mints a distinct pin");
@@ -385,7 +385,7 @@ fn async_global_owned_only_retire_covers_module_first_seen_in_candidate() {
     // retire parks an async global ticket, the pause tick stays
     // incomplete and the owned child is released before attach.
     let mut case = Case::new();
-    case.engine.owned_run_pid = Some(case.child.pid());
+    case.engine.owned_run.owned_run_pid = Some(case.child.pid());
     let candidate = case.candidate();
     assert!(
         candidate.modules.iter().any(|module| {
@@ -397,7 +397,7 @@ fn async_global_owned_only_retire_covers_module_first_seen_in_candidate() {
         }),
         "the candidate's module names the retiring slot's object"
     );
-    case.engine.modules.clear();
+    case.engine.publish.modules.clear();
     let outcome = case
         .engine
         .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
@@ -431,7 +431,7 @@ fn async_global_owned_only_retire_covers_candidate_module_without_entry_objects(
     // table entry objects bound yet, so only the module's own object ties
     // the retiring static slot (on that same file) to the owned child.
     let mut case = Case::new();
-    case.engine.owned_run_pid = Some(case.child.pid());
+    case.engine.owned_run.owned_run_pid = Some(case.child.pid());
     let mut candidate = case.candidate();
     let retiring = candidate.delta.retire[0].object;
     assert!(
@@ -445,7 +445,7 @@ fn async_global_owned_only_retire_covers_candidate_module_without_entry_objects(
         module.scanned.tables.clear();
         module.entry_objects.clear();
     }
-    case.engine.modules.clear();
+    case.engine.publish.modules.clear();
     let outcome = case
         .engine
         .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
@@ -479,9 +479,9 @@ fn async_global_candidate_module_of_unowned_view_keeps_async_ticket() {
     // the owned run child, so the same module-first-seen retire keeps
     // the ordinary async global path.
     let mut case = Case::new();
-    case.engine.owned_run_pid = Some(case.child.pid().wrapping_add(1_000_000));
+    case.engine.owned_run.owned_run_pid = Some(case.child.pid().wrapping_add(1_000_000));
     let candidate = case.candidate();
-    case.engine.modules.clear();
+    case.engine.publish.modules.clear();
     let outcome = case
         .engine
         .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
@@ -525,8 +525,8 @@ fn async_global_unowned_retire_keeps_async_ticket() {
 #[test]
 fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() {
     let mut case = Case::new();
-    let prior_pins = case.engine.pinned.pinned().count();
-    let prior_modules = case.engine.modules.clone();
+    let prior_pins = case.engine.publish.pinned.pinned().count();
+    let prior_modules = case.engine.publish.modules.clone();
     let peers = e06_spawn_sleeps(1);
     let peer = peers[0].pid();
     let view = ProcessView::open(ProcessViewId(4), peer).unwrap();
@@ -534,7 +534,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     case.engine.newcomer.newcomer_first_seen.insert(peer, Some(17));
     assert!(case.engine.request_refresh(peer, Some(23)));
     let original = case.engine.refresh_queue[&peer].clone();
-    let mut pins = case.engine.pinned.clone();
+    let mut pins = case.engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(&view, std::slice::from_ref(&module)));
     let mut candidate = case
         .engine
@@ -543,7 +543,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     candidate
         .delta
         .retire
-        .push(case.engine.plan.slots[0].clone());
+        .push(case.engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     let outcome = case
         .engine
@@ -551,10 +551,10 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(case.engine.plan.slots.len(), 1);
-    assert!(!case.engine.plan.is_active(0));
-    assert_eq!(case.engine.pinned.pinned().count(), prior_pins);
-    assert_eq!(case.engine.modules, prior_modules);
+    assert_eq!(case.engine.publish.plan.slots.len(), 1);
+    assert!(!case.engine.publish.plan.is_active(0));
+    assert_eq!(case.engine.publish.pinned.pinned().count(), prior_pins);
+    assert_eq!(case.engine.publish.modules, prior_modules);
     assert!(
         case.session.attached_slots.is_empty() && case.session.replaced_slot_indices.is_empty()
     );
@@ -562,7 +562,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     assert!(!outcome.accepted() && !outcome.required_complete() && !outcome.detach_failed);
     assert!(case.engine.retire.pending_global_retirement.is_some());
     assert!(outcome.unpublished_views.contains(&view.id()));
-    assert_eq!(case.engine.views.len(), 1);
+    assert_eq!(case.engine.view_table.views.len(), 1);
     assert_eq!(case.engine.refresh_queue[&peer], original);
     assert_eq!(case.engine.newcomer.newcomer_first_seen[&peer], Some(17));
 }
@@ -573,7 +573,7 @@ fn async_global_replacement_only_candidate_defers_without_new_target_failure() {
     let mut candidate = case
         .engine
         .live_candidate(
-            case.engine.pinned.clone(),
+            case.engine.publish.pinned.clone(),
             vec![case.modules[0].clone()],
             vec![],
         )
@@ -589,7 +589,7 @@ fn async_global_replacement_only_candidate_defers_without_new_target_failure() {
         .unwrap();
     assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(!case.engine.plan.is_active(0));
+    assert!(!case.engine.publish.plan.is_active(0));
     assert!(case.session.replaced_slot_indices.is_empty());
     assert!(outcome.static_failures.is_empty());
 }
@@ -598,18 +598,18 @@ fn async_global_replacement_only_candidate_defers_without_new_target_failure() {
 fn async_global_pending_candidate_cannot_allocate_or_admit_a_repeated_prefix() {
     let mut case = Case::new();
     case.hold_pending();
-    let prior_len = case.engine.plan.slots.len();
+    let prior_len = case.engine.publish.plan.slots.len();
     for _ in 0..3 {
         let candidate = case
             .engine
-            .live_candidate(case.engine.pinned.clone(), case.modules.clone(), vec![])
+            .live_candidate(case.engine.publish.pinned.clone(), case.modules.clone(), vec![])
             .unwrap();
         let outcome = case
             .engine
             .apply_candidate(&mut case.session, candidate, &mut true, false, &[])
             .unwrap();
         assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
-        assert_eq!(case.engine.plan.slots.len(), prior_len);
+        assert_eq!(case.engine.publish.plan.slots.len(), prior_len);
         assert!(outcome.static_failures.is_empty() && !outcome.detach_failed);
         assert!(
             case.session.attached_slots.is_empty() && case.session.detached_slot_indices.is_empty()
@@ -692,18 +692,18 @@ fn async_global_settlement_requests_one_fresh_frame_and_keeps_original_intent() 
 #[test]
 fn async_global_deferred_apply_does_not_settle_original_exec_markers() {
     let mut case = Case::new();
-    let view = case.engine.views[0].id();
+    let view = case.engine.view_table.views[0].id();
     let pid = case.child.pid();
     case.engine.request_refresh(pid, Some(456));
     let serial = case.engine.refresh_queue[&pid].serial;
-    case.engine.exec_rearm_views.insert(view, Some(serial));
+    case.engine.view_table.exec_rearm_views.insert(view, Some(serial));
     let outcome = ApplyOutcome {
         disposition: ApplyDisposition::Deferred,
         ..ApplyOutcome::default()
     };
     case.engine
         .settle_applied_exec_rearms([(view, serial)], &BTreeSet::new(), &outcome);
-    assert_eq!(case.engine.exec_rearm_views.get(&view), Some(&Some(serial)));
+    assert_eq!(case.engine.view_table.exec_rearm_views.get(&view), Some(&Some(serial)));
     assert_eq!(case.engine.refresh_queue[&pid].serial, serial);
 }
 
@@ -740,9 +740,9 @@ fn async_global_h5_handoff_keeps_selected_request_and_whole_head() {
         "a deferred selected request has not been ruled out"
     );
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), original);
-    assert_eq!(case.engine.pending_discovery_records.len(), 2);
+    assert_eq!(case.engine.intake.pending_discovery_records.len(), 2);
     assert_eq!(
-        case.engine.pending_discovery_records[0].record.pid_tgid >> 32,
+        case.engine.intake.pending_discovery_records[0].record.pid_tgid >> 32,
         9_000_000
     );
     assert_eq!(case.engine.pressure.pressure_service_passes, 1);
@@ -755,7 +755,7 @@ fn async_global_h5_handoff_keeps_selected_request_and_whole_head() {
         assert!(outcome.pending && !outcome.progressed);
     }
     assert_eq!(case.engine.turnover.deep_scans, scans);
-    assert_eq!(case.engine.discovery_truncated, 0);
+    assert_eq!(case.engine.intake.discovery_truncated, 0);
     assert_eq!(case.engine.pressure.pressure_service_passes, 1);
 }
 
@@ -767,7 +767,7 @@ fn async_global_mid_batch_handoff_preserves_due_fallback_instead_of_scanning() {
     let peers = e06_spawn_sleeps(1);
     let other = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
     let other_id = other.id();
-    case.engine.views.push(other);
+    case.engine.view_table.views.push(other);
     // This other held view is outside the selected pressure transaction. Its
     // deferred scan can outlive a context, but must wait behind the boundary.
     let due = PendingLoaderScanKey {
@@ -787,7 +787,7 @@ fn async_global_mid_batch_handoff_preserves_due_fallback_instead_of_scanning() {
         Some(&(77, 1)),
         "fallback must retain its original queued intent until a fresh scoped frame"
     );
-    assert_eq!(case.engine.discovery_truncated, 0);
+    assert_eq!(case.engine.intake.discovery_truncated, 0);
     assert!(case.session.attached_slots.is_empty());
 }
 
@@ -811,7 +811,7 @@ fn async_global_pending_frames_preserve_scope_and_all_original_ages() {
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), requests);
     assert_eq!(case.engine.newcomer.newcomer_first_seen, newcomers);
     assert_eq!(case.engine.turnover.deep_scans, scans);
-    assert_eq!(case.engine.plan.slots.len(), 1);
+    assert_eq!(case.engine.publish.plan.slots.len(), 1);
     assert!(case.session.attached_slots.is_empty());
 }
 
@@ -846,7 +846,7 @@ fn async_global_close_refusal_keeps_quarantine_without_recovery_credit() {
             .blocking()
     );
     assert!(case.session.attached_slots.is_empty());
-    assert_eq!(case.engine.plan.slots.len(), 1);
+    assert_eq!(case.engine.publish.plan.slots.len(), 1);
 }
 
 #[test]
@@ -871,7 +871,7 @@ fn async_global_stop_after_handoff_never_requests_recovery() {
     assert!(!case.engine.take_immediate_exec_recovery_frame());
     let candidate = case
         .engine
-        .live_candidate(case.engine.pinned.clone(), case.modules.clone(), vec![])
+        .live_candidate(case.engine.publish.pinned.clone(), case.modules.clone(), vec![])
         .unwrap();
     let outcome = case
         .engine

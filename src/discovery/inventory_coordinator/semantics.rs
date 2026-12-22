@@ -354,15 +354,15 @@ pub(crate) fn engine_for_test(
         vec![],
     )
     .unwrap();
-    engine.plan = plan::build_from_sources_for_policy(
+    engine.publish.plan = plan::build_from_sources_for_policy(
         &modules,
         &manifests,
         &pins,
         plan::AdmissionPolicy::Inventory(budget),
     );
-    engine.manifests = manifests;
-    engine.modules = modules;
-    engine.pinned = pins;
+    engine.inputs.manifests = manifests;
+    engine.publish.modules = modules;
+    engine.publish.pinned = pins;
     engine
 }
 

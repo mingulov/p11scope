@@ -21,7 +21,7 @@ fn a_replacement_skipped_by_an_attach_phase_loss_recovers_the_surviving_owner() 
     // Tick 1 admits A; its provider slots attach with links.
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
-        engine.views.iter().any(|view| view.pid() == owner_a.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == owner_a.pid()),
         "tick 1 admits A"
     );
     let (active, _) = u07_provider_slots(&engine, "u07-else-owner.so");
@@ -31,13 +31,13 @@ fn a_replacement_skipped_by_an_attach_phase_loss_recovers_the_surviving_owner() 
     // precedent): exact-authorized slots the next rebuild downgrades.
     let descriptor = crate::kinds::function_id("C_Initialize").unwrap() + 1;
     for index in &active {
-        let slot = &mut engine.plan.slots[*index as usize];
+        let slot = &mut engine.publish.plan.slots[*index as usize];
         slot.descriptor_index = descriptor;
         slot.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
         slot.semantic_authorized = true;
         slot.semantic_ambiguous = false;
     }
-    engine.plan.validate_slot_index().unwrap();
+    engine.publish.plan.validate_slot_index().unwrap();
 
     // Tick 2 admits newcomer B, whose candidate downgrades A's exact slots.
     // B exits inside the new-target attach — after its precheck, before its
@@ -59,20 +59,20 @@ fn a_replacement_skipped_by_an_attach_phase_loss_recovers_the_surviving_owner() 
         "the new-target attach ran before the generation was lost"
     );
     assert!(
-        !engine.counters.object_skips.contains(&u07_partial(
+        !engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery replacement",
             "a process generation changed before downgraded exact targets were replaced; they were deactivated",
         )),
         "tick 2 skips the replacement in the else branch, not the precheck None arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery replacement",
             "additions had already closed or a generation was lost before downgraded exact targets were replaced; they were deactivated",
         )),
         "the else branch records its deactivation explicitly, like the None arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let (active, _) = u07_provider_slots(&engine, "u07-else-owner.so");
     assert!(
@@ -81,7 +81,7 @@ fn a_replacement_skipped_by_an_attach_phase_loss_recovers_the_surviving_owner() 
     );
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.pid() != newcomer_b.pid()),
         "B never joins the retained views"
@@ -144,7 +144,7 @@ fn startup_export_attach_retries_the_view_a_lost_generation_skipped() {
     session.fail_dynamic_attach_for(earlier.pid());
     u07_tick(&mut engine, &mut session, &mut true);
     let earlier_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == earlier.pid())
         .map(ProcessView::id)
@@ -154,13 +154,13 @@ fn startup_export_attach_retries_the_view_a_lost_generation_skipped() {
     u07_name_members(scope.path(), &[earlier.pid(), later.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     let later_view = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == later.pid())
         .map(ProcessView::id)
         .expect("tick 2 admits the later view");
     assert_eq!(
-        engine.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
+        engine.view_table.views.iter().map(ProcessView::id).collect::<Vec<_>>(),
         vec![earlier_view, later_view],
         "startup export attach runs in admission order"
     );
@@ -180,7 +180,7 @@ fn startup_export_attach_retries_the_view_a_lost_generation_skipped() {
     );
     let objects_of = |engine: &Engine, provider: &str| -> BTreeSet<PinnedObjectId> {
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object_path.ends_with(provider))
@@ -275,23 +275,23 @@ fn startup_export_attach_retries_the_view_a_lost_generation_skipped() {
 fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
     let (kept, mut engine, modules) = engine_with_one_accepted_provider();
     let descriptor = crate::kinds::function_id("C_Initialize").unwrap() + 1;
-    let accepted = &mut engine.plan.slots[0];
+    let accepted = &mut engine.publish.plan.slots[0];
     accepted.descriptor_index = descriptor;
     accepted.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
     accepted.semantic_authorized = true;
     accepted.semantic_ambiguous = false;
-    engine.plan.validate_slot_index().unwrap();
+    engine.publish.plan.validate_slot_index().unwrap();
 
     // A second candidate view, whose own provider is new; it is killed and
     // reaped inside the apply's second detach. The test never waits on it.
     let _lost_guard = spawn_execed_sleep();
     let lost = _lost_guard.pid();
     let lost_view = ProcessView::open(ProcessViewId(4), lost).unwrap();
-    engine.view_ids.next_view_id = 5;
+    engine.view_table.next_view_id = 5;
     let lost_module = child_provider_modules(&lost_view)[1].clone();
     let lost_pins = pin_test_modules(&lost_view, std::slice::from_ref(&lost_module));
-    engine.views.push(lost_view);
-    let mut pins = engine.pinned.clone();
+    engine.view_table.views.push(lost_view);
+    let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(lost_pins);
     let candidate = engine
         .live_candidate(pins, vec![modules[0].clone(), lost_module], skipped)
@@ -338,16 +338,16 @@ fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
         "the new target attached before the generation was lost"
     );
     assert!(
-        !engine.plan.is_active(replaced),
+        !engine.publish.plan.is_active(replaced),
         "a target whose old link was detached and never replaced must not stay active"
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery replacement",
             "a process generation changed before downgraded exact targets were replaced; they were deactivated",
         )),
         "the unreplaced target is an explicit failure: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(!additions, "the lost generation closes the tick");
     kept.close();
@@ -417,12 +417,12 @@ fn a_retired_conservative_replay_closes_the_tick() {
     );
     assert!(!additions, "a retired replay closes the tick");
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery generation",
             "a process generation changed after link mutation; its targets were retired before context cleanup",
         )),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         session.attached_slots.is_empty(),
@@ -440,13 +440,13 @@ fn a_conservative_replay_that_cannot_be_rebuilt_closes_the_tick() {
     // provider bijectively, so no candidate over it can be rebuilt. Remove
     // its reverse mapping: another process's first mapped object can have
     // the same physical identity and is not a distinct-key sentinel.
-    let owner = engine.plan.module_of_slot(0).unwrap();
+    let owner = engine.publish.plan.module_of_slot(0).unwrap();
     let removed = engine
-        .capture_facts
+        .publish.capture_facts
         .module_keys
         .remove(&owner)
         .expect("the accepted owner has a registered physical identity");
-    assert_eq!(engine.capture_facts.module_ids.get(&removed), Some(&owner));
+    assert_eq!(engine.publish.capture_facts.module_ids.get(&removed), Some(&owner));
     let mut session = ScriptedSession::default();
 
     let (outcome, additions) = u07_replay(&mut engine, &mut session, retired);
@@ -459,12 +459,12 @@ fn a_conservative_replay_that_cannot_be_rebuilt_closes_the_tick() {
         "the retirement stays queued"
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery transaction",
             "a pending conservative candidate could not be rebuilt and remains queued",
         )),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         session.detached_slots.is_empty() && session.attached_slots.is_empty(),
@@ -481,7 +481,7 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
     let retired = ProcessViewId(9);
     // The accepted manifest history lost its source ordinals, so the replay's
     // publication preflight refuses before any link mutation.
-    engine.manifest_ordinals.push(0);
+    engine.inputs.manifest_ordinals.push(0);
     let mut session = ScriptedSession::default();
 
     let (outcome, additions) = u07_replay(&mut engine, &mut session, retired);
@@ -494,12 +494,12 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
         "the retirement stays queued"
     );
     assert!(
-        engine.counters.object_skips.contains(&u07_partial(
+        engine.publish.counters.object_skips.contains(&u07_partial(
             "live discovery transaction",
             "a pending conservative candidate could not be applied and remains queued",
         )),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         session.detached_slots.is_empty() && session.attached_slots.is_empty(),
@@ -512,7 +512,7 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
 fn view_id_ceiling_follows_max_scan_pids() {
     let mut engine = Engine::empty();
     engine.turnover.max_scan_pids = 300;
-    engine.view_ids.next_view_id = 256;
+    engine.view_table.next_view_id = 256;
     assert!(engine.allocate_view_id().is_ok());
     engine.turnover.max_scan_pids = 256;
     assert!(engine.allocate_view_id().is_err());
@@ -526,7 +526,7 @@ fn retain_view_id_advances_the_floor_and_names_the_ceiling() {
     let mut engine = Engine::empty();
     engine.turnover.max_scan_pids = 2;
     engine.retain_view_id(ProcessViewId(1)).unwrap();
-    assert_eq!(engine.view_ids.next_view_id, 2);
+    assert_eq!(engine.view_table.next_view_id, 2);
     assert!(engine.allocate_view_id().is_err());
     let error = engine.retain_view_id(ProcessViewId(2)).unwrap_err();
     assert_eq!(
@@ -557,7 +557,7 @@ fn lifecycle_discovered(views: Vec<ProcessView>) -> Engine {
     for view in &views {
         discovered.retain_view_id(view.id()).unwrap();
     }
-    discovered.views = views;
+    discovered.view_table.views = views;
     discovered
 }
 
@@ -572,7 +572,7 @@ fn discovered_from_inputs(
         .first()
         .expect("test scan input has one process view")
         .view;
-    discovered.scan_inputs.insert(
+    discovered.view_table.scan_inputs.insert(
         view,
         ScanInput {
             modules: scan_modules,
@@ -580,7 +580,7 @@ fn discovered_from_inputs(
             counters: DiscoveryCounters::default(),
         },
     );
-    discovered.manifest_inputs = manifest_inputs;
+    discovered.inputs.manifest_inputs = manifest_inputs;
     rebuild_discovered(&mut discovered).unwrap();
     discovered
 }

@@ -26,7 +26,7 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
     // itself rescanned within the two passes.
     let retained_view = fixture
         .engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == retained_pid)
         .expect("the retained view is present before the passes")
@@ -81,7 +81,7 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .any(|view| view.pid() == newcomer_pid),
         "a ready newcomer gets a real attempt within two one-scan service passes"
@@ -89,18 +89,18 @@ fn busy_retained_refreshes_share_one_scan_ticks_with_newcomers() {
     assert!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| { module.scanned.path == fixture.providers[1].display().to_string() }),
         "the newcomer published its independently held provider"
     );
-    assert_eq!(fixture.engine.discovery_truncated, 0);
+    assert_eq!(fixture.engine.intake.discovery_truncated, 0);
 }
 
 #[test]
 fn zero_or_failed_clock_keeps_refresh_order_and_requests() {
     let mut fixture = RefreshFairnessFixture::new();
-    let view = fixture.engine.views[0].id();
+    let view = fixture.engine.view_table.views[0].id();
     let pid = fixture.children[0].pid();
     fixture.engine.request_refresh(pid, Some(10));
     let requested = fixture.engine.refresh_queue.snapshot_map_for_test();
@@ -178,9 +178,9 @@ fn pressure_parked_head_waits_for_unprotected_service() {
         records.is_empty(),
         "every parked record dispatched in order"
     );
-    assert!(engine.pending_discovery_records.is_empty());
+    assert!(engine.intake.pending_discovery_records.is_empty());
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "the parked head was serviced, not dropped"
     );
     assert!(
@@ -230,7 +230,7 @@ fn pressure_parked_head_waits_for_unprotected_service() {
 fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     let (mut fixture, mut engine, _armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     let mut peers: Vec<u32> = (0..2).map(|_| fixture.spawn_peer()).collect();
     peers.sort_unstable();
     let (decoy, unprotected) = (peers[0], peers[1]);
@@ -240,10 +240,10 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
     );
     for (index, peer) in peers.iter().enumerate() {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.view_ids.next_view_id = 3;
+    engine.view_table.next_view_id = 3;
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
@@ -266,7 +266,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         .map(refresh_exec)
         .collect();
     assert_eq!(pending.len(), 254);
-    engine.pending_discovery_records.extend(pending);
+    engine.intake.pending_discovery_records.extend(pending);
     assert!(
         engine.discovery_backlog_pending(session.staged_discovery_len()),
         "populated pending is schedulable backlog"
@@ -297,7 +297,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         scans_before + 1,
         "exactly the selected rescan ran"
     );
-    assert_eq!(engine.discovery_truncated, 0, "the yield refuses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "the yield refuses nothing");
     assert!(
         engine.pressure.pressure_rotation_pending,
         "rotation continues past the ruled-out entry"
@@ -311,12 +311,12 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         "one rotation rules out exactly the refused entry"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         254,
         "the whole prefix re-parks"
     );
     assert_eq!(
-        (engine.pending_discovery_records[0].record.pid_tgid >> 32) as u32,
+        (engine.intake.pending_discovery_records[0].record.pid_tgid >> 32) as u32,
         head_pid,
         "the re-parked prefix keeps the head first"
     );
@@ -370,7 +370,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         scans_before + 3,
         "one refused rescan plus the ordinary two-scan completion"
     );
-    assert_eq!(engine.discovery_truncated, 0, "service loses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "service loses nothing");
     assert!(
         !engine.refresh_queue.contains_key(&unprotected),
         "the selected entry completed"
@@ -429,7 +429,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
         "the armed request was never selected"
     );
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "the backlog fully settled"
     );
     assert!(
@@ -486,13 +486,13 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
     // Every context is live against a live view before the pass.
-    assert_eq!(engine.views.len(), MAX_PENDING_REFRESH);
-    for (pid, view) in pids.iter().zip(engine.views.iter()) {
+    assert_eq!(engine.view_table.views.len(), MAX_PENDING_REFRESH);
+    for (pid, view) in pids.iter().zip(engine.view_table.views.iter()) {
         assert_eq!(view.pid(), *pid);
         assert!(view.still_the_same(), "pid {pid} stays live");
     }
     let contexts_before: Vec<Vec<LoaderContextId>> = engine
-        .views
+        .view_table.views
         .iter()
         .map(|view| engine.loader_registry.ids_for_view(view.id()))
         .collect();
@@ -521,10 +521,10 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         records.is_empty(),
         "the suffix dispatched after the refusal"
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery refresh"
@@ -543,13 +543,13 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"
                 && skip.reason.contains("exceeded the bounded pending queue")),
         "the refusal publishes explicit loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let mut previous = 0u64;
     for (offset, pid) in pids.iter().enumerate() {
@@ -577,7 +577,7 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
     // survives identical, every view stays live, and no retirement intent
     // was queued anywhere.
     let contexts_after: Vec<Vec<LoaderContextId>> = engine
-        .views
+        .view_table.views
         .iter()
         .map(|view| engine.loader_registry.ids_for_view(view.id()))
         .collect();
@@ -589,8 +589,8 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         contexts,
         contexts_after.into_iter().flatten().collect::<Vec<_>>()
     );
-    assert_eq!(engine.views.len(), MAX_PENDING_REFRESH);
-    for (pid, view) in pids.iter().zip(engine.views.iter()) {
+    assert_eq!(engine.view_table.views.len(), MAX_PENDING_REFRESH);
+    for (pid, view) in pids.iter().zip(engine.view_table.views.iter()) {
         assert!(view.still_the_same(), "pid {pid} stays live");
     }
     assert!(
@@ -608,7 +608,7 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         )
         .expect("an empty follow-up pass is a no-op");
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "no further refusal without a new head"
     );
     // Pin the wall tick quantum: the serial/age pins below measure queue
@@ -620,12 +620,12 @@ fn pressure_all_blocked_fifo_refuses_once_then_advances() {
         "a later tick still services the old requests"
     );
     assert_eq!(
-        engine.discovery_truncated, 1,
+        engine.intake.discovery_truncated, 1,
         "later service never erases the dropped row"
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery refresh"

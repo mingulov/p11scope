@@ -8,7 +8,7 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
     let key = overlay_key(782);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -26,12 +26,12 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -40,13 +40,13 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -58,7 +58,7 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
     );
     assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
     assert!(
-        engine.views.len() < engine.turnover.max_scan_pids,
+        engine.view_table.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     let queued = 424247;
@@ -117,7 +117,7 @@ fn carried_fix2_held_back_keeps_carrier() {
     let key = overlay_key(783);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -135,12 +135,12 @@ fn carried_fix2_held_back_keeps_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -149,13 +149,13 @@ fn carried_fix2_held_back_keeps_carrier() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -167,7 +167,7 @@ fn carried_fix2_held_back_keeps_carrier() {
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh request waits");
     assert!(
-        engine.views.len() < engine.turnover.max_scan_pids,
+        engine.view_table.views.len() < engine.turnover.max_scan_pids,
         "view capacity is spare"
     );
     let held_pid = 424248;
@@ -245,19 +245,19 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         engine.turnover.max_scan_pids = 2;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         engine
@@ -267,7 +267,7 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
     // the reserved carrier and nothing numeric is held.
     let mut held = setup();
     let view_r = ProcessViewId(MO_VIEW_R);
-    held.views.retain(|view| view.id() != view_r);
+    held.view_table.views.retain(|view| view.id() != view_r);
     held.release_view_id(view_r);
     assert_eq!(
         held.held_view_id_count(),
@@ -275,7 +275,7 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
         "a released ID with a naming row stays held"
     );
     let mut free = setup();
-    free.views.retain(|view| view.id() != view_r);
+    free.view_table.views.retain(|view| view.id() != view_r);
     free.release_view_id(view_r);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let rebuilt = free
@@ -340,22 +340,22 @@ fn carried_fix2_restore_refreshes_held_ids() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.inputs.scope = Scope::System;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         let view_r = ProcessViewId(MO_VIEW_R);
-        engine.views.retain(|view| view.id() != view_r);
+        engine.view_table.views.retain(|view| view.id() != view_r);
         engine.release_view_id(view_r);
         assert_eq!(
             engine.held_view_id_count(),
@@ -367,7 +367,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
     // Under-hold: the restored modules name R but the set lost it.
     let mut engine = setup();
     let snapshot = engine.start_publication_snapshot();
-    engine.view_ids.held_view_ids.clear();
+    engine.view_table.held_view_ids.clear();
     assert_eq!(
         engine.held_view_id_count(),
         0,
@@ -376,7 +376,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
     engine.restore_start_publication(snapshot);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == ProcessViewId(MO_VIEW_R)),
         "the restore keeps R's naming row"
@@ -400,7 +400,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
     engine.restore_start_publication(snapshot);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != ProcessViewId(MO_VIEW_R)),
         "the restore drops R's row"
@@ -414,19 +414,19 @@ fn carried_fix2_restore_refreshes_held_ids() {
     // ghost entry cannot make a later release hold a rowless ID.
     let mut engine = setup();
     let snapshot = engine.start_publication_snapshot();
-    engine.view_ids.named_view_ids.insert(999);
+    engine.view_table.named_view_ids.insert(999);
     assert!(
-        engine.view_ids.named_view_ids.contains(&999),
+        engine.view_table.named_view_ids.contains(&999),
         "stale: a ghost ID pollutes the named set"
     );
     engine.restore_start_publication(snapshot);
     assert!(
-        !engine.view_ids.named_view_ids.contains(&999),
+        !engine.view_table.named_view_ids.contains(&999),
         "the restore rebuilds the named set"
     );
     engine.release_view_id(ProcessViewId(999));
     assert!(
-        engine.view_ids.retired_view_ids.contains(&999),
+        engine.view_table.retired_view_ids.contains(&999),
         "the ghost still returns to the free list"
     );
     assert_eq!(
@@ -497,7 +497,7 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
     // drops committed run-learned copies as stale.
     let key = overlay_key(785);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let view_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view = ProcessView::open(view_id, me).unwrap();
@@ -515,12 +515,12 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(view_id, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(view_id, me).unwrap());
     let template = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == view_id)
         .expect("the seed row commits")
@@ -528,7 +528,7 @@ fn carried_fix2_reserved_identity_excludes_all_sentinels() {
     for reserved in [Engine::RUN_LEARNED_VIEW_ID, Engine::PROBATIONARY_VIEW_ID] {
         let mut row = template.clone();
         row.scanned.view = reserved;
-        engine.modules.push(row);
+        engine.publish.modules.push(row);
     }
     let mut stored = template.scanned.clone();
     stored.view = Engine::RUN_LEARNED_VIEW_ID;
@@ -640,15 +640,15 @@ fn carried_fix2_owned_learn_rotates_past_unstageable_head() {
     });
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     // First apply spends the whole stride on the failing head; the tail
     // defers with no file operation yet.
@@ -706,24 +706,24 @@ fn carried_fix2_release_holds_only_named_ids() {
     let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.view_ids.next_view_id = 100;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.view_table.next_view_id = 100;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     // R exits while its row still names it: the release holds the ID.
-    engine.views.retain(|view| view.id() != view_r);
+    engine.view_table.views.retain(|view| view.id() != view_r);
     engine.release_view_id(view_r);
     assert_eq!(
         engine.held_view_id_count(),
@@ -734,14 +734,14 @@ fn carried_fix2_release_holds_only_named_ids() {
     let skipped = engine.allocate_view_id().unwrap();
     assert_eq!(skipped, ProcessViewId(100), "allocation skips the held ID");
     assert!(
-        engine.view_ids.retired_view_ids.contains(&view_r.0),
+        engine.view_table.retired_view_ids.contains(&view_r.0),
         "the held ID waits on the free list"
     );
     // The rebuild re-owns the row under the carrier through a production
     // apply, freeing the numeric ID exactly. A ghost entry poisons the
     // named set first, so the exact-set assert below proves the commit
     // refresh rebuilt it (neither stale nor empty passes).
-    engine.view_ids.named_view_ids.insert(1000);
+    engine.view_table.named_view_ids.insert(1000);
     let rebuilt = engine
         .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -756,7 +756,7 @@ fn carried_fix2_release_holds_only_named_ids() {
         "a carrier-owned row holds no numeric ID"
     );
     assert_eq!(
-        engine.view_ids.named_view_ids,
+        engine.view_table.named_view_ids,
         BTreeSet::from([MO_VIEW_L, Engine::CARRIED_VIEW_ID.0]),
         "the commit refresh rebuilds the named set exactly"
     );
@@ -765,19 +765,19 @@ fn carried_fix2_release_holds_only_named_ids() {
     let recycled = engine.allocate_view_id().unwrap();
     assert_eq!(recycled, view_r, "the freed ID recycles first");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(recycled, std::process::id()).unwrap());
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != recycled),
         "the recycled view files no row"
     );
-    engine.views.retain(|view| view.id() != recycled);
+    engine.view_table.views.retain(|view| view.id() != recycled);
     engine.release_view_id(recycled);
     assert!(
-        engine.view_ids.retired_view_ids.contains(&recycled.0),
+        engine.view_table.retired_view_ids.contains(&recycled.0),
         "the released ID returns to the free list"
     );
     assert_eq!(
@@ -792,9 +792,9 @@ fn carried_fix2_release_holds_only_named_ids() {
     );
     // A further rowless release plus a commit keep the verdicts exact.
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(reused, std::process::id()).unwrap());
-    engine.views.retain(|view| view.id() != reused);
+    engine.view_table.views.retain(|view| view.id() != reused);
     engine.release_view_id(reused);
     assert_eq!(
         engine.held_view_id_count(),
@@ -821,18 +821,18 @@ fn carried_fix2_release_holds_only_named_ids() {
     let (bound2, skipped2) = bind_scanned_modules(&[parts2.module_r, parts2.module_l], &mut pins2);
     assert!(skipped2.is_empty(), "{skipped2:?}");
     let mut engine2 = Engine::empty();
-    engine2.scope = Scope::System;
-    engine2.view_ids.next_view_id = 100;
-    engine2.plan = plan::build_from_reconciled_modules(&bound2);
-    engine2.pinned = pins2;
-    engine2.modules = bound2;
+    engine2.inputs.scope = Scope::System;
+    engine2.view_table.next_view_id = 100;
+    engine2.publish.plan = plan::build_from_reconciled_modules(&bound2);
+    engine2.publish.pinned = pins2;
+    engine2.publish.modules = bound2;
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine2
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     engine2
-        .views
+        .view_table.views
         .retain(|view| view.id() != ProcessViewId(MO_VIEW_R));
     engine2.release_view_id(ProcessViewId(MO_VIEW_R));
     assert_eq!(
@@ -841,11 +841,11 @@ fn carried_fix2_release_holds_only_named_ids() {
         "the first named release holds"
     );
     assert!(
-        !engine2.view_ids.named_view_ids.is_empty(),
+        !engine2.view_table.named_view_ids.is_empty(),
         "the first release maintains the named set"
     );
     engine2
-        .views
+        .view_table.views
         .retain(|view| view.id() != ProcessViewId(MO_VIEW_L));
     engine2.release_view_id(ProcessViewId(MO_VIEW_L));
     assert_eq!(
@@ -856,10 +856,10 @@ fn carried_fix2_release_holds_only_named_ids() {
     // A rowless engine holds nothing even with a stale named entry: with
     // no rows, no verdict can name anything.
     let mut bare = Engine::empty();
-    bare.view_ids.named_view_ids.insert(7);
+    bare.view_table.named_view_ids.insert(7);
     bare.release_view_id(ProcessViewId(7));
     assert!(
-        bare.view_ids.retired_view_ids.contains(&7),
+        bare.view_table.retired_view_ids.contains(&7),
         "the rowless release still recycles its ID"
     );
     assert_eq!(

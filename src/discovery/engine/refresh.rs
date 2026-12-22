@@ -166,7 +166,7 @@ impl Engine {
                 DiagnosticPhase::Refresh,
                 [
                     Some(self.refresh_queue.len() as u64),
-                    Some(self.exec_rearm_views.len() as u64),
+                    Some(self.view_table.exec_rearm_views.len() as u64),
                     None,
                     None,
                 ],
@@ -184,7 +184,7 @@ impl Engine {
             None
         } else {
             self.handles.table_mut().prune(usize::MAX);
-            Some((self.handles.table().len(), self.views.len()))
+            Some((self.handles.table().len(), self.view_table.views.len()))
         };
         self.tick.begin();
         let mut export_incomplete = BTreeSet::new();

@@ -14,7 +14,7 @@ impl Engine {
         backend: BackendSelection,
     ) -> Result<Session> {
         if let Some(mode) = policy.counter_mode() {
-            self.preflight_counter_start(mode, self.plan.slots.len())?;
+            self.preflight_counter_start(mode, self.publish.plan.slots.len())?;
         }
         self.seed_initial_cgroup_views();
         let snapshot = self.begin_start_capture_attempt()?;
@@ -37,7 +37,8 @@ impl Engine {
             // authority counters never use, keeping identities and
             // names; the budget refuses before any mutation, so a
             // refusal leaves the plan untouched.
-            self.plan
+            self.publish
+                .plan
                 .admit_counters_under_budget(budget)
                 .map_err(|refusal| anyhow!("{refusal}"))?;
             self.publish.note_plan_moved();
@@ -45,10 +46,10 @@ impl Engine {
         } else {
             None
         };
-        let retained_scope = self.scope.clone();
+        let retained_scope = self.inputs.scope.clone();
         let named = matches!(retained_scope, Scope::Pid(_));
         let scope = &retained_scope;
-        let admission = self.return_probe_admission.clone();
+        let admission = self.inputs.return_probe_admission.clone();
         // 6.14 Option B: the kernel exe-identity read arms exactly when
         // the engine armed extensive mode under a Detailed policy;
         // a counter policy never forwards the bit even if the engine
@@ -156,6 +157,7 @@ impl Engine {
             // records no initial-set context for it.
             if !self.module_only_active()
                 && let Some(view) = self
+                    .view_table
                     .views
                     .iter()
                     .find(|view| view.pid() == child.pid())
@@ -194,7 +196,12 @@ impl Engine {
             // The owned prearm presented exactly the owned child; every
             // other current view skipped arming and is a stamp candidate.
             self.getter.begin_arming();
-            if let Some(view) = self.views.iter().find(|view| view.pid() == child.pid()) {
+            if let Some(view) = self
+                .view_table
+                .views
+                .iter()
+                .find(|view| view.pid() == child.pid())
+            {
                 self.getter.note_arm_presented(view.id());
             }
             self.attach_initial_exports(
@@ -248,9 +255,13 @@ impl Engine {
                 &mut closure,
             )?;
             record_object_skips(
-                &mut self.plan,
-                &self.counters.object_skips,
-                &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+                &mut self.publish.plan,
+                &self.publish.counters.object_skips,
+                &mut self
+                    .publish
+                    .capture_facts
+                    .visible_history_mut()
+                    .scan_gap_tombstones,
             );
             self.publish_current_capture_facts()?;
             // No stage span here: the batch records its own spans inside,
@@ -329,6 +340,7 @@ impl Engine {
         // it stands now: a slot appearing only during the completion was
         // not counting calls before it appeared.
         let slots_before: BTreeSet<(u32, PinnedObjectId, u64)> = self
+            .publish
             .plan
             .slots
             .iter()
@@ -445,21 +457,23 @@ impl Engine {
         // backlog, so slots the cleanup pass added count too; a stop,
         // staging or backlog failure already filed this subject above, so
         // the window stays unfiled then.
-        if !arm_failed && !matches!(self.scope, Scope::Pid(_)) {
+        if !arm_failed && !matches!(self.inputs.scope, Scope::Pid(_)) {
             #[cfg(test)]
             let window_ms = self
+                .apply_knobs
                 .initial_arming_window_ms_for_test
                 .or_else(|| ms(arming_start, armed_ns))
                 .filter(|window| *window > 0);
             #[cfg(not(test))]
             let window_ms = ms(arming_start, armed_ns).filter(|window| *window > 0);
             let slot_added =
-                self.plan.slots.iter().any(|slot| {
+                self.publish.plan.slots.iter().any(|slot| {
                     !slots_before.contains(&(slot.index, slot.object, slot.file_offset))
                 });
             if slot_added
                 && let Some(window_ms) = window_ms
                 && !self
+                    .publish
                     .counters
                     .object_skips
                     .iter()
@@ -477,9 +491,13 @@ impl Engine {
             }
         }
         record_object_skips(
-            &mut self.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &mut self.publish.plan,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         if let Err(error) = self.publish_current_capture_facts() {
             self.mark_partial(INITIAL_ARMING_SUBJECT, &format!("{error:#}"));

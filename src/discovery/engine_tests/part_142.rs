@@ -5,23 +5,23 @@ fn mo_shared_engine() -> (Engine, PinnedObjectId) {
     let mut pins = parts.pins;
     let bound = mo_bind_and_carry(&mut pins, &[parts.module_r, parts.module_l.clone()]);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == parts.object),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == parts.object),
         "the fixture starts attached"
     );
     (engine, parts.object)
@@ -33,23 +33,23 @@ fn mo_sole_engine() -> (Engine, PinnedObjectId, PinnedObjectId) {
     let mut pins = parts.pins;
     let bound = mo_bind_and_carry(&mut pins, &[parts.module_r, parts.module_b.clone()]);
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_B), std::process::id()).unwrap());
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == parts.object_r),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == parts.object_r),
         "the fixture starts attached"
     );
     (engine, parts.object_r, parts.object_b)
@@ -77,17 +77,17 @@ fn merge_ownership_e1_inventory_shared_pin_stays_claimless() {
         &[parts.module_r, parts.module_l.clone(), module_b.clone()],
     );
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_L, MO_VIEW_B] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
@@ -115,9 +115,9 @@ fn merge_ownership_e1_inventory_shared_pin_stays_claimless() {
         false,
         "removal carry",
     );
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
     // A waiting newcomer: the refresh preserves carried pins instead of
     // purging them, so R's carried module binds again through the rebind
     // under test (with an empty preserve set the co-owned raw would decay
@@ -204,33 +204,33 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.view_ids.next_view_id = 100;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.view_table.next_view_id = 100;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
     let view_l = ProcessViewId(MO_VIEW_L);
     let object = parts.object;
     assert!(
-        engine.pinned.view_claims(view_r).is_some(),
+        engine.publish.pinned.view_claims(view_r).is_some(),
         "R starts live with its own claims"
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == object),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == object),
         "the fixture starts attached"
     );
     // Commit R's retirement with carry, then release the ID exactly as
@@ -256,13 +256,13 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
         false,
         "removal carry",
     );
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
-    engine.views.retain(|view| view.id() != view_r);
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
+    engine.view_table.views.retain(|view| view.id() != view_r);
     engine.release_view_id(view_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "R's carried row stays committed under the reserved carrier after the release"
@@ -366,27 +366,27 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     // Committing the replacement candidate leaves the live co-owner and
     // the replacement generation reporting, the object attached, and no
     // carried rows behind: every file has a live row.
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
-    engine.views.push(ProcessView::open(fresh, me).unwrap());
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
+    engine.view_table.views.push(ProcessView::open(fresh, me).unwrap());
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view_l && module.object == object),
         "the live co-owner still reports the object"
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == fresh && module.object == object_n),
         "the replacement generation still reports its object"
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != Engine::CARRIED_VIEW_ID),
         "no carried rows remain once live rows cover every object"
@@ -410,7 +410,7 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
     let key = overlay_key(777);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let mut prev: Option<ProcessViewId> = None;
     let mut admitted: u32 = 0;
@@ -435,30 +435,30 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
                 &empty,
             )
             .unwrap();
-        engine.plan = candidate.plan;
-        engine.pinned = candidate.pinned;
-        engine.modules = candidate.modules;
+        engine.publish.plan = candidate.plan;
+        engine.publish.pinned = candidate.pinned;
+        engine.publish.modules = candidate.modules;
         // The commit seam: rebuild the maintained sets beside the
         // assignment, exactly as committing this candidate would.
         engine.refresh_held_view_ids();
         if let Some(p) = prev {
-            engine.views.retain(|view| view.id() != p);
+            engine.view_table.views.retain(|view| view.id() != p);
             engine.release_view_id(p);
         }
-        engine.views.push(ProcessView::open(id, me).unwrap());
+        engine.view_table.views.push(ProcessView::open(id, me).unwrap());
         if i == 0 {
             let object = engine
-                .modules
+                .publish.modules
                 .iter()
                 .find(|module| module.scanned.view == id)
                 .expect("the first row commits")
                 .object;
             assert!(
                 engine
-                    .plan
+                    .publish.plan
                     .slots
                     .iter()
-                    .any(|slot| engine.plan.is_active(slot.index) && slot.object == object),
+                    .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == object),
                 "the fixture starts attached (carry gate open)"
             );
         }
@@ -467,35 +467,35 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
     }
     eprintln!(
         "carried-view-ids probe: admitted={admitted} modules={}",
-        engine.modules.len()
+        engine.publish.modules.len()
     );
     assert_eq!(
         admitted, 1101,
         "allocation keeps succeeding across 1100 sequential views"
     );
     assert!(
-        engine.modules.len() <= 4,
+        engine.publish.modules.len() <= 4,
         "committed modules stay bounded, got {}",
-        engine.modules.len()
+        engine.publish.modules.len()
     );
     assert!(
-        engine.view_ids.held_view_ids.is_empty(),
+        engine.view_table.held_view_ids.is_empty(),
         "no held ID leaks across the churn, got {:?}",
-        engine.view_ids.held_view_ids
+        engine.view_table.held_view_ids
     );
     assert!(
-        engine.view_ids.next_view_id <= 4,
+        engine.view_table.next_view_id <= 4,
         "minted IDs stay at a small stable maximum, got {}",
-        engine.view_ids.next_view_id
+        engine.view_table.next_view_id
     );
     // The named set is exact: every committed row's view and no other.
     let named_rows: BTreeSet<u32> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.view.0)
         .collect();
     assert_eq!(
-        engine.view_ids.named_view_ids, named_rows,
+        engine.view_table.named_view_ids, named_rows,
         "the maintained named set matches the committed rows"
     );
 }
@@ -508,10 +508,10 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
     let key = overlay_key(778);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let covers = |engine: &Engine, object: PinnedObjectId| {
-        engine.modules.iter().any(|module| module.object == object)
+        engine.publish.modules.iter().any(|module| module.object == object)
     };
     let admit = |engine: &mut Engine, raw_id: u64| {
         let id = engine.allocate_view_id_for_newcomer(me).unwrap();
@@ -530,65 +530,65 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
                 &empty,
             )
             .unwrap();
-        engine.plan = candidate.plan;
-        engine.pinned = candidate.pinned;
-        engine.modules = candidate.modules;
-        engine.views.push(ProcessView::open(id, me).unwrap());
+        engine.publish.plan = candidate.plan;
+        engine.publish.pinned = candidate.pinned;
+        engine.publish.modules = candidate.modules;
+        engine.view_table.views.push(ProcessView::open(id, me).unwrap());
         id
     };
     let id_r = admit(&mut engine, 6000);
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == object),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == object),
         "the fixture starts attached (carry gate open)"
     );
     // Tick 1: R exits with no successor and no pending newcomer.
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
         covers(&engine, object),
         "the carried row still reports on its view's exit tick"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "the pin survives while the carrier row still reports"
     );
     assert!(
-        engine.pinned.carried_ids().contains(&object),
+        engine.publish.pinned.carried_ids().contains(&object),
         "the riding pin reads as carried coverage while the row reports"
     );
     // Tick 2 (quiet, nothing pending): the unmapped carrier retires.
     let quiet = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = quiet.plan;
-    engine.pinned = quiet.pinned;
-    engine.modules = quiet.modules;
+    engine.publish.plan = quiet.plan;
+    engine.publish.pinned = quiet.pinned;
+    engine.publish.modules = quiet.modules;
     assert!(
         !covers(&engine, object),
         "the unmapped carried row retires instead of riding forever"
     );
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the carrier-only pin reclaims with its last row"
     );
     assert!(
-        !engine.pinned.carried_ids().contains(&object),
+        !engine.publish.pinned.carried_ids().contains(&object),
         "the reclaimed pin leaves carried coverage"
     );
     // Ticks 3-4: the quiet-tick fast path must not shelter a droppable
@@ -598,7 +598,7 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
     // The tick-2 detach reclaimed the pin, so the re-admit pins the
     // same file under a fresh object id; resolve it for the hold below.
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_s)
         .expect("the re-admit commits under a fresh object after the reclaim")
@@ -607,17 +607,17 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
     let recarried = engine
         .inventory_candidate(&BTreeSet::from([id_s]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = recarried.plan;
-    engine.pinned = recarried.pinned;
-    engine.modules = recarried.modules;
-    engine.views.retain(|view| view.id() != id_s);
+    engine.publish.plan = recarried.plan;
+    engine.publish.pinned = recarried.pinned;
+    engine.publish.modules = recarried.modules;
+    engine.view_table.views.retain(|view| view.id() != id_s);
     engine.release_view_id(id_s);
     assert!(
         covers(&engine, object),
         "the carrier holds while a newcomer waits"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "the re-admitted pin survives while the new carrier holds"
     );
     engine.newcomer.newcomer_first_seen.remove(&424242);
@@ -625,15 +625,15 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
     let settled = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = settled.plan;
-    engine.pinned = settled.pinned;
-    engine.modules = settled.modules;
+    engine.publish.plan = settled.plan;
+    engine.publish.pinned = settled.pinned;
+    engine.publish.modules = settled.modules;
     assert!(
         !covers(&engine, object),
         "the settled quiet tick drops the proven-unmapped carrier"
     );
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the settled detach reclaims the carrier-only pin"
     );
 }
@@ -650,19 +650,19 @@ fn carried_view_ids_owned_conservative_releases_and_bounds() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(std::process::id());
-    engine.owned_run_pid = Some(std::process::id());
-    engine.view_ids.next_view_id = 100;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::Pid(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
+    engine.view_table.next_view_id = 100;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_R, MO_VIEW_L] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
@@ -670,30 +670,30 @@ fn carried_view_ids_owned_conservative_releases_and_bounds() {
     let object = parts.object;
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == object),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == object),
         "the fixture starts attached (carry gate open)"
     );
     let carried = engine
         .conservative_candidate(&BTreeSet::from([view_r]), &BTreeSet::new())
         .unwrap();
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
-    engine.views.retain(|view| view.id() != view_r);
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
+    engine.view_table.views.retain(|view| view.id() != view_r);
     engine.release_view_id(view_r);
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view_l && module.object == object),
         "the live co-owner still reports the object"
     );
     assert!(
         !engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view_r),
         "the retired view names no committed row"
@@ -725,17 +725,17 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
         &[parts.module_r, parts.module_l.clone(), module_b.clone()],
     );
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_L, MO_VIEW_B] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
@@ -752,9 +752,9 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
         }),
         "R's module rides the removal carry under the reserved carrier"
     );
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
     assert!(
         engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomers wait, so the refresh preserves nothing"
@@ -803,17 +803,17 @@ fn merge_ownership_e2_conservative_shared_pin_stays_claimless() {
     let mut pins = parts.pins;
     let bound = mo_bind_and_carry(&mut pins, &[parts.module_r, parts.module_l.clone()]);
     let mut engine = Engine::empty();
-    engine.scope = cgroup;
-    engine.owned_run_pid = Some(424242);
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = cgroup;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(MO_VIEW_L), std::process::id()).unwrap());
     let view_r = ProcessViewId(MO_VIEW_R);
     let view_l = ProcessViewId(MO_VIEW_L);
@@ -839,9 +839,9 @@ fn merge_ownership_e2_conservative_shared_pin_stays_claimless() {
         false,
         "retiring replay",
     );
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
     let later = engine
         .conservative_candidate(&BTreeSet::new(), &keys)
         .unwrap();

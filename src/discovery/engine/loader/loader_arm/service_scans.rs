@@ -19,13 +19,13 @@ impl Engine {
         policy: CapturePolicy,
         owned: Option<u32>,
     ) {
-        self.extensive_owned = owned;
+        self.owned_run.extensive_owned = owned;
         let detailed = track_short_lived && policy.allows_track_short_lived();
         // An owned run never arms the gap consumer, even under the
         // run-tree cgroup scope; it arms the PID consumer for its
         // direct child instead.
         let gap = detailed && self.admits_generations() && owned.is_none();
-        let pid = detailed && (matches!(self.scope, Scope::Pid(_)) || owned.is_some());
+        let pid = detailed && (matches!(self.inputs.scope, Scope::Pid(_)) || owned.is_some());
         self.extensive.set_enabled(gap || pid);
         self.extensive.set_pid_target(pid);
         // 7.10b: aggregate policy stamps no EXEC ticket, so the gap
@@ -41,7 +41,7 @@ impl Engine {
         self.leader_exit
             .split_exit_mappings(gap && policy.wants_instance_hooks());
         if gap || pid {
-            self.extensive.snapshot_watched(&self.pinned);
+            self.extensive.snapshot_watched(&self.publish.pinned);
         }
     }
 
@@ -80,19 +80,23 @@ impl Engine {
                 complete = false;
                 break;
             }
-            let position = self.views.iter().position(|view| view.id() == key.view);
+            let position = self
+                .view_table
+                .views
+                .iter()
+                .position(|view| view.id() == key.view);
             let Some(position) = position else {
                 // The view retired: the retirement path owns the evidence.
                 self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             };
-            let pid = self.views[position].pid();
+            let pid = self.view_table.views[position].pid();
             if self.refresh_queue.contains_key(&pid) {
                 // Superseded: the owed refresh rescans this view whole.
                 self.loader.pending_loader_arm_scans.remove(&key);
                 continue;
             }
-            if !self.views[position].still_the_same() {
+            if !self.view_table.views[position].still_the_same() {
                 // A provable exit is the ordinary end of a process and stays
                 // silent; an unreadable live view is loss with a named gap.
                 if !self.exit_proven(key.view) {

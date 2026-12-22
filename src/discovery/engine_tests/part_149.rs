@@ -67,15 +67,15 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     };
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut incoming.clone(), &[proof()]);
     assert_eq!(
@@ -85,7 +85,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     );
     assert_eq!(
         engine
-            .pinned
+            .publish.pinned
             .owned_raw_count_under(Engine::RUN_LEARNED_VIEW_ID),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "reserved aliases stop at the 32-entry budget"
@@ -103,7 +103,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     engine.learn_owned_proofs(&mut incoming.clone(), &[proof()]);
     assert_eq!(
         engine
-            .pinned
+            .publish.pinned
             .owned_raw_count_under(Engine::RUN_LEARNED_VIEW_ID),
         crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP,
         "a re-proof grows the reserved set no further"
@@ -112,12 +112,12 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     // proving view's pins stay, the refused tail still resolves
     // through them. Phase separation first: earlier binds filed
     // their own rows, so the retire step below must file its own.
-    engine.counters.object_skips.clear();
+    engine.publish.counters.object_skips.clear();
     let learned = engine.learn.run_learned_modules.clone();
-    engine.pinned.prove_scanned_entries_for_test(&learned);
+    engine.publish.pinned.prove_scanned_entries_for_test(&learned);
     let baseline = engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -134,26 +134,26 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| skip.reason != crate::render::LEARNED_TABLE_UNBOUND_REASON),
         "baseline: no unbound row before retirement: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     for (key, path) in keys.iter().zip(&paths) {
-        record_scan_ownership(&mut engine.pinned, ProcessViewId(9), *key, path);
+        record_scan_ownership(&mut engine.publish.pinned, ProcessViewId(9), *key, path);
     }
     assert!(
         engine
-            .pinned
+            .publish.pinned
             .retire_view_only_if_proven_gone(ProcessViewId(9), RetirementProof::OperatorRemoval)
             .is_some(),
         "the proving view owned pins to retire"
     );
     let candidate = engine
         .live_candidate_with_pending(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             Vec::new(),
             Vec::new(),
             None,
@@ -183,13 +183,13 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == crate::render::LEARNED_SKIP_SUBJECT
                 && skip.reason == crate::render::LEARNED_TABLE_UNBOUND_REASON),
         "the retired tail names the learned input: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -245,9 +245,9 @@ fn run_learned_harvest_charges_the_work_budget() {
                 .into(),
     };
     assert!(
-        !engine.counters.object_skips.contains(&row),
+        !engine.publish.counters.object_skips.contains(&row),
         "a clean harvest files no unbound row: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     let mut control = Engine::empty();
     assert!(control.budget_charge_for_test(WORK_CEILING - 1));
@@ -360,7 +360,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         let (key, path) = (pin.key, pin.path.to_string());
         record_scan_ownership(&mut committed, ProcessViewId(9), key, &path);
         let mut engine = Engine::empty();
-        let skipped = engine.pinned.absorb(committed);
+        let skipped = engine.publish.pinned.absorb(committed);
         assert!(skipped.is_empty(), "the committed pin absorbs: {skipped:?}");
         let incoming_path = dir.path().join("libincoming.so");
         std::fs::write(&incoming_path, "p11scope-fixture:incoming-generation-bytes")
@@ -404,12 +404,12 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         );
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason == crate::render::LEARNED_REPLACED_DELETED_REASON),
             "the generation refusal files its row: {:?}",
-            engine.counters.object_skips,
+            engine.publish.counters.object_skips,
         );
     }
     // Heap-only tables: no file offset, so nothing persists and the
@@ -455,12 +455,12 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         );
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason == crate::render::LEARNED_TABLE_UNBOUND_REASON),
             "the heap refusal files its row: {:?}",
-            engine.counters.object_skips,
+            engine.publish.counters.object_skips,
         );
     }
     // Past the table cap: the store already holds 32 modules, so a
@@ -511,12 +511,12 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
         );
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason == crate::render::LEARNED_TABLE_CAP_REASON),
             "the cap refusal files its row: {:?}",
-            engine.counters.object_skips,
+            engine.publish.counters.object_skips,
         );
     }
     // An empty proof harvests nothing and debits nothing.
@@ -574,7 +574,7 @@ fn run_learned_rejected_dependency_keeps_valid_entries() {
         "the binder keeps valid entries past an unresolvable dependency"
     );
     engine
-        .pinned
+        .publish.pinned
         .reapply_rejected_keys(&BTreeSet::from([badkey]));
     assert_eq!(
         learned_candidate_module_count(&mut engine),
@@ -611,15 +611,15 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
     );
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     // The queue is full of owned requests, so no fair-queue victim can
     // relieve it: every further request refuses.
@@ -637,7 +637,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
     let mut sleepers = Vec::new();
     for id in 0..10u32 {
         let sleeper = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-        engine.views.push(
+        engine.view_table.views.push(
             ProcessView::open(ProcessViewId(100 + id), sleeper.pid()).expect("retained view opens"),
         );
         sleepers.push(sleeper);
@@ -819,7 +819,7 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
 fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
     let (mut engine, victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
     let victim_row_pre = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.object == victim)
@@ -829,14 +829,14 @@ fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
     // candidate below is pinless for the victim.
     heal_victim_pin(&mut engine, &victim_row_pre);
     let victim_row = engine
-        .plan
+        .publish.plan
         .modules
         .iter()
         .find(|module| module.id == victim_row_pre.id)
         .cloned()
         .expect("victim stays planned");
     let raw_b = overlay_module(overlay_key(87));
-    let mut candidate_pins = engine.pinned.clone();
+    let mut candidate_pins = engine.publish.pinned.clone();
     candidate_pins.remove_pin_for_test(victim_row.object);
     let candidate = engine
         .live_candidate(candidate_pins, vec![raw_b], Vec::new())
@@ -849,7 +849,7 @@ fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
     engine.publish_batch_tail(false).unwrap();
     assert!(
         matches!(
-            engine.capture_facts.pin_omission_windows.as_slice(),
+            engine.publish.capture_facts.pin_omission_windows.as_slice(),
             [window] if matches!(window.baseline, OmissionBaseline::Identity(_))
         ),
         "S4 files one window with the committed-pin baseline"
@@ -859,7 +859,7 @@ fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
 
 fn victim_history_gaps(engine: &Engine, path: &str) -> Vec<(String, String)> {
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()
@@ -872,7 +872,7 @@ fn victim_history_gaps(engine: &Engine, path: &str) -> Vec<(String, String)> {
 
 fn victim_plan_skips(engine: &Engine, path: &str) -> usize {
     engine
-        .plan
+        .publish.plan
         .skipped
         .iter()
         .filter(|skip| {
@@ -883,7 +883,7 @@ fn victim_plan_skips(engine: &Engine, path: &str) -> usize {
 
 fn victim_dropped_slot_gaps(engine: &Engine, path: &str) -> Vec<(String, String)> {
     engine
-        .capture_facts
+        .publish.capture_facts
         .history
         .losses
         .values()

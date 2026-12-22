@@ -52,8 +52,8 @@ fn frame_skipped_export_after_exact_static_reattach_files_no_row() {
     );
     for target in &debt.static_targets {
         assert!(
-            engine.plan.slots.iter().any(|slot| {
-                engine.plan.is_active(slot.index)
+            engine.publish.plan.slots.iter().any(|slot| {
+                engine.publish.plan.is_active(slot.index)
                     && slot.object == target.hook.object
                     && slot.file_offset == target.hook.file_offset
             }),
@@ -62,8 +62,8 @@ fn frame_skipped_export_after_exact_static_reattach_files_no_row() {
     }
     for seed in &debt.static_seeds {
         assert!(
-            engine.plan.slots.iter().any(|slot| {
-                engine.plan.is_active(slot.index)
+            engine.publish.plan.slots.iter().any(|slot| {
+                engine.publish.plan.is_active(slot.index)
                     && slot.object == seed.object
                     && slot.file_offset == seed.file_offset
             }),
@@ -112,8 +112,8 @@ fn release_after_exact_static_reattach_files_no_row() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     for target in &debt.static_targets {
         assert!(
-            engine.plan.slots.iter().any(|slot| {
-                engine.plan.is_active(slot.index)
+            engine.publish.plan.slots.iter().any(|slot| {
+                engine.publish.plan.is_active(slot.index)
                     && slot.object == target.hook.object
                     && slot.file_offset == target.hook.file_offset
             }),
@@ -196,6 +196,7 @@ fn refreshed_attach_owes_the_dynamic_skip_it_makes() {
     engine.attach_debt.closed_skip_debt.clear();
     assert!(
         engine
+            .publish
             .modules
             .iter()
             .any(|module| module.scanned.view == view),
@@ -362,7 +363,7 @@ fn owed_getter_pass_pays_getter_debt() {
     input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
     let id = view.id();
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    let loader = engine.modules[0].object;
+    let loader = engine.publish.modules[0].object;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -465,6 +466,7 @@ fn capacity_backlog_terminal_drain_still_names_unpaid_skip() {
     );
     for _ in 0..DISCOVERY_HELD_CAP {
         engine
+            .intake
             .pending_discovery_records
             .push(QueuedDiscoveryRecord {
                 record,
@@ -493,7 +495,7 @@ fn capacity_backlog_terminal_drain_still_names_unpaid_skip() {
         "the backlog drain names the debt at settlement"
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == UNPAID_SKIP_SUBJECT && skip.reason == UNPAID_SKIP_REASON
         }),
         "the published plan carries the row"
@@ -567,16 +569,18 @@ fn partial_static_growth_is_not_paid_by_sibling_slot() {
         engine.attach_debt.closed_skip_debt.is_empty(),
         "control: the open batch owes nothing"
     );
-    let module = engine.modules[0].clone();
+    let module = engine.publish.modules[0].clone();
     let key = engine
+        .publish
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
     let active: BTreeSet<u64> = engine
+        .publish
         .plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index) && slot.object == module.object)
+        .filter(|slot| engine.publish.plan.is_active(slot.index) && slot.object == module.object)
         .map(|slot| slot.file_offset)
         .collect();
     assert!(

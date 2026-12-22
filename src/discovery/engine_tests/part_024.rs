@@ -152,15 +152,15 @@ impl DiscoveryLifecycleFixture {
         let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the owned generation");
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("manifest-backed discovery before dlopen");
-        assert_eq!(engine.discovery.uncorroborated, 1);
-        assert_eq!(engine.discovery.modules.len(), 1);
-        assert!(!engine.discovery.modules[0].corroborated);
+        assert_eq!(engine.publish.discovery.uncorroborated, 1);
+        assert_eq!(engine.publish.discovery.modules.len(), 1);
+        assert!(!engine.publish.discovery.modules[0].corroborated);
         assert_eq!(
-            engine.discovery.modules[0].corroboration,
+            engine.publish.discovery.modules[0].corroboration,
             ["uncorroborated"]
         );
         assert!(
-            engine.modules.is_empty(),
+            engine.publish.modules.is_empty(),
             "the child has not mapped the provider"
         );
         engine
@@ -179,7 +179,7 @@ impl DiscoveryLifecycleFixture {
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("scan-only discovery before dlopen");
         assert!(
-            engine.modules.is_empty(),
+            engine.publish.modules.is_empty(),
             "the child has not mapped the provider"
         );
         engine
@@ -196,13 +196,13 @@ impl DiscoveryLifecycleFixture {
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
             .expect("pre-arm discovery before dlopen");
         assert!(
-            engine.modules.is_empty(),
+            engine.publish.modules.is_empty(),
             "the child has not mapped the provider"
         );
-        assert_eq!(engine.discovery.modules.len(), 1);
-        assert_eq!(engine.discovery.modules[0].sources, ["prearm"]);
+        assert_eq!(engine.publish.discovery.modules.len(), 1);
+        assert_eq!(engine.publish.discovery.modules[0].sources, ["prearm"]);
         assert_eq!(
-            engine.discovery.modules[0].corroboration,
+            engine.publish.discovery.modules[0].corroboration,
             ["uncorroborated"]
         );
         engine
@@ -331,21 +331,21 @@ fn lifecycle_completed_discovery_agreement_survives_real_child_exit() {
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
-    let generation = engine.views[0].id();
+    let generation = engine.view_table.views[0].id();
     fixture.load();
     engine.request_refresh(fixture.child.pid(), None);
     refresh_inventory_once(&mut engine);
     engine.publish_current_capture_facts().unwrap();
 
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.views[0].id(), generation);
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.view_table.views[0].id(), generation);
     assert!(
-        engine.views[0].still_the_same(),
+        engine.view_table.views[0].still_the_same(),
         "agreement is acknowledged while the child is alive"
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == generation
                 && module
@@ -354,17 +354,17 @@ fn lifecycle_completed_discovery_agreement_survives_real_child_exit() {
                     .iter()
                     .any(|table| table.entries.len() == 68)),
         "a real complete table must have been acquired: {:?}",
-        engine.modules
+        engine.publish.modules
     );
-    assert_eq!(engine.discovery.uncorroborated, 0, "{:?}", engine.discovery);
-    assert_eq!(engine.discovery.conflicts, 0);
-    assert_eq!(engine.discovery.modules.len(), 1);
-    assert!(engine.discovery.modules[0].corroborated);
-    assert_eq!(engine.discovery.modules[0].corroboration, ["agreed"]);
+    assert_eq!(engine.publish.discovery.uncorroborated, 0, "{:?}", engine.publish.discovery);
+    assert_eq!(engine.publish.discovery.conflicts, 0);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    assert!(engine.publish.discovery.modules[0].corroborated);
+    assert_eq!(engine.publish.discovery.modules[0].corroboration, ["agreed"]);
     let identity = (
-        engine.discovery.modules[0].dev,
-        engine.discovery.modules[0].ino,
-        engine.discovery.modules[0].sha256.clone(),
+        engine.publish.discovery.modules[0].dev,
+        engine.publish.discovery.modules[0].ino,
+        engine.publish.discovery.modules[0].sha256.clone(),
     );
 
     fixture.exit_and_reap();
@@ -372,9 +372,9 @@ fn lifecycle_completed_discovery_agreement_survives_real_child_exit() {
     engine.publish_current_capture_facts().unwrap();
 
     assert!(engine.expected_target_exit());
-    assert!(engine.views.is_empty());
+    assert!(engine.view_table.views.is_empty());
     assert!(
-        engine.modules.is_empty(),
+        engine.publish.modules.is_empty(),
         "the live scan view really retired"
     );
     // U-14: this fixture is manifest-backed (`discover_before_load` passes
@@ -391,18 +391,18 @@ fn lifecycle_completed_discovery_agreement_survives_real_child_exit() {
         facts.active_slots, facts.slots,
         "a manifest-attested object stays active after its process view exits"
     );
-    assert_eq!(engine.discovery.uncorroborated, 0, "{:?}", engine.discovery);
-    assert_eq!(engine.discovery.conflicts, 0);
+    assert_eq!(engine.publish.discovery.uncorroborated, 0, "{:?}", engine.publish.discovery);
+    assert_eq!(engine.publish.discovery.conflicts, 0);
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "the historical provider survives retirement"
     );
-    let module = &engine.discovery.modules[0];
+    let module = &engine.publish.discovery.modules[0];
     assert_eq!((module.dev, module.ino, module.sha256.clone()), identity);
     assert!(module.corroborated);
     assert_eq!(module.corroboration, ["agreed"]);
-    assert!(engine.plan.skipped.is_empty(), "{:?}", engine.plan.skipped);
+    assert!(engine.publish.plan.skipped.is_empty(), "{:?}", engine.publish.plan.skipped);
 }
 
 /// Packet 6.13: the terminal path over a bare pre-arm watch. Nothing ever
@@ -423,7 +423,7 @@ fn prearm_finish_closes_watches_and_merges_assembly_keys() {
         "bare pre-arm must plan its proved exports"
     );
     let state_of = |engine: &Engine| {
-        engine.discovery.modules[0]
+        engine.publish.discovery.modules[0]
             .watch
             .as_ref()
             .expect("discovery renders the watch")
@@ -447,8 +447,8 @@ fn prearm_finish_closes_watches_and_merges_assembly_keys() {
         false,
         None,
     );
-    assert_eq!(engine.discovery.modules.len(), 1);
-    let record = &engine.discovery.modules[0];
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    let record = &engine.publish.discovery.modules[0];
     let watch = record.watch.as_ref().expect("finish renders every watch");
     assert_eq!(watch.state, PrearmWatchState::Ended);
     assert_eq!(watch.ended_by, Some(PrearmWatchEnd::ScopeEnd));
@@ -485,7 +485,7 @@ fn finish_prearm_terminal_health(
         session.scripted_stamps.insert(slot.index, 1000);
     }
     if gap_episodes > 0 {
-        engine.physical_gap.episodes = gap_episodes;
+        engine.intake.physical_gap.episodes = gap_episodes;
     }
     engine.finish_prearm_capture(
         &session,
@@ -499,8 +499,8 @@ fn finish_prearm_terminal_health(
         false,
         None,
     );
-    assert_eq!(engine.discovery.modules.len(), 1);
-    *engine.discovery.modules[0]
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    *engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch")
@@ -587,7 +587,7 @@ fn prearm_scope_identity_refusal_ends_scope_uncertain() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");
@@ -640,7 +640,7 @@ fn prearm_link_gaps_refuse_idle() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");
@@ -710,7 +710,7 @@ fn prearm_object_change_detected_after_stop_never_exceeds_first_stop() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");
@@ -795,7 +795,7 @@ fn prearm_unknown_first_stop_keeps_end_unknown_after_object_change() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");
@@ -844,7 +844,7 @@ fn prearm_unknown_first_stop_healthy_watch_ends_unknown() {
         false,
         None,
     );
-    let watch = engine.discovery.modules[0]
+    let watch = engine.publish.discovery.modules[0]
         .watch
         .as_ref()
         .expect("finish renders every watch");

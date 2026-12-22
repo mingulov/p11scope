@@ -56,7 +56,12 @@ pub(in crate::discovery::engine) fn remove_stale_views(
     discovered: &mut Engine,
     stale: &[ProcessViewId],
 ) -> Result<usize> {
-    let accepted: BTreeSet<_> = discovered.views.iter().map(ProcessView::id).collect();
+    let accepted: BTreeSet<_> = discovered
+        .view_table
+        .views
+        .iter()
+        .map(ProcessView::id)
+        .collect();
     let stale: BTreeSet<_> = stale
         .iter()
         .copied()
@@ -64,15 +69,18 @@ pub(in crate::discovery::engine) fn remove_stale_views(
         .collect();
     discovered.close_cgroup_admissions_at_removal(&stale);
     discovered.settle_leader_exits_at_removal(stale.iter().copied());
-    let before = discovered.views.len();
-    discovered.views.retain(|view| !stale.contains(&view.id()));
-    let removed = before - discovered.views.len();
+    let before = discovered.view_table.views.len();
+    discovered
+        .view_table
+        .views
+        .retain(|view| !stale.contains(&view.id()));
+    let removed = before - discovered.view_table.views.len();
     if removed == 0 {
         bail!("lifecycle check did not identify an accepted process view");
     }
     for view in stale {
         discovered.release_view_id(view);
-        discovered.scan_inputs.remove(&view);
+        discovered.view_table.scan_inputs.remove(&view);
         let skipped = Skipped {
             subject: "process view".into(),
             reason: STALE_VIEW_REASON.into(),
@@ -90,7 +98,7 @@ pub(in crate::discovery::engine) fn remove_stale_views(
     // capture starts, and live accumulation starts fresh. Merged first so
     // the report keeps their counts beside the initial breakdown.
     if crate::run::capture_diagnostics_on() {
-        discovered.counters.noise.report();
+        discovered.publish.counters.noise.report();
     }
     flush_rebuilt_noise_to_totals(discovered);
     Ok(removed)

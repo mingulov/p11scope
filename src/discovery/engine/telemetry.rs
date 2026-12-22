@@ -18,10 +18,10 @@ impl Engine {
         view: ProcessViewId,
         pid: Option<u32>,
     ) {
-        let ordinal = self.view_log.len() + 1;
+        let ordinal = self.view_table.view_log.len() + 1;
         let owner = self.view_log_owner(view);
         let armed = self.view_log_armed(view);
-        self.view_log.push(ViewLogEntry {
+        self.view_table.view_log.push(ViewLogEntry {
             ordinal,
             kind,
             view,
@@ -37,8 +37,8 @@ impl Engine {
         pid: Option<u32>,
         kind: ArmOutcomeKind,
     ) {
-        let ordinal = self.arm_outcomes.len() + 1;
-        self.arm_outcomes.push(ArmOutcomeRecord {
+        let ordinal = self.apply_knobs.arm_outcomes.len() + 1;
+        self.apply_knobs.arm_outcomes.push(ArmOutcomeRecord {
             ordinal,
             view,
             pid,
@@ -48,7 +48,7 @@ impl Engine {
 
     /// The filed object skips, for cross-module tests pinning named gaps.
     pub(crate) fn object_skips_for_test(&self) -> &[crate::discovery::scan::Skipped] {
-        &self.counters.object_skips
+        &self.publish.counters.object_skips
     }
 
     /// Charges the capture budget from cross-module tests: work charges

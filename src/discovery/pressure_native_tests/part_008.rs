@@ -42,9 +42,9 @@ fn suffix_head_view_pins_service_without_tracking() {
     assert!(head_loader_ids(&engine, head_pid).is_empty());
     let view_owned = ProcessViewId(0);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -69,7 +69,7 @@ fn suffix_head_view_pins_service_without_tracking() {
     assert_eq!(start.views.len(), 1);
     let view_head = ProcessViewId(1);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
     assert_eq!(head_view_ids(&engine, head_pid), vec![view_head]);
     let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
@@ -85,7 +85,7 @@ fn suffix_head_view_pins_service_without_tracking() {
     // request must carry it. At-capacity requests still fail
     // (dedicated latch tests below).
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -201,12 +201,12 @@ fn suffix_head_request_at_capacity_fails() {
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let spawn_views = |engine: &mut Engine| {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-        engine.view_ids.next_view_id = 2;
+        engine.view_table.next_view_id = 2;
     };
     // Phase A (bound pin): 256 owned fillers admit; the head waiter
     // finds no relief victim and refuses, filing the deferral row.
@@ -248,7 +248,7 @@ fn suffix_head_request_at_capacity_fails() {
     let mut engine = Engine::empty();
     spawn_views(&mut engine);
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -289,7 +289,7 @@ fn suffix_head_request_at_capacity_fails() {
     let mut engine = Engine::empty();
     spawn_views(&mut engine);
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -315,7 +315,7 @@ fn suffix_head_request_at_capacity_fails() {
     let mut engine = Engine::empty();
     spawn_views(&mut engine);
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -374,15 +374,15 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     // The deferral row, as filed live at dispatch.
     engine
-        .counters
+        .publish.counters
         .object_skips
         .push(crate::discovery::scan::Skipped {
             subject: "live discovery refresh".to_string(),
@@ -500,13 +500,13 @@ fn suffix_head_request_without_service_or_row_fails() {
     // only the rows (the latch never sees a removal).
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 233, false, 5_000_000);
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     assert!(
@@ -519,7 +519,7 @@ fn suffix_head_request_without_service_or_row_fails() {
     assert_eq!(out.latch_violation, None);
     latch = out.latch;
     // Queued without the row: verdict RED, latch clean.
-    engine.counters.object_skips.clear();
+    engine.publish.counters.object_skips.clear();
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
     assert_eq!(
@@ -528,8 +528,8 @@ fn suffix_head_request_without_service_or_row_fails() {
     );
     assert_eq!(out.latch_violation, None);
     // Queued with a duplicated row: same verdict failure.
-    engine.counters.object_skips.push(row());
-    engine.counters.object_skips.push(row());
+    engine.publish.counters.object_skips.push(row());
+    engine.publish.counters.object_skips.push(row());
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
     assert_eq!(
@@ -542,13 +542,13 @@ fn suffix_head_request_without_service_or_row_fails() {
     // a completion record is never service. Fresh engine.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 233, false, 5_000_000);
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     assert!(
@@ -570,7 +570,7 @@ fn suffix_head_request_without_service_or_row_fails() {
     );
     // Drained with the row vanished: both layers fail, each with its
     // own reason (silent removal + lost accounting).
-    engine.counters.object_skips.clear();
+    engine.publish.counters.object_skips.clear();
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
     assert_eq!(
@@ -615,9 +615,9 @@ fn refresh_ledger_records_every_queue_event() {
     let head_pid = head_peer.child.id();
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
-    engine.view_ids.next_view_id = 1;
+    engine.view_table.next_view_id = 1;
     // Admission records pid, serial and intake occupancy.
     assert!(engine.request_refresh_consumed(head_pid, Some(1_000)));
     let entry = engine.refresh_queue.refresh_ledger()[0].clone();
@@ -790,10 +790,10 @@ fn gap_quantum_post_covers_gap_service() {
     // Admission in the gap latches with its lineage.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 100, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
     assert!(engine.request_refresh_consumed(head_pid, Some(2_000_000)));
@@ -811,10 +811,10 @@ fn gap_quantum_post_covers_gap_service() {
     // Silent removal in the gap fails even with the row present.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 100, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
     assert!(engine.request_refresh_consumed(head_pid, Some(2_000_000)));
@@ -833,9 +833,9 @@ fn gap_quantum_post_covers_gap_service() {
     // Row loss in the gap fails with the row reason.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
     let out = gap_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted);
@@ -849,10 +849,10 @@ fn gap_quantum_post_covers_gap_service() {
     // so the exemption never applies here.
     let mut engine = Engine::empty();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_ids.next_view_id = 2;
-    engine.counters.object_skips.push(row());
+    engine.view_table.next_view_id = 2;
+    engine.publish.counters.object_skips.push(row());
     fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
     let floor = engine.refresh_queue.refresh_ledger().len();
     assert!(

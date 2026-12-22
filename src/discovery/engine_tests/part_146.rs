@@ -12,18 +12,18 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.view_ids.next_view_id = 100;
-    engine.plan = plan::build_from_reconciled_modules(&bound);
-    engine.pinned = pins;
-    engine.modules = bound;
+    engine.inputs.scope = Scope::System;
+    engine.view_table.next_view_id = 100;
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     for view in [MO_VIEW_R, MO_VIEW_B] {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
     }
     let view_r = ProcessViewId(MO_VIEW_R);
@@ -33,13 +33,13 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     let carried = engine
         .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = carried.plan;
-    engine.pinned = carried.pinned;
-    engine.modules = carried.modules;
-    engine.views.retain(|view| view.id() != view_r);
+    engine.publish.plan = carried.plan;
+    engine.publish.pinned = carried.pinned;
+    engine.publish.modules = carried.modules;
+    engine.view_table.views.retain(|view| view.id() != view_r);
     engine.release_view_id(view_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object_r
         }),
         "the sole carrier rides under the pending mark"
@@ -114,26 +114,26 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.inputs.scope = Scope::System;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         assert!(
             engine
-                .plan
+                .publish.plan
                 .slots
                 .iter()
-                .any(|slot| engine.plan.is_active(slot.index) && slot.object == parts.object),
+                .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == parts.object),
             "the fixture starts attached"
         );
         (engine, parts.object)
@@ -149,13 +149,13 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = exited.plan;
-        engine.pinned = exited.pinned;
-        engine.modules = exited.modules;
-        engine.views.retain(|view| view.id() != view_r);
+        engine.publish.plan = exited.plan;
+        engine.publish.pinned = exited.pinned;
+        engine.publish.modules = exited.modules;
+        engine.view_table.views.retain(|view| view.id() != view_r);
         engine.release_view_id(view_r);
         assert!(
-            engine.modules.iter().any(|module| {
+            engine.publish.modules.iter().any(|module| {
                 module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
             }),
             "the exit tick carries R's row (pending={pending})"
@@ -199,9 +199,9 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         // mirrors the coverage proof) and still keeps the carrier. The
         // full-rebuild kill switch proves the path: armed, it fails a
         // full rebuild while the cached path succeeds.
-        engine.plan = next.plan;
-        engine.pinned = next.pinned;
-        engine.modules = next.modules;
+        engine.publish.plan = next.plan;
+        engine.publish.pinned = next.pinned;
+        engine.publish.modules = next.modules;
         engine.publish.plan_rebuild_stable = true;
         engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
         engine.set_disable_empty_tick_fast_path_for_test(true);
@@ -233,7 +233,7 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     let key = overlay_key(779);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
@@ -251,12 +251,12 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
@@ -265,13 +265,13 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier commits under the pending mark"
@@ -280,11 +280,11 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     // unscanned member may still map the file outside the admitted set.
     engine.turnover.max_scan_pids = 4;
     engine.newcomer.newcomer_first_seen.remove(&424243);
-    while engine.views.len() < engine.turnover.max_scan_pids {
+    while engine.view_table.views.len() < engine.turnover.max_scan_pids {
         let id = engine.allocate_view_id_for_newcomer(me).unwrap();
-        engine.views.push(ProcessView::open(id, me).unwrap());
+        engine.view_table.views.push(ProcessView::open(id, me).unwrap());
     }
-    assert_eq!(engine.views.len(), 4, "views sit at capacity");
+    assert_eq!(engine.view_table.views.len(), 4, "views sit at capacity");
     assert!(
         engine.newcomer.newcomer_first_seen.is_empty(),
         "no timing mark remains"
@@ -315,7 +315,7 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     );
     // Control: draining one slot re-proves absence and the carrier drops.
     engine.set_disable_empty_tick_fast_path_for_test(false);
-    let dropped_id = engine.views.pop().expect("one view drains").id();
+    let dropped_id = engine.view_table.views.pop().expect("one view drains").id();
     engine.release_view_id(dropped_id);
     engine.publish.plan_rebuild_stable = true;
     let freed = engine
@@ -342,18 +342,18 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.inputs.scope = Scope::System;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         (engine, parts.object)
@@ -368,13 +368,13 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = exited.plan;
-        engine.pinned = exited.pinned;
-        engine.modules = exited.modules;
-        engine.views.retain(|view| view.id() != view_r);
+        engine.publish.plan = exited.plan;
+        engine.publish.pinned = exited.pinned;
+        engine.publish.modules = exited.modules;
+        engine.view_table.views.retain(|view| view.id() != view_r);
         engine.release_view_id(view_r);
         assert!(
-            engine.modules.iter().any(|module| {
+            engine.publish.modules.iter().any(|module| {
                 module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
             }),
             "the exit tick carries R's row (pending={pending})"
@@ -415,19 +415,19 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         engine.turnover.max_scan_pids = 2;
-        engine.view_ids.next_view_id = 100;
-        engine.plan = plan::build_from_reconciled_modules(&bound);
-        engine.pinned = pins;
-        engine.modules = bound;
+        engine.view_table.next_view_id = 100;
+        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+        engine.publish.pinned = pins;
+        engine.publish.modules = bound;
         engine
-            .capture_facts
-            .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+            .publish.capture_facts
+            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
             .unwrap();
         for view in [MO_VIEW_R, MO_VIEW_L] {
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(view), std::process::id()).unwrap());
         }
         engine
@@ -436,7 +436,7 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
     // numeric holder), so one free slot is held.
     let mut held = setup();
     let view_r = ProcessViewId(MO_VIEW_R);
-    held.views.retain(|view| view.id() != view_r);
+    held.view_table.views.retain(|view| view.id() != view_r);
     held.release_view_id(view_r);
     assert_eq!(
         held.held_view_id_count(),
@@ -448,7 +448,7 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
     // production apply so the commit-boundary refresh is pinned too —
     // no explicit refresh call here.
     let mut free = setup();
-    free.views.retain(|view| view.id() != view_r);
+    free.view_table.views.retain(|view| view.id() != view_r);
     free.release_view_id(view_r);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let rebuilt = free
@@ -528,15 +528,15 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
     }
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     // First apply paces at exactly one stride: 32 stage, 32 refuse at the
     // file cap, and the 65th defers (no file operation yet).
@@ -615,41 +615,41 @@ fn carried_fix1_quiet_tick_retires_proven_unmapped_carrier() {
             &empty,
         )
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_r, me).unwrap());
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
     let object = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index) && slot.object == object),
+            .any(|slot| engine.publish.plan.is_active(slot.index) && slot.object == object),
         "the fixture starts attached"
     );
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = removed.plan;
-    engine.pinned = removed.pinned;
-    engine.modules = removed.modules;
-    engine.views.retain(|view| view.id() != id_r);
+    engine.publish.plan = removed.plan;
+    engine.publish.pinned = removed.pinned;
+    engine.publish.modules = removed.modules;
+    engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
     assert!(
-        engine.modules.iter().any(|module| {
+        engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
         }),
         "the carrier rides its exit tick"
     );
     // One rowless live view keeps the scope non-empty; nothing else moves.
     let id_p = engine.allocate_view_id_for_newcomer(p1).unwrap();
-    engine.views.push(ProcessView::open(id_p, p1).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_p, p1).unwrap());
     assert!(
         engine.newcomer.newcomer_first_seen.is_empty(),
         "no newcomer waits: the carrier is proven unmapped"
@@ -660,16 +660,16 @@ fn carried_fix1_quiet_tick_retires_proven_unmapped_carrier() {
         "the idle pass schedules the carrier retirement work"
     );
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the genuinely idle pass retires the proven-unmapped carrier"
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| slot.object == object)
-            .all(|slot| !engine.plan.is_active(slot.index)),
+            .all(|slot| !engine.publish.plan.is_active(slot.index)),
         "the retired carrier's slots detach"
     );
 }
@@ -690,15 +690,15 @@ fn carried_fix1_exited_prover_stages_unknown_loader_as_transient() {
     let (object, key) = (pin.id, pin.key);
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 8;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 8;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let proofs = vec![OwnedLearnProof {
         view: Engine::CARRIED_VIEW_ID,
@@ -773,15 +773,15 @@ fn carried_fix1_owned_learn_never_restats_learned_carriers() {
         .collect();
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert_eq!(

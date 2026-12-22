@@ -17,12 +17,12 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     let peer_view2 = ProcessView::open(ProcessViewId(2), pid2).unwrap();
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&pids);
     let mut engine = Engine::empty();
-    engine.scope = cgroup_engine.scope;
-    engine.view_ids.next_view_id = 3;
-    engine.module_hints = vec![library.clone(), library.clone(), library];
-    engine.views.push(view);
-    engine.views.push(peer_view1);
-    engine.views.push(peer_view2);
+    engine.inputs.scope = cgroup_engine.inputs.scope;
+    engine.view_table.next_view_id = 3;
+    engine.inputs.module_hints = vec![library.clone(), library.clone(), library];
+    engine.view_table.views.push(view);
+    engine.view_table.views.push(peer_view1);
+    engine.view_table.views.push(peer_view2);
     engine.seed_initial_cgroup_views();
     let mut session = ScriptedSession::default();
     session.dynamic_attach_reports_added = true;
@@ -34,12 +34,12 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     assert!(
         outcome.required_complete,
         "the setup tick must complete: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    assert_eq!(engine.views.len(), 3, "three workers are retained");
+    assert_eq!(engine.view_table.views.len(), 3, "three workers are retained");
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .modules
             .iter()
             .filter(|module| module.path.ends_with("tabled-provider.so"))
@@ -48,16 +48,16 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         "one shared file proves once, not once per worker"
     );
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "the proven file offers slots to count on"
     );
     assert_eq!(
-        engine.plan.slots[0].index, 0,
+        engine.publish.plan.slots[0].index, 0,
         "scripted calls target the first slot"
     );
 
     // Calls by the two live workers count through the real reducer.
-    let mut state = semantics::State::new(&engine.plan);
+    let mut state = semantics::State::new(&engine.publish.plan);
     for pid in [pids[0], pids[1]] {
         let call = || p11scope_ebpf_common::Event {
             event_type: p11scope_ebpf_common::event_type::CALL,
@@ -91,7 +91,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     );
     // The worker that exits before its deferred scan leaves a named gap.
     // The setup tick already armed every worker's loader (twin route).
-    for view in engine.views.iter() {
+    for view in engine.view_table.views.iter() {
         assert_eq!(
             engine.loader_registry.ids_for_view(view.id()).len(),
             1,
@@ -100,7 +100,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     }
     session.counters.loader_hits = 1;
     let view3 = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pids[2])
         .expect("exiting worker admitted")
@@ -116,7 +116,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     let mut record = loader_record_for(context, pids[2]);
     record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
     record.hook_ts_ns = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == view3)
         .unwrap()
@@ -159,7 +159,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         "the dead worker's scan settles instead of retrying"
     );
     assert!(
-        engine.views.iter().any(|view| view.id() == view3),
+        engine.view_table.views.iter().any(|view| view.id() == view3),
         "the miss keeps its view (no retirement cascade)"
     );
     assert_eq!(
@@ -172,7 +172,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         exit_before + 1,
         "the miss names the exit (exit-only)"
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
     }));
@@ -225,7 +225,7 @@ fn retained_views_survive_ordinary_rotation_passes() {
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let initial: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let initial: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         (1..=2).contains(&initial.len()),
         "identical members share representatives: {}",
@@ -233,7 +233,7 @@ fn retained_views_survive_ordinary_rotation_passes() {
     );
 
     refresh_inventory_once(&mut engine);
-    let after_first: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let after_first: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         initial.iter().all(|pid| after_first.contains(pid)),
         "rotation displaces nothing: {initial:?} -> {after_first:?}"
@@ -251,7 +251,7 @@ fn retained_views_survive_ordinary_rotation_passes() {
     }
     // The deferral gap is exact and categorical: counts only, no pids.
     let deferred = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.reason.contains("periodic reconciliation sweep"));
@@ -261,17 +261,17 @@ fn retained_views_survive_ordinary_rotation_passes() {
             "5 processes in scope; live discovery deferred 3 unscanned processes to the periodic reconciliation sweep (limit 2)"
         ),
         "deferral gap names exact counts: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // Cadence 2: pass 2 reconciles and may rotate for unscanned pids;
     // pass 3 is the next ordinary pass. Rotation behavior itself is
     // pinned by the rarity and cursor tests; here only the cap fill is.
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2, "the reconcile keeps the cap full");
-    let after_reconcile: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    assert_eq!(engine.view_table.views.len(), 2, "the reconcile keeps the cap full");
+    let after_reconcile: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     refresh_inventory_once(&mut engine);
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         after_reconcile.iter().all(|pid| kept.contains(pid)),
         "later ordinary passes displace nothing: {after_reconcile:?} -> {kept:?}"
@@ -364,7 +364,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     for _ in 0..50 {
         let candidate =
             Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
-        let view_pids: Vec<u32> = candidate.views.iter().map(|view| view.pid()).collect();
+        let view_pids: Vec<u32> = candidate.view_table.views.iter().map(|view| view.pid()).collect();
         let agrees = view_pids.as_slice() == [pids[0]];
         agreed = Some(candidate);
         if agrees {
@@ -375,7 +375,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     let mut engine = agreed.unwrap();
     assert_eq!(
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .collect::<Vec<_>>(),
@@ -398,8 +398,8 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     refresh_inventory_once(&mut engine);
     let pass1 = engine.budget.attempted_io_bytes() - before;
     assert!(pass1 > 0, "the rotation admission deep-scans its one view");
-    assert_eq!(engine.views.len(), 2);
-    let mut pass1_views: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    assert_eq!(engine.view_table.views.len(), 2);
+    let mut pass1_views: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     pass1_views.sort_unstable();
     assert_eq!(pass1_views, pids[..2]);
 
@@ -414,7 +414,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     assert!(pass4 > 0, "the reconcile slice reads maps, never cached");
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pids[4]));
     let rarity = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.reason.contains("live discovery selected"));
@@ -424,13 +424,13 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
             "5 processes in scope; live discovery selected 1 new candidate for deep scanning by provider rarity (limit 2)"
         ),
         "reconcile keeps rarity admission: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Package C: the three unknowns share one provider group and exceed the
     // two slots, so the grouped path takes the group representative (lowest
     // pid) and rotation evicts the lowest retained pid for it. Both evidence
     // records are categorical counts.
-    let mut pass2_views: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut pass2_views: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     pass2_views.sort_unstable();
     assert_eq!(
         pass2_views,
@@ -438,21 +438,21 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         "pass 2 rotates the lowest retained pid out for the group representative"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery rotation"
                 && skip.reason
                     == "exploratory rotation evicted 1 provider-free process view to reach unscanned processes (limit 2)"
         }),
         "rotation publishes its exact evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery rotation"
                 && skip.reason == "1 unscanned process is cooling down after exploratory rotation"
         }),
         "the cooldown publishes its exact evidence: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The surviving retained exploratory view was covered too, so it polls
     // same-tick (a rescan, not a displacement — the view set above proves it).
@@ -465,21 +465,21 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("for polling rescan")),
         "queuing the poll publishes no skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "a fruitless poll finds no provider to publish: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // Pass 3 is ordinary again: it charges nothing and displaces
@@ -492,7 +492,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         0,
         "ordinary pass 3 charges nothing"
     );
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     assert_eq!(kept, pass2_views, "ordinary pass 3 displaces nothing");
     let before = engine.budget.attempted_io_bytes();
@@ -504,7 +504,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     // The second sweep admits forward: the cooled-out evictee sits out, so
     // the remaining two unknowns fit the two slots exactly (identity, not
     // grouping) and both rotate in — neither is the just-evicted lowest pid.
-    let mut pass4b_views: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut pass4b_views: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     pass4b_views.sort_unstable();
     assert_eq!(
         pass4b_views,
@@ -571,7 +571,7 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let initial: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let initial: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(
         initial,
         vec![pids[0]],
@@ -583,7 +583,7 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     // passes 2, 4 and 6. Slice, cursor and rotation pins are unchanged.
     refresh_inventory_once(&mut engine);
     // The cap is full with the two lowest pids after the ordinary passes.
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     assert_eq!(kept, pids[..2]);
 
@@ -591,22 +591,22 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pids[1]));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "reconciliation sweep covered 2 of 5 observed processes and revalidated 2 retained generations; 3 deferred to the next sweep"
         }),
         "first slice gap is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Nothing unknown in the slice, so nothing rotates — but both covered
     // retained exploratory views are queued for a polling rescan, since
     // unarmed views otherwise never re-examine their process.
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     assert_eq!(kept, pids[..2]);
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("evicted")),
@@ -620,21 +620,21 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     // queuing is not a loss and there is no gained provider either (F1).
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| !skip.reason.contains("for polling rescan")),
         "queuing the polls publishes no skip: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .all(|skip| { skip.reason != POLLED_PROVIDER_LOSS }),
         "fruitless polls find no provider to publish: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 
     // Pass 4: next slice covers the following two pids, neither retained.
@@ -642,16 +642,16 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pids[3]));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "reconciliation sweep covered 2 of 5 observed processes and revalidated 0 retained generations; 3 deferred to the next sweep"
         }),
         "second slice gap is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The two unknowns fit the two slots exactly (identity, not grouping),
     // so both rotate in and both lowest retained pids rotate out.
-    let mut kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
     assert_eq!(
         kept,
@@ -665,12 +665,12 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pids[0]));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "reconciliation sweep covered 2 of 5 observed processes and revalidated 0 retained generations; 3 deferred to the next sweep"
         }),
         "wrapped slice gap is exact: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     for child in &mut children {
         child.reap().unwrap();
@@ -753,12 +753,12 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
     // Fill the cap through ordinary rotation; the bound only guards the
     // harness (each tick admits into every free slot).
     for _ in 0..20 {
-        if engine.views.len() >= 4 {
+        if engine.view_table.views.len() >= 4 {
             break;
         }
         refresh_inventory_once(&mut engine);
     }
-    assert_eq!(engine.views.len(), 4, "rotation fills the 4-view cap");
+    assert_eq!(engine.view_table.views.len(), 4, "rotation fills the 4-view cap");
     // The waiter is the highest viewless pid: rotation admits lowest-first,
     // so it is still out, and the cursor park below puts the next slice
     // furthest from it.
@@ -766,7 +766,7 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
         .iter()
         .copied()
         .rev()
-        .find(|pid| !engine.views.iter().any(|view| view.pid() == *pid))
+        .find(|pid| !engine.view_table.views.iter().any(|view| view.pid() == *pid))
         .expect("a viewless pid remains over a 4-view cap");
     assert!(engine.request_refresh(waiter, None), "the waiter queues");
     engine.scheduler.advance_cursor(waiter);
@@ -783,7 +783,7 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
         "exactly one sweep ran"
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == waiter),
+        engine.view_table.views.iter().any(|view| view.pid() == waiter),
         "the out-of-slice waiter settles within one sweep"
     );
     for child in &mut children.0 {

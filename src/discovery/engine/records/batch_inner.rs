@@ -17,7 +17,7 @@ impl Engine {
         deadline: Option<u64>,
     ) -> Result<DiscoveryBatchOutcome> {
         self.note_graph_inputs_mutated();
-        self.continuity_deferred = false;
+        self.intake.continuity_deferred = false;
         // A new pass restores the refresh relief sweep.
         self.refresh_queue.begin_pass();
         // Renew the capture work interval at this batch boundary
@@ -59,13 +59,13 @@ impl Engine {
         // tick's spent budget and file false loud gaps on busy hosts.
         self.begin_teardown_pass();
         self.charge_discovery_drain(records.len(), malformed);
-        let held = if self.pause_owned_batch {
+        let held = if self.owned_run.pause_owned_batch {
             records.iter().map(held_record_key).collect()
         } else {
             BTreeSet::new()
         };
         self.frame.hold_records(held);
-        let mut queued = std::mem::take(&mut self.pending_discovery_records);
+        let mut queued = std::mem::take(&mut self.intake.pending_discovery_records);
         queued.extend(records.into_iter().map(|record| QueuedDiscoveryRecord {
             record,
             terminal_owner: None,
@@ -76,7 +76,7 @@ impl Engine {
         let queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session)) {
             Ok(records) => records,
             Err((error, records)) => {
-                self.pending_discovery_records = records;
+                self.intake.pending_discovery_records = records;
                 if terminal_dispatch {
                     let mut no_additions = false;
                     let mut terminal_closure = PauseClosure::new(false);
@@ -89,7 +89,7 @@ impl Engine {
             }
         };
         if self.poll_global_retirement_barrier(session).is_some() {
-            self.pending_discovery_records = queued;
+            self.intake.pending_discovery_records = queued;
             self.frame.release_held_records();
             self.publish_batch_tail(false)?;
             return Ok(DiscoveryBatchOutcome {
@@ -126,7 +126,8 @@ impl Engine {
         let fallback_due = self.loader.due_scans();
         let loader_arm_due = self.loader.due_arm_scans();
         let mut records = queued;
-        let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
+        let retained_pids: BTreeSet<_> =
+            self.view_table.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
         // hg#2: seed the full in-hand vec before the extraction below
@@ -167,7 +168,7 @@ impl Engine {
         )?;
         records.extend(deferred_exits);
         if self.retire.barrier_pending() {
-            self.pending_discovery_records.append(&mut records);
+            self.intake.pending_discovery_records.append(&mut records);
             self.publish_batch_tail(changed)?;
             return Ok(DiscoveryBatchOutcome {
                 changed,
@@ -210,8 +211,8 @@ impl Engine {
         }
         if self.frame.is_live()
             && !terminal_dispatch
-            && !self.pause_owned_batch
-            && matches!(self.scope, Scope::Pid(_))
+            && !self.owned_run.pause_owned_batch
+            && matches!(self.inputs.scope, Scope::Pid(_))
         {
             let catchup = self.service_loader_arm_scans(
                 loader_arm_due,
@@ -239,7 +240,7 @@ impl Engine {
         // order for the next frame.
         let live_frame = self.frame.is_live()
             && !terminal_dispatch
-            && !self.pause_owned_batch
+            && !self.owned_run.pause_owned_batch
             && !self.graph.finishing();
         let tick_blocked = self.frame.is_deferred() || self.pressure.head_parked();
         let starved = live_frame && self.frame.is_starved();

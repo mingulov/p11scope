@@ -42,7 +42,7 @@ impl Engine {
                     };
                     match graph.rebind.reclaim_installed(
                         &mut graph.pins,
-                        &self.pinned,
+                        &self.publish.pinned,
                         handoff,
                         reserve,
                         GRAPH_STRIDE,
@@ -81,7 +81,7 @@ impl Engine {
                         }
                     };
                     match graph.pins.reclaim_installed(
-                        &self.pinned,
+                        &self.publish.pinned,
                         selection,
                         handoff,
                         reserve,

@@ -137,10 +137,10 @@
     }
     pub(crate) fn fixture() -> (Engine, Io) {
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         engine.frame.frame_work_budget_ns = 100_000_000;
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
         let proof = ProofSession::test_session();
         proof.test_set_time(6);
@@ -175,20 +175,20 @@
     }
     pub(crate) fn os_pid_fixture(pid: u32) -> (Engine, Io, crate::process::ViewAdmission) {
         let (mut engine, mut io) = fixture();
-        engine.scope = Scope::Pid(pid);
-        engine.views.clear();
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.views.clear();
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
-        io.proof = ProofSession::test_scope(&engine.scope, true);
+        io.proof = ProofSession::test_scope(&engine.inputs.scope, true);
         io.proof.test_set_time(6);
         io.sample_os = true;
-        let admission = engine.views[0].view_admission();
+        let admission = engine.view_table.views[0].view_admission();
         (engine, io, admission)
     }
     pub(crate) fn retains_view(engine: &Engine, admission: &crate::process::ViewAdmission) -> bool {
         engine
-            .views
+            .view_table.views
             .first()
             .is_some_and(|view| admission.same_allocation(&view.view_admission()))
     }
@@ -291,7 +291,7 @@
         seed(&mut engine, &mut io);
         let mut accepted = verify(&mut engine, &mut io);
         assert_eq!(accepted.len(), 1);
-        engine.views.clear();
+        engine.view_table.views.clear();
         assert!(service(&mut engine, &mut io).is_empty());
         (io.proof.clone(), accepted.pop().unwrap())
     }
@@ -326,9 +326,9 @@
                 .unwrap(),
         );
         let (mut engine, mut io) = fixture();
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), child.0.id()).unwrap());
         seed(&mut engine, &mut io);
         assert_eq!(calls_pid(&io, child.0.id(), 20, 11, 0), 1);
@@ -339,7 +339,7 @@
         assert_eq!(accepted.len(), 1);
         child.0.kill().unwrap();
         child.0.wait().unwrap();
-        engine.views.clear();
+        engine.view_table.views.clear();
         assert!(service(&mut engine, &mut io).is_empty());
         (io.proof.clone(), accepted.pop().unwrap())
     }
@@ -359,7 +359,7 @@
         empty(&io);
         let mut accepted = service(&mut engine, &mut io);
         assert_eq!(accepted.len(), 1);
-        engine.views.clear();
+        engine.view_table.views.clear();
         assert!(service(&mut engine, &mut io).is_empty());
         (io.proof.clone(), first, accepted.pop().unwrap())
     }
@@ -383,7 +383,7 @@
         empty(&io);
         let mut accepted = service(&mut engine, &mut io);
         assert_eq!(accepted.len(), 1);
-        engine.views.clear();
+        engine.view_table.views.clear();
         assert!(service(&mut engine, &mut io).is_empty());
         (io.proof.clone(), first, accepted.pop().unwrap())
     }
@@ -437,7 +437,7 @@
         let (mut engine, context) = Engine::retiring_loader_context(std::process::id());
         engine.frame.frame_work_budget_ns = 100_000_000;
         seed(&mut engine, &mut io);
-        engine.owned_initial_exec = Some(OwnedInitialExec {
+        engine.owned_run.owned_initial_exec = Some(OwnedInitialExec {
             view: ProcessViewId(0),
             context,
             revalidated: true,
@@ -459,8 +459,8 @@
     fn detailed_proof_view_id_reuse_cannot_borrow_successor() {
         let (mut engine, mut io) = fixture();
         seed(&mut engine, &mut io);
-        let id = engine.views[0].id();
-        engine.views[0] = ProcessView::open(id, std::process::id()).unwrap();
+        let id = engine.view_table.views[0].id();
+        engine.view_table.views[0] = ProcessView::open(id, std::process::id()).unwrap();
         assert!(verify(&mut engine, &mut io).is_empty());
         assert_eq!(
             io.cookie_reads.get(),
@@ -472,7 +472,7 @@
     fn detailed_proof_view_removal_cancels_pending() {
         let (mut engine, mut io) = fixture();
         seed(&mut engine, &mut io);
-        engine.views.clear();
+        engine.view_table.views.clear();
         service(&mut engine, &mut io);
         assert!(engine.trace.trace_seeds.is_empty());
         assert_eq!(io.proof.usage(), (0, 0));
@@ -532,7 +532,7 @@
         assert_eq!(accepted.len(), 1);
         assert!(io.proof.usage().0 >= 1);
         assert!(io.proof.usage().1 >= 14);
-        engine.views.clear();
+        engine.view_table.views.clear();
         service(&mut engine, &mut io);
         assert_eq!(io.proof.usage(), (1, 14));
         drop(accepted);
@@ -622,7 +622,7 @@
             let guard =
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
             children.0.push(guard);
         }
@@ -802,7 +802,7 @@
             std::process::Command::new("/bin/sleep").arg("600"),
         )]);
         let view = ProcessView::open(ProcessViewId(1), children.0[0].pid()).unwrap();
-        engine.views.insert(0, view);
+        engine.view_table.views.insert(0, view);
         io.proof = ProofSession::test_scope(&Scope::Pid(std::process::id()), true);
         io.proof.test_set_time(6);
         assert!(service(&mut engine, &mut io).is_empty());
@@ -829,12 +829,12 @@
         let (mut engine, mut io) = fixture();
         seed(&mut engine, &mut io);
         let accepted = verify(&mut engine, &mut io);
-        engine.views.clear();
+        engine.view_table.views.clear();
         service(&mut engine, &mut io);
         assert_eq!(io.proof.usage(), (1, 14));
         let held: Vec<_> = (0..16383).map(|_| io.proof.reserve(0).unwrap()).collect();
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
         let before = io.health_reads.get();
         assert!(service(&mut engine, &mut io).is_empty());

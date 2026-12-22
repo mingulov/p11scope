@@ -19,10 +19,10 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
     let peer_position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == ProcessViewId(1))
         .expect("peer view index");
@@ -55,21 +55,21 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
     ];
     // A pinned file under the fixture dir that is NEITHER view's loader.
     let target = engine
-        .pinned
+        .publish.pinned
         .sweep_match_keys()
         .values()
         .find_map(|id| {
             if loaders.contains(id) {
                 return None;
             }
-            let summary = engine.pinned.summary(*id)?;
+            let summary = engine.publish.pinned.summary(*id)?;
             PathBuf::from(summary.path)
                 .starts_with(fixture.dir.path())
                 .then(|| PathBuf::from(summary.path))
         })
         .expect("the fixture pins a rewritable non-loader file");
     assert_eq!(
-        engine.pinned.check_unchanged(),
+        engine.publish.pinned.check_unchanged(),
         Ok(true),
         "clean start: nothing changed yet"
     );
@@ -83,12 +83,12 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
         .write_all(b"fix5 sibling-change marker")
         .unwrap();
     assert_eq!(
-        engine.pinned.check_unchanged(),
+        engine.publish.pinned.check_unchanged(),
         Ok(false),
         "the old whole-set verdict would mismatch here"
     );
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -114,7 +114,7 @@ fn loader_authority_ignores_unrelated_pinned_object_change() {
 fn loader_arm_post_scan_stale_authority_discards_silently() {
     let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -132,8 +132,8 @@ fn loader_arm_post_scan_stale_authority_discards_silently() {
         }],
         ..DiscoveryCounters::default()
     });
-    let modules_before = engine.modules.len();
-    let ms_before = engine.counters.scan_ms;
+    let modules_before = engine.publish.modules.len();
+    let ms_before = engine.publish.counters.scan_ms;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let outcome = engine
@@ -161,20 +161,20 @@ fn loader_arm_post_scan_stale_authority_discards_silently() {
         "silent ordinary end"
     );
     assert_eq!(
-        engine.counters.scan_ms, ms_before,
+        engine.publish.counters.scan_ms, ms_before,
         "the superseded scan's telemetry drops"
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| { skip.reason == "stale marker row" }),
         "the superseded scan's rows drop: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         modules_before,
         "no candidate built from a superseded scan"
     );
@@ -204,7 +204,7 @@ fn loader_arm_prescan_authority_failure_after_proven_exit_is_silent() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.reason.contains("authority re-proof"))
@@ -230,7 +230,7 @@ fn loader_arm_catchup_candidate_failure_without_exit_proof_gaps() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -250,7 +250,7 @@ fn loader_arm_catchup_candidate_failure_without_exit_proof_gaps() {
 #[test]
 fn loader_scan_resource_failure_seals_counters_and_stays_fatal() {
     let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 7,
         object_skips: vec![Skipped {
@@ -280,20 +280,20 @@ fn loader_scan_resource_failure_seals_counters_and_stays_fatal() {
         "the typed fatal names its site: {error:#}"
     );
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(7),
         "sealed telemetry keeps the partial scan"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "settle fatal marker row" })
             .count(),
         1,
         "sealed rows keep the partial scan exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -307,10 +307,10 @@ fn change_unrelated_pinned_object(engine: &mut Engine) -> tempfile::TempDir {
     let path = dir.path().join("unrelated.so");
     std::fs::write(&path, b"unrelated pinned bytes").unwrap();
     let extra = overlay_real_scan_pin(&path, None, 1, OVERLAY_SHA);
-    let skips = engine.pinned.absorb(extra);
+    let skips = engine.publish.pinned.absorb(extra);
     assert!(skips.is_empty(), "the unrelated pin absorbs: {skips:?}");
     assert_eq!(
-        engine.pinned.check_unchanged(),
+        engine.publish.pinned.check_unchanged(),
         Ok(true),
         "clean start: nothing changed yet"
     );
@@ -321,7 +321,7 @@ fn change_unrelated_pinned_object(engine: &mut Engine) -> tempfile::TempDir {
         .write_all(b"changed")
         .unwrap();
     assert_eq!(
-        engine.pinned.check_unchanged(),
+        engine.publish.pinned.check_unchanged(),
         Ok(false),
         "the whole-set verdict would fail here"
     );
@@ -342,9 +342,9 @@ fn selection_candidate_route() -> (
 ) {
     let (fixture, engine, mut session, binding) = attached_selection_route();
     session.dynamic_attach_reports_added = true;
-    let provider = engine.pinned.summary(binding.object).unwrap().key;
+    let provider = engine.publish.pinned.summary(binding.object).unwrap().key;
     let mapping =
-        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
+        parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.view_table.views[0].pid())).unwrap())
             .unwrap()
             .into_iter()
             .find(|mapping| ObjectKey::of(mapping) == provider)
@@ -362,7 +362,7 @@ fn selection_candidate_route() -> (
     ));
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(engine.views[0].pid()) << 32;
+    record.pid_tgid = u64::from(engine.view_table.views[0].pid()) << 32;
     record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
     record.interface_index = DISCOVERY_VERSION_V3_0;
     record.name_class = DISCOVERY_NAME_EXACT_STANDARD;
@@ -400,13 +400,13 @@ fn selection_record_route_reaches_candidate_construction() {
     );
     assert!(
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .iter()
             .any(|tuple| { tuple.authority == SelectionAuthority::SelectionCountOnly }),
         "the authorized claim is recorded: {:?}",
-        engine.capture_facts.history.selections
+        engine.publish.capture_facts.history.selections
     );
 }
 
@@ -539,7 +539,7 @@ fn selection_dispatch_gaps_typed_per_process_failure() {
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| {
@@ -587,12 +587,12 @@ fn selection_dispatch_reraises_typed_fatal() {
                 "the outer error stays typed: {error:#}"
             );
             assert!(
-                !engine.counters.object_skips.iter().any(|skip| {
+                !engine.publish.counters.object_skips.iter().any(|skip| {
                     skip.reason
                         == "a structurally valid private record failed exact live resolution"
                 }),
                 "no record gap for a fatal: {:?}",
-                engine.counters.object_skips
+                engine.publish.counters.object_skips
             );
         }
         Ok(_) => panic!("a typed fatal aborts the dispatch"),
@@ -607,7 +607,7 @@ fn selection_dispatch_reraises_typed_fatal() {
 #[test]
 fn terminal_scan_fatal_seals_and_reraises_typed() {
     let (_fixture, mut engine, context, record, mut session) = armed_seed_route(1);
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 13,
         object_skips: vec![Skipped {
@@ -635,28 +635,28 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
         "the outer error stays typed: {error:#}"
     );
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(13),
         "sealed telemetry keeps the partial scan"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "terminal fatal marker row" })
             .count(),
         1,
         "sealed rows keep the partial scan exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "a structurally valid private terminal record failed exact live resolution"
         }),
         "no terminal record gap for a fatal: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.terminal.terminal_batch.as_ref().map(|batch| batch.len()),
@@ -674,13 +674,13 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
 fn loader_metadata_repin_failure_files_absorbed_rows() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let pid = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.id() == key.view)
         .expect("key view")
         .pid();
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
@@ -688,7 +688,7 @@ fn loader_metadata_repin_failure_files_absorbed_rows() {
         AuthorityOutcome::Proven(authority) => authority,
         other => panic!("the live fixture proves: {other:?}"),
     };
-    engine.modules.clear();
+    engine.publish.modules.clear();
     engine.loader.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
     engine.loader.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
         scan_ms: 17,
@@ -698,7 +698,7 @@ fn loader_metadata_repin_failure_files_absorbed_rows() {
         }],
         ..DiscoveryCounters::default()
     });
-    let ms_before = engine.counters.scan_ms;
+    let ms_before = engine.publish.counters.scan_ms;
     let mut additions = true;
     let mut pending_views = PendingViewRetirements::new();
     let error = engine
@@ -726,20 +726,20 @@ fn loader_metadata_repin_failure_files_absorbed_rows() {
         "the re-pin error stays a typed pin gap: {error:#}"
     );
     assert_eq!(
-        engine.counters.scan_ms,
+        engine.publish.counters.scan_ms,
         ms_before.saturating_add(17),
         "sealed telemetry keeps the partial scan"
     );
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| { skip.reason == "metadata repin marker row" })
             .count(),
         1,
         "sealed rows keep the partial scan exactly once: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -767,7 +767,7 @@ fn selection_record_ignores_unrelated_pinned_object_change() {
     );
     assert!(
         engine
-            .capture_facts
+            .publish.capture_facts
             .history
             .selections
             .iter()
@@ -795,7 +795,7 @@ fn selection_heap_publication_ignores_unrelated_pinned_object_change() {
     assert_eq!(outcome, DiscoveryRecordOutcome::applied(true, true));
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .flat_map(|module| &module.scanned.tables)
             .any(|table| table.address == 1 && table.live_return),

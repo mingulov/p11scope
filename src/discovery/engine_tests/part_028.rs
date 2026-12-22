@@ -159,9 +159,9 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
         "C_GetInterface".into(),
     ];
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(pid);
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     let candidate = engine
         .live_candidate(pins, vec![module], Vec::new())
         .unwrap();
@@ -206,7 +206,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     let loader_mapping = spec.mapping.as_ref().unwrap();
     let mut scan = loader_record_for(context, pid);
     scan.table_ptr = loader_mapping.start + (spec.hook.file_offset - loader_mapping.file_offset);
-    scan.hook_ts_ns = engine.views[0].admitted_ns();
+    scan.hook_ts_ns = engine.view_table.views[0].admitted_ns();
     engine.update_counter_snapshot(&session).unwrap();
     scan.announced_count = 1;
     engine
@@ -224,7 +224,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
         )
         .unwrap();
     assert_eq!(
-        engine.plan.provisional_objects().count(),
+        engine.publish.plan.provisional_objects().count(),
         1,
         "the binding scan seeds the twin provider"
     );
@@ -241,8 +241,8 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
         engine.owned_publication_pending(pid),
         "the seed is pending before the paired returns"
     );
-    let provider = engine.pinned.summary(engine.modules[0].object).unwrap();
-    let file = engine.pinned.file_for(engine.modules[0].object).unwrap();
+    let provider = engine.publish.pinned.summary(engine.publish.modules[0].object).unwrap();
+    let file = engine.publish.pinned.file_for(engine.publish.modules[0].object).unwrap();
     let snapshot = ElfSnapshot::read(file).unwrap();
     let table_offset = snapshot
         .defined_symbol("twin_table")
@@ -303,7 +303,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
         assert_eq!(outcome, DiscoveryRecordOutcome::applied(true, true));
     }
     let published = engine
-        .modules
+        .publish.modules
         .iter()
         .find_map(|module| {
             module
@@ -365,20 +365,20 @@ fn attached_selection_route() -> (
 /// row tests own the projection from gaps to disclosure.
 pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     let mut gapped = Engine::empty();
-    gapped.scope = Scope::System;
+    gapped.inputs.scope = Scope::System;
     gapped.cgroup.pid_descendant_gaps = 3;
     gapped.cgroup.pid_descendant_gaps_admitted = 1;
     let mut owned = Engine::empty();
-    owned.scope = Scope::Cgroup {
+    owned.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    owned.owned_run_pid = Some(4242);
+    owned.owned_run.owned_run_pid = Some(4242);
     owned.cgroup.pid_descendant_gaps = 3;
     owned.cgroup.pid_descendant_gaps_admitted = 1;
     let mut quiet = Engine::empty();
-    quiet.scope = Scope::System;
+    quiet.inputs.scope = Scope::System;
     (gapped, owned, quiet)
 }
 /// The all-admitted twin: two descendant gaps, both admitted (and
@@ -387,7 +387,7 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
 /// the gaps (pre-admission life is unobserved).
 pub(crate) fn metrics_scope_all_admitted_engine() -> Engine {
     let mut admitted = Engine::empty();
-    admitted.scope = Scope::System;
+    admitted.inputs.scope = Scope::System;
     admitted.cgroup.pid_descendant_gaps = 2;
     admitted.cgroup.pid_descendant_gaps_admitted = 2;
     admitted
@@ -402,7 +402,7 @@ pub(crate) fn selection_output_engines() -> (Engine, Engine) {
         .coverage = SelectionCoverageState::OwnedClosed(NonZeroU64::new(1).unwrap());
     let (_fixture, mut truncated, _session, binding) = attached_selection_route();
     for flags in 0..=MAX_LIVE_SELECTION_TUPLES {
-        truncated.capture_facts.record_selection(
+        truncated.publish.capture_facts.record_selection(
             LiveSelectionTuple {
                 module: binding.provider,
                 request: SelectionRequest {
@@ -428,9 +428,9 @@ fn selection_only_table(
     entries: &[(&'static str, u64)],
     null_entries: Vec<&'static str>,
 ) -> ScannedTable {
-    let summary = engine.pinned.summary(binding.object).unwrap();
+    let summary = engine.publish.pinned.summary(binding.object).unwrap();
     let path = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.object == binding.object)
         .unwrap()
@@ -706,18 +706,18 @@ fn evidence_verdict(
 fn capture_facts_reports_active_slots_separately_from_churned_allocations() {
     let mut engine = Engine::empty();
     // Generation 1: a provider with three probed endpoints.
-    engine.plan = plan_with(3, 0);
+    engine.publish.plan = plan_with(3, 0);
     // It exits: nothing pins its object any longer. Retire the way production
     // does (`engine.rs` `restore_start_publication`, generation-loss cleanup):
     // pass the plan's own slot count as `accepted_slots`, so an
     // already-accepted aggregate owner is never downgraded — the three slots
     // stay allocated, per the append-only plan.
-    let accepted = engine.plan.slots.len();
+    let accepted = engine.publish.plan.slots.len();
     engine
-        .plan
+        .publish.plan
         .retire_unpinned_targets(&PinnedObjects::empty(), accepted);
     assert!(
-        (0..3).all(|slot| !engine.plan.is_active(slot)),
+        (0..3).all(|slot| !engine.publish.plan.is_active(slot)),
         "generation 1's slots must retire, not disappear"
     );
     // U-14: this is the ordinary-exit case, not churn yet — nothing has
@@ -770,7 +770,7 @@ fn capture_facts_reports_active_slots_separately_from_churned_allocations() {
         skipped: vec![],
         admission_class: None,
     }];
-    let delta = engine.plan.extend_exact(rebuilt).unwrap();
+    let delta = engine.publish.plan.extend_exact(rebuilt).unwrap();
     assert_eq!(
         delta.new.iter().map(|slot| slot.index).collect::<Vec<_>>(),
         vec![3, 4],

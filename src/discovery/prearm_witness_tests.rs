@@ -51,6 +51,7 @@ fn clean_proof(
 ) -> WitnessProof {
     use std::os::unix::fs::MetadataExt as _;
     let meta = engine
+        .publish
         .pinned
         .file_for(object)
         .expect("pin holds an fd")
@@ -63,7 +64,11 @@ fn clean_proof(
         walk_started_ns: attached_at + 1,
         fd_dev: meta.dev(),
         fd_ino: meta.ino(),
-        pin: engine.pinned.pin_for(object).expect("pin holds a baseline"),
+        pin: engine
+            .publish
+            .pinned
+            .pin_for(object)
+            .expect("pin holds a baseline"),
     }
 }
 
@@ -87,12 +92,14 @@ fn watched_object(engine: &Engine) -> PinnedObjectId {
 
 fn record_for_object(engine: &Engine, object: PinnedObjectId) -> &crate::render::DiscoveredModule {
     let module = engine
+        .publish
         .plan
         .modules
         .iter()
         .find(|module| module.object == object)
         .expect("plan module for object");
     engine
+        .publish
         .discovery
         .modules
         .iter()
@@ -142,7 +149,7 @@ fn discover_prearm_never_mapped(
     let engine = Engine::discover(&args, &crate::attach::Scope::Pid(pid), Some(view))
         .expect("pre-arm discovery before load");
     assert!(
-        engine.modules.is_empty(),
+        engine.publish.modules.is_empty(),
         "the child has not mapped the provider"
     );
     engine
@@ -151,7 +158,7 @@ fn discover_prearm_never_mapped(
 /// Script every plan slot's stamp (and link): the declared set is fully
 /// stamped, so `attached_at` exists.
 fn stamp_all_slots(engine: &Engine, session: &mut ScriptedSession, stamp: u64) {
-    for slot in engine.plan.slots.iter() {
+    for slot in engine.publish.plan.slots.iter() {
         session.scripted_links.insert(slot.index);
         session.scripted_stamps.insert(slot.index, stamp);
     }
@@ -175,7 +182,7 @@ fn witness_clean_verdict_on_never_mapped_module_is_some_empty() {
     let mut engine = discover_prearm_never_mapped(&fixture, &[provider], false);
     assert!(engine.has_prearm_watches());
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "bare pre-arm must plan its proved exports"
     );
     let scope_start = engine
@@ -349,7 +356,7 @@ fn witness_two_files_found_only_dirties_its_own() {
         .collect();
     assert_eq!(objects.len(), 2, "two pre-armed files, two watches");
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "bare pre-arm must plan its proved exports"
     );
     let scope_start = engine
@@ -393,8 +400,9 @@ fn witness_proof_keeps_mapped_unattached_window() {
         .iter()
         .map(|key| key.file_offset)
         .collect();
-    let template = engine.plan.slots[0].clone();
+    let template = engine.publish.plan.slots[0].clone();
     let fresh = engine
+        .publish
         .plan
         .slots
         .iter()
@@ -409,7 +417,7 @@ fn witness_proof_keeps_mapped_unattached_window() {
         !declared_offsets.contains(&extra.file_offset),
         "the extra slot stays undeclared"
     );
-    engine.plan.slots.push(extra);
+    engine.publish.plan.slots.push(extra);
     let mut session = session;
     session.scripted_links.insert(fresh);
     session.scripted_stamps.insert(fresh, 700);
@@ -451,7 +459,7 @@ fn witness_metrics_policy_capture_with_stamps_clears() {
     let mut engine = discover_prearm_never_mapped(&fixture, &[provider], true);
     assert!(engine.has_prearm_watches());
     assert!(
-        !engine.plan.slots.is_empty(),
+        !engine.publish.plan.slots.is_empty(),
         "metrics pre-arm must plan its proved exports"
     );
     let scope_start = engine
@@ -476,13 +484,18 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
     let object = watched_object(&engine);
     use std::os::unix::fs::MetadataExt as _;
     let meta = engine
+        .publish
         .pinned
         .file_for(object)
         .expect("pin holds an fd")
         .metadata()
         .expect("fstat the held fd");
     let (dev, ino) = (meta.dev(), meta.ino());
-    let baseline = engine.pinned.pin_for(object).expect("pin holds a baseline");
+    let baseline = engine
+        .publish
+        .pinned
+        .pin_for(object)
+        .expect("pin holds a baseline");
     let verdict = WitnessVerdict {
         active_ns: 40,
         scope_start_ns: Some(50),
@@ -505,7 +518,7 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
     };
     let map = Engine::map_verdict_slots_to_objects(
         engine.prearm_watch.prearm.watches(),
-        &engine.pinned,
+        &engine.publish.pinned,
         &verdict,
     );
     assert_eq!(map.len(), 1);
@@ -528,6 +541,7 @@ fn witness_slot_with_stale_open_pin_keys_to_no_object() {
     let object = watched_object(&engine);
     use std::os::unix::fs::MetadataExt as _;
     let meta = engine
+        .publish
         .pinned
         .file_for(object)
         .expect("pin holds an fd")
@@ -548,7 +562,7 @@ fn witness_slot_with_stale_open_pin_keys_to_no_object() {
     };
     let map = Engine::map_verdict_slots_to_objects(
         engine.prearm_watch.prearm.watches(),
-        &engine.pinned,
+        &engine.publish.pinned,
         &verdict,
     );
     assert!(map.is_empty(), "a stale open pin keys nowhere");
@@ -577,7 +591,11 @@ fn stale_open_pin(engine: &Engine, object: PinnedObjectId) -> crate::discovery::
     std::fs::write(&other, [0x7fu8, b'E', b'L', b'F']).expect("write");
     let file = std::fs::File::open(&other).expect("open");
     let stale = crate::discovery::identity::pin_of(&file).expect("pin the other file");
-    let baseline = engine.pinned.pin_for(object).expect("pin holds a baseline");
+    let baseline = engine
+        .publish
+        .pinned
+        .pin_for(object)
+        .expect("pin holds a baseline");
     assert_ne!(
         stale, baseline,
         "the twin needs a pin the engine never held"
@@ -591,7 +609,11 @@ fn stale_open_pin_ctime_only(
     engine: &Engine,
     object: PinnedObjectId,
 ) -> crate::discovery::identity::Pin {
-    let baseline = engine.pinned.pin_for(object).expect("pin holds a baseline");
+    let baseline = engine
+        .publish
+        .pinned
+        .pin_for(object)
+        .expect("pin holds a baseline");
     let (ino, size, (sec, nsec)) = baseline.test_parts();
     let stale = baseline.test_with_ctime((sec.wrapping_add(1), nsec));
     let (stale_ino, stale_size, stale_ctime) = stale.test_parts();
@@ -614,6 +636,7 @@ fn witness_slot_with_ctime_only_stale_open_pin_keys_to_no_object() {
     let object = watched_object(&engine);
     use std::os::unix::fs::MetadataExt as _;
     let meta = engine
+        .publish
         .pinned
         .file_for(object)
         .expect("pin holds an fd")
@@ -634,7 +657,7 @@ fn witness_slot_with_ctime_only_stale_open_pin_keys_to_no_object() {
     };
     let map = Engine::map_verdict_slots_to_objects(
         engine.prearm_watch.prearm.watches(),
-        &engine.pinned,
+        &engine.publish.pinned,
         &verdict,
     );
     assert!(map.is_empty(), "a ctime-only stale open pin keys nowhere");

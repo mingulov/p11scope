@@ -138,9 +138,9 @@ fn pressure_live256_unparked_head_control_admits() {
         .service_backlog_quantum(&mut session)
         .unwrap_or_else(|error| panic!("{WHAT}: lag service failed: {error:#}"));
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: REFUSED: fresh loss in the seam window (truncated={}); refuses the cell as a scope leak",
-        engine.discovery_truncated
+        engine.intake.discovery_truncated
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -223,7 +223,7 @@ fn pressure_live256_unparked_head_control_admits() {
     // The control predicates: the unparked head consumes a request and is
     // never refused.
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "{WHAT}: the unparked head is not refused"
     );
     assert!(
@@ -254,7 +254,7 @@ fn pressure_live256_unparked_head_control_admits() {
     // completion path: viewless (P3 probationary completion at full
     // capacity, the expected path with 256 owned views resident) or an
     // exploratory view. Either way no ticket was spent (arms still 256).
-    match engine.views.iter().find(|view| view.pid() == head_pid) {
+    match engine.view_table.views.iter().find(|view| view.pid() == head_pid) {
         None => println!("t8: {WHAT}: head completed viewlessly (P3 probationary, no ticket)"),
         Some(view) => assert!(
             engine.loader_registry.ids_for_view(view.id()).is_empty(),

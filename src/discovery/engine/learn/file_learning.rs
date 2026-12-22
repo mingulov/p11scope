@@ -18,7 +18,7 @@ impl Engine {
             // file would silently widen the observed set.
             return;
         }
-        if !matches!(self.scope, Scope::System) {
+        if !matches!(self.inputs.scope, Scope::System) {
             return;
         }
         if self.learn.file_learner.is_some() {
@@ -116,23 +116,37 @@ impl Engine {
             return;
         }
         let planned: BTreeSet<ObjectKey> = self
+            .publish
             .plan
             .modules
             .iter()
-            .filter_map(|module| self.pinned.summary(module.object).map(|pin| pin.key))
+            .filter_map(|module| {
+                self.publish
+                    .pinned
+                    .summary(module.object)
+                    .map(|pin| pin.key)
+            })
             .collect();
         let planned_ids: Vec<PinnedObjectId> = self
+            .publish
             .plan
             .modules
             .iter()
             .map(|module| module.object)
             .collect();
         let mut next_id = self
+            .publish
             .plan
             .modules
             .iter()
             .map(|module| module.id.0)
-            .chain(self.discovery.modules.iter().map(|module| module.id.0))
+            .chain(
+                self.publish
+                    .discovery
+                    .modules
+                    .iter()
+                    .map(|module| module.id.0),
+            )
             .max()
             .map(|max| max.saturating_add(1))
             .unwrap_or(0);
@@ -140,7 +154,7 @@ impl Engine {
             // A row already carrying this file's note ends the matter
             // (its note came from this same map); this also covers a
             // stale rendering the id-based fold below would miss.
-            if self.discovery.modules.iter().any(|module| {
+            if self.publish.discovery.modules.iter().any(|module| {
                 module.dev == (key.device.major, key.device.minor)
                     && module.ino == key.inode
                     && module.first_loaded_by.is_some()
@@ -159,18 +173,24 @@ impl Engine {
             // below; a planned-but-unprojected target still publishes
             // there, since the file is otherwise unnamed.
             let target = if planned.contains(key) {
-                self.pinned.resolve_exact_note_target(*key, &planned_ids)
+                self.publish
+                    .pinned
+                    .resolve_exact_note_target(*key, &planned_ids)
             } else {
-                self.pinned.resolve_split_note_target(*key, &planned_ids)
+                self.publish
+                    .pinned
+                    .resolve_split_note_target(*key, &planned_ids)
             };
             if let Some(target) = target {
                 let mut folded = false;
                 if let Some(module) = self
+                    .publish
                     .plan
                     .modules
                     .iter()
                     .find(|module| module.object == target)
                     && let Some(row) = self
+                        .publish
                         .discovery
                         .modules
                         .iter_mut()
@@ -190,66 +210,71 @@ impl Engine {
             // and digest; ambiguous or unpinned keys render a minimal
             // row that names only the key and the note, never invented
             // details. Every arm publishes with its named gap.
-            let (path, sha256, build_id, reason) = match self.pinned.note_representation(*key) {
-                NoteRepresentation::Detailed(pin) => (
-                    pin.path.to_string(),
-                    Some(pin.sha256.to_string()),
-                    pin.build_id.map(str::to_string),
-                    crate::render::LEARNED_UNJOINED_REASON,
-                ),
-                NoteRepresentation::Ambiguous => (
-                    crate::render::UNKNOWN_MODULE_PATH.to_string(),
-                    None,
-                    None,
-                    crate::render::LEARNED_NOTE_AMBIGUOUS_REASON,
-                ),
-                NoteRepresentation::Unpinned => (
-                    crate::render::UNKNOWN_MODULE_PATH.to_string(),
-                    None,
-                    None,
-                    crate::render::LEARNED_NOTE_UNPINNED_REASON,
-                ),
-            };
+            let (path, sha256, build_id, reason) =
+                match self.publish.pinned.note_representation(*key) {
+                    NoteRepresentation::Detailed(pin) => (
+                        pin.path.to_string(),
+                        Some(pin.sha256.to_string()),
+                        pin.build_id.map(str::to_string),
+                        crate::render::LEARNED_UNJOINED_REASON,
+                    ),
+                    NoteRepresentation::Ambiguous => (
+                        crate::render::UNKNOWN_MODULE_PATH.to_string(),
+                        None,
+                        None,
+                        crate::render::LEARNED_NOTE_AMBIGUOUS_REASON,
+                    ),
+                    NoteRepresentation::Unpinned => (
+                        crate::render::UNKNOWN_MODULE_PATH.to_string(),
+                        None,
+                        None,
+                        crate::render::LEARNED_NOTE_UNPINNED_REASON,
+                    ),
+                };
             let gap = Skipped {
                 subject: crate::render::LEARNED_SKIP_SUBJECT.to_string(),
                 reason: reason.to_string(),
             };
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
-            self.discovery.modules.push(render::DiscoveredModule {
-                id,
-                admission_class: None,
-                dev: (key.device.major, key.device.minor),
-                ino: key.inode,
-                sha256,
-                path,
-                build_id,
-                layer: None,
-                objects: Vec::new(),
-                sources: vec!["prearm"],
-                corroborated: false,
-                corroboration: vec!["uncorroborated"],
-                tables: Vec::new(),
-                interfaces: 0,
-                skipped: vec![skipped_out(&gap)],
-                watch: None,
-                attached_at_ns: Some(None),
-                unobserved_windows: None,
-                coverage_retired_folded: None,
-                first_attached_at_ns: None,
-                first_attach_points: None,
-                first_loaded_by: Some(note.clone()),
-            });
+            self.publish
+                .discovery
+                .modules
+                .push(render::DiscoveredModule {
+                    id,
+                    admission_class: None,
+                    dev: (key.device.major, key.device.minor),
+                    ino: key.inode,
+                    sha256,
+                    path,
+                    build_id,
+                    layer: None,
+                    objects: Vec::new(),
+                    sources: vec!["prearm"],
+                    corroborated: false,
+                    corroboration: vec!["uncorroborated"],
+                    tables: Vec::new(),
+                    interfaces: 0,
+                    skipped: vec![skipped_out(&gap)],
+                    watch: None,
+                    attached_at_ns: Some(None),
+                    unobserved_windows: None,
+                    coverage_retired_folded: None,
+                    first_attached_at_ns: None,
+                    first_attach_points: None,
+                    first_loaded_by: Some(note.clone()),
+                });
             // Mirror at top level, deduplicated: module skips must
             // appear in top-level evidence, and one shared row names
             // the loss no matter how many records cite it.
             if !self
+                .publish
                 .plan
                 .skipped
                 .iter()
                 .any(|filed| filed.subject == gap.subject && filed.reason == gap.reason)
             {
-                self.plan.skipped.push(gap);
+                self.publish.plan.skipped.push(gap);
             }
         }
     }

@@ -8,11 +8,12 @@ use super::*;
 #[cfg(test)]
 impl Engine {
     pub(crate) fn view_log(&self) -> &[ViewLogEntry] {
-        &self.view_log
+        &self.view_table.view_log
     }
 
     pub(in crate::discovery::engine) fn view_log_owner(&self, view: ProcessViewId) -> ViewLogOwner {
         if self
+            .publish
             .modules
             .iter()
             .any(|module| module.scanned.view == view)

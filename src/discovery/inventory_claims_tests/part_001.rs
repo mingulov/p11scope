@@ -199,11 +199,11 @@ fn shared_provider_pair(
 /// kernel attachment or the unavailable live image-query capability.
 fn seed_claims(engine: &mut Engine, owner: ProcessViewId, modules: &[ScannedModule]) {
     engine.retain_view_id(owner).unwrap();
-    let view = engine.views.iter().find(|view| view.id() == owner).unwrap();
-    let mut pins = engine.pinned.clone();
+    let view = engine.view_table.views.iter().find(|view| view.id() == owner).unwrap();
+    let mut pins = engine.publish.pinned.clone();
     assert!(pins.absorb(pin_test_modules(view, modules)).is_empty());
     let mut raw: Vec<_> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -212,13 +212,13 @@ fn seed_claims(engine: &mut Engine, owner: ProcessViewId, modules: &[ScannedModu
     }
     let candidate = engine.live_candidate(pins, raw, Vec::new()).unwrap();
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "{:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
 }
 
 #[test]
@@ -226,9 +226,9 @@ fn inventory_partial_third_provider_keeps_both_existing_claims() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let providers = mapped_providers(&subject, &engine.views[0], 3);
+    let providers = mapped_providers(&subject, &engine.view_table.views[0], 3);
     seed_claims(&mut engine, owner, &providers[..2]);
-    let retained_slots = engine.plan.slots.clone();
+    let retained_slots = engine.publish.plan.slots.clone();
     let scanned = receipt(&mut engine, owner, providers[2..].to_vec(), true);
     assert!(matches!(scanned, ScanReceipt::AdditionsOnly(_)));
     let prepared = engine
@@ -256,7 +256,7 @@ fn inventory_partial_third_provider_keeps_both_existing_claims() {
         "all three exact physical pins survive"
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         2,
         "candidate preparation is not commit"
     );
@@ -365,7 +365,7 @@ fn inventory_fixture_keeps_real_claims_after_foreign_parent_provider_removal() {
         .expect("the control provider really belongs to the parent maps");
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 3);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 3);
     let child_exe = std::fs::read_link(format!("/proc/{}/exe", subject.pid())).unwrap();
     assert!(
         modules
@@ -381,10 +381,10 @@ fn inventory_fixture_keeps_real_claims_after_foreign_parent_provider_removal() {
     );
 
     seed_claims(&mut engine, owner, &modules);
-    assert_eq!(engine.pinned.pinned().count(), 3);
+    assert_eq!(engine.publish.pinned.pinned().count(), 3);
     assert_eq!(
         engine
-            .pinned
+            .publish.pinned
             .view_claims(owner)
             .unwrap()
             .pins
@@ -394,10 +394,10 @@ fn inventory_fixture_keeps_real_claims_after_foreign_parent_provider_removal() {
         3,
         "raw, module and entry references retain three distinct physical pins"
     );
-    assert_eq!(engine.plan.slots.len(), 3);
+    assert_eq!(engine.publish.plan.slots.len(), 3);
     assert_eq!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .map(|module| module.scanned.key)
             .collect::<BTreeSet<_>>(),
@@ -413,14 +413,14 @@ fn inventory_one_mapper_removal_preserves_other_mapper_and_physical_slot() {
     let own = open_owner(&mut engine, subject.pid());
     let peer = open_owner(&mut engine, child.pid());
     let (own_module, peer_module) =
-        shared_provider_pair(&subject, &engine.views[0], &child, &engine.views[1])
+        shared_provider_pair(&subject, &engine.view_table.views[0], &child, &engine.view_table.views[1])
             .expect("the two real processes share an executable ELF object");
     let mut peer_module = peer_module;
     peer_module.tables[0].entries[0].file_offset = own_module.tables[0].entries[0].file_offset;
     seed_claims(&mut engine, own, &[own_module]);
     seed_claims(&mut engine, peer, &[peer_module]);
-    assert_eq!(engine.plan.slots.len(), 1, "one shared physical attachment");
-    let endpoint = engine.plan.slots[0].index;
+    assert_eq!(engine.publish.plan.slots.len(), 1, "one shared physical attachment");
+    let endpoint = engine.publish.plan.slots[0].index;
     // The scanner's complete absence result is scripted; no live unload is
     // claimed. Both image brackets and the resulting physical claim path run.
     let scanned = receipt(&mut engine, own, Vec::new(), false);
@@ -449,19 +449,19 @@ fn inventory_unavailable_image_cannot_retire_committed_claims() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     let scanned = receipt(&mut engine, owner, Vec::new(), false);
-    let plan = engine.plan.clone();
-    let claims = engine.pinned.view_claims(owner).unwrap().clone();
+    let plan = engine.publish.plan.clone();
+    let claims = engine.publish.pinned.view_claims(owner).unwrap().clone();
     assert!(
         engine
             .prepare_inventory_reconciliation(scanned, &mut UnavailableImageGuard)
             .is_err()
     );
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.pinned.view_claims(owner), Some(&claims));
-    assert_eq!(engine.modules.len(), 2);
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.pinned.view_claims(owner), Some(&claims));
+    assert_eq!(engine.publish.modules.len(), 2);
     assert!(engine.retire.retirement_intents.is_empty());
 }
 
@@ -480,19 +480,19 @@ fn inventory_changed_image_after_candidate_build_cannot_publish_absence() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     let scanned = receipt(&mut engine, owner, Vec::new(), false);
-    let plan = engine.plan.clone();
-    let claims = engine.pinned.view_claims(owner).unwrap().clone();
+    let plan = engine.publish.plan.clone();
+    let claims = engine.publish.pinned.view_claims(owner).unwrap().clone();
     assert!(
         engine
             .prepare_inventory_reconciliation(scanned, &mut ChangesAfterFirstCheck(false))
             .is_err()
     );
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.modules.len(), 2);
-    assert_eq!(engine.pinned.view_claims(owner), Some(&claims));
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.modules.len(), 2);
+    assert_eq!(engine.publish.pinned.view_claims(owner), Some(&claims));
 }
 
 #[test]
@@ -500,7 +500,7 @@ fn inventory_unavailable_scan_keeps_old_claims_and_is_not_empty_complete() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     let lease = engine.acquire_inventory_scan(owner).unwrap();
     let scanned = engine
@@ -509,14 +509,14 @@ fn inventory_unavailable_scan_keeps_old_claims_and_is_not_empty_complete() {
         })
         .unwrap();
     assert!(matches!(scanned, ScanReceipt::Unavailable { .. }));
-    let plan = engine.plan.clone();
+    let plan = engine.publish.plan.clone();
     assert!(
         engine
             .prepare_inventory_reconciliation(scanned, &mut FixtureImages)
             .is_err()
     );
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.modules.len(), 2);
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.modules.len(), 2);
     engine.release_inventory_scan(&lease).unwrap();
 }
 
@@ -525,7 +525,7 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     engine.publish_current_capture_facts().unwrap();
     engine.turnover.exploratory_dirty.insert(owner);
@@ -536,22 +536,22 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
             initial_set: false,
         },
     );
-    let plan = engine.plan.clone();
-    let claims = engine.pinned.view_claims(owner).unwrap().clone();
-    let facts = format!("{:?}", engine.capture_facts);
+    let plan = engine.publish.plan.clone();
+    let claims = engine.publish.pinned.view_claims(owner).unwrap().clone();
+    let facts = format!("{:?}", engine.publish.capture_facts);
     let contexts = engine.getter.loader_contexts.clone();
     let lease = engine.acquire_inventory_scan(owner).unwrap();
     engine.release_inventory_scan(&lease).unwrap();
     // Even a legacy cancellation call cannot retire a retained Inventory owner.
     engine.release_view_id(owner);
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.pinned.view_claims(owner), Some(&claims));
-    assert_eq!(format!("{:?}", engine.capture_facts), facts);
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.pinned.view_claims(owner), Some(&claims));
+    assert_eq!(format!("{:?}", engine.publish.capture_facts), facts);
     assert_eq!(engine.getter.loader_contexts, contexts);
     assert!(engine.turnover.exploratory_dirty.contains(&owner));
-    assert!(engine.view_ids.retired_view_ids.is_empty());
-    assert_eq!(engine.views.len(), 1);
-    assert_eq!(engine.modules.len(), 2);
+    assert!(engine.view_table.retired_view_ids.is_empty());
+    assert_eq!(engine.view_table.views.len(), 1);
+    assert_eq!(engine.publish.modules.len(), 2);
     assert!(engine.retire.retirement_intents.is_empty());
 }
 
@@ -560,20 +560,20 @@ fn inventory_publication_revalidation_rejects_late_image_uncertainty() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     let scanned = receipt(&mut engine, owner, Vec::new(), false);
     let prepared = engine
         .prepare_inventory_reconciliation(scanned, &mut FixtureImages)
         .unwrap();
-    let plan = engine.plan.clone();
+    let plan = engine.publish.plan.clone();
     assert!(
         engine
             .revalidate_inventory_reconciliation(&prepared, &mut UnavailableImageGuard)
             .is_err()
     );
-    assert_eq!(engine.plan, plan);
-    assert_eq!(engine.modules.len(), 2);
+    assert_eq!(engine.publish.plan, plan);
+    assert_eq!(engine.publish.modules.len(), 2);
 }
 
 #[test]
@@ -581,7 +581,7 @@ fn inventory_clock_uncertainty_produces_additions_only_and_preserves_claims() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 2);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 2);
     seed_claims(&mut engine, owner, &modules);
     let lease = engine.acquire_inventory_scan(owner).unwrap();
     let window = engine
@@ -617,7 +617,7 @@ fn inventory_pinning_loss_cannot_turn_complete_scan_into_absence_authority() {
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 3);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 3);
     seed_claims(&mut engine, owner, &modules[..2]);
     let mut unreadable = modules[2].clone();
     unreadable.key.inode = u64::MAX;
@@ -635,7 +635,7 @@ fn inventory_repeated_partial_receipts_do_not_accumulate_identical_pin_claims() 
     let subject = OwnedMapper::ready();
     let mut engine = inventory_engine(2);
     let owner = open_owner(&mut engine, subject.pid());
-    let modules = mapped_providers(&subject, &engine.views[0], 1);
+    let modules = mapped_providers(&subject, &engine.view_table.views[0], 1);
     seed_claims(&mut engine, owner, &modules);
     let mut first_count = None;
     for window in 1..=4 {
@@ -654,9 +654,9 @@ fn inventory_repeated_partial_receipts_do_not_accumulate_identical_pin_claims() 
         assert!(candidate.delta.new.is_empty() && candidate.delta.retire.is_empty());
         // Seed the next accepted userspace snapshot only. This is not a fake
         // BPF activation or a production publication adapter.
-        engine.plan = candidate.plan.clone();
-        engine.pinned = candidate.pinned.clone();
-        engine.modules = candidate.modules.clone();
+        engine.publish.plan = candidate.plan.clone();
+        engine.publish.pinned = candidate.pinned.clone();
+        engine.publish.modules = candidate.modules.clone();
     }
 }
 
@@ -676,14 +676,14 @@ fn two_owner_claim_fixture(
     let own = open_owner(&mut engine, subject.pid());
     let peer = open_owner(&mut engine, child.pid());
     let (own_module, mut peer_module) =
-        shared_provider_pair(&subject, &engine.views[0], &child, &engine.views[1])
+        shared_provider_pair(&subject, &engine.view_table.views[0], &child, &engine.view_table.views[1])
             .expect("the two real processes share an executable ELF object");
     peer_module.tables[0].entries[0].file_offset = own_module.tables[0].entries[0].file_offset;
     let modules = [own_module, peer_module];
-    let mut pins = engine.pinned.clone();
+    let mut pins = engine.publish.pinned.clone();
     for (owner, module) in [own, peer].into_iter().zip(&modules) {
         engine.retain_view_id(owner).unwrap();
-        let view = engine.views.iter().find(|view| view.id() == owner).unwrap();
+        let view = engine.view_table.views.iter().find(|view| view.id() == owner).unwrap();
         assert!(
             pins.absorb(pin_test_modules(view, std::slice::from_ref(module)))
                 .is_empty()
@@ -692,18 +692,18 @@ fn two_owner_claim_fixture(
     let candidate = engine
         .live_candidate(pins, modules.to_vec(), Vec::new())
         .unwrap();
-    assert!(engine.counters.object_skips.is_empty());
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
-    assert_eq!(engine.plan.slots.len(), 1, "one shared physical endpoint");
+    assert!(engine.publish.counters.object_skips.is_empty());
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
+    assert_eq!(engine.publish.plan.slots.len(), 1, "one shared physical endpoint");
     (engine, [subject, child], [own, peer], modules)
 }
 
 #[test]
 fn inventory_two_owner_refresh_keeps_each_independent_claim_exactly_once() {
     let (mut engine, _child, owners, modules) = two_owner_claim_fixture(32768);
-    let before = owners.map(|owner| engine.pinned.view_claims(owner).unwrap().clone());
+    let before = owners.map(|owner| engine.publish.pinned.view_claims(owner).unwrap().clone());
     for window in 1..=12 {
         let which = usize::from(window % 3 == 0);
         let scanned = receipt_at(
@@ -725,9 +725,9 @@ fn inventory_two_owner_refresh_keeps_each_independent_claim_exactly_once() {
             );
         }
         assert!(candidate.delta.new.is_empty() && candidate.delta.retire.is_empty());
-        engine.plan = candidate.plan.clone();
-        engine.pinned = candidate.pinned.clone();
-        engine.modules = candidate.modules.clone();
+        engine.publish.plan = candidate.plan.clone();
+        engine.publish.pinned = candidate.pinned.clone();
+        engine.publish.modules = candidate.modules.clone();
     }
 }
 
@@ -739,7 +739,7 @@ fn inventory_two_owner_noop_refresh_fits_the_existing_exact_reference_budget() {
     let count: usize = owners
         .iter()
         .map(|owner| {
-            let claims = engine.pinned.view_claims(*owner).unwrap();
+            let claims = engine.publish.pinned.view_claims(*owner).unwrap();
             claims.pins.len() + claims.tables.len() + claims.targets.len()
         })
         .sum();
@@ -807,7 +807,7 @@ fn mo_reassign(mut module: ScannedModule, view: ProcessViewId) -> ScannedModule 
 fn mo_providers(fixture: &MoOwners, view: ProcessViewId, count: usize) -> Vec<ScannedModule> {
     let view_ref = fixture
         .engine
-        .views
+        .view_table.views
         .iter()
         .find(|candidate| candidate.id() == view)
         .expect("the engine retains the owner view");
@@ -829,17 +829,17 @@ fn mo_carry_r(fixture: &mut MoOwners) {
         carried.pinned.view_claims(fixture.view_r).is_none(),
         "the E1 removal carries R claimless"
     );
-    fixture.engine.plan = carried.plan;
-    fixture.engine.pinned = carried.pinned;
-    fixture.engine.modules = carried.modules;
+    fixture.engine.publish.plan = carried.plan;
+    fixture.engine.publish.pinned = carried.pinned;
+    fixture.engine.publish.modules = carried.modules;
     fixture
         .engine
-        .views
+        .view_table.views
         .retain(|view| view.id() != fixture.view_r);
     assert!(
         fixture
             .engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.id() != fixture.view_r),
         "the carried view leaves the live list"

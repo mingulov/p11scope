@@ -15,7 +15,7 @@ impl Engine {
         view: ProcessViewId,
     ) -> Result<Vec<(PinnedObjectId, u64, String)>> {
         let mut sites = Vec::new();
-        for manifest in &self.manifests {
+        for manifest in &self.inputs.manifests {
             for getter in &manifest.getters {
                 let Resolution::Resolved {
                     object,
@@ -25,7 +25,7 @@ impl Engine {
                     continue;
                 };
                 let Some(id) = capture_manifest_object_key(manifest, *object)
-                    .and_then(|(key, path)| self.pinned.id_for_manifest(key, path))
+                    .and_then(|(key, path)| self.publish.pinned.id_for_manifest(key, path))
                 else {
                     continue;
                 };
@@ -36,13 +36,14 @@ impl Engine {
             return Ok(sites);
         }
         let Some(position) = self
+            .view_table
             .views
             .iter()
             .position(|candidate| candidate.id() == view)
         else {
             return Ok(Vec::new());
         };
-        let maps = Self::read_maps(&self.views[position], &mut self.budget)?;
+        let maps = Self::read_maps(&self.view_table.views[position], &mut self.budget)?;
         let mapped: BTreeSet<ObjectKey> = maps
             .iter()
             .filter(|mapping| mapping.permissions[2] == b'x')
@@ -52,8 +53,12 @@ impl Engine {
         // maps rendering of it (they differ on Btrfs and old overlays).
         sites.retain(|(id, _, _)| {
             mapped.iter().any(|key| {
-                self.pinned
-                    .object_matches_key(*id, key.device.major, key.device.minor, key.inode)
+                self.publish.pinned.object_matches_key(
+                    *id,
+                    key.device.major,
+                    key.device.minor,
+                    key.inode,
+                )
             })
         });
         sites.sort();
@@ -125,6 +130,7 @@ impl Engine {
                 continue;
             }
             let live = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == view_id)
@@ -133,6 +139,7 @@ impl Engine {
                 continue;
             }
             if !self
+                .publish
                 .modules
                 .iter()
                 .any(|module| module.scanned.view == view_id && !module.scanned.exports.is_empty())
@@ -212,6 +219,7 @@ impl Engine {
             return Ok(GetterOwner::Ending);
         }
         let Some(position) = self
+            .view_table
             .views
             .iter()
             .position(|candidate| candidate.id() == view)
@@ -221,7 +229,7 @@ impl Engine {
         if !self.loader_registry.ids_for_view(view).is_empty() {
             return Err(GetterNoOwner::NoUniqueContext);
         }
-        match Self::loader_locator(&self.views[position], &mut self.budget) {
+        match Self::loader_locator(&self.view_table.views[position], &mut self.budget) {
             Ok(None) => {}
             // A dynamically linked program the multi-process scope left
             // unarmed (it owns no provider module): arm its loader on the
@@ -229,7 +237,7 @@ impl Engine {
             // request stays owed (`request_refresh`).
             Ok(Some(_)) if self.loader_arming_gated(view) => {
                 self.getter.getter_loader_views.insert(view);
-                let pid = self.views[position].pid();
+                let pid = self.view_table.views[position].pid();
                 self.request_refresh(pid, crate::attach::monotonic_ns());
                 return Ok(GetterOwner::AwaitLoader);
             }
@@ -264,6 +272,7 @@ impl Engine {
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
         if self
+            .inputs
             .manifests
             .iter()
             .all(|manifest| manifest.getters.is_empty())
@@ -345,7 +354,7 @@ impl Engine {
         let sites: Vec<_> = sites
             .into_iter()
             .filter(|(_, _, name)| {
-                let interface = self.hooks.abi(name) == Some(HookAbi::Interface);
+                let interface = self.inputs.hooks.abi(name) == Some(HookAbi::Interface);
                 if interface && aggregate {
                     complete = false;
                 }
@@ -420,14 +429,16 @@ impl Engine {
             }
         };
         self.prefault_manifest_getter_data(view, &sites);
-        let pinned = self.pinned.clone();
+        let pinned = self.publish.pinned.clone();
         let mut collected = CollectedExportWork {
             dynamic: Vec::new(),
             count_only_seeds: Vec::new(),
             required_seed_complete: true,
         };
         for (object, file_offset, name) in sites {
-            let (Some(abi), Some(hook_id)) = (self.hooks.abi(&name), self.hooks.id(&name)) else {
+            let (Some(abi), Some(hook_id)) =
+                (self.inputs.hooks.abi(&name), self.inputs.hooks.id(&name))
+            else {
                 complete = false;
                 self.mark_partial(
                     "live manifest getter hook",
@@ -482,7 +493,12 @@ impl Engine {
     ) {
         let owed = std::mem::take(&mut self.getter.getter_pass_owed);
         for view in owed {
-            if !self.views.iter().any(|candidate| candidate.id() == view) {
+            if !self
+                .view_table
+                .views
+                .iter()
+                .any(|candidate| candidate.id() == view)
+            {
                 continue;
             }
             if self.frame_work_exhausted() {
@@ -514,6 +530,7 @@ impl Engine {
     /// stamps nothing. The single stamping site for every deferral.
     pub(in crate::discovery::engine) fn stamp_deferred_rearm(&mut self, view_id: ProcessViewId) {
         let Some(pid) = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view_id)
@@ -540,12 +557,13 @@ impl Engine {
     /// rows: retired rows leave the live plan while their rendered
     /// history and sticky loss records persist.
     pub(in crate::discovery::engine) fn settle_healed_pin_omissions(&mut self) {
-        self.capture_facts
-            .observe_pin_rejoins(&self.plan, &self.pinned);
+        self.publish
+            .capture_facts
+            .observe_pin_rejoins(&self.publish.plan, &self.publish.pinned);
         // Settled after the sweep above, so its stamp never precedes a
         // rejoin the sweep just recorded.
         let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
-        let windows = std::mem::take(&mut self.capture_facts.pin_omission_windows);
+        let windows = std::mem::take(&mut self.publish.capture_facts.pin_omission_windows);
         if windows.is_empty() {
             return;
         }
@@ -569,15 +587,24 @@ impl Engine {
                 }
             }
             if !healed {
-                self.capture_facts.pin_omission_windows.extend(group);
+                self.publish
+                    .capture_facts
+                    .pin_omission_windows
+                    .extend(group);
                 continue;
             }
             // Staging is a capture-start transaction, always resolved
             // before the capture runs; at settle only .history holds gaps.
-            debug_assert!(self.capture_facts.staged.is_none());
-            self.capture_facts.history.losses.remove(&key);
-            self.plan.skipped.retain(|skip| scan_gap_key(skip) != key);
-            self.capture_facts.settled_pin_omission_notes.extend(notes);
+            debug_assert!(self.publish.capture_facts.staged.is_none());
+            self.publish.capture_facts.history.losses.remove(&key);
+            self.publish
+                .plan
+                .skipped
+                .retain(|skip| scan_gap_key(skip) != key);
+            self.publish
+                .capture_facts
+                .settled_pin_omission_notes
+                .extend(notes);
         }
     }
 
@@ -614,7 +641,12 @@ impl Engine {
         if self.getter.getter_unreturned.is_empty() {
             return;
         }
-        for view in self.views.iter().filter(|view| view.pid() == pid) {
+        for view in self
+            .view_table
+            .views
+            .iter()
+            .filter(|view| view.pid() == pid)
+        {
             self.getter.getter_unreturned.remove(&view.id());
         }
     }

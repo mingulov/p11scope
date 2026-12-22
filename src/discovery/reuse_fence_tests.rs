@@ -23,8 +23,8 @@ fn between_builds_newest_count_upsert_disables_candidate_reuse() {
     let mut session_b = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut reused, &mut session_a, vec![]).unwrap();
     apply_ordinary_batch(&mut full, &mut session_b, vec![]).unwrap();
-    assert_eq!(reused.views.len(), 1);
-    assert_eq!(full.views.len(), 1);
+    assert_eq!(reused.view_table.views.len(), 1);
+    assert_eq!(full.view_table.views.len(), 1);
     // Control: without a between-builds upsert the stable refresh reuses.
     let reused_calls = reused.apply_knobs.inventory_candidate_calls_for_test;
     assert!(reused.request_refresh(pid, None));
@@ -69,6 +69,7 @@ fn between_builds_newest_count_upsert_disables_candidate_reuse() {
     let newest = "5 new processes pending; tick admitted 4 for deep scanning (tick limit 4)";
     for (name, engine) in [("reuse", &reused), ("full", &full)] {
         let rows: Vec<&Skipped> = engine
+            .publish
             .counters
             .object_skips
             .iter()

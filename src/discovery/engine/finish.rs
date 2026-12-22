@@ -567,7 +567,7 @@ impl Engine {
     pub(super) fn note_terminal_capacity_backlog(&mut self) {
         self.terminal.terminal_capacity_backlog =
             self.terminal.terminal_capacity_backlog.saturating_add(1);
-        self.discovery_truncated = self.discovery_truncated.saturating_add(1);
+        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
         self.mark_live_loss(
             "terminal discovery drain",
             "the terminal drain stopped at the shared discovery allowance with 4,096 items held unsettled and the queue never observed empty; terminal work is unfinished",
@@ -608,7 +608,7 @@ impl Engine {
     }
 
     pub(crate) fn finish_discovery_head_for_test(&self) -> Option<(u32, u64, u8)> {
-        self.pending_discovery_records.first().map(|queued| {
+        self.intake.pending_discovery_records.first().map(|queued| {
             (
                 (queued.record.pid_tgid >> 32) as u32,
                 queued.record.hook_ts_ns,
@@ -621,7 +621,7 @@ impl Engine {
     pub(crate) fn finish_exit_subject_for_test(&self, pid: u32, at: u64) -> (bool, bool, bool) {
         (
             self.admits_generations(),
-            self.views.iter().any(|view| view.pid() == pid),
+            self.view_table.views.iter().any(|view| view.pid() == pid),
             self.cgroup
                 .admitted_cgroup_views
                 .values()

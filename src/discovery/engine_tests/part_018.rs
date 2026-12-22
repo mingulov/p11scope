@@ -84,10 +84,10 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     // Zombie, not reaped: the pid stays held (no reuse race) while the
     // generation reads stale, the pin proves the exit, and the pid reads
     // dead — the exact silent-abort conjuncts. The kill is async: wait
@@ -103,13 +103,13 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
         "the killed sibling is unreaped"
     );
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "the zombied sibling reads stale"
     );
-    assert_eq!(engine.views[0].original_exited(), Ok(true));
+    assert_eq!(engine.view_table.views[0].original_exited(), Ok(true));
     assert!(process::generation_dead(sibling_pid));
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
 
@@ -128,18 +128,18 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .any(|line| line.contains("candidate generation exited before mutation")),
         "the abort stayed on the silent path: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
     assert!(
-        engine.counters.object_skips.is_empty(),
+        engine.publish.counters.object_skips.is_empty(),
         "a silent denial marks nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.getter.loader_contexts.is_empty(),
@@ -216,7 +216,7 @@ fn bound_loader_arm_replaces_a_stale_unbound_entry() {
     assert_eq!(aggregate.dlopen_timing.unproven, 1);
     assert_eq!(aggregate.dlopen_timing.none, 0);
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "the unkeyed disclosure still stands: only the aggregate moves to current truth"
     );
@@ -231,26 +231,26 @@ fn sibling_loud_abort_still_records_the_loader_gap() {
     let (mut sibling, mut engine, _modules) = engine_with_one_accepted_provider();
     let sibling_id = ProcessViewId(3);
     let sibling_pid = sibling.pid();
-    engine.views[0] =
+    engine.view_table.views[0] =
         crate::process::reused_process_view_for_test(sibling_id, sibling_pid).unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
         sibling.inner_mut().try_wait().unwrap().is_none(),
         "the reused sibling pid stays live, so the abort stays loud"
     );
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "the reused sibling reads stale"
     );
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
 
@@ -268,22 +268,22 @@ fn sibling_loud_abort_still_records_the_loader_gap() {
         "the loud abort closed the tick: the denial fired"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 == "candidate generation changed before mutation; canonical identity, plan, and links were unchanged"
         }),
         "the dropped candidate keeps its named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .noise
             .lines()
             .iter()
             .all(|line| !line.contains("candidate generation exited before mutation")),
         "no silence note on the loud path: {:?}",
-        engine.counters.noise.lines()
+        engine.publish.counters.noise.lines()
     );
     let aggregate = engine.loader_discovery();
     assert_eq!(
@@ -313,7 +313,7 @@ fn sibling_loud_abort_still_records_the_loader_gap() {
 #[test]
 fn new_slot_cleanup_detach_failure_still_records_loader_gap() {
     let (sibling, mut engine, modules) = engine_with_one_accepted_provider();
-    let view_id = engine.views[0].id();
+    let view_id = engine.view_table.views[0].id();
     let batch = peer_candidate(&mut engine, &modules);
     let mut session = ScriptedSession::default();
     session.fail_target_slots([1]);
@@ -328,11 +328,11 @@ fn new_slot_cleanup_detach_failure_still_records_loader_gap() {
     );
     assert!(!outcome.detach_failed);
     assert!(
-        !engine.plan.is_active(1),
+        !engine.publish.plan.is_active(1),
         "the failed peer slot deactivates for rediscovery"
     );
     assert_eq!(
-        engine.modules.len(),
+        engine.publish.modules.len(),
         2,
         "the failed module still publishes, so the arm rediscovers it"
     );
@@ -371,11 +371,11 @@ fn new_slot_cleanup_detach_failure_still_records_loader_gap() {
         "the failed cleanup targeted the rediscovered slot"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason == "a partial new-slot detach failed once and was not retried"
         }),
         "the failed cleanup keeps its named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let aggregate = engine.loader_discovery();
     assert_eq!(
@@ -403,22 +403,22 @@ fn new_slot_cleanup_detach_failure_still_records_loader_gap() {
 fn replacement_detach_failure_still_records_loader_gap() {
     let (sibling, mut engine, _modules) = engine_with_one_accepted_provider();
     let descriptor = crate::kinds::function_id("C_Initialize").unwrap() + 1;
-    let accepted = &mut engine.plan.slots[0];
+    let accepted = &mut engine.publish.plan.slots[0];
     accepted.descriptor_index = descriptor;
     accepted.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
     accepted.semantic_authorized = true;
     accepted.semantic_ambiguous = false;
-    engine.plan.validate_slot_index().unwrap();
+    engine.publish.plan.validate_slot_index().unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
 
@@ -447,11 +447,11 @@ fn replacement_detach_failure_still_records_loader_gap() {
         "the arm's candidate replaced the downgraded slot"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason == "a partial replacement detach failed once and additions were blocked"
         }),
         "the failed replacement keeps its named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let aggregate = engine.loader_discovery();
     assert_eq!(
@@ -478,22 +478,22 @@ fn replacement_detach_failure_still_records_loader_gap() {
 fn failed_replacement_with_detach_failure_still_records_loader_gap() {
     let (sibling, mut engine, _modules) = engine_with_one_accepted_provider();
     let descriptor = crate::kinds::function_id("C_Initialize").unwrap() + 1;
-    let accepted = &mut engine.plan.slots[0];
+    let accepted = &mut engine.publish.plan.slots[0];
     accepted.descriptor_index = descriptor;
     accepted.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
     accepted.semantic_authorized = true;
     accepted.semantic_ambiguous = false;
-    engine.plan.validate_slot_index().unwrap();
+    engine.publish.plan.validate_slot_index().unwrap();
     let mut victim = SettledChild::spawn();
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
 
@@ -519,11 +519,11 @@ fn failed_replacement_with_detach_failure_still_records_loader_gap() {
         "the arm's candidate attempted the downgraded slot"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason == "one or more downgraded exact targets could not be replaced"
         }),
         "the failed replacement keeps its named mark: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     let aggregate = engine.loader_discovery();
     assert_eq!(
@@ -556,12 +556,12 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
     let victim_pid = victim.id();
     let victim_id = ProcessViewId(4);
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_ids.next_view_id = 5;
-    engine.scope = Scope::Pid(victim_pid);
+    engine.view_table.next_view_id = 5;
+    engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
-        engine.views[1].still_the_same(),
+        engine.view_table.views[1].still_the_same(),
         "the victim stays a live generation"
     );
 
@@ -598,13 +598,13 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
     armed.expect("an accepted-into-closed arm defers, it does not fail");
 
     assert_eq!(
-        engine.counters.object_skips.len(),
+        engine.publish.counters.object_skips.len(),
         1,
         "only the sibling's loud mark stands: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.counters.object_skips[0].reason,
+        engine.publish.counters.object_skips[0].reason,
         "a one-shot detach failed; additions and replacements were blocked for this cycle"
     );
     assert!(
@@ -714,8 +714,8 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     let arm = |total_bytes| {
         let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
         let mut engine = Engine::empty();
-        engine.scope = Scope::Pid(pid);
-        engine.views.push(view);
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.views.push(view);
         engine.budget = CaptureWorkBudget::new(ScanLimits {
             per_object_bytes,
             total_bytes,
@@ -728,14 +728,14 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     let assert_named_io_cause = |engine: &Engine| {
         assert!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason.contains(IO_CEILING_REASON)),
             "{:?}",
-            engine.counters.object_skips
+            engine.publish.counters.object_skips
         );
-        assert!(engine.counters.object_skips.iter().all(|skip| {
+        assert!(engine.publish.counters.object_skips.iter().all(|skip| {
             !skip.reason.contains("process generation changed")
                 && !skip.reason.contains("named process generation changed")
         }));
@@ -760,13 +760,13 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
     let exact_pin_reason = format!("cannot read pid {pid}'s mount table: {IO_CEILING_REASON}");
     let deferred_pin_reason = format!("{loader_subject}: {exact_pin_reason}");
     assert!(
-        pin_engine.counters.object_skips.iter().any(|skip| {
+        pin_engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == PIN_WAIT_SUBJECT
                 && skip.reason.starts_with(&deferred_pin_reason)
                 && skip.reason.contains("waits for the next tick")
         }),
         "missing deferred pin skip ({loader_subject:?}, {deferred_pin_reason:?}) in {:?} (L={locator_bytes}, pin_cut={pin_cut})",
-        pin_engine.counters.object_skips
+        pin_engine.publish.counters.object_skips
     );
     assert_named_io_cause(&pin_engine);
 
@@ -832,7 +832,7 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
         1,
         "L={locator_bytes} C={candidate_bytes} R={revalidation_bytes} attempted={} skips={:?}",
         post_engine.budget.attempted_io_bytes(),
-        post_engine.counters.object_skips
+        post_engine.publish.counters.object_skips
     );
     let context = contexts[0];
     assert!(
@@ -842,7 +842,7 @@ fn loader_budget_refusals_keep_named_causes_and_fail_closed_cleanup() {
             .unwrap()
             .was_attached
     );
-    assert!(post_engine.views[0].still_the_same());
+    assert!(post_engine.view_table.views[0].still_the_same());
     assert_eq!(
         post_engine.active_loader_hook_count(&post_session),
         0,

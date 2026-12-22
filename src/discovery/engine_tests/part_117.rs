@@ -18,7 +18,7 @@ fn isolation_baseline_uses_the_full_rebuild() {
             engine.held_back_count_for_test(),
             0,
             "a newcomer is never held for a failure that is not its own: {:?}",
-            engine.plan.skipped
+            engine.publish.plan.skipped
         );
         if !published_inventory_pass_gaps(&engine).is_empty() {
             dropped = true;
@@ -29,7 +29,7 @@ fn isolation_baseline_uses_the_full_rebuild() {
     assert!(
         admission_gaps(&engine).is_empty(),
         "{:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     engine.apply_knobs.fail_full_candidate_rebuild_for_test = false;
 }
@@ -56,16 +56,16 @@ fn isolation_trials_stop_when_the_pass_budget_is_spent() {
     assert_eq!(
         resolved, 1,
         "one trial resolves one newcomer; the rest wait: {after_one:?} {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .skipped
             .iter()
             .any(|skip| skip.subject == "live discovery tick" && skip.reason.contains("pending")),
         "untried newcomers are deferred under the pending-newcomer gap: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     for _round in 0..12 {
         apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
@@ -101,7 +101,7 @@ fn held_back_pid_reuse_does_not_inherit_the_hold() {
     assert!(
         view_pids(&engine).contains(&poison_pid),
         "a different generation on the pid is admitted at once: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
     assert_eq!(engine.held_back_count_for_test(), 0);
 }
@@ -127,7 +127,7 @@ fn held_back_pid_reuse_is_detected_above_the_view_cap() {
         engine.held_back_count_for_test(),
         0,
         "a reused pid drops its hold above the cap as well: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -154,7 +154,7 @@ fn full_candidate_rebuild_at_256_views_is_measured() {
     let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
     let args = e06_cgroup_args(scope_dir.path(), hints, None);
     let mut engine = Engine::discover(&args, &scope, None).expect("the capture starts");
-    assert_eq!(engine.views.len(), 256);
+    assert_eq!(engine.view_table.views.len(), 256);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let none = BTreeSet::new();
     let mut samples = Vec::new();
@@ -168,9 +168,9 @@ fn full_candidate_rebuild_at_256_views_is_measured() {
     samples.sort();
     eprintln!(
         "full candidate rebuild at {} views / {} modules / {} active slots: median {:?} (min {:?}, max {:?})",
-        engine.views.len(),
-        engine.modules.len(),
-        engine.plan.active_slot_count(),
+        engine.view_table.views.len(),
+        engine.publish.modules.len(),
+        engine.publish.plan.active_slot_count(),
         samples[2],
         samples[0],
         samples[4]
@@ -235,7 +235,7 @@ fn third_consecutive_drop_completes_serviced_requests() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut completed = false;
     for _round in 0..12 {
@@ -264,7 +264,7 @@ fn third_consecutive_drop_completes_serviced_requests() {
     );
     apply_ordinary_batch(&mut engine, &mut session, vec![])
         .expect("the capture continues after the escalation drop");
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     child.close();
 }
 
@@ -282,7 +282,7 @@ fn persistently_poisoned_tick_stops_blocking_newcomers() {
     let (mut engine, dir) = engine_over_cgroup_naming(&[poison_pid]);
     let mut session = ScriptedSession::with_records([], 0);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
-    assert_eq!(engine.views.len(), 1);
+    assert_eq!(engine.view_table.views.len(), 1);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let newcomer = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_parked(newcomer.pid());
@@ -313,9 +313,9 @@ fn persistently_poisoned_tick_stops_blocking_newcomers() {
         "completion needs at least three drops"
     );
     apply_ordinary_batch(&mut engine, &mut session, vec![]).expect("the capture continues");
-    let pids: Vec<_> = engine.views.iter().map(ProcessView::pid).collect();
+    let pids: Vec<_> = engine.view_table.views.iter().map(ProcessView::pid).collect();
     assert_eq!(
-        engine.views.len(),
+        engine.view_table.views.len(),
         2,
         "a later tick admits the newcomer without poisoned inputs: {pids:?}"
     );
@@ -337,34 +337,34 @@ fn dropped_tail_keeps_committed_provider_modules_plan_and_counts() {
     let (mut engine, _raw) = retained_publication_engine(213, 1);
     engine.publish_batch_tail(false).unwrap();
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "the fixture must commit a provider module"
     );
-    let modules = engine.modules.clone();
-    let slots = engine.plan.active_slot_count();
-    let entries_seen = engine.plan.entries_seen;
-    let discovery_modules = serde_json::to_value(&engine.discovery.modules).unwrap();
+    let modules = engine.publish.modules.clone();
+    let slots = engine.publish.plan.active_slot_count();
+    let entries_seen = engine.publish.plan.entries_seen;
+    let discovery_modules = serde_json::to_value(&engine.publish.discovery.modules).unwrap();
     let public_revision = engine.publish.published_facts_revision;
-    engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
+    engine.inputs.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
     engine.note_facts_mutated(); // Force the merge attempt the drop needs.
     engine
         .publish_batch_tail(false)
         .expect("a dropped tail still returns Ok");
     assert_eq!(
-        engine.modules, modules,
+        engine.publish.modules, modules,
         "committed modules survive the dropped tail"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         slots,
         "committed plan slots survive the dropped tail"
     );
     assert_eq!(
-        engine.plan.entries_seen, entries_seen,
+        engine.publish.plan.entries_seen, entries_seen,
         "committed plan entries survive the dropped tail"
     );
     assert_eq!(
-        serde_json::to_value(&engine.discovery.modules).unwrap(),
+        serde_json::to_value(&engine.publish.discovery.modules).unwrap(),
         discovery_modules,
         "discovery modules and their counts survive the dropped tail"
     );
@@ -373,11 +373,11 @@ fn dropped_tail_keeps_committed_provider_modules_plan_and_counts() {
         "the dropped tail publishes nothing partial"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live inventory pass" && skip.reason.contains("dropped")
         }),
         "a counted named gap records the dropped tail: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -389,30 +389,30 @@ fn report_after_dropped_tail_carries_earlier_data_and_gap() {
     let (mut engine, _raw) = retained_publication_engine(213, 1);
     engine.publish_batch_tail(false).unwrap();
     assert!(
-        !engine.modules.is_empty(),
+        !engine.publish.modules.is_empty(),
         "the fixture must commit a provider module"
     );
-    engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
+    engine.inputs.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
     engine.note_facts_mutated(); // Force the merge attempt the drop needs.
     engine
         .publish_batch_tail(false)
         .expect("a dropped tail still returns Ok");
-    engine.manifest_ordinals.clear();
+    engine.inputs.manifest_ordinals.clear();
     engine.note_facts_mutated();
     engine
         .publish_batch_tail(false)
         .expect("the tail still publishes after a dropped tail");
     assert!(
-        !engine.discovery.modules.is_empty(),
+        !engine.publish.discovery.modules.is_empty(),
         "the published report keeps the earlier provider"
     );
-    serde_json::to_string(&engine.discovery).expect("the report still serializes");
+    serde_json::to_string(&engine.publish.discovery).expect("the report still serializes");
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live inventory pass" && skip.reason.contains("dropped")
         }),
         "the published plan carries the dropped-pass gap: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -435,19 +435,19 @@ fn capacity_exhaustion_without_evictable_view_gaps_waiting_live_newcomer() {
     // evidence, so no evictable view exists anywhere.
     let filler = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
-    let seed_pid = engine.views[0].pid();
+    let seed_pid = engine.view_table.views[0].pid();
     let provider = fixture.spawn_peer();
     wait_peer_mapped(provider, "seed-provider.so");
     let dir = tempfile::tempdir().expect("a scope directory");
     let listing = format!("{seed_pid}\n{filler}\n{provider}\n");
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
-    assert_eq!(engine.views.len(), engine.turnover.max_scan_pids);
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
+    assert_eq!(engine.view_table.views.len(), engine.turnover.max_scan_pids);
     assert!(
         engine.exploratory_evictable_views().is_empty(),
         "no evictable view exists anywhere"
@@ -466,20 +466,20 @@ fn capacity_exhaustion_without_evictable_view_gaps_waiting_live_newcomer() {
         "the wait ages: {stats:?}"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live process admission"
                 && skip.reason
                     == "capture process-view capacity was exhausted with no evictable view; a live newcomer waited for admission"
         }),
         "the stall records its named capacity gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         engine.turnover.probationary_completions, 0,
         "a provider found never completes viewlessly"
     );
-    assert_eq!(engine.discovery_truncated, 0, "queued is not loss");
-    assert_eq!(engine.views.len(), 2, "no view admitted, none removed");
+    assert_eq!(engine.intake.discovery_truncated, 0, "queued is not loss");
+    assert_eq!(engine.view_table.views.len(), 2, "no view admitted, none removed");
 }
 
 /// Exited half of the stale-pending question: a marked, requested newcomer
@@ -540,7 +540,7 @@ fn capacity_with_evictable_view_admits_waiter_without_capacity_gap() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2, "the cap fills first");
+    assert_eq!(engine.view_table.views.len(), 2, "the cap fills first");
     assert!(
         !engine.exploratory_evictable_views().is_empty(),
         "relief exists: a retained view is evictable"
@@ -551,10 +551,10 @@ fn capacity_with_evictable_view_admits_waiter_without_capacity_gap() {
         refresh_inventory_once(&mut engine);
     }
     assert!(
-        engine.views.iter().any(|view| view.pid() == c.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == c.pid()),
         "the waiter admits through the freed slot: {:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|view| view.pid())
             .collect::<Vec<_>>()
@@ -562,13 +562,13 @@ fn capacity_with_evictable_view_admits_waiter_without_capacity_gap() {
     let stats = engine.newcomer_stats(crate::attach::monotonic_ns());
     assert_eq!(stats.pending, 0, "nothing waits anymore");
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live process admission"
                 && skip.reason
                     == "capture process-view capacity was exhausted with no evictable view; a live newcomer waited for admission"
         }),
         "relief records no capacity gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     a.close();
     b.close();
@@ -779,7 +779,7 @@ fn complete_initial_arming_arms_the_scripted_views() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
     let mut session = ScriptedSession::default();
     assert_eq!(engine.loader_arms(), 0, "no arm runs before the completion");
@@ -811,7 +811,7 @@ fn complete_initial_arming_arms_the_scripted_views() {
 fn complete_initial_arming_degrades_fatal_arm_failure_to_partial() {
     let views = vec![ProcessView::open(ProcessViewId(0), std::process::id()).unwrap()];
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
     let mut session = ScriptedSession::default();
     // Fail the dynamic-loader attach invariant-class: a recorded detach
@@ -825,7 +825,7 @@ fn complete_initial_arming_degrades_fatal_arm_failure_to_partial() {
         .complete_initial_arming(&mut session, &|| false)
         .expect("a fatal arm degrades, never fails the capture");
     let gap = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "initial loader arming")
@@ -851,7 +851,7 @@ fn complete_initial_arming_stops_between_views_with_a_named_gap() {
         .map(|id| ProcessView::open(ProcessViewId(id), std::process::id()).unwrap())
         .collect();
     let mut engine = lifecycle_discovered(views);
-    engine.scope = Scope::Pid(std::process::id());
+    engine.inputs.scope = Scope::Pid(std::process::id());
     engine.loader.initial_arming_pending = true;
     let mut session = ScriptedSession::default();
     let stop = std::rc::Rc::new(Cell::new(false));
@@ -882,7 +882,7 @@ fn complete_initial_arming_stops_between_views_with_a_named_gap() {
         "the third view stays unarmed"
     );
     let gap = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .find(|skip| skip.subject == "initial loader arming")

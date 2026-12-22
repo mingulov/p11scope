@@ -12,7 +12,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
         .collect();
     let views: Vec<_> = originals.iter().map(ProcessView::id).collect();
     let mut engine = lifecycle_discovered(originals);
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let mut session = ScriptedSession::default();
     engine.update_counter_snapshot(&session).unwrap();
     for guard in &guards {
@@ -27,7 +27,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
         );
     }
     assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
-    let retained = std::mem::take(&mut engine.views);
+    let retained = std::mem::take(&mut engine.view_table.views);
     for _ in 0..2 {
         let outcome = engine
             .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
@@ -36,13 +36,13 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
         assert_eq!(engine.leader_exit.pending_leader_exit_views.len(), 2);
         assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0);
     }
-    engine.views = retained;
+    engine.view_table.views = retained;
     for guard in &mut guards {
         guard.reap().unwrap();
     }
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|view| view.original_exited() == Ok(true))
     );
@@ -65,7 +65,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
     assert!(engine.leader_exit.pending_leader_exit_order.is_empty());
     assert!(
         engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| !views.contains(&owner.id()))
     );
@@ -74,7 +74,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
     assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
     assert!(
-        engine.view_ids.retired_view_ids.is_empty(),
+        engine.view_table.retired_view_ids.is_empty(),
         "no ID returns to the free list at Q"
     );
     let quiet = engine
@@ -98,7 +98,7 @@ fn collected_finish_sticky_counters_invalidate_once() {
     assert_eq!(engine.publish.counter_snapshot.ring_loss, 1);
     assert_eq!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .filter(|skip| skip.subject == "live discovery transport")
@@ -110,7 +110,7 @@ fn collected_finish_sticky_counters_invalidate_once() {
 #[test]
 fn collected_finish_names_check_is_bounded() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let view = ProcessViewId(7);
     let other = ProcessViewId(9);
     let generation = std::num::NonZeroU64::new(1).unwrap();
@@ -155,7 +155,7 @@ fn collected_finish_names_check_small_world_settles_without_graph() {
     // The names twin: with three bindings the check scans them all, finds the
     // retirement unreferenced, and settles it in one credit with no graph.
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let view = ProcessViewId(7);
     let other = ProcessViewId(9);
     let generation = std::num::NonZeroU64::new(1).unwrap();
@@ -354,21 +354,21 @@ fn graph_inputs_epoch_bumps_on_mutating_entry_points() {
 #[test]
 fn retry_breakdown_survives_the_end_of_capture_noise_flush() {
     let mut engine = Engine::empty();
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "process view",
         "the process generation could not be retained: gone",
     );
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "process view",
         "the process generation could not be scanned: gone",
     );
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "live discovery generation",
         "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
     );
     engine.report_discovery_noise();
     assert!(
-        engine.counters.noise.is_empty(),
+        engine.publish.counters.noise.is_empty(),
         "the flush still clears the live accumulator"
     );
     let classes = engine.discovery_retry_classes();
@@ -384,7 +384,7 @@ fn retry_breakdown_survives_the_end_of_capture_noise_flush() {
 #[test]
 fn retry_breakdown_sums_across_consecutive_noise_flushes() {
     let mut engine = Engine::empty();
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "process view",
         "the process generation could not be retained: gone",
     );
@@ -392,11 +392,11 @@ fn retry_breakdown_sums_across_consecutive_noise_flushes() {
     let classes = engine.discovery_retry_classes();
     assert_eq!(classes.get("process-view"), Some(&1));
     assert_eq!(classes.len(), 1, "only nonzero classes appear: {classes:?}");
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "process view",
         "the process generation could not be scanned: gone",
     );
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "live discovery generation",
         "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
     );
@@ -429,7 +429,7 @@ fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
         "memory scan",
         "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot",
     );
-    engine.scan_inputs.insert(
+    engine.view_table.scan_inputs.insert(
         ProcessViewId(91),
         ScanInput {
             modules: Vec::new(),
@@ -444,18 +444,18 @@ fn retry_breakdown_sums_across_stale_view_and_end_of_capture_flushes() {
     assert_eq!(classes.get("stale-view"), Some(&1));
     assert_eq!(classes.len(), 3, "no loss, no double-count: {classes:?}");
     assert!(
-        engine.counters.noise.is_empty(),
+        engine.publish.counters.noise.is_empty(),
         "the stale flush clears the live accumulator"
     );
     assert!(
         engine.cgroup.base_counters.noise.is_empty(),
         "the stale flush clears the base accumulator"
     );
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "process view",
         "the process generation could not be scanned: gone",
     );
-    engine.counters.noise.note_skip(
+    engine.publish.counters.noise.note_skip(
         "live discovery generation",
         "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
     );
@@ -502,8 +502,8 @@ fn engine_with_ready_graph_intent() -> (
 ) {
     let (child, mut engine, _) = engine_with_one_accepted_provider();
     let guard = SystemScopeChildGuard::new(child.into_inner());
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
     let mut session = ScriptedSession::default();
     assert!(
         engine
@@ -524,10 +524,10 @@ fn engine_with_ready_graph_intent() -> (
 fn collected_graph_storage_refusal_keeps_originals() {
     let (_guard, mut engine, mut session, view) = engine_with_ready_graph_intent();
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Pins);
-    let revision = engine.pinned.revision();
-    let slots = engine.plan.slots.clone();
-    let views: Vec<ProcessViewId> = engine.views.iter().map(|owner| owner.id()).collect();
-    let modules = engine.modules.clone();
+    let revision = engine.publish.pinned.revision();
+    let slots = engine.publish.plan.slots.clone();
+    let views: Vec<ProcessViewId> = engine.view_table.views.iter().map(|owner| owner.id()).collect();
+    let modules = engine.publish.modules.clone();
     let charged = engine.graph.collected_test_pool.snapshot().charged_bytes;
     let refused_before = engine.graph.collected_test_pool.snapshot().refused;
     // One-short: the pool pays nothing beyond its current charge, so the
@@ -562,17 +562,17 @@ fn collected_graph_storage_refusal_keeps_originals() {
         graph.pins.pinned().is_none() && graph.pins.loaned_output().is_none(),
         "a refused pins copy keeps no output"
     );
-    assert_eq!(engine.pinned.revision(), revision);
-    assert_eq!(engine.plan.slots, slots);
+    assert_eq!(engine.publish.pinned.revision(), revision);
+    assert_eq!(engine.publish.plan.slots, slots);
     assert_eq!(
         engine
-            .views
+            .view_table.views
             .iter()
             .map(|owner| owner.id())
             .collect::<Vec<_>>(),
         views
     );
-    assert_eq!(engine.modules, modules);
+    assert_eq!(engine.publish.modules, modules);
     assert!(engine.retire.pending_retirements.contains(&view));
     let probe = engine.allocate_view_id().unwrap();
     assert_ne!(probe, view, "the original ID stays held");
@@ -602,7 +602,7 @@ fn collected_graph_storage_refusal_keeps_originals() {
 fn graph_case_to_native_pending(limit: Option<usize>) -> (usize, usize) {
     let mut case = CollectedFinishGraphCase::new(false);
     case.child.reap().unwrap();
-    assert_eq!(case.engine.views[0].original_exited(), Ok(true));
+    assert_eq!(case.engine.view_table.views[0].original_exited(), Ok(true));
     case.engine.update_counter_snapshot(&case.session).unwrap();
     case.engine.dispatch_lifecycle_record(
         &mut case.session,
@@ -730,8 +730,8 @@ fn collected_graph_source_change_before_native_is_refused_untouched() {
     drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Pins);
     // The §1.3 real mutation: unconditionally bumps the graph-input epoch.
     engine.settle_frame_deferrals_at_capture_end();
-    let revision = engine.pinned.revision();
-    let slots = engine.plan.slots.clone();
+    let revision = engine.publish.pinned.revision();
+    let slots = engine.publish.plan.slots.clone();
     let outcome = engine
         .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
         .unwrap();
@@ -746,12 +746,12 @@ fn collected_graph_source_change_before_native_is_refused_untouched() {
         engine.collected_graph_refused(),
         Some("terminal graph refused before native mutation")
     );
-    assert_eq!(engine.pinned.revision(), revision);
-    assert_eq!(engine.plan.slots, slots);
-    assert!(engine.views.iter().any(|owner| owner.id() == view));
+    assert_eq!(engine.publish.pinned.revision(), revision);
+    assert_eq!(engine.publish.plan.slots, slots);
+    assert!(engine.view_table.views.iter().any(|owner| owner.id() == view));
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .any(|module| module.scanned.view == view)
     );
@@ -771,7 +771,7 @@ fn collected_graph_source_change_before_native_is_refused_untouched() {
 fn collected_graph_disclosure_only_mark_partial_is_not_refused() {
     let mut case = CollectedFinishGraphCase::new(false);
     case.child.reap().unwrap();
-    assert_eq!(case.engine.views[0].original_exited(), Ok(true));
+    assert_eq!(case.engine.view_table.views[0].original_exited(), Ok(true));
     case.engine.update_counter_snapshot(&case.session).unwrap();
     case.engine.dispatch_lifecycle_record(
         &mut case.session,
@@ -790,16 +790,16 @@ fn collected_graph_disclosure_only_mark_partial_is_not_refused() {
     assert_eq!(case.engine.collected_graph_refused(), None);
     assert!(
         case.engine
-            .views
+            .view_table.views
             .iter()
             .all(|owner| owner.id() != case.view),
         "the retired view is gone"
     );
     assert!(
-        !case.engine.plan.is_active(case.original_slot.index),
+        !case.engine.publish.plan.is_active(case.original_slot.index),
         "the retired slot is inactive"
     );
-    assert!(case.engine.pinned.view_claims(case.view).is_none());
+    assert!(case.engine.publish.pinned.view_claims(case.view).is_none());
 }
 
 /// T4a helper: every owned string and vector of the copy holds exactly its

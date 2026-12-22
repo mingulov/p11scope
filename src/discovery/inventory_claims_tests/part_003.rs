@@ -13,7 +13,7 @@ fn merge_ownership_e9_reconcile_shared_pin_stays_claimless() {
     seed_claims(&mut fixture.engine, fixture.view_live, &[module_l]);
     let shared = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -21,7 +21,7 @@ fn merge_ownership_e9_reconcile_shared_pin_stays_claimless() {
     assert_eq!(
         fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_live)
             .expect("L's module seeded")
@@ -33,7 +33,7 @@ fn merge_ownership_e9_reconcile_shared_pin_stays_claimless() {
     let fresh = mo_reassign(providers[2].clone(), fixture.view_live);
     let committed = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_live)
         .expect("L's committed module rides the receipt")
@@ -90,7 +90,7 @@ fn merge_ownership_e9_reconcile_carried_provider_stays_claimless() {
     seed_claims(&mut fixture.engine, fixture.view_live, &[module_y]);
     let sole = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_r)
         .expect("R's module seeded")
@@ -99,7 +99,7 @@ fn merge_ownership_e9_reconcile_carried_provider_stays_claimless() {
     let fresh = mo_reassign(providers[2].clone(), fixture.view_live);
     let committed = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_live)
         .expect("Y's committed module rides the receipt")
@@ -192,7 +192,7 @@ fn merge_ownership_e9_receipt_multi_row_link_drops() {
     mo_carry_r(&mut fixture);
     let committed = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_live)
         .expect("L's committed module rides the receipt")
@@ -262,7 +262,7 @@ fn merge_ownership_e9_repeated_receipt_coalesces_history() {
         let address = if round % 2 == 1 { 0x2000 } else { 0x1000 };
         let committed = fixture
             .engine
-            .modules
+            .publish.modules
             .iter()
             .find(|module| module.scanned.view == fixture.view_live)
             .expect("L's committed module rides the receipt")
@@ -284,13 +284,13 @@ fn merge_ownership_e9_repeated_receipt_coalesces_history() {
             .prepare_inventory_reconciliation(scanned, &mut FixtureImages)
             .unwrap();
         let candidate = prepared.candidate();
-        fixture.engine.plan.clone_from(&candidate.plan);
-        fixture.engine.pinned.clone_from(&candidate.pinned);
-        fixture.engine.modules.clone_from(&candidate.modules);
+        fixture.engine.publish.plan.clone_from(&candidate.plan);
+        fixture.engine.publish.pinned.clone_from(&candidate.pinned);
+        fixture.engine.publish.modules.clone_from(&candidate.modules);
     }
     let merged = fixture
         .engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == fixture.view_live)
         .expect("the receipt module binds through the unions");

@@ -155,8 +155,8 @@ fn automatic_exec_pid_continuity_direct_health_clock_stop_fail_closed() {
     for generation in [false, true] {
         let (_fixture, mut engine, mut session) = continuity_route();
         if generation {
-            let slots = engine.plan.slots.clone();
-            let pins = engine.pinned.clone();
+            let slots = engine.publish.plan.slots.clone();
+            let pins = engine.publish.pinned.clone();
             let mut state = session.pid_continuity.as_mut().unwrap().borrow_mut();
             state.detach(&slots);
             state.clock_offsets = None;
@@ -248,8 +248,8 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
     );
     for failed_program in ["p11_entry", "p11_return"] {
         let (_fixture, mut engine, mut session) = continuity_route();
-        let history = engine.capture_facts.history.clone();
-        let failed = engine.plan.slots[0].index;
+        let history = engine.publish.capture_facts.history.clone();
+        let failed = engine.publish.plan.slots[0].index;
         session
             .pid_continuity
             .as_mut()
@@ -263,7 +263,7 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
                 .unwrap()
                 .required_complete
         );
-        assert!(!engine.plan.is_active(failed));
+        assert!(!engine.publish.plan.is_active(failed));
         assert!(
             !session
                 .pid_continuity
@@ -290,7 +290,7 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
                 .borrow()
                 .identities()
                 .len(),
-            engine.plan.active_slot_count()
+            engine.publish.plan.active_slot_count()
         );
         session
             .pid_continuity
@@ -322,7 +322,7 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
             .borrow()
             .identities();
         assert_eq!(recovered.len(), 3);
-        assert_eq!(recovered.len(), engine.plan.active_slot_count());
+        assert_eq!(recovered.len(), engine.publish.plan.active_slot_count());
         let record = observed_candidate_exec(&engine, &mut session);
         assert!(
             apply_ordinary_batch(&mut engine, &mut session, vec![record])
@@ -339,13 +339,13 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
             recovered,
             "a later leader preserves only the final retry pairs"
         );
-        assert_eq!(engine.capture_facts.history.modules, history.modules);
-        assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+        assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+        assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
     }
     let (_fixture, mut engine, mut session) = continuity_route();
-    let pid = engine.views[0].pid();
-    let slots = engine.plan.slots.clone();
-    let history = engine.capture_facts.history.clone();
+    let pid = engine.view_table.views[0].pid();
+    let slots = engine.publish.plan.slots.clone();
+    let history = engine.publish.capture_facts.history.clone();
     session
         .pid_continuity
         .as_mut()
@@ -357,14 +357,14 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
     let serial = engine.refresh_queue[&pid].serial;
     let mut candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
-            engine.modules.iter().map(|m| m.scanned.clone()).collect(),
+            engine.publish.pinned.clone(),
+            engine.publish.modules.iter().map(|m| m.scanned.clone()).collect(),
             Vec::new(),
         )
         .unwrap();
     candidate.delta.replace = vec![slots[0].clone()];
     let prepared = engine
-        .prepare_exec_rearm(&mut session, engine.views[0].id(), serial, &candidate)
+        .prepare_exec_rearm(&mut session, engine.view_table.views[0].id(), serial, &candidate)
         .unwrap();
     assert!(
         prepared.preservation.is_none(),
@@ -381,8 +381,8 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
         .apply_candidate(&mut session, candidate, &mut true, false, &[])
         .unwrap();
     assert!(outcome.accepted());
-    assert!(!engine.plan.is_active(slots[1].index));
-    assert!(engine.plan.is_active(slots[0].index) && engine.plan.is_active(slots[2].index));
+    assert!(!engine.publish.plan.is_active(slots[1].index));
+    assert!(engine.publish.plan.is_active(slots[0].index) && engine.publish.plan.is_active(slots[2].index));
     assert_eq!(
         session
             .pid_continuity
@@ -433,11 +433,11 @@ fn automatic_exec_pid_continuity_partial_single_multi_retry_keeps_gap() {
             .borrow()
             .identities()
             .len(),
-        engine.plan.active_slot_count()
+        engine.publish.plan.active_slot_count()
     );
-    assert!(engine.multi_rebuild_gaps > 0);
-    assert_eq!(engine.capture_facts.history.modules, history.modules);
-    assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+    assert!(engine.losses.multi_rebuild_gaps > 0);
+    assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+    assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
     let (_fixture, mut engine, mut session) = continuity_route();
     let record = continuity_exec_class(&engine, &mut session, 2);
     session.fail_slot_detaches([true]);
@@ -521,7 +521,7 @@ fn automatic_exec_pid_continuity_physical_gap_history_is_cumulative() {
         "the interval starts before actual detach work and includes the delay before final registration completion"
     );
     let (_fixture, mut engine, mut session) = continuity_route();
-    let history = engine.capture_facts.history.clone();
+    let history = engine.publish.capture_facts.history.clone();
     session
         .pid_continuity
         .as_mut()
@@ -572,14 +572,14 @@ fn automatic_exec_pid_continuity_physical_gap_history_is_cumulative() {
             .gap_summary(),
         recovered
     );
-    assert_eq!(engine.capture_facts.history.modules, history.modules);
-    assert_eq!(engine.capture_facts.history.decoded, history.decoded);
+    assert_eq!(engine.publish.capture_facts.history.modules, history.modules);
+    assert_eq!(engine.publish.capture_facts.history.decoded, history.decoded);
 }
 
 #[test]
 fn automatic_exec_pid_continuity_first_attachment_poison_stops_map_and_native_work() {
     let (_provider, engine, mut session) = exec_rearm_pid_route();
-    let mut state = crate::attach::PidSessionFixture::new(&engine.views[0]);
+    let mut state = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
     state.owner.as_mut().unwrap().poison = 1;
     state.owner.as_mut().unwrap().outstanding = 3;
     session.pid_continuity = Some(std::cell::RefCell::new(state));
@@ -595,8 +595,8 @@ fn automatic_exec_pid_continuity_first_attachment_poison_stops_map_and_native_wo
     );
 
     let attached = session.attach_targets(
-        &engine.plan.slots,
-        &engine.pinned,
+        &engine.publish.plan.slots,
+        &engine.publish.pinned,
         &std::collections::BTreeSet::new(),
     );
     let state = session.pid_continuity.as_ref().unwrap().borrow();
@@ -625,13 +625,13 @@ fn automatic_exec_pid_continuity_attachment_boundary_rechecks_stop_and_terminal_
     };
     for change in [Stop, Terminal, ProducersDetached, DetachFailure] {
         let (_provider, engine, mut session) = exec_rearm_pid_route();
-        let mut state = crate::attach::PidSessionFixture::new(&engine.views[0]);
+        let mut state = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
         state.attachment_boundary_change = Some(change);
         session.pid_continuity = Some(std::cell::RefCell::new(state));
         assert!(!session.mutation_stopped());
         let attached = session.attach_targets(
-            &engine.plan.slots,
-            &engine.pinned,
+            &engine.publish.plan.slots,
+            &engine.publish.pinned,
             &std::collections::BTreeSet::new(),
         );
         let state = session.pid_continuity.as_ref().unwrap().borrow();
@@ -657,7 +657,7 @@ fn automatic_exec_pid_continuity_already_stopped_attachment_does_no_work() {
     };
     for change in [Stop, Terminal, ProducersDetached, DetachFailure] {
         let (_provider, engine, mut session) = exec_rearm_pid_route();
-        let mut state = crate::attach::PidSessionFixture::new(&engine.views[0]);
+        let mut state = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
         match change {
             Stop => state.stop_word = p11scope_ebpf_common::STOP_GATE_STOP | 3,
             Terminal => state.terminal(),
@@ -671,8 +671,8 @@ fn automatic_exec_pid_continuity_already_stopped_attachment_does_no_work() {
         assert!(
             session
                 .attach_targets(
-                    &engine.plan.slots,
-                    &engine.pinned,
+                    &engine.publish.plan.slots,
+                    &engine.publish.pinned,
                     &std::collections::BTreeSet::new()
                 )
                 .is_err()
@@ -689,7 +689,7 @@ fn automatic_exec_pid_continuity_already_stopped_attachment_does_no_work() {
 fn automatic_exec_pid_continuity_unavailable_attachment_baseline_stays_conservative() {
     for unavailable in 0..3 {
         let (_provider, engine, mut session) = exec_rearm_pid_route();
-        let mut state = crate::attach::PidSessionFixture::new(&engine.views[0]);
+        let mut state = crate::attach::PidSessionFixture::new(&engine.view_table.views[0]);
         match unavailable {
             0 => state.owner = Err(crate::attach::PidContinuityRefusal::Unavailable),
             1 => state.prepared_limit = 0,
@@ -699,19 +699,19 @@ fn automatic_exec_pid_continuity_unavailable_attachment_baseline_stays_conservat
         session.pid_continuity = Some(std::cell::RefCell::new(state));
         let (failed, completed) = session
             .attach_targets(
-                &engine.plan.slots,
-                &engine.pinned,
+                &engine.publish.plan.slots,
+                &engine.publish.pinned,
                 &std::collections::BTreeSet::new(),
             )
             .unwrap();
         assert!(failed.is_empty());
-        assert_eq!(completed.len(), engine.plan.slots.len());
+        assert_eq!(completed.len(), engine.publish.plan.slots.len());
         let state = session.pid_continuity.as_ref().unwrap().borrow();
         assert!(!state.stopped());
         assert_eq!(state.health_reads, usize::from(unavailable != 2));
         assert_eq!(state.target_map_prepares, 1);
-        assert_eq!(state.native_attach_calls, 2 * engine.plan.slots.len());
-        assert_eq!(state.identities().len(), engine.plan.slots.len());
+        assert_eq!(state.native_attach_calls, 2 * engine.publish.plan.slots.len());
+        assert_eq!(state.identities().len(), engine.publish.plan.slots.len());
     }
 }
 
@@ -728,7 +728,7 @@ fn automatic_exec_pid_continuity_multi_boundary_refusal_reports_every_survivor()
         Some(DetachFailure),
     ] {
         let (_provider, mut engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
+        let slots = engine.publish.plan.slots.clone();
         let (maps_before, native_before, reads_before) = {
             let mut state = session.pid_continuity.as_mut().unwrap().borrow_mut();
             state.group_all();
@@ -756,9 +756,9 @@ fn automatic_exec_pid_continuity_multi_boundary_refusal_reports_every_survivor()
         );
         let mut candidate = engine
             .live_candidate(
-                engine.pinned.clone(),
+                engine.publish.pinned.clone(),
                 engine
-                    .modules
+                    .publish.modules
                     .iter()
                     .map(|module| module.scanned.clone())
                     .collect(),
@@ -787,11 +787,11 @@ fn automatic_exec_pid_continuity_multi_boundary_refusal_reports_every_survivor()
             state.gap_summary().open,
             "the real detached episode stays open"
         );
-        assert!(engine.physical_gap.open);
-        assert!(engine.multi_rebuild_gaps > 0);
+        assert!(engine.intake.physical_gap.open);
+        assert!(engine.losses.multi_rebuild_gaps > 0);
         for slot in &slots {
             assert!(
-                !engine.plan.is_active(slot.index),
+                !engine.publish.plan.is_active(slot.index),
                 "slot {} must not be falsely active",
                 slot.index
             );
@@ -804,7 +804,7 @@ fn automatic_exec_pid_continuity_multi_boundary_refusal_reports_every_survivor()
 fn automatic_exec_pid_continuity_multi_unavailable_baseline_rebuilds_conservatively() {
     for global in [false, true] {
         let (_provider, mut engine, mut session) = continuity_route();
-        let slots = engine.plan.slots.clone();
+        let slots = engine.publish.plan.slots.clone();
         let native_before = {
             let mut state = session.pid_continuity.as_mut().unwrap().borrow_mut();
             state.group_all();
@@ -817,9 +817,9 @@ fn automatic_exec_pid_continuity_multi_unavailable_baseline_rebuilds_conservativ
         };
         let mut candidate = engine
             .live_candidate(
-                engine.pinned.clone(),
+                engine.publish.pinned.clone(),
                 engine
-                    .modules
+                    .publish.modules
                     .iter()
                     .map(|module| module.scanned.clone())
                     .collect(),
@@ -835,7 +835,7 @@ fn automatic_exec_pid_continuity_multi_unavailable_baseline_rebuilds_conservativ
         assert!(!state.stopped());
         assert!(state.native_attach_calls > native_before);
         assert_eq!(state.identities().len(), slots.len());
-        assert_eq!(engine.plan.active_slot_count(), slots.len());
+        assert_eq!(engine.publish.plan.active_slot_count(), slots.len());
         assert!(
             state.gap_summary().open,
             "unavailable proof cannot seal the physical interval"

@@ -92,10 +92,10 @@ struct Snap {
 
 fn snap_engine(engine: &Engine) -> Snap {
     Snap {
-        next: engine.view_ids.next_view_id,
-        retired: engine.view_ids.retired_view_ids.clone(),
-        held: engine.view_ids.held_view_ids.clone(),
-        named: engine.view_ids.named_view_ids.clone(),
+        next: engine.view_table.next_view_id,
+        retired: engine.view_table.retired_view_ids.clone(),
+        held: engine.view_table.held_view_ids.clone(),
+        named: engine.view_table.named_view_ids.clone(),
     }
 }
 
@@ -168,7 +168,7 @@ fn run_trace(events: &[Ev]) {
             }
             Ev::Retire(id) => {
                 engine.release_view_id(ProcessViewId(*id));
-                release_composed(&mut alloc, &engine.modules, ProcessViewId(*id));
+                release_composed(&mut alloc, &engine.publish.modules, ProcessViewId(*id));
             }
             Ev::Retain(id) => {
                 let old = engine
@@ -183,6 +183,7 @@ fn run_trace(events: &[Ev]) {
                 engine.refresh_held_view_ids();
                 alloc.refresh(
                     engine
+                        .publish
                         .modules
                         .iter()
                         .map(|module| module.scanned.view.0)
@@ -190,14 +191,14 @@ fn run_trace(events: &[Ev]) {
                 );
             }
             Ev::SetNext(next) => {
-                engine.view_ids.next_view_id = *next;
+                engine.view_table.next_view_id = *next;
                 alloc.set_next(*next);
             }
             Ev::SetCeiling(ceiling) => {
                 engine.turnover.max_scan_pids = *ceiling;
             }
             Ev::SetModules(views) => {
-                engine.modules = views.iter().copied().map(row).collect();
+                engine.publish.modules = views.iter().copied().map(row).collect();
             }
         }
         assert_eq!(

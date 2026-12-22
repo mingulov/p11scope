@@ -10,7 +10,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     const CARRIERS: usize = super::GRAPH_STRIDE + 1;
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_v = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_v = ProcessView::open(id_v, me).unwrap();
@@ -30,24 +30,24 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     let seed = engine
         .inventory_candidate(&empty, &[], &[(view_v, modules, pins)], Vec::new(), &empty)
         .unwrap();
-    engine.plan = seed.plan;
-    engine.pinned = seed.pinned;
-    engine.modules = seed.modules;
-    engine.views.push(ProcessView::open(id_v, me).unwrap());
-    assert_eq!(engine.modules.len(), CARRIERS, "all carriers seed");
+    engine.publish.plan = seed.plan;
+    engine.publish.pinned = seed.pinned;
+    engine.publish.modules = seed.modules;
+    engine.view_table.views.push(ProcessView::open(id_v, me).unwrap());
+    assert_eq!(engine.publish.modules.len(), CARRIERS, "all carriers seed");
     // Exit: all 65 ride as newly carried (no retirement on the exit
     // tick itself).
     let exited = engine
         .inventory_candidate(&BTreeSet::from([id_v]), &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = exited.plan;
-    engine.pinned = exited.pinned;
-    engine.modules = exited.modules;
-    engine.views.retain(|view| view.id() != id_v);
+    engine.publish.plan = exited.plan;
+    engine.publish.pinned = exited.pinned;
+    engine.publish.modules = exited.modules;
+    engine.view_table.views.retain(|view| view.id() != id_v);
     engine.release_view_id(id_v);
     assert_eq!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
             .count(),
@@ -59,7 +59,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         "no pin reclaims on the exit tick"
     );
     let objects: BTreeSet<PinnedObjectId> =
-        engine.modules.iter().map(|module| module.object).collect();
+        engine.publish.modules.iter().map(|module| module.object).collect();
     assert_eq!(objects.len(), CARRIERS, "distinct files pin distinctly");
     // Weak shares of every carrier file (downgraded without cloning,
     // so the handles themselves keep nothing alive): reclaim must
@@ -68,7 +68,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         .iter()
         .map(|id| {
             engine
-                .pinned
+                .publish.pinned
                 .weak_file_for_test(*id)
                 .expect("every carrier file shares")
         })
@@ -78,9 +78,9 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     let tick1 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick1.plan;
-    engine.pinned = tick1.pinned;
-    engine.modules = tick1.modules;
+    engine.publish.plan = tick1.plan;
+    engine.publish.pinned = tick1.pinned;
+    engine.publish.modules = tick1.modules;
     assert_eq!(
         engine.carried.carrier_pins_reclaimed_for_test,
         super::GRAPH_STRIDE as u64,
@@ -93,7 +93,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     );
     assert_eq!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .filter(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
             .count(),
@@ -101,13 +101,13 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
         "one carrier rides for the next tick"
     );
     let riding = engine
-        .modules
+        .publish.modules
         .iter()
         .find(|module| module.scanned.view == Engine::CARRIED_VIEW_ID)
         .expect("the riding carrier")
         .object;
     assert!(
-        engine.pinned.summary(riding).is_some(),
+        engine.publish.pinned.summary(riding).is_some(),
         "the riding carrier keeps its pin"
     );
     assert!(
@@ -119,16 +119,16 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     let tick2 = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick2.plan;
-    engine.pinned = tick2.pinned;
-    engine.modules = tick2.modules;
+    engine.publish.plan = tick2.plan;
+    engine.publish.pinned = tick2.pinned;
+    engine.publish.modules = tick2.modules;
     assert_eq!(
         engine.carried.carrier_pins_reclaimed_for_test, CARRIERS as u64,
         "eventual full reclaim"
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.view != Engine::CARRIED_VIEW_ID),
         "no carrier rides forever"
@@ -136,7 +136,7 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     assert!(
         objects
             .iter()
-            .all(|id| engine.pinned.summary(*id).is_none()),
+            .all(|id| engine.publish.pinned.summary(*id).is_none()),
         "no retired pin resurrects"
     );
     assert!(
@@ -155,13 +155,13 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     let target = overlay_key(9799);
     // Main: the rejected carrier's pin reclaims.
     let (mut engine, object) = fix3_seed_carrier(974);
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.tables[0].entries[0].object = target;
         }
     }
     engine
-        .pinned
+        .publish.pinned
         .reapply_rejected_keys(&BTreeSet::from([target]));
     // Absence stays unproven so normalization keeps the row and only
     // the rejection filter drops it; the full rebuild runs past the
@@ -173,46 +173,46 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick.plan;
-    engine.pinned = tick.pinned;
-    engine.modules = tick.modules;
+    engine.publish.plan = tick.plan;
+    engine.publish.pinned = tick.pinned;
+    engine.publish.modules = tick.modules;
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the rejected carrier row drops"
     );
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the rejected carrier's pin reclaims (post-filter retirement)"
     );
     // Shared control: a live claim keeps the pin on the same path.
     let (mut engine, object) = fix3_seed_carrier(975);
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.tables[0].entries[0].object = target;
         }
     }
     engine
-        .pinned
+        .publish.pinned
         .reapply_rejected_keys(&BTreeSet::from([target]));
     engine.newcomer.newcomer_first_seen.insert(424311, None);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_c, me).unwrap());
-    record_scan_ownership(&mut engine.pinned, id_c, overlay_key(975), OVERLAY_PATH);
+    engine.view_table.views.push(ProcessView::open(id_c, me).unwrap());
+    record_scan_ownership(&mut engine.publish.pinned, id_c, overlay_key(975), OVERLAY_PATH);
     engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick.plan;
-    engine.pinned = tick.pinned;
-    engine.modules = tick.modules;
+    engine.publish.plan = tick.plan;
+    engine.publish.pinned = tick.pinned;
+    engine.publish.modules = tick.modules;
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the rejected carrier row drops under the claim too"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a live claim keeps the rejected carrier's pin"
     );
 }
@@ -226,17 +226,17 @@ fn carried_fix4_loader_rebuild_reclaims_rejected_carrier() {
     // carrier-only pin.
     let target = overlay_key(9798);
     let (mut engine, object) = fix3_seed_carrier(978);
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.tables[0].entries[0].object = target;
         }
     }
     engine
-        .pinned
+        .publish.pinned
         .reapply_rejected_keys(&BTreeSet::from([target]));
     let me = std::process::id();
     let id_s = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_s, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_s, me).unwrap());
     let loader_key = overlay_key(9797);
     let loader_module = overlay_module(loader_key);
     let loader_pins = overlay_view_pin(&loader_module, 8320, OVERLAY_SHA, 1, false);
@@ -262,11 +262,11 @@ fn carried_fix4_loader_rebuild_reclaims_rejected_carrier() {
             .all(|module| module.object != object),
         "the rejected carrier row drops on the loader path"
     );
-    engine.plan = candidate.plan;
-    engine.pinned = candidate.pinned;
-    engine.modules = candidate.modules;
+    engine.publish.plan = candidate.plan;
+    engine.publish.pinned = candidate.pinned;
+    engine.publish.modules = candidate.modules;
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the rejected carrier's pin reclaims on the loader path"
     );
 }
@@ -278,7 +278,7 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
     // carrier-only pin. A live claim on the same path keeps the pin.
     // Main: the bind-dropped carrier's pin reclaims.
     let (mut engine, object) = fix3_seed_carrier(976);
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
@@ -290,20 +290,20 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick.plan;
-    engine.pinned = tick.pinned;
-    engine.modules = tick.modules;
+    engine.publish.plan = tick.plan;
+    engine.publish.pinned = tick.pinned;
+    engine.publish.modules = tick.modules;
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the bind-dropped carrier row drops"
     );
     assert!(
-        engine.pinned.summary(object).is_none(),
+        engine.publish.pinned.summary(object).is_none(),
         "the bind-dropped carrier's pin reclaims (post-bind retirement)"
     );
     // Shared control: a live claim keeps the pin on the same path.
     let (mut engine, object) = fix3_seed_carrier(977);
-    for module in engine.modules.iter_mut() {
+    for module in engine.publish.modules.iter_mut() {
         if module.scanned.view == Engine::CARRIED_VIEW_ID {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
@@ -312,21 +312,21 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_c, me).unwrap());
-    record_scan_ownership(&mut engine.pinned, id_c, overlay_key(977), OVERLAY_PATH);
+    engine.view_table.views.push(ProcessView::open(id_c, me).unwrap());
+    record_scan_ownership(&mut engine.publish.pinned, id_c, overlay_key(977), OVERLAY_PATH);
     engine.publish.plan_rebuild_stable = true;
     let tick = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
         .unwrap();
-    engine.plan = tick.plan;
-    engine.pinned = tick.pinned;
-    engine.modules = tick.modules;
+    engine.publish.plan = tick.plan;
+    engine.publish.pinned = tick.pinned;
+    engine.publish.modules = tick.modules;
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the bind-dropped carrier row drops under the claim too"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a live claim keeps the bind-dropped carrier's pin"
     );
 }
@@ -353,11 +353,11 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         "the cache-hit candidate clones rows unchanged"
     );
     assert_eq!(
-        candidate.modules, engine.modules,
+        candidate.modules, engine.publish.modules,
         "the clone carries the committed rows"
     );
-    let named_before = engine.view_ids.named_view_ids.clone();
-    let held_before = engine.view_ids.held_view_ids.clone();
+    let named_before = engine.view_table.named_view_ids.clone();
+    let held_before = engine.view_table.held_view_ids.clone();
     let outcome = super::apply_loader_planning_candidate(&mut engine, candidate);
     assert_eq!(
         outcome.disposition,
@@ -369,11 +369,11 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         "the cache-hit commit skips the rebuild"
     );
     assert_eq!(
-        engine.view_ids.named_view_ids, named_before,
+        engine.view_table.named_view_ids, named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.view_ids.held_view_ids, held_before,
+        engine.view_table.held_view_ids, held_before,
         "the held set stays exact without a rebuild"
     );
 }
@@ -394,18 +394,18 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
         let quiet = engine
             .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
             .unwrap();
-        engine.plan = quiet.plan;
-        engine.pinned = quiet.pinned;
-        engine.modules = quiet.modules;
+        engine.publish.plan = quiet.plan;
+        engine.publish.pinned = quiet.pinned;
+        engine.publish.modules = quiet.modules;
     };
     // Selection claim, hook-owner leg only.
     let (mut engine, object) = fix3_seed_carrier(981);
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(object)
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_w, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_w, me).unwrap());
     engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 424242,
@@ -430,21 +430,21 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     );
     detach_quietly(&mut engine);
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the row still retires"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a hook-owner-only selection claim keeps the pin"
     );
     // Selection claim, selected-object leg only.
     let (mut engine, object) = fix3_seed_carrier(982);
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(object)
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_w, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_w, me).unwrap());
     engine.selection.selection_claims.insert(
         SelectionClaimKey {
             binding_id: 424243,
@@ -469,21 +469,21 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     );
     detach_quietly(&mut engine);
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the row still retires"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a selected-object-only selection claim keeps the pin"
     );
     // Selection table only (no claim, no binding).
     let (mut engine, object) = fix3_seed_carrier(983);
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(object)
         .expect("the carrier object has a timing key");
     let id_w = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_w, me).unwrap());
+    engine.view_table.views.push(ProcessView::open(id_w, me).unwrap());
     engine.selection.selection_tables.insert(
         SelectionTableKey {
             view: id_w,
@@ -499,11 +499,11 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     );
     detach_quietly(&mut engine);
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the row still retires"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a selection-table-only reference keeps the pin"
     );
     // Prearm watch only (no witness).
@@ -514,11 +514,11 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     );
     detach_quietly(&mut engine);
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the row still retires"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a prearm-watch-only reference keeps the pin"
     );
     // Raw alias only: ownership recorded, then claims scrubbed while
@@ -526,16 +526,16 @@ fn carried_fix4_coowner_clauses_keep_pins_independently() {
     let (mut engine, object) = fix3_seed_carrier(985);
     let key = overlay_key(985);
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
-    engine.views.push(ProcessView::open(id_c, me).unwrap());
-    record_scan_ownership(&mut engine.pinned, id_c, key, OVERLAY_PATH);
-    engine.pinned.drop_view_claims(id_c);
+    engine.view_table.views.push(ProcessView::open(id_c, me).unwrap());
+    record_scan_ownership(&mut engine.publish.pinned, id_c, key, OVERLAY_PATH);
+    engine.publish.pinned.drop_view_claims(id_c);
     detach_quietly(&mut engine);
     assert!(
-        engine.modules.iter().all(|module| module.object != object),
+        engine.publish.modules.iter().all(|module| module.object != object),
         "the row still retires"
     );
     assert!(
-        engine.pinned.summary(object).is_some(),
+        engine.publish.pinned.summary(object).is_some(),
         "a raw-alias-only reference keeps the pin"
     );
 }
@@ -548,16 +548,16 @@ fn carried_fix4_deferred_owned_child_skips_drain() {
     // learning) — judged from the defer-time snapshot.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 29,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(child_id, me).expect("the owned child view opens"));
     let child_view = ProcessView::open(child_id, me).expect("the proving view opens");
     let key = overlay_key(9990);
@@ -603,12 +603,12 @@ fn carried_fix4_defer_without_proving_file_refuses_loudly() {
     // file to stash): counted loss plus a named gap, nothing queued.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 30,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     let view = ProcessView::open(ProcessViewId(61), me).expect("own view opens");
     let key = overlay_key(9991);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -635,12 +635,12 @@ fn carried_fix4_defer_without_proving_file_refuses_loudly() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("named no proving file")),
         "the refusal names the missing file: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
 }
 
@@ -653,13 +653,13 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
     // child, so the direct-child skip cannot mask the refusal.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 31,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(62), me).expect("own view opens");
     let key = overlay_key(9992);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -701,12 +701,12 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("named no proving file")),
         "the refusal names the missing file: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         engine.learn.pending_learned.is_empty(),
@@ -721,13 +721,13 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
     // this first; a direct caller still cannot stage or silence it).
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 33,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(me);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(me);
+    engine.view_table.next_view_id = 100;
     let view = ProcessView::open(ProcessViewId(63), me).expect("own view opens");
     let key = overlay_key(9996);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -767,12 +767,12 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("named no proving file")),
         "the refusal names the missing file: {:?}",
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     assert!(
         engine.learn.pending_learned.is_empty(),
@@ -825,15 +825,15 @@ fn carried_fix4_watch_shells_name_under_credit() {
     // in the consumer (no producer naming): naming equals attempts.
     let me = std::process::id();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 32,
         path: "/".into(),
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
-    engine.owned_run_pid = Some(424242);
-    engine.view_ids.next_view_id = 100;
+    engine.owned_run.owned_run_pid = Some(424242);
+    engine.view_table.next_view_id = 100;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
     let mut modules = Vec::new();
     let mut pins = PinnedObjects::empty();

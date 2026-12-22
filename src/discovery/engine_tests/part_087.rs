@@ -10,14 +10,14 @@
 fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     // A second live provider view with no loader contexts: the episode's
     // first selection. Its retirement advances the foreign journal below.
     let pid2 = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     // The foreign journal pends with an incomplete batch before the head
     // parks; the nested pull it triggers must divert, never dispatch.
     engine
@@ -71,7 +71,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         engine.pressure.pressure_attempts, 1,
         "the live selection rescans: a real attempt"
     );
-    assert_eq!(engine.discovery_truncated, 0, "rotation refuses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "rotation refuses nothing");
     assert!(
         !engine.refresh_queue.contains_key(&head_pid),
         "the head waits parked while rotation continues"
@@ -86,16 +86,16 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the stale entry waits for the next opportunity"
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         parked_len + 1,
         "the parked prefix waits with the nested pull behind it"
     );
     assert_eq!(
-        engine.pending_discovery_records[0].record.pid_tgid >> 32,
+        engine.intake.pending_discovery_records[0].record.pid_tgid >> 32,
         head_pid as u64,
         "the head still leads the parked prefix"
     );
-    let diverted = engine.pending_discovery_records.last().unwrap();
+    let diverted = engine.intake.pending_discovery_records.last().unwrap();
     assert_eq!(diverted.record.case_id, terminal_loader.case_id);
     assert_eq!(
         diverted.terminal_owner,
@@ -116,7 +116,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     // drain would snapshot the session's loader-hit counter; the direct
     // pass sets the same authority explicitly.
     engine.publish.counter_snapshot.loader_hits = 1;
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    let mut records = std::mem::take(&mut engine.intake.pending_discovery_records);
     engine
         .process_discovery_records(
             &mut session,
@@ -136,7 +136,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the stale completion is the second real attempt"
     );
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "the parked head was serviced, not dropped"
     );
     assert!(
@@ -158,7 +158,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the diverted selection keeps its serial and age"
     );
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "the prefix and the diverted pull both dispatched"
     );
     assert_eq!(
@@ -177,7 +177,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
         "the continued batch genuinely dispatches"
     );
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "diverting never drops the pulled records"
     );
 }
@@ -194,13 +194,13 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
-    let pid = engine.views[0].pid();
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.view_table.views[0].pid();
     let pid2 = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -295,11 +295,11 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
         }
     );
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "the diverted exit waits behind the dispatched prefix"
     );
-    let diverted = &engine.pending_discovery_records[0].record;
+    let diverted = &engine.intake.pending_discovery_records[0].record;
     assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
     assert_eq!((diverted.pid_tgid >> 32) as u32, head);
 }
@@ -312,13 +312,13 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
     let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
-    let pid = engine.views[0].pid();
+    engine.inputs.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.view_table.views[0].pid();
     let pid2 = fixture.spawn_peer();
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))

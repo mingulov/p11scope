@@ -83,7 +83,7 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
     assert!(
-        engine.views.iter().any(|view| view.pid() == live),
+        engine.view_table.views.iter().any(|view| view.pid() == live),
         "the live member is retained"
     );
     assert!(
@@ -179,7 +179,7 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
     for _ in 0..50 {
         let candidate =
             Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
-        let view_pids: Vec<u32> = candidate.views.iter().map(|view| view.pid()).collect();
+        let view_pids: Vec<u32> = candidate.view_table.views.iter().map(|view| view.pid()).collect();
         let agrees = view_pids.as_slice() == &lowest_first[..view_pids.len()];
         agreed = Some(candidate);
         if agrees {
@@ -193,9 +193,9 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(engine.turnover.max_scan_pids, 2);
     assert!(
-        (1..=2).contains(&engine.views.len()),
+        (1..=2).contains(&engine.view_table.views.len()),
         "the initial scan covers at most the capped count (identical members share one representative): {}",
-        engine.views.len()
+        engine.view_table.views.len()
     );
     assert!(
         engine.cgroup.base_counters.object_skips.iter().any(|skip| {
@@ -205,14 +205,14 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         "the initial skip names the actual selected set: {:?}",
         engine.cgroup.base_counters.object_skips
     );
-    let initial: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let initial: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(
         initial.as_slice(),
         &lowest_first[..initial.len()],
         "the retained views are the lowest-pid members (one representative per provider group, lowest pid first, in every environment)"
     );
     refresh_inventory_once(&mut engine);
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
         initial.iter().all(|pid| kept.contains(pid)),
         "an ordinary tick displaces nothing: {initial:?} -> {kept:?}"
@@ -229,24 +229,24 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         );
     }
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("live discovery deferred")
                 && skip.reason.contains("to the periodic reconciliation sweep")
         }),
         "the ordinary refresh skip names the deferral gap: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The reconciliation pass republishes the bound as a rarity selection.
     refresh_inventory_once(&mut engine);
     refresh_inventory_once(&mut engine);
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("live discovery selected")
                 && skip.reason.contains("for deep scanning by provider rarity")
         }),
         "the reconcile skip names the actual selected set: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // ABC-T4 coverage: at every cap the selected set is minimal — exactly
     // min(cap, available candidates), never a redundant member more. The
@@ -266,7 +266,7 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
             // not the representative-plus-individual candidate count.
             let candidates =
                 select_scan_candidates(&sweep, sweep.len().saturating_sub(1), ScanPreference::LowestPid).len();
-            let agrees = capped.views.len() == cap.min(candidates);
+            let agrees = capped.view_table.views.len() == cap.min(candidates);
             attempt = Some((capped, candidates));
             if agrees {
                 break;
@@ -275,12 +275,12 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         }
         let (capped, candidates) = attempt.unwrap();
         assert!(
-            (1..=4).contains(&capped.views.len()),
+            (1..=4).contains(&capped.view_table.views.len()),
             "cap {cap} covers at most the capped count: {}",
-            capped.views.len()
+            capped.view_table.views.len()
         );
         assert_eq!(
-            capped.views.len(),
+            capped.view_table.views.len(),
             cap.min(candidates),
             "cap {cap} selects exactly the minimal set"
         );
@@ -342,7 +342,7 @@ fn some_zero_max_scan_pids_clamps_to_default_like_none() {
         "`Some(0)` clamps to the default"
     );
     assert!(
-        zero.views.is_empty() && unset.views.is_empty(),
+        zero.view_table.views.is_empty() && unset.view_table.views.is_empty(),
         "an empty cgroup admits no views either way"
     );
 }
@@ -416,7 +416,7 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
     }
 
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
-    let before: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let before: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
 
     engine.turnover.max_scan_pids = 0;
     let budget_before = engine.budget.attempted_io_bytes();
@@ -428,19 +428,19 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
         0,
         "a zero cap performs no scan reads on refresh"
     );
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(
         kept, before,
         "the tick selects nothing new and retires nothing"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason
                 .contains("live discovery selected 0 new candidates")
                 && skip.reason.contains("for deep scanning by provider rarity")
         }),
         "the refresh skip still names the effective value: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     for child in &mut children.0 {
         child.kill().unwrap();
@@ -519,7 +519,7 @@ fn ordinary_over_cap_refresh_performs_no_maps_sweep() {
     // Pin the wall tick quantum: the pins below measure over-cap tick
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    assert_eq!(engine.views.len(), 5, "all five members are retained");
+    assert_eq!(engine.view_table.views.len(), 5, "all five members are retained");
     engine.turnover.max_scan_pids = 2;
 
     let budget_before = engine.budget.attempted_io_bytes();
@@ -532,14 +532,14 @@ fn ordinary_over_cap_refresh_performs_no_maps_sweep() {
         "an ordinary over-cap tick reads no maps"
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.reason.contains("live discovery selected")
                 && skip.reason.contains("for deep scanning by provider rarity")
         }),
         "no rarity selection runs on an ordinary tick: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
-    let kept: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
+    let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert_eq!(kept.len(), 5, "the tick retires nothing");
 
     for child in &mut children.0 {
@@ -592,13 +592,13 @@ fn refresh_request_queue_is_bounded_with_explicit_overflow() {
     // The 44 overflow EXECs name impossible pids: no later pass can reach
     // them, so each is dropped work with its loss (run-path R2), never an
     // unfinished row.
-    assert_eq!(engine.discovery_truncated, 44);
+    assert_eq!(engine.intake.discovery_truncated, 44);
     assert_eq!(
         engine.newcomer.newcomer_ages.dropped + engine.newcomer.newcomer_ages.dropped_unknown,
         44
     );
     let rows: Vec<&str> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| skip.subject == "live discovery refresh")
@@ -608,12 +608,12 @@ fn refresh_request_queue_is_bounded_with_explicit_overflow() {
         rows,
         vec![super::REFRESH_QUEUE_DROPPED_REASON],
         "overflow publishes one explicit dropped row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Re-requesting a queued pid is a no-op, not more overflow.
     engine.request_refresh(fill_base, None);
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    assert_eq!(engine.discovery_truncated, 44);
+    assert_eq!(engine.intake.discovery_truncated, 44);
 }
 
 /// Task 3.1b: the loader half of the bounded-work contract. Deferred loader
@@ -637,16 +637,16 @@ fn loader_deferral_bound_drops_with_explicit_loss() {
         engine.loader.pending_loader_scans.len(),
         crate::discovery::loader::MAX_LOADER_CONTEXTS
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery"
                 && skip
                     .reason
                     .contains("exceeded the bounded loader-context ledger")
         }),
         "loader overflow publishes explicit loss: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -701,7 +701,7 @@ fn loader_ledger_full_evicts_stalest_for_fresher_arrival() {
             .any(|key| key.view == ProcessViewId(1000)),
         "the fresher arrival is admitted"
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
 }
 
 /// Churn service: under overload the ledger holds dead scans ahead of
@@ -796,15 +796,15 @@ fn loader_ledger_full_drops_older_arrival_unchanged() {
         held,
         "an older arrival must not disturb the held window"
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery"
                 && skip.reason.contains("bounded loader-context ledger")
                 && !skip.reason.contains("evicted")
         }),
         "the drop names the bounded ledger without claiming an eviction: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -833,14 +833,14 @@ fn loader_ledger_eviction_records_its_own_loss_reason() {
         10_000,
         1,
     );
-    assert_eq!(engine.discovery_truncated, 1);
+    assert_eq!(engine.intake.discovery_truncated, 1);
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live loader memory discovery"
                 && skip.reason.contains("bounded loader-context ledger")
                 && skip.reason.contains("evicted")
         }),
         "the eviction names its victim as evicted, not dropped: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }

@@ -107,7 +107,7 @@
                     "a rejected required record cannot be queued while the pause reports complete"
                 );
                 assert!(
-                    engine.pending_discovery_records.is_empty(),
+                    engine.intake.pending_discovery_records.is_empty(),
                     "pause dispatch is independent of the expired outer live frame"
                 );
                 Ok(())
@@ -125,7 +125,7 @@
                 let outcome = trace_batch(engine, false);
                 assert!(outcome.required_complete);
                 assert!(
-                    engine.pending_discovery_records.is_empty(),
+                    engine.intake.pending_discovery_records.is_empty(),
                     "accepted required work is dispatched inside the valid pause deadline"
                 );
                 assert!(!engine.frame.frame_deferred);
@@ -144,12 +144,12 @@
                 engine.with_live_frame(|engine| {
                     assert_eq!(engine.frame.frame_deadline_ns, deadline);
                     assert!(trace_batch(engine, true).required_complete);
-                    assert_eq!(engine.pending_discovery_records.len(), 1);
+                    assert_eq!(engine.intake.pending_discovery_records.len(), 1);
                     Err::<(), _>(anyhow::anyhow!("scope restoration fixture"))
                 }).unwrap_err();
                 assert!(!trace_batch(engine, true).required_complete,
                     "after leaving live scope the real pause batch must dispatch its required work");
-                assert!(engine.pending_discovery_records.is_empty());
+                assert!(engine.intake.pending_discovery_records.is_empty());
                 Ok(())
             })
         }).unwrap();
@@ -163,7 +163,7 @@
         let guard =
             ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
         Children(vec![guard])
     }
@@ -266,7 +266,7 @@
         };
         io.proof = ProofSession::test_scope(&scope, true);
         io.proof.test_set_time(100);
-        engine.scope = scope;
+        engine.inputs.scope = scope;
         (engine, io)
     }
     pub(crate) fn cgroup_sampled() -> (Engine, Io, SeedId) {
@@ -304,13 +304,13 @@
         (io.proof, receipt)
     }
     pub(crate) fn retire_original_view(engine: &mut Engine) {
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine.release_view_id(ProcessViewId(0));
     }
     pub(crate) fn reopen_original_view(engine: &mut Engine) {
-        assert!(engine.views.is_empty());
+        assert!(engine.view_table.views.is_empty());
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(0), std::process::id()).unwrap());
     }
     fn no_cgroup_io(io: &Io) {
@@ -454,7 +454,7 @@
             assert_eq!(io.samples.get(), 1);
             let restore = io.proof.test_time() + 1;
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(fault == 0));
-            engine.cancel_flag = Some(cancel.clone());
+            engine.inputs.cancel_flag = Some(cancel.clone());
             if fault == 1 {
                 io.proof.test_set_time(u64::MAX);
             }
@@ -551,7 +551,7 @@
             (1, 14),
             "old receipt drop preserves successor alias/path"
         );
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine.release_view_id(ProcessViewId(0));
         assert_eq!(io.proof.usage(), (0, 0));
     }
@@ -563,12 +563,12 @@
             panic!("real accepted interest");
         };
         assert_eq!(
-            io.proof.cgroup_interest_status(interest, &engine.views[0]),
+            io.proof.cgroup_interest_status(interest, &engine.view_table.views[0]),
             Ok(false)
         );
-        let foreign = ProofSession::test_scope(&engine.scope, true);
+        let foreign = ProofSession::test_scope(&engine.inputs.scope, true);
         assert_eq!(
-            foreign.cgroup_interest_status(interest, &engine.views[0]),
+            foreign.cgroup_interest_status(interest, &engine.view_table.views[0]),
             Err(TraceProofUnknown::TargetGone)
         );
         let reused = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
@@ -592,7 +592,7 @@
             panic!("original alias survives foreign service");
         };
         assert_eq!(
-            original.cgroup_interest_status(interest, &engine.views[0]),
+            original.cgroup_interest_status(interest, &engine.view_table.views[0]),
             Ok(false)
         );
         assert_eq!(receipt.path(), "/owned/fixture");
@@ -668,7 +668,7 @@
             let guard =
                 ParkedSleep::spawn_unparked(std::process::Command::new("/bin/sleep").arg("600"));
             engine
-                .views
+                .view_table.views
                 .push(ProcessView::open(ProcessViewId(id), guard.pid()).unwrap());
             children.0.push(guard);
         }
@@ -676,7 +676,7 @@
             service(&mut engine, &mut io);
         }
         assert_eq!(engine.trace.trace_seeds.len(), 10);
-        for view in &engine.views {
+        for view in &engine.view_table.views {
             let cookie = u64::from(view.pid()) + 11;
             io.cookie_by_pid.borrow_mut().insert(view.pid(), cookie);
             calls_pid(&io, view.pid(), io.proof.test_time() + 1, cookie, 0);
@@ -714,7 +714,7 @@
                 assert!(state.starts <= 2);
             }
         }
-        for view in &engine.views {
+        for view in &engine.view_table.views {
             calls_pid(
                 &io,
                 view.pid(),
@@ -743,7 +743,7 @@
         let (mut engine, mut io, _) = cgroup_sampled();
         calls(&io, io.proof.test_time() + 1, 11, 0);
         service(&mut engine, &mut io);
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine.release_view_id(ProcessViewId(0));
         assert_eq!(io.proof.usage(), (0, 0));
         let reads = (
@@ -764,7 +764,7 @@
 
         let (mut engine, mut io, receipt) = cgroup_verified_engine();
         let key = receipt.key();
-        engine.views.clear();
+        engine.view_table.views.clear();
         engine.release_view_id(ProcessViewId(0));
         assert_eq!(io.proof.usage(), (1, 14));
         let reads = (
@@ -857,7 +857,7 @@
             panic!("redirected accepted alias");
         };
         assert_eq!(
-            io.proof.cgroup_interest_status(interest, &engine.views[0]),
+            io.proof.cgroup_interest_status(interest, &engine.view_table.views[0]),
             Ok(false)
         );
         drop(receipt);

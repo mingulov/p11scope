@@ -13,8 +13,8 @@ fn a_derived_conflict_stays_counted_when_a_later_scan_agrees() {
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     blinded_attach_time_corroboration(&mut engine);
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.discovery.conflicts, 1);
-    assert_eq!(engine.discovery.modules[0].corroboration, vec!["conflict"]);
+    assert_eq!(engine.publish.discovery.conflicts, 1);
+    assert_eq!(engine.publish.discovery.modules[0].corroboration, vec!["conflict"]);
     // The same object, decoded again with the targets now agreeing.
     let (_, agreeing, agreeing_pins, agreeing_input) =
         same_object_scan_and_manifest(&fixture, 0x40);
@@ -24,32 +24,32 @@ fn a_derived_conflict_stays_counted_when_a_later_scan_agrees() {
         agreeing_pins,
         vec![agreeing_input],
     );
-    engine.plan = agreed.plan;
-    engine.pinned = agreed.pinned;
-    engine.modules = agreed.modules;
-    engine.manifests = agreed.manifests;
-    engine.manifest_ordinals = agreed.manifest_ordinals;
+    engine.publish.plan = agreed.publish.plan;
+    engine.publish.pinned = agreed.publish.pinned;
+    engine.publish.modules = agreed.publish.modules;
+    engine.inputs.manifests = agreed.inputs.manifests;
+    engine.inputs.manifest_ordinals = agreed.inputs.manifest_ordinals;
     blinded_attach_time_corroboration(&mut engine);
     engine
-        .capture_facts
+        .publish.capture_facts
         .bind_plan_module_ids(
-            &mut engine.plan,
-            &engine.modules,
-            &engine.manifests,
-            &engine.pinned,
+            &mut engine.publish.plan,
+            &engine.publish.modules,
+            &engine.inputs.manifests,
+            &engine.publish.pinned,
         )
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.discovery.modules[0].corroboration,
+        engine.publish.discovery.modules[0].corroboration,
         vec!["agreed"],
         "the better-informed reading wins the module's own record"
     );
     assert_eq!(
-        engine.discovery.conflicts, 1,
+        engine.publish.discovery.conflicts, 1,
         "a disagreement the capture really observed is never decremented"
     );
-    assert_eq!(engine.discovery.uncorroborated, 0);
+    assert_eq!(engine.publish.discovery.uncorroborated, 0);
 }
 
 /// The guard the re-derivation turns on: a provider the scan never reached
@@ -98,15 +98,15 @@ fn capture_facts_keep_each_accepted_manifest_ordinal_once() {
         stale: Vec::new(),
     };
     let mut engine = lifecycle_discovered(Vec::new());
-    engine.manifest_inputs = vec![input("first.json"), input("second.json")];
+    engine.inputs.manifest_inputs = vec![input("first.json"), input("second.json")];
     rebuild_discovered(&mut engine).unwrap();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.entries_seen, 2);
-    assert_eq!(engine.plan.surfaces.len(), 2);
+    assert_eq!(engine.publish.plan.entries_seen, 2);
+    assert_eq!(engine.publish.plan.surfaces.len(), 2);
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(engine.plan.entries_seen, 2, "one refresh does not recount");
+    assert_eq!(engine.publish.plan.entries_seen, 2, "one refresh does not recount");
     assert_eq!(
-        engine.plan.surfaces.len(),
+        engine.publish.plan.surfaces.len(),
         2,
         "one refresh does not duplicate"
     );
@@ -116,13 +116,13 @@ fn capture_facts_keep_each_accepted_manifest_ordinal_once() {
 fn capture_fact_proof_tombstones_block_later_positive_refresh() {
     let (mut engine, _, object, _) = engine_with_overlay(52);
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
-    let module = engine.plan.modules[0].id;
-    engine.plan.modules[0].corroborated = true;
-    engine.counters.corroboration = vec![([object].into_iter().collect(), "agreed")];
-    engine.counters.manifest_fallbacks.push(ManifestFallback {
+    let module = engine.publish.plan.modules[0].id;
+    engine.publish.plan.modules[0].corroborated = true;
+    engine.publish.counters.corroboration = vec![([object].into_iter().collect(), "agreed")];
+    engine.publish.counters.manifest_fallbacks.push(ManifestFallback {
         manifest: 0,
         object: 0,
         reason: ManifestStaleReason::IdentityMismatch,
@@ -134,18 +134,18 @@ fn capture_fact_proof_tombstones_block_later_positive_refresh() {
         },
     });
     engine.publish_current_capture_facts().unwrap();
-    assert!(engine.discovery.modules[0].corroborated);
-    assert_eq!(engine.discovery.manifest_object_fallbacks.len(), 1);
+    assert!(engine.publish.discovery.modules[0].corroborated);
+    assert_eq!(engine.publish.discovery.manifest_object_fallbacks.len(), 1);
     engine
-        .capture_facts
+        .publish.capture_facts
         .invalidate_discovery_proofs([module], [(0, 0)]);
     engine.publish_current_capture_facts().unwrap();
-    assert!(!engine.discovery.modules[0].corroborated);
+    assert!(!engine.publish.discovery.modules[0].corroborated);
     assert_eq!(
-        engine.discovery.modules[0].corroboration,
+        engine.publish.discovery.modules[0].corroboration,
         ["uncorroborated"]
     );
-    assert!(engine.discovery.manifest_object_fallbacks.is_empty());
+    assert!(engine.publish.discovery.manifest_object_fallbacks.is_empty());
 }
 
 /// The discovery module row carries the copy-up layer marker exactly
@@ -236,8 +236,8 @@ fn discovery_evidence_folds_a_split_learned_note_onto_its_row() {
     let (engine, _, fd_key, _) = split_terminal_state();
     let learned = BTreeMap::from([(fd_key, split_note())]);
     let (evidence, _) = discovery_evidence(
-        &engine.plan,
-        &engine.pinned,
+        &engine.publish.plan,
+        &engine.publish.pinned,
         &DiscoveryCounters::default(),
         &crate::prearm_module::PrearmState::empty(),
         &learned,
@@ -295,17 +295,17 @@ fn discovery_evidence_refuses_an_exact_note_with_a_divergent_claimant() {
     // End to end: the refused note publishes its gapped record at
     // terminal time instead of vanishing.
     let mut engine = Engine::empty();
-    engine.pinned = pins;
-    engine.plan = plan;
+    engine.publish.pinned = pins;
+    engine.publish.plan = plan;
     engine.learn.learned_notes = learned;
-    engine.discovery.modules = evidence.modules;
+    engine.publish.discovery.modules = evidence.modules;
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "the refused note keeps its own record"
     );
-    let ghost = &engine.discovery.modules[1];
+    let ghost = &engine.publish.discovery.modules[1];
     assert!(
         ghost.first_loaded_by.is_some(),
         "the record carries the refused note"
@@ -328,8 +328,8 @@ fn discovery_evidence_attaches_an_exact_note_for_an_unproven_scan_object() {
     let (engine, scan_id, _, maps_key) = split_terminal_state();
     let learned = BTreeMap::from([(maps_key, split_note())]);
     let (evidence, _) = discovery_evidence(
-        &engine.plan,
-        &engine.pinned,
+        &engine.publish.plan,
+        &engine.publish.pinned,
         &DiscoveryCounters::default(),
         &crate::prearm_module::PrearmState::empty(),
         &learned,
@@ -340,7 +340,7 @@ fn discovery_evidence_attaches_an_exact_note_for_an_unproven_scan_object() {
         "the exact note attaches without split proof"
     );
     assert_eq!(
-        engine.plan.modules[0].object, scan_id,
+        engine.publish.plan.modules[0].object, scan_id,
         "the test adopts the scan object"
     );
 }
@@ -358,8 +358,8 @@ fn discovery_evidence_keeps_a_distinct_learned_note_off_the_row() {
     };
     let learned = BTreeMap::from([(other_fd_key, split_note())]);
     let (evidence, _) = discovery_evidence(
-        &engine.plan,
-        &engine.pinned,
+        &engine.publish.plan,
+        &engine.publish.pinned,
         &DiscoveryCounters::default(),
         &crate::prearm_module::PrearmState::empty(),
         &learned,
@@ -700,31 +700,31 @@ fn capture_facts_keep_all_decoded_occurrences_for_a_capacity_refusal() {
     let (modules, skipped) = bind_scanned_modules(std::slice::from_ref(&raw), &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
-    engine.plan = plan::build_from_reconciled_modules(&modules);
-    engine.pinned = pins;
-    engine.modules = modules;
+    engine.publish.plan = plan::build_from_reconciled_modules(&modules);
+    engine.publish.pinned = pins;
+    engine.publish.modules = modules;
     engine
-        .capture_facts
-        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.plan.entries_seen,
+        engine.publish.plan.entries_seen,
         p11scope_ebpf_common::MAX_SLOTS as usize + 1
     );
-    assert!(engine.plan.slots.is_empty());
-    assert_eq!(engine.plan.modules_skipped.len(), 1);
-    assert!(engine.discovery.modules.is_empty());
-    assert_eq!(engine.discovery.modules_skipped.len(), 1);
-    engine.plan = plan::build_from_reconciled_modules(&[]);
-    engine.pinned = PinnedObjects::empty();
-    engine.modules.clear();
+    assert!(engine.publish.plan.slots.is_empty());
+    assert_eq!(engine.publish.plan.modules_skipped.len(), 1);
+    assert!(engine.publish.discovery.modules.is_empty());
+    assert_eq!(engine.publish.discovery.modules_skipped.len(), 1);
+    engine.publish.plan = plan::build_from_reconciled_modules(&[]);
+    engine.publish.pinned = PinnedObjects::empty();
+    engine.publish.modules.clear();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
-        engine.plan.entries_seen,
+        engine.publish.plan.entries_seen,
         p11scope_ebpf_common::MAX_SLOTS as usize + 1
     );
-    assert_eq!(engine.discovery.modules_skipped.len(), 1);
+    assert_eq!(engine.publish.discovery.modules_skipped.len(), 1);
 }
 fn exec_record_for(pid: u32) -> DiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -759,7 +759,7 @@ fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
         "an exhausted frame dispatches nothing more and drops nothing"
     );
     let order: Vec<u32> = engine
-        .pending_discovery_records
+        .intake.pending_discovery_records
         .iter()
         .map(|queued| (queued.record.pid_tgid >> 32) as u32)
         .collect();

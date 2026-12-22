@@ -231,6 +231,7 @@ impl Engine {
         subject: LoaderContextGapSubject,
     ) {
         let admission = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
@@ -286,7 +287,7 @@ impl Engine {
     /// keeps nothing: the keep-row files only with a withdrawn row, so
     /// a second settle files nothing more.
     pub(super) fn withdraw_landed_loader_context_gaps(&mut self) {
-        let views = &self.views;
+        let views = &self.view_table.views;
         let mut departed = Vec::new();
         self.getter.loader_context_gap_views.retain(|owed| {
             let retained = views.iter().any(|view| {
@@ -331,19 +332,19 @@ impl Engine {
             {
                 continue;
             }
-            let filed = self.counters.object_skips.contains(&record)
-                || self.plan.skipped.contains(&record)
+            let filed = self.publish.counters.object_skips.contains(&record)
+                || self.publish.plan.skipped.contains(&record)
                 || self
-                    .capture_facts
+                    .publish.capture_facts
                     .visible_history()
                     .losses
                     .contains_key(&scan_gap_key(&record));
-            self.counters.object_skips.retain(|skip| *skip != record);
-            self.plan.skipped.retain(|skip| *skip != record);
-            for input in self.scan_inputs.values_mut() {
+            self.publish.counters.object_skips.retain(|skip| *skip != record);
+            self.publish.plan.skipped.retain(|skip| *skip != record);
+            for input in self.view_table.scan_inputs.values_mut() {
                 input.counters.object_skips.retain(|skip| *skip != record);
             }
-            self.capture_facts
+            self.publish.capture_facts
                 .visible_history_mut()
                 .losses
                 .remove(&scan_gap_key(&record));
@@ -355,13 +356,13 @@ impl Engine {
             // after the last fold, so no later merge carries it) and
             // deduplicated, like `mark_partial`.
             attribution::note(&landed);
-            if !self.counters.object_skips.contains(&landed) {
-                self.counters.object_skips.push(landed.clone());
+            if !self.publish.counters.object_skips.contains(&landed) {
+                self.publish.counters.object_skips.push(landed.clone());
             }
-            if !self.plan.skipped.contains(&landed) {
-                self.plan.skipped.push(landed.clone());
+            if !self.publish.plan.skipped.contains(&landed) {
+                self.publish.plan.skipped.push(landed.clone());
             }
-            self.capture_facts
+            self.publish.capture_facts
                 .visible_history_mut()
                 .losses
                 .entry(scan_gap_key(&landed))
@@ -381,9 +382,9 @@ impl Engine {
         let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
         let view_id = view.id();
         let mut engine = Self::empty();
-        engine.scope = Scope::Pid(pid);
-        engine.views.push(view);
-        engine.view_ids.next_view_id = 1;
+        engine.inputs.scope = Scope::Pid(pid);
+        engine.view_table.views.push(view);
+        engine.view_table.next_view_id = 1;
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {

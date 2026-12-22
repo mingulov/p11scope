@@ -832,7 +832,7 @@ fn gi_binding(
         .find(|module| module.object == object)
         .expect("provider plan module")
         .id;
-    let hook_id = engine.hooks.id("C_GetInterface").expect("builtin hook id");
+    let hook_id = engine.inputs.hooks.id("C_GetInterface").expect("builtin hook id");
     let mut binding = engine
         .selection_binding_candidate(context, view, object, 0, hook_id, module)
         .expect("mint test selection binding");
@@ -844,7 +844,7 @@ fn gi_binding(
 /// The pinned provider object: the one scanned module exporting
 /// `C_GetInterface` (unique to the provider in these tests).
 fn gi_provider_object(engine: &Engine) -> PinnedObjectId {
-    let mut objects = engine.modules.iter().filter_map(|module| {
+    let mut objects = engine.publish.modules.iter().filter_map(|module| {
         module
             .scanned
             .exports
@@ -863,7 +863,7 @@ fn gi_provider_object(engine: &Engine) -> PinnedObjectId {
 /// Every `(subject, reason)` live loss/partial published so far.
 fn skip_reasons(engine: &Engine) -> std::collections::BTreeSet<(String, String)> {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(|skipped| (skipped.subject.clone(), skipped.reason.clone()))

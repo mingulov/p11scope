@@ -9,10 +9,10 @@
 #[test]
 fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     let (fixture, mut engine, mut session, binding) = attached_selection_route();
-    let pid = engine.views[0].pid();
-    let view = engine.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    let view = engine.view_table.views[0].id();
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(binding.object)
         .expect("the binding provider pins a timing key");
     let table = selection_only_table(
@@ -31,7 +31,7 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         .propose_selection_claim(&binding, provider, &table, &result)
         .expect("the consistent selection claim is proposed");
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -39,7 +39,7 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -61,10 +61,10 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .filter(|slot| slot.file_offset == 0x100 && engine.plan.is_active(slot.index))
+            .filter(|slot| slot.file_offset == 0x100 && engine.publish.plan.is_active(slot.index))
             .count(),
         1,
         "precondition: the selection target holds one active slot"
@@ -76,12 +76,12 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         !contexts_before.is_empty(),
         "precondition: the attached view owns loader contexts"
     );
-    let slots_before = engine.plan.active_slot_count();
+    let slots_before = engine.publish.plan.active_slot_count();
 
-    engine.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
+    engine.view_table.views[0] = crate::process::unprovable_process_view_for_test(view, pid)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
     assert!(
@@ -91,7 +91,7 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
         .expect("a deferred inventory tick never fails the capture");
     assert!(
-        engine.views.iter().any(|retained| retained.id() == view),
+        engine.view_table.views.iter().any(|retained| retained.id() == view),
         "the deferred view stays retained"
     );
     assert_eq!(
@@ -108,7 +108,7 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         "the deferred view keeps its loader contexts"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         slots_before,
         "the deferred view keeps its slots"
     );
@@ -122,13 +122,13 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine.refresh_queue.is_empty(),
@@ -145,9 +145,9 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
 #[test]
 fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
     let (mut fixture, mut engine, mut session, binding) = attached_selection_route();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let provider = engine
-        .pinned
+        .publish.pinned
         .owned_timing_key(binding.object)
         .expect("the binding provider pins a timing key");
     let table = selection_only_table(
@@ -166,7 +166,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
         .propose_selection_claim(&binding, provider, &table, &result)
         .expect("the consistent selection claim is proposed");
     let raw_modules: Vec<ScannedModule> = engine
-        .modules
+        .publish.modules
         .iter()
         .map(|module| module.scanned.clone())
         .collect();
@@ -174,7 +174,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
     let fresh: BTreeSet<ProcessViewId> = raw_modules.iter().map(|module| module.view).collect();
     let candidate = engine
         .live_candidate_with_selection(
-            engine.pinned.clone(),
+            engine.publish.pinned.clone(),
             raw_modules,
             claims,
             tables,
@@ -198,7 +198,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
     fixture.child.kill().expect("kill the child");
     fixture.child.wait().expect("reap the child");
     assert!(
-        !engine.views[0].still_the_same(),
+        !engine.view_table.views[0].still_the_same(),
         "precondition: the reaped child reads stale"
     );
     apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -209,7 +209,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
         engine.retire.retirement_intents
     );
     assert!(
-        engine.views.iter().all(|retained| retained.id() != view),
+        engine.view_table.views.iter().all(|retained| retained.id() != view),
         "the exited view is gone"
     );
     assert!(
@@ -225,7 +225,7 @@ fn midfinal_res2_accepted_removal_retires_selection_derived_slots() {
         "the exited view released its loader contexts"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         0,
         "the ended target retired its slots"
     );
@@ -263,7 +263,7 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
     )
     .expect("cgroup scope discovers the child");
     let id_a = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pid_a)
         .expect("the child is admitted")
@@ -281,7 +281,7 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
             .slots
             .iter()
             .find(|slot| {
-                slot.module_ids.as_slice() == [module_id] && engine.plan.is_active(slot.index)
+                slot.module_ids.as_slice() == [module_id] && engine.publish.plan.is_active(slot.index)
             })
             .expect("the provider holds an active slot");
         (slot.object, slot.file_offset)
@@ -293,27 +293,27 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
         .find(|slot| {
             slot.object == retry_key.0
                 && slot.file_offset == retry_key.1
-                && engine.plan.is_active(slot.index)
+                && engine.publish.plan.is_active(slot.index)
         })
         .expect("the retry target is active")
         .index;
-    engine.plan.deactivate(retry_index);
+    engine.publish.plan.deactivate(retry_index);
     assert!(
-        !engine.plan.is_active(retry_index),
+        !engine.publish.plan.is_active(retry_index),
         "precondition: the failed endpoint is inactive"
     );
-    let active_before = engine.plan.active_slot_count();
-    let alloc_before = engine.plan.slots.len();
+    let active_before = engine.publish.plan.active_slot_count();
+    let alloc_before = engine.publish.plan.slots.len();
     let contexts_before = engine.loader_registry.ids_for_view(id_a);
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == id_a)
         .expect("the child's retained position");
-    engine.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
+    engine.view_table.views[position] = crate::process::unprovable_process_view_for_test(id_a, pid_a)
         .expect("an unprovable pin over the live child");
     assert!(
-        !engine.views[position].still_the_same(),
+        !engine.view_table.views[position].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
     assert!(
@@ -338,39 +338,39 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
     run_tick(&mut engine, &mut session).expect("the deferring tick applies");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason.contains("contradicted or unprovable")),
         "the deferral is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.views.iter().any(|retained| retained.id() == id_a),
+        engine.view_table.views.iter().any(|retained| retained.id() == id_a),
         "the deferred view stays retained"
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| {
                 slot.object == retry_key.0
                     && slot.file_offset == retry_key.1
-                    && engine.plan.is_active(slot.index)
+                    && engine.publish.plan.is_active(slot.index)
             })
             .count()
             == 0,
         "the declined view's failed endpoint does not reattach without a proven generation"
     );
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         active_before,
         "the retained coverage commits unchanged"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         alloc_before,
         "the withheld retry releases its cell instead of consuming lifetime capacity"
     );
@@ -388,38 +388,38 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
             .unwrap_or_else(|error| panic!("tick {tick}: the deferring tick applies: {error:?}"));
         assert!(
             engine
-                .plan
+                .publish.plan
                 .slots
                 .iter()
                 .filter(|slot| {
                     slot.object == retry_key.0
                         && slot.file_offset == retry_key.1
-                        && engine.plan.is_active(slot.index)
+                        && engine.publish.plan.is_active(slot.index)
                 })
                 .count()
                 == 0,
             "tick {tick}: the retry keeps waiting while the generation stays unproven"
         );
         assert_eq!(
-            engine.plan.active_slot_count(),
+            engine.publish.plan.active_slot_count(),
             active_before,
             "tick {tick}: the retained coverage commits unchanged"
         );
         assert_eq!(
-            engine.plan.slots.len(),
+            engine.publish.plan.slots.len(),
             alloc_before,
             "tick {tick}: repeated deferral ticks hold the allocation count stable"
         );
     }
     let position = engine
-        .views
+        .view_table.views
         .iter()
         .position(|view| view.id() == id_a)
         .expect("the deferred view's retained position");
-    engine.views[position] =
+    engine.view_table.views[position] =
         ProcessView::open(id_a, pid_a).expect("a proven pin over the live child");
     assert!(
-        engine.views[position].still_the_same(),
+        engine.view_table.views[position].still_the_same(),
         "the healed generation reads current"
     );
     assert!(
@@ -428,25 +428,25 @@ fn midfinal_res2_declined_inventory_withholds_failed_endpoint_retry() {
     );
     run_tick(&mut engine, &mut session).expect("the recovery tick applies");
     assert!(
-        engine.views.iter().any(|retained| retained.id() == id_a),
+        engine.view_table.views.iter().any(|retained| retained.id() == id_a),
         "the proven view stays retained"
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| {
                 slot.object == retry_key.0
                     && slot.file_offset == retry_key.1
-                    && engine.plan.is_active(slot.index)
+                    && engine.publish.plan.is_active(slot.index)
             })
             .count(),
         1,
         "withholding recovers: the proven generation reattaches its failed endpoint"
     );
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         alloc_before + 1,
         "the recovered retry consumes exactly one cell for one attached endpoint"
     );
@@ -474,7 +474,7 @@ fn midfinal_res2_proven_generation_retries_failed_endpoint() {
     )
     .expect("cgroup scope discovers the child");
     let id_a = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| view.pid() == pid_a)
         .expect("the child is admitted")
@@ -492,7 +492,7 @@ fn midfinal_res2_proven_generation_retries_failed_endpoint() {
             .slots
             .iter()
             .find(|slot| {
-                slot.module_ids.as_slice() == [module_id] && engine.plan.is_active(slot.index)
+                slot.module_ids.as_slice() == [module_id] && engine.publish.plan.is_active(slot.index)
             })
             .expect("the provider holds an active slot");
         (slot.object, slot.file_offset)
@@ -504,13 +504,13 @@ fn midfinal_res2_proven_generation_retries_failed_endpoint() {
         .find(|slot| {
             slot.object == retry_key.0
                 && slot.file_offset == retry_key.1
-                && engine.plan.is_active(slot.index)
+                && engine.publish.plan.is_active(slot.index)
         })
         .expect("the retry target is active")
         .index;
-    engine.plan.deactivate(retry_index);
+    engine.publish.plan.deactivate(retry_index);
     assert!(
-        !engine.plan.is_active(retry_index),
+        !engine.publish.plan.is_active(retry_index),
         "precondition: the failed endpoint is inactive"
     );
     assert!(
@@ -533,18 +533,18 @@ fn midfinal_res2_proven_generation_retries_failed_endpoint() {
         )
         .expect("the retrying tick applies");
     assert!(
-        engine.views.iter().any(|retained| retained.id() == id_a),
+        engine.view_table.views.iter().any(|retained| retained.id() == id_a),
         "the healthy view stays retained"
     );
     assert_eq!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
             .filter(|slot| {
                 slot.object == retry_key.0
                     && slot.file_offset == retry_key.1
-                    && engine.plan.is_active(slot.index)
+                    && engine.publish.plan.is_active(slot.index)
             })
             .count(),
         1,
@@ -661,9 +661,9 @@ fn midfinal_res3_tableless_provider_peer_does_not_authorize_retry() {
         None,
     )
     .expect("an empty cgroup still captures");
-    engine.plan = baseline;
+    engine.publish.plan = baseline;
     let rebuilt = plan::build_from_reconciled_modules(&[module_a.clone(), module_b.clone()]);
-    let mut candidate_plan = engine.plan.clone();
+    let mut candidate_plan = engine.publish.plan.clone();
     let delta = candidate_plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .expect("the failed endpoint rebuilds");
@@ -727,12 +727,12 @@ fn midfinal_res3_tableless_provider_peer_does_not_authorize_retry() {
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("withheld for a proven generation")),
         "the withhold is marked: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         candidate.plan.slots.len(),
@@ -780,9 +780,9 @@ fn midfinal_res3_exact_target_contribution_from_healthy_peer_attaches() {
         None,
     )
     .expect("an empty cgroup still captures");
-    engine.plan = baseline;
+    engine.publish.plan = baseline;
     let rebuilt = plan::build_from_reconciled_modules(&[module_a.clone(), module_b.clone()]);
-    let mut candidate_plan = engine.plan.clone();
+    let mut candidate_plan = engine.publish.plan.clone();
     let delta = candidate_plan
         .extend_exact_with_stable_module_ids(rebuilt)
         .expect("the failed endpoint rebuilds");
@@ -828,12 +828,12 @@ fn midfinal_res3_exact_target_contribution_from_healthy_peer_attaches() {
     );
     assert!(
         !engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("withheld for a proven generation")),
         "no withhold is marked when a healthy peer proves the target: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(
         candidate.plan.slots.len(),

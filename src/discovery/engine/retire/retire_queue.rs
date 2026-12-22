@@ -39,7 +39,7 @@ impl Engine {
 
     #[track_caller]
     pub(in crate::discovery::engine) fn mark_live_loss(&mut self, subject: &str, reason: &str) {
-        self.owned_initial_exec = None;
+        self.owned_run.owned_initial_exec = None;
         self.invalidate_causal_timing();
         self.mark_partial(subject, reason);
     }
@@ -49,7 +49,7 @@ impl Engine {
     /// means the generation is unreadable — fail closed (keep pins
     /// + named gap) instead of retiring it.
     pub(crate) fn retirement_proof_for(&self, view: ProcessViewId) -> Option<RetirementProof> {
-        let Some(live) = self.views.iter().find(|held| held.id() == view) else {
+        let Some(live) = self.view_table.views.iter().find(|held| held.id() == view) else {
             return classify_retirement(false, Err("untracked".to_string()));
         };
         classify_retirement(true, live.original_generation_state())
@@ -200,10 +200,11 @@ impl Engine {
             }
         }
         if self
+            .owned_run
             .owned_initial_exec
             .is_some_and(|initial| initial.view == view)
         {
-            self.owned_initial_exec = None;
+            self.owned_run.owned_initial_exec = None;
         }
         let incoming = cause;
         let previous = self.retire.retirement_intents.get(&view).copied();
@@ -245,6 +246,7 @@ impl Engine {
             .or_insert(cause);
 
         if let Some(pid) = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
@@ -268,12 +270,16 @@ impl Engine {
         {
             let reason =
                 "a retained process generation changed and was scheduled for conservative cleanup";
-            if matches!(self.scope, Scope::Pid(_)) {
+            if matches!(self.inputs.scope, Scope::Pid(_)) {
                 // The first named-generation loss terminates this capture:
                 // one bounded witness, without per-record/per-PID history in
                 // multi-process captures. This is a later observation, not a
                 // replacement for the check that originally refused authority.
-                let retained = self.views.iter().find(|candidate| candidate.id() == view);
+                let retained = self
+                    .view_table
+                    .views
+                    .iter()
+                    .find(|candidate| candidate.id() == view);
                 let pid = retained.map_or(0, ProcessView::pid);
                 let original = match retained.map(ProcessView::original_generation_state) {
                     Some(Ok(OriginalGenerationState::Current)) => "Current",
@@ -323,7 +329,8 @@ impl Engine {
         if self.retire.final_exit_views_for_test.contains(&view) {
             return work.spend(1);
         }
-        self.views
+        self.view_table
+            .views
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| retained.final_exit_in_progress_within(work))
@@ -368,7 +375,11 @@ impl Engine {
             && no_refreshed_views
             && self.retire.pending_rejected_keys.is_empty()
             && self.retire.pending_retirements.iter().all(|view| {
-                !self.views.iter().any(|retained| retained.id() == *view)
+                !self
+                    .view_table
+                    .views
+                    .iter()
+                    .any(|retained| retained.id() == *view)
                     || self.original_ending_within(*view, work)
             })
     }
@@ -381,7 +392,8 @@ impl Engine {
         if let Some(answer) = self.pop_pin_probe_exited() {
             return answer == Ok(true);
         }
-        self.views
+        self.view_table
+            .views
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| retained.original_exited() == Ok(true))
@@ -398,7 +410,8 @@ impl Engine {
         if let Some(answer) = self.pop_pin_probe_state() {
             return answer;
         }
-        self.views
+        self.view_table
+            .views
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(|retained| retained.original_generation_state())

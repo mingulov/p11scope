@@ -149,13 +149,20 @@ fn cold_group_discovery_keeps_tgid_scope_and_actual_callback_target() {
         };
         let view = ProcessView::open(ProcessViewId(0), group.pid()).unwrap();
         let engine = Engine::discover(&args, &Scope::Pid(group.pid()), Some(view)).unwrap();
-        assert!(engine.views.iter().any(|view| view.pid() == group.pid()));
         assert!(
-            group
-                .tids
+            engine
+                .view_table
+                .views
                 .iter()
-                .all(|tid| engine.views.iter().all(|view| view.pid() != *tid))
+                .any(|view| view.pid() == group.pid())
         );
+        assert!(group.tids.iter().all(|tid| {
+            engine
+                .view_table
+                .views
+                .iter()
+                .all(|view| view.pid() != *tid)
+        }));
         assert!(
             engine
                 .plan()
@@ -247,7 +254,7 @@ fn cold_reconcile_uses_survivor_hints_and_keeps_ended_metadata_unknown() {
     let mut pids = vec![ended.pid(), live.pid()];
     pids.sort_unstable();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     let selected = engine.reconcile_slice(&pids, &BTreeSet::new(), 1);
     assert_eq!(
@@ -256,7 +263,7 @@ fn cold_reconcile_uses_survivor_hints_and_keeps_ended_metadata_unknown() {
         "actual survivor shared-object mappings must beat the unknown row"
     );
     assert!(engine.budget.attempted_io_bytes() > 0);
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "process maps sweep" && skip.reason.contains("1 of 2 attempted")
     }));
     live.call_three();
@@ -313,7 +320,7 @@ fn cold_reconcile_stop_after_empty_read_keeps_unknown_without_metadata_io() {
     let mut group = ColdLeaderSubject::spawn(1);
     group.leave_leader();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.budget = stop_after_initial_empty_maps_read(group.pid());
     let selected = engine.reconcile_slice(&[group.pid()], &BTreeSet::new(), 1);
@@ -322,6 +329,7 @@ fn cold_reconcile_stop_after_empty_read_keeps_unknown_without_metadata_io() {
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
     assert!(
         engine
+            .publish
             .counters
             .object_skips
             .iter()
@@ -344,7 +352,7 @@ fn cold_initial_and_reconcile_expiry_preserve_unknown_without_metadata_io() {
         assert_eq!(budget.attempted_io_bytes(), 0);
 
         let mut engine = Engine::empty();
-        engine.scope = Scope::System;
+        engine.inputs.scope = Scope::System;
         engine.scheduler.set_quantum_ns_for_test(u64::MAX);
         engine.budget.set_deadline(Some(0));
         assert_eq!(
@@ -354,6 +362,7 @@ fn cold_initial_and_reconcile_expiry_preserve_unknown_without_metadata_io() {
         assert_eq!(engine.budget.attempted_io_bytes(), 0);
         assert!(
             engine
+                .publish
                 .counters
                 .object_skips
                 .iter()

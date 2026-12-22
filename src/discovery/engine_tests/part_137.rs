@@ -22,11 +22,11 @@ fn member_stop_pending_rejection_refuses_the_hold() {
         "the staging lands"
     );
     let staged_key = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
-    assert!(!engine.pinned.rejects(staged_key), "nothing committed");
+    assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     engine.retire.pending_rejected_keys.insert(staged_key);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(
@@ -87,7 +87,7 @@ fn member_stop_shared_staging_key_refuses_both_holds() {
     assert_ne!(id1, id2, "two staged identities");
     // Only the alias is seeded: both identities stage under one key.
     let shared = engine
-        .prearm_input
+        .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
         .expect("staging records its key");
@@ -123,7 +123,7 @@ fn member_stop_watchdog_loss_releases_every_member() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -233,7 +233,7 @@ fn member_stop_departed_unattached_hold_keeps_the_provider_uncleared() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -264,7 +264,7 @@ fn member_stop_watchdog_loss_keeps_a_departed_holds_provider_uncleared() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -406,7 +406,7 @@ fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
     let mut engine = member_stop_engine();
     // A pause-owned batch defers the event-driven apply: the staging
     // stays unattached until the batch ends.
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(
@@ -425,7 +425,7 @@ fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
     );
     assert!(io.withdrawn.is_empty(), "the row stays while held");
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -442,7 +442,7 @@ fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
         "still stopped while unattached"
     );
     // The batch ends: the next pass applies the staging and resumes.
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     assert!(!engine.member_stops_held());
@@ -463,7 +463,7 @@ fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
     assert!(
         !files_the_first_use_row(&engine),
         "no first-use row after an attached hold: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -489,7 +489,7 @@ fn member_stop_holds_a_second_mapper_of_a_stop_staged_provider() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     io.rows.insert(peer, member_stop_row(peer, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(
@@ -508,7 +508,7 @@ fn member_stop_holds_a_second_mapper_of_a_stop_staged_provider() {
         "no row while either mapper is held"
     );
     // The batch ends: the staging applies once and both resume attached.
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(!engine.learn.learned_unapplied, "the staging applied");
     assert!(!engine.member_stops_held());
@@ -519,7 +519,7 @@ fn member_stop_holds_a_second_mapper_of_a_stop_staged_provider() {
     assert!(
         !files_the_first_use_row(&engine),
         "no first-use row after attached holds: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -616,7 +616,7 @@ fn member_stop_staging_stays_unapplied_after_an_accept_without_additions() {
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
@@ -625,11 +625,11 @@ fn member_stop_staging_stays_unapplied_after_an_accept_without_additions() {
         "held: {:?}",
         engine.member_stop_stats_for_test()
     );
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     let candidate = engine
         .live_candidate(
-            engine.pinned.clone(),
-            engine.modules.iter().map(|m| m.scanned.clone()).collect(),
+            engine.publish.pinned.clone(),
+            engine.publish.modules.iter().map(|m| m.scanned.clone()).collect(),
             vec![],
         )
         .unwrap();
@@ -658,13 +658,13 @@ fn member_stop_counter_refusal_clears_the_latch_and_still_files_the_row() {
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     session.capture_policy = Some(CapturePolicy::Counter(CounterMode::Counts));
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(engine.learn.learned_unapplied, "the staging waits for the batch");
-    engine.pause_owned_batch = false;
+    engine.owned_run.pause_owned_batch = false;
     engine.service_member_stops(&mut io, &mut session, Some(20));
     assert!(
         !session.staged_counter_calls.is_empty(),
@@ -746,10 +746,10 @@ fn member_stop_counts_a_provider_attached_only_with_a_live_link() {
         engine.member_stop_stats_for_test()
     );
     let active: Vec<u32> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index))
+        .filter(|slot| engine.publish.plan.is_active(slot.index))
         .map(|slot| slot.index)
         .collect();
     assert!(!active.is_empty(), "the staging attached slots");
@@ -779,7 +779,7 @@ fn member_stop_resumes_at_the_bound_and_files_the_first_use_row() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -805,7 +805,7 @@ fn member_stop_resumes_at_the_bound_and_files_the_first_use_row() {
     assert!(member_resumed_for_test(pid), "the bound resumes the member");
     assert_eq!(engine.member_stop_stats_for_test().timed_out, 1);
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -838,7 +838,7 @@ fn member_stop_release_resumes_held_and_untaken_members() {
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
@@ -887,12 +887,12 @@ fn watch_engine_with_member(member: u32) -> (tempfile::TempDir, Engine) {
     std::fs::write(dir.path().join("cgroup.procs"), format!("{me}\n{member}\n"))
         .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(me);
+    engine.owned_run.owned_run_pid = Some(me);
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     (dir, engine)
 }

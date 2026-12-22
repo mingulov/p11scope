@@ -29,12 +29,12 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.turnover.max_scan_pids = 2;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), p1).unwrap());
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    engine.view_ids.next_view_id = 2;
+    engine.view_table.next_view_id = 2;
     assert!(engine.request_refresh_consumed(p3, Some(1_000)));
     // The waiter sits out reconcile selection on cooldown (reconcile pools
     // exclude cooling pids without bypass), so sweeps find an empty pool
@@ -99,9 +99,9 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
         Some(serial + 1),
         "the fresh slotless request stays queued with its serial"
     );
-    assert_eq!(engine.views.len(), 2);
-    assert!(engine.views.iter().any(|view| view.pid() == p1));
-    assert!(engine.views.iter().any(|view| view.pid() == p2));
+    assert_eq!(engine.view_table.views.len(), 2);
+    assert!(engine.view_table.views.iter().any(|view| view.pid() == p1));
+    assert!(engine.view_table.views.iter().any(|view| view.pid() == p2));
     for sleeper in [first, second, waiting, fourth] {
         sleeper.close();
     }
@@ -114,28 +114,28 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
 /// cache is cleared on both paths (at build on the fast path, at commit on
 /// the full path), so it carries no tick decision.
 fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
-    assert_eq!(fast.plan, full.plan);
-    let mut fast_discovery = serde_json::to_value(&fast.discovery).unwrap();
-    let mut full_discovery = serde_json::to_value(&full.discovery).unwrap();
+    assert_eq!(fast.publish.plan, full.publish.plan);
+    let mut fast_discovery = serde_json::to_value(&fast.publish.discovery).unwrap();
+    let mut full_discovery = serde_json::to_value(&full.publish.discovery).unwrap();
     // Scan durations are wall time, not decisions; each engine scanned for
     // real on its own clock.
     fast_discovery.as_object_mut().unwrap().remove("scan_ms");
     full_discovery.as_object_mut().unwrap().remove("scan_ms");
     assert_eq!(fast_discovery, full_discovery);
     assert_eq!(fast.interface_selection(), full.interface_selection());
-    assert_eq!(fast.counters.corroboration, full.counters.corroboration);
+    assert_eq!(fast.publish.counters.corroboration, full.publish.counters.corroboration);
     assert_eq!(
-        fast.counters.manifest_fallbacks,
-        full.counters.manifest_fallbacks
+        fast.publish.counters.manifest_fallbacks,
+        full.publish.counters.manifest_fallbacks
     );
-    assert_eq!(fast.counters.object_skips, full.counters.object_skips);
+    assert_eq!(fast.publish.counters.object_skips, full.publish.counters.object_skips);
     assert_eq!(fast.selection.selection_claims, full.selection.selection_claims);
     assert_eq!(fast.selection.selection_tables, full.selection.selection_tables);
-    assert_eq!(fast.modules, full.modules);
-    assert_eq!(fast.pinned.pinned().count(), full.pinned.pinned().count());
-    for pin in fast.pinned.pinned() {
-        assert!(fast.pinned.exactly_matches(pin.id, &full.pinned, pin.id));
-        assert_eq!(fast.pinned.sources(pin.id), full.pinned.sources(pin.id));
+    assert_eq!(fast.publish.modules, full.publish.modules);
+    assert_eq!(fast.publish.pinned.pinned().count(), full.publish.pinned.pinned().count());
+    for pin in fast.publish.pinned.pinned() {
+        assert!(fast.publish.pinned.exactly_matches(pin.id, &full.publish.pinned, pin.id));
+        assert_eq!(fast.publish.pinned.sources(pin.id), full.publish.pinned.sources(pin.id));
     }
     assert_eq!(fast.retire.pending_rejected_keys, full.retire.pending_rejected_keys);
     assert_eq!(
@@ -143,22 +143,22 @@ fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
         full.refresh_queue.snapshot_map_for_test()
     );
     assert_eq!(
-        fast.views
+        fast.view_table.views
             .iter()
             .map(|view| (view.id(), view.pid()))
             .collect::<Vec<_>>(),
-        full.views
+        full.view_table.views
             .iter()
             .map(|view| (view.id(), view.pid()))
             .collect::<Vec<_>>()
     );
-    assert_eq!(fast.discovery_truncated, full.discovery_truncated);
+    assert_eq!(fast.intake.discovery_truncated, full.intake.discovery_truncated);
     assert_eq!(
         fast.newcomer.newcomer_ages.dropped_unknown,
         full.newcomer.newcomer_ages.dropped_unknown
     );
     assert_eq!(fast.loader.loader_arms, full.loader.loader_arms);
-    for view in fast.views.iter() {
+    for view in fast.view_table.views.iter() {
         assert_eq!(
             fast.loader_registry.ids_for_view(view.id()),
             full.loader_registry.ids_for_view(view.id())
@@ -169,8 +169,8 @@ fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
     // Whole-struct: a later added field is compared automatically. Scan
     // durations are wall time, not decisions; each engine scanned for real
     // on its own clock.
-    let mut fast_history = fast.capture_facts.history.clone();
-    let mut full_history = full.capture_facts.history.clone();
+    let mut fast_history = fast.publish.capture_facts.history.clone();
+    let mut full_history = full.publish.capture_facts.history.clone();
     fast_history.scan_ms = 0;
     full_history.scan_ms = 0;
     assert_eq!(fast_history, full_history);
@@ -190,7 +190,7 @@ fn exploratory_eviction_clears_rebuild_stability() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     let victim = engine
-        .views
+        .view_table.views
         .iter()
         .find(|view| engine.exploratory_evictable(view.id()))
         .expect("a provider-free sleep view is evictable")
@@ -199,7 +199,7 @@ fn exploratory_eviction_clears_rebuild_stability() {
     engine.publish.plan_rebuild_stable = true;
     engine.evict_exploratory_views(&BTreeSet::from([victim]));
     assert!(
-        !engine.views.iter().any(|view| view.id() == victim),
+        !engine.view_table.views.iter().any(|view| view.id() == victim),
         "eviction displaced the victim"
     );
     assert!(
@@ -222,7 +222,7 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     let evictable: Vec<ProcessViewId> = engine
-        .views
+        .view_table.views
         .iter()
         .map(|view| view.id())
         .filter(|id| engine.exploratory_evictable(*id))
@@ -267,8 +267,8 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
 
     // Rotation never evicts it, even when asked to.
     engine.evict_exploratory_views(&BTreeSet::from([owner, sibling]));
-    assert!(engine.views.iter().any(|view| view.id() == owner));
-    assert!(!engine.views.iter().any(|view| view.id() == sibling));
+    assert!(engine.view_table.views.iter().any(|view| view.id() == owner));
+    assert!(!engine.view_table.views.iter().any(|view| view.id() == sibling));
     assert_eq!(engine.manifest_getter_context_cached(owner), Some(context));
 
     // Any other removal path that releases the id without retiring the
@@ -289,7 +289,7 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     // state, so its getters are attached afresh under a new owner id.
     assert!(engine.manifest_getter_context_cached(owner).is_none());
     // The next getter attach pass detaches the orphaned owner exactly once.
-    engine.manifests = vec![with_getters(
+    engine.inputs.manifests = vec![with_getters(
         manifest_naming("/nonexistent/static-provider", None),
         &[("C_GetInterface", 0, 0x80)],
     )];
@@ -321,7 +321,7 @@ fn with_getters(mut manifest: Manifest, getters: &[(&str, u32, u64)]) -> Manifes
 
 /// Lets a test outside this module name an accepted manifest getter.
 pub(crate) fn accept_a_manifest_getter(engine: &mut Engine) {
-    engine.manifests.push(with_getters(
+    engine.inputs.manifests.push(with_getters(
         manifest_naming("/nonexistent/static-provider", None),
         &[("C_GetFunctionList", 0, 0x80)],
     ));
@@ -363,12 +363,12 @@ fn a_finished_scan_keeps_a_mapped_getter_site() {
     input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
     let id = view.id();
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
-    for module in &mut engine.modules {
+    for module in &mut engine.publish.modules {
         module.scanned.tables_scan_finished = true;
         module.scanned.tables_decode_stopped = false;
     }
     assert!(
-        engine.modules.iter().any(|module| module
+        engine.publish.modules.iter().any(|module| module
             .scanned
             .tables
             .iter()
@@ -391,7 +391,7 @@ fn a_finished_scan_keeps_a_mapped_getter_site() {
     let sites = engine.manifest_getter_sites(id).unwrap();
     // SAFETY: the successful mapping above, released once.
     assert_eq!(unsafe { libc::munmap(mapping, fixture.length) }, 0);
-    let object = engine.modules[0].object;
+    let object = engine.publish.modules[0].object;
     assert_eq!(sites, vec![(object, 0x80, "C_GetFunctionList".to_string())]);
 }
 
@@ -403,8 +403,8 @@ fn an_interface_getter_credits_only_its_own_object() {
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x40);
     let engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     // The accepted manifest carries this capture's pinned identities.
-    let mut manifest = engine.manifests[0].clone();
-    let object = engine.modules[0].object;
+    let mut manifest = engine.inputs.manifests[0].clone();
+    let object = engine.publish.modules[0].object;
     let dependency = "/nonexistent/libdependency.so";
     let mut record = manifest.objects[0].clone();
     record.id = 1;
@@ -415,17 +415,17 @@ fn an_interface_getter_credits_only_its_own_object() {
     provenance.inode += 1;
     manifest.provenance_objects.push(provenance);
     let own = with_getters(manifest.clone(), &[("C_GetInterface", 0, 0x80)]);
-    assert!(locates_interface_getter_in(&own, &engine.pinned, object));
+    assert!(locates_interface_getter_in(&own, &engine.publish.pinned, object));
     let elsewhere = with_getters(manifest.clone(), &[("C_GetInterface", 1, 0x80)]);
     assert!(!locates_interface_getter_in(
         &elsewhere,
-        &engine.pinned,
+        &engine.publish.pinned,
         object
     ));
     let legacy = with_getters(manifest, &[("C_GetFunctionList", 0, 0x80)]);
     assert!(!locates_interface_getter_in(
         &legacy,
-        &engine.pinned,
+        &engine.publish.pinned,
         object
     ));
 }
@@ -458,8 +458,8 @@ fn every_manifest_on_one_object_is_corroborated_on_its_own() {
         let mut engine = discovered_from_inputs(vec![view], modules, pins, inputs);
         blinded_attach_time_corroboration(&mut engine);
         engine.publish_current_capture_facts().unwrap();
-        assert_eq!(engine.discovery.conflicts, 0, "getters={getters:?}");
-        engine.discovery.modules[0].corroboration.clone()
+        assert_eq!(engine.publish.discovery.conflicts, 0, "getters={getters:?}");
+        engine.publish.discovery.modules[0].corroboration.clone()
     };
     // The walk agrees; a getter-only sibling whose getter the table holds.
     assert_eq!(corroboration(&[0x40], true), ["agreed"]);
@@ -483,8 +483,8 @@ fn a_gated_dynamic_view_with_manifest_getters_is_armed_on_the_next_scan() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     assert!(engine.loader_arming_gated(view), "provider-free: gated");
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     engine.refresh_queue.remove_for_test(&pid);
@@ -536,16 +536,16 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     let (path, offset) = executable_file_mapping(pid);
     let (manifest, pins) = manifest_and_pins_for(&path);
     let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
     manifest.surfaces.clear();
     assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.pinned.absorb(pins);
-    engine.manifests = vec![manifest];
-    engine.manifest_ordinals = vec![0];
+    let _ = engine.publish.pinned.absorb(pins);
+    engine.inputs.manifests = vec![manifest];
+    engine.inputs.manifest_ordinals = vec![0];
     engine.getter.startup_views.insert(view);
     assert!(engine.loader_arming_gated(view));
 
@@ -574,7 +574,7 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
 
     let named = |engine: &Engine| {
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason == GETTER_NO_RETURN)
@@ -605,21 +605,21 @@ fn an_unreturned_getter_with_a_scanned_table_names_nothing() {
         let id = view.id();
         let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
         assert!(
-            engine.modules.iter().any(|module| module
+            engine.publish.modules.iter().any(|module| module
                 .scanned
                 .tables
                 .iter()
                 .any(|table| !table.live_return))
         );
         if !scanned {
-            for module in &mut engine.modules {
+            for module in &mut engine.publish.modules {
                 module.scanned.tables.clear();
             }
         }
         engine.getter.getter_unreturned.insert(id);
         engine.settle_frame_deferrals_at_capture_end();
         let named = engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason == GETTER_NO_RETURN);
@@ -639,8 +639,8 @@ fn a_loader_record_scan_owes_a_getter_pass_when_getters_are_accepted() {
         if getters {
             accept_a_manifest_getter(&mut engine);
         }
-        let pid = engine.views[0].pid();
-        let view = engine.views[0].id();
+        let pid = engine.view_table.views[0].pid();
+        let view = engine.view_table.views[0].id();
         engine.refresh_queue.clear_for_test();
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
         assert_eq!(engine.loader.loader_records_accepted, 1);
@@ -691,7 +691,7 @@ fn a_quiet_scope_tick_runs_an_owed_getter_pass() {
         let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
         engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
         refresh_inventory_once(&mut engine);
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         engine.refresh_queue.clear_for_test();
         if getters {
             accept_a_manifest_getter(&mut engine);
@@ -721,7 +721,7 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
         .unwrap()
         .borrow_mut()
         .group_all();
-    let slots = engine.plan.slots.clone();
+    let slots = engine.publish.plan.slots.clone();
     assert!(
         slots.len() >= 2,
         "the route needs a kept and a retired slot"
@@ -730,7 +730,7 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
     let retired = slots[1..].to_vec();
     fixture.child.kill().unwrap();
     fixture.child.wait().unwrap();
-    let owner = engine.views.remove(0);
+    let owner = engine.view_table.views.remove(0);
     assert!(
         session
             .prepare_ended_pid_retirement(&owner, &retired)
@@ -741,13 +741,13 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
         .prepare_ended_pid_retirement(&owner, &slots)
         .unwrap();
     let ended = PendingEndedPidRetirement { owner, proof };
-    let mut plan = engine.plan.clone();
+    let mut plan = engine.publish.plan.clone();
     for slot in &retired {
         plan.deactivate(slot.index);
     }
     assert!(plan.is_active(kept));
     let candidate = LiveCandidate {
-        pinned: std::mem::replace(&mut engine.pinned, PinnedObjects::empty()),
+        pinned: std::mem::replace(&mut engine.publish.pinned, PinnedObjects::empty()),
         modules: Vec::new(),
         plan,
         delta: plan::AttachDelta {
@@ -782,7 +782,7 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
         .unwrap();
     assert!(!outcome.detach_failed);
     assert_eq!(
-        engine.plan.active_slot_count(),
+        engine.publish.plan.active_slot_count(),
         0,
         "the kept grouped slot is deactivated with the whole proof"
     );

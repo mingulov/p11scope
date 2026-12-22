@@ -33,7 +33,8 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn cancellation_requested(&self) -> bool {
-        self.cancel_flag
+        self.inputs
+            .cancel_flag
             .as_ref()
             .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -42,13 +43,13 @@ impl Engine {
     /// stopped: its records were held by that stop, and whatever they
     /// publish is attached before the child resumes.
     pub(crate) fn set_pause_owned_batch(&mut self, owned: bool) {
-        self.pause_owned_batch = owned;
+        self.owned_run.pause_owned_batch = owned;
     }
 
     /// The capture's operator-stop flag: a live frame that sees it set
     /// defers its remaining work so the loop can end sooner (H-1).
     pub(crate) fn set_cancel_flag(&mut self, stop: crate::run::StopToken) {
-        self.cancel_flag = Some(stop.into_inner());
+        self.inputs.cancel_flag = Some(stop.into_inner());
     }
 
     /// Grants this engine's retained views (current and later admitted)
@@ -56,29 +57,29 @@ impl Engine {
     /// to `reserver`'s pool. Transient views (watch scans, probationary
     /// probes) are opened fresh per scan and never get the grant.
     pub(crate) fn set_mount_park_reserver(&mut self, reserver: SemanticResourceReserver) {
-        for view in &self.views {
+        for view in &self.view_table.views {
             view.grant_mount_table_parking(reserver.share());
         }
-        self.mount_park_reserver = Some(reserver);
+        self.inputs.mount_park_reserver = Some(reserver);
     }
 
     /// Whether the coordinator wired a mount-table park reserver into
     /// this engine (test seam for the N3 wiring).
     #[cfg(test)]
     pub(crate) fn mount_park_reserver_for_test(&self) -> bool {
-        self.mount_park_reserver.is_some()
+        self.inputs.mount_park_reserver.is_some()
     }
 
     pub fn plan(&self) -> &plan::AttachPlan {
-        &self.plan
+        &self.publish.plan
     }
 
     pub fn pinned(&self) -> &PinnedObjects {
-        &self.pinned
+        &self.publish.pinned
     }
 
     pub fn discovery(&self) -> &render::DiscoveryEvidence {
-        &self.discovery
+        &self.publish.discovery
     }
 
     /// The capture's `--exclude-module` records and inputs, for inventory
@@ -109,13 +110,13 @@ impl Engine {
     /// The capture's `--module` inputs for evidence-time matching
     /// against mapped files.
     pub(crate) fn module_inputs(&self) -> &[std::path::PathBuf] {
-        &self.module_hints
+        &self.inputs.module_hints
     }
 
     pub(crate) fn retain_return_probe_admission(
         &mut self,
         admission: crate::uretprobe_hazard::ReturnProbeAdmission,
     ) {
-        self.return_probe_admission = Some(admission);
+        self.inputs.return_probe_admission = Some(admission);
     }
 }

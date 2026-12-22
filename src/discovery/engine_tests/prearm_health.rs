@@ -40,7 +40,7 @@ fn prearm_global_gate_preserves_last_proof_without_a_current_module() {
             .state,
         PrearmWatchState::Armed
     );
-    engine.plan.modules.clear();
+    engine.publish.plan.modules.clear();
     let kernel = KernelEvidence {
         unknown_cells: 1 << 13,
         ..Default::default()

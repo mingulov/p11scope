@@ -403,9 +403,13 @@ impl Engine {
             "a deferred loader memory scan was unresolved at capture cancellation or shutdown",
         );
         record_object_skips(
-            &mut self.plan,
-            &self.counters.object_skips,
-            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            &mut self.publish.plan,
+            &self.publish.counters.object_skips,
+            &mut self
+                .publish
+                .capture_facts
+                .visible_history_mut()
+                .scan_gap_tombstones,
         );
         // After every settle step that files skips; the steps below only
         // withdraw other records, file the fixed late-attach row, or close
@@ -445,8 +449,11 @@ impl Engine {
             subject: TERMINAL_DRAIN_SUBJECT.into(),
             reason: TERMINAL_DRAIN_RETRY_REASON.into(),
         };
-        self.counters.object_skips.retain(|skip| *skip != announced);
-        self.plan.skipped.retain(|skip| *skip != announced);
+        self.publish
+            .counters
+            .object_skips
+            .retain(|skip| *skip != announced);
+        self.publish.plan.skipped.retain(|skip| *skip != announced);
     }
 
     /// Drops terminal pending assessments whose retained generation
@@ -509,15 +516,15 @@ impl Engine {
     /// the gate sees; and only when no discovery record was lost, malformed,
     /// truncated or left unprocessed can "no later record" mean anything.
     pub(super) fn leader_exit_withdrawal_allowed(&self) -> bool {
-        matches!(self.scope, Scope::System | Scope::Cgroup { .. })
+        matches!(self.inputs.scope, Scope::System | Scope::Cgroup { .. })
             && self.leader_exit.static_probes_process_wide == Some(true)
             && self.publish.counters().ring_loss == 0
             && self.publish.counters().export_state_failures == 0
             && self.publish.counters().export_bounded_read_failures == 0
             && self.publish.counters().abi_refusals == 0
-            && self.malformed_discovery == 0
-            && self.discovery_truncated == 0
-            && self.pending_discovery_records.is_empty()
+            && self.intake.malformed_discovery == 0
+            && self.intake.discovery_truncated == 0
+            && self.intake.pending_discovery_records.is_empty()
             && self.terminal.is_clear()
     }
 
@@ -553,7 +560,8 @@ impl Engine {
         let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return false;
         };
-        self.views
+        self.view_table
+            .views
             .iter()
             .find(|candidate| candidate.id() == view)
             .is_some_and(|retained| {
@@ -583,6 +591,7 @@ impl Engine {
                 continue;
             }
             let original_exited = self
+                .view_table
                 .views
                 .iter()
                 .find(|candidate| candidate.id() == view)
@@ -660,13 +669,17 @@ impl Engine {
     /// keep just enough to judge the loss at capture end; records stamped
     /// later from the same pid (even after removal) still keep it.
     pub(super) fn note_counted_leader_exit_removal(&mut self, view: ProcessViewId) {
-        if !matches!(self.scope, Scope::System | Scope::Cgroup { .. }) {
+        if !matches!(self.inputs.scope, Scope::System | Scope::Cgroup { .. }) {
             return;
         }
         let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return;
         };
-        if let Some(retained) = self.views.iter().find(|candidate| candidate.id() == view)
+        if let Some(retained) = self
+            .view_table
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
             && retained.original_exited() == Ok(true)
         {
             self.leader_exit
@@ -721,10 +734,10 @@ impl Engine {
         pid: u32,
         exit_hook_ts_ns: Option<u64>,
     ) -> bool {
-        matches!(self.scope, Scope::Pid(named) if named == pid)
+        matches!(self.inputs.scope, Scope::Pid(named) if named == pid)
             && self.refresh_queue.get(&pid).is_some_and(|request| {
                 request.owner == Some(view)
-                    && self.exec_rearm_views.get(&view) == Some(&Some(request.serial))
+                    && self.view_table.exec_rearm_views.get(&view) == Some(&Some(request.serial))
                     && request.exec_binding.is_some()
                     && request
                         .exec_hook_ts_ns
@@ -759,6 +772,7 @@ impl Engine {
             .copied()
             .flatten();
         let result = self
+            .view_table
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
@@ -791,6 +805,7 @@ impl Engine {
                 self.invalidate_causal_timing();
                 self.close_owned_selection_for_view(view);
                 if let Some(pid) = self
+                    .view_table
                     .views
                     .iter()
                     .find(|candidate| candidate.id() == view)

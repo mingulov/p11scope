@@ -74,7 +74,7 @@ fn cgroup_refresh_admit_first() -> (
 ) {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     engine.turnover.max_scan_pids = 1024;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     let mut session = ScriptedSession::with_records([], 0);
@@ -86,14 +86,14 @@ fn cgroup_refresh_admit_first() -> (
     .expect("a cgroup.procs");
     cgroup_refresh_until_cover(&mut engine, &mut session);
     assert!(
-        engine.views.iter().any(|view| view.pid() == first.pid()),
+        engine.view_table.views.iter().any(|view| view.pid() == first.pid()),
         "premise: tick 0 admitted the first holder"
     );
     let attached: Vec<u32> = engine
-        .plan
+        .publish.plan
         .slots
         .iter()
-        .filter(|slot| engine.plan.is_active(slot.index))
+        .filter(|slot| engine.publish.plan.is_active(slot.index))
         .map(|slot| slot.index)
         .collect();
     assert!(
@@ -101,7 +101,7 @@ fn cgroup_refresh_admit_first() -> (
         "premise: tick 0 attached the provider"
     );
     let retired: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     assert!(!retired.is_empty(), "premise: the slot names its module");
     let endpoints = attached.len();
     for slot in attached {
@@ -127,15 +127,15 @@ fn cgroup_refresh_park() -> (
     std::fs::write(dir.path().join("cgroup.procs"), String::new()).expect("a cgroup.procs");
     refresh_inventory_with(&mut engine, &mut session);
     assert!(
-        engine.views.is_empty(),
+        engine.view_table.views.is_empty(),
         "premise: the refresh retired the only view"
     );
     assert!(
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .all(|slot| !engine.plan.is_active(slot.index)),
+            .all(|slot| !engine.publish.plan.is_active(slot.index)),
         "premise: the refresh retired the provider's live slots"
     );
     assert!(
@@ -167,10 +167,10 @@ fn cgroup_refresh_until_cover_counted(
         refresh_inventory_with(engine, session);
         counts.push(engine.apply_knobs.captured_candidates_for_test.len());
         if engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .any(|slot| engine.plan.is_active(slot.index))
+            .any(|slot| engine.publish.plan.is_active(slot.index))
         {
             engine.apply_knobs.capture_candidates_for_test = false;
             return counts;
@@ -186,18 +186,18 @@ fn cgroup_refresh_until_cover_counted(
     eprintln!(
         "cover-timeout counts={counts:?} views={:?} modules={} active={} skips={:?}",
         engine
-            .views
+            .view_table.views
             .iter()
             .map(ProcessView::pid)
             .collect::<Vec<_>>(),
-        engine.modules.len(),
+        engine.publish.modules.len(),
         engine
-            .plan
+            .publish.plan
             .slots
             .iter()
-            .filter(|slot| engine.plan.is_active(slot.index))
+            .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
-        engine.counters.object_skips,
+        engine.publish.counters.object_skips,
     );
     panic!("cover never returned within 6 ticks");
 }
@@ -231,7 +231,7 @@ fn cgroup_refresh_admit_and_reattach_promotes_parked_retire_closed_at_reattach()
         "premise: the completion tick ran only the admit apply, no follow-up: {counts:?}"
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == mapper_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == mapper_pid),
         "premise: the refresh admitted the mapper"
     );
     let windows = engine.coverage_retire_windows();
@@ -302,7 +302,7 @@ fn cgroup_refresh_same_tick_exit_and_admit_discloses_until_reattach() {
         "premise: the completion tick ran no follow-up apply: {counts:?}"
     );
     assert!(
-        engine.views.iter().any(|view| view.pid() == mapper_pid),
+        engine.view_table.views.iter().any(|view| view.pid() == mapper_pid),
         "premise: the refresh admitted the mapper"
     );
     let windows = engine.coverage_retire_windows();
@@ -354,7 +354,7 @@ fn cgroup_refresh_short_lived_mapper_leaves_a_disclosed_window() {
     mapper.close();
     std::fs::write(dir.path().join("cgroup.procs"), String::new()).expect("a cgroup.procs");
     for slot in engine
-        .plan
+        .publish.plan
         .slots
         .iter()
         .map(|slot| slot.index)
@@ -394,10 +394,10 @@ fn cgroup_refresh_short_lived_mapper_leaves_a_disclosed_window() {
 fn exit_proof_with_a_plan_listing_but_no_scan_parks_the_retire() {
     let (_child, mut engine, modules) = engine_with_one_accepted_provider();
     let mut candidate = peer_candidate(&mut engine, &modules);
-    candidate.delta.retire.push(engine.plan.slots[0].clone());
+    candidate.delta.retire.push(engine.publish.plan.slots[0].clone());
     candidate.plan.deactivate(0);
     let retired: std::collections::BTreeSet<crate::plan::ModuleId> =
-        engine.plan.slots[0].module_ids.iter().copied().collect();
+        engine.publish.plan.slots[0].module_ids.iter().copied().collect();
     let objects: std::collections::BTreeSet<_> = candidate
         .plan
         .modules
@@ -415,7 +415,7 @@ fn exit_proof_with_a_plan_listing_but_no_scan_parks_the_retire() {
     let mut session = ScriptedSession::default();
     session
         .scripted_stamps
-        .insert(engine.plan.slots[0].index, 1);
+        .insert(engine.publish.plan.slots[0].index, 1);
     engine
         .apply_candidate_with_ended(
             &mut session,
@@ -427,7 +427,7 @@ fn exit_proof_with_a_plan_listing_but_no_scan_parks_the_retire() {
             Some(&retired),
         )
         .unwrap();
-    assert!(!engine.plan.is_active(0), "premise: the slot retired");
+    assert!(!engine.publish.plan.is_active(0), "premise: the slot retired");
     assert!(
         engine.coverage_retire_windows().is_empty(),
         "{:?}",
@@ -454,8 +454,8 @@ fn held_open_retirement() -> (Case, impl Drop) {
     let gate = Arc::clone(&hold);
     let (sender, entered) = mpsc::channel();
     case.session.global_retirement = Some(RefCell::new(RetirementFixture::new(
-        &case.engine.plan.slots,
-        &case.engine.pinned,
+        &case.engine.publish.plan.slots,
+        &case.engine.publish.pinned,
         Box::new(move |owned: OwnedLink, producer| {
             if producer == ProducerProgram::UProbe("p11_return") {
                 sender.send(()).map_err(|error| error.to_string())?;
@@ -544,7 +544,7 @@ fn async_global_newcomer_waits_for_the_detach_then_admits_on_the_settling_frame(
     assert_eq!(outcome.disposition, ApplyDisposition::Deferred);
     case.entered.recv_timeout(Duration::from_secs(2)).unwrap();
     e06_write_listing(scope.path(), &[case.child.pid(), newcomer]);
-    let admitted = |engine: &Engine| engine.views.iter().any(|view| view.pid() == newcomer);
+    let admitted = |engine: &Engine| engine.view_table.views.iter().any(|view| view.pid() == newcomer);
     let scans = case.engine.turnover.deep_scans;
     for frame in 0..40 {
         case.engine
@@ -606,9 +606,9 @@ fn async_global_newcomer_stays_deferred_when_the_detach_refuses() {
     let scope = case.bounded_scope();
     let peers = e06_spawn_sleeps(1);
     let newcomer = peers[0].pid();
-    let admitted = |engine: &Engine| engine.views.iter().any(|view| view.pid() == newcomer);
+    let admitted = |engine: &Engine| engine.view_table.views.iter().any(|view| view.pid() == newcomer);
     let quarantined = |engine: &Engine| {
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "global native retirement"
                 && skip.reason
                     == "original static ownership remains uncertain; replacement admission is blocked"
@@ -758,13 +758,13 @@ fn async_global_apply_defers_behind_a_pending_ticket() {
     // re-planned slot allocate anew (no count pinned — the Deferred
     // verdict below is the assertion). Nothing here detaches, so only
     // the entry guard can defer it.
-    let mut pins = case.engine.pinned.clone();
-    let skipped = pins.absorb(pin_test_modules(&case.engine.views[0], &case.modules[1..2]));
+    let mut pins = case.engine.publish.pinned.clone();
+    let skipped = pins.absorb(pin_test_modules(&case.engine.view_table.views[0], &case.modules[1..2]));
     let newcomer = case
         .engine
         .live_candidate(pins, case.modules.clone(), skipped)
         .unwrap();
-    let views_before = case.engine.views.len();
+    let views_before = case.engine.view_table.views.len();
     let outcome = case
         .engine
         .apply_candidate(&mut case.session, newcomer, &mut true, false, &[])
@@ -775,7 +775,7 @@ fn async_global_apply_defers_behind_a_pending_ticket() {
         "a pending batch owns the whole candidate boundary"
     );
     assert_eq!(
-        case.engine.views.len(),
+        case.engine.view_table.views.len(),
         views_before,
         "nothing admits behind the ticket"
     );
@@ -833,7 +833,7 @@ fn async_global_learned_staging_keeps_its_latch_behind_a_pending_ticket() {
 #[test]
 fn async_global_conservative_replay_defers_behind_a_pending_ticket() {
     let mut case = Case::new();
-    let view = case.engine.views[0].id();
+    let view = case.engine.view_table.views[0].id();
     case.engine.retire.pending_retirements.insert(view);
     case.hold_pending();
     let mut additions = true;

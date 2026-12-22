@@ -714,12 +714,12 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let _force = ForcePreopenConsultGuard::new();
     let first = 1_000u64;
@@ -852,12 +852,12 @@ fn owned_tree_watch_repeat_in_foreign_mount_ns_skips_consult() {
     )
     .expect("write cgroup.procs");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
-    engine.owned_run_pid = Some(std::process::id());
+    engine.owned_run.owned_run_pid = Some(std::process::id());
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     let _force = ForcePreopenConsultGuard::new();
     let first = 1_000u64;

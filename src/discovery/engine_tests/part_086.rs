@@ -21,7 +21,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     // so a loaded runner cannot defer the service pass past the 200ms
     // default and rule the entry out without an attempt.
     oracle.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let oracle_pid = oracle.views[0].pid();
+    let oracle_pid = oracle.view_table.views[0].pid();
     let mut oracle_peers: Vec<u32> = (0..2).map(|_| oracle_fixture.spawn_peer()).collect();
     // Exact work equality needs identical maps censuses: a deep scan
     // charges per maps line, and settled peers can differ by one line.
@@ -31,10 +31,10 @@ fn pressure_services_unprotected_request_before_original_head() {
     for (index, peer) in oracle_peers.iter().enumerate() {
         wait_peer_mapped(*peer, "seed-provider.so");
         oracle
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    oracle.view_ids.next_view_id = 3;
+    oracle.view_table.next_view_id = 3;
     assert!(oracle.request_refresh_consumed(oracle_pid, Some(1_000)));
     assert!(oracle.request_refresh_consumed(oracle_decoy, Some(1_100)));
     assert!(oracle.request_refresh_consumed(oracle_peer, Some(1_200)));
@@ -162,7 +162,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     // Same in-frame hold as the oracle above: the episode pins exact
     // scans, attempts and work deltas, not scheduler wall time.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     let mut peers: Vec<u32> = (0..2).map(|_| fixture.spawn_peer()).collect();
     assert_eq!(
         align_peer_census(&mut fixture, &mut peers, Some(&oracle_census)),
@@ -180,10 +180,10 @@ fn pressure_services_unprotected_request_before_original_head() {
     );
     for (index, peer) in peers.iter().enumerate() {
         engine
-            .views
+            .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.view_ids.next_view_id = 3;
+    engine.view_table.next_view_id = 3;
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));
@@ -254,11 +254,11 @@ fn pressure_services_unprotected_request_before_original_head() {
         .expect("the refused selection keeps the batch alive");
     assert!(records.is_empty(), "the first opportunity parks the head");
     assert_eq!(
-        engine.pending_discovery_records.len(),
+        engine.intake.pending_discovery_records.len(),
         1,
         "exactly the head waits parked"
     );
-    let parked = &engine.pending_discovery_records[0];
+    let parked = &engine.intake.pending_discovery_records[0];
     assert_eq!(
         (
             parked.record.pid_tgid,
@@ -285,7 +285,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         scans_before + 1,
         "exactly the selected rescan ran"
     );
-    assert_eq!(engine.discovery_truncated, 0, "rotation refuses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "rotation refuses nothing");
     assert_eq!(
         engine.refresh_queue.get(&decoy),
         Some(&decoy_before),
@@ -332,7 +332,7 @@ fn pressure_services_unprotected_request_before_original_head() {
     // Second opportunity: the unprotected provider completes with a genuine
     // rescan, rearm and publication, and the unchanged head resumes into
     // the freed slot with exactly one accepted serial.
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    let mut records = std::mem::take(&mut engine.intake.pending_discovery_records);
     session.refuse_preflights([false, false]);
     engine
         .process_discovery_records(
@@ -346,7 +346,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         .expect("the successful provider frees the head");
     assert!(records.is_empty(), "the parked prefix fully dispatched");
     assert!(
-        engine.pending_discovery_records.is_empty(),
+        engine.intake.pending_discovery_records.is_empty(),
         "nothing waits parked after the head settles"
     );
     assert_eq!(engine.pressure.pressure_service_passes, 2);
@@ -359,7 +359,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         scans_before + 3,
         "one refused rescan plus the ordinary two-scan completion"
     );
-    assert_eq!(engine.discovery_truncated, 0, "service loses nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "service loses nothing");
     assert_eq!(
         engine.newcomer.newcomer_ages.dropped_unknown, 0,
         "no dropped age was recorded"
@@ -443,7 +443,7 @@ fn pressure_services_unprotected_request_before_original_head() {
         )
         .expect("the suffix renewals keep the batch alive");
     assert!(records.is_empty(), "every renewal dispatched");
-    assert_eq!(engine.discovery_truncated, 0, "renewals refuse nothing");
+    assert_eq!(engine.intake.discovery_truncated, 0, "renewals refuse nothing");
     assert_eq!(engine.turnover.deep_scans, scans_before + 3, "renewals scan nothing");
     assert_eq!(
         engine.budget.work_units_count(),
@@ -497,7 +497,7 @@ fn pressure_services_unprotected_request_before_original_head() {
 #[test]
 fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
     let mut fixture = RefreshFairnessFixture::new();
-    let retained_pid = fixture.engine.views[0].pid();
+    let retained_pid = fixture.engine.view_table.views[0].pid();
     fixture.engine.frame.frame_work_budget_ns = u64::MAX;
     // Fresh H1 baseline: no ordinary tick has run, so every cursor starts
     // absent and the alternation starts at its default.
@@ -565,7 +565,7 @@ fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
         "the service pass rearmed the live provider view"
     );
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "the parked head was serviced, not dropped"
     );
     assert_eq!(
@@ -647,7 +647,7 @@ fn pressure_service_pass_leaves_h1_fairness_accounting_untouched() {
 fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
     let (_fixture, mut engine, armed, loader_record, mut session) = armed_seed_route(1);
     engine.frame.frame_work_budget_ns = u64::MAX;
-    let pid = engine.views[0].pid();
+    let pid = engine.view_table.views[0].pid();
     // A pending terminal journal plus an incomplete batch holding a
     // selection record under terminal authority. The owner is synthetic —
     // the property under test is that the pass leaves pending terminal
@@ -707,7 +707,7 @@ fn pressure_ordering_direct_pass_keeps_loader_and_terminal_context() {
         .expect("pressure service keeps the batch alive");
     assert!(records.is_empty(), "the parked pair both dispatched");
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "the parked head was serviced, not dropped"
     );
     assert!(

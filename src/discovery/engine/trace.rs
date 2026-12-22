@@ -129,7 +129,7 @@ impl Engine {
                 start,
                 frame.min(proof_end),
                 false,
-                self.cancel_flag.clone(),
+                self.inputs.cancel_flag.clone(),
             );
         } else {
             proof.invalidate_cgroup_work();
@@ -181,12 +181,12 @@ impl Engine {
         work: &TraceWorkTicket,
     ) -> std::result::Result<Option<(usize, bool)>, TraceWorkError> {
         use std::ops::Bound::{Excluded, Unbounded};
-        if self.views.is_empty() {
+        if self.view_table.views.is_empty() {
             return Ok(None);
         }
-        if !matches!(self.scope, Scope::System) || proof.is_cgroup() {
+        if !matches!(self.inputs.scope, Scope::System) || proof.is_cgroup() {
             return Ok(Some((
-                self.trace.trace_view_cursor % self.views.len(),
+                self.trace.trace_view_cursor % self.view_table.views.len(),
                 false,
             )));
         }
@@ -210,8 +210,12 @@ impl Engine {
                             .map(|(id, _)| *id)
                     });
                 let Some(id) = next else { break };
-                if let Some(position) = self.views.iter().position(|view| view.id() == id)
-                    && self.trace_provider_associated(&self.views[position])
+                if let Some(position) = self
+                    .view_table
+                    .views
+                    .iter()
+                    .position(|view| view.id() == id)
+                    && self.trace_provider_associated(&self.view_table.views[position])
                 {
                     work.check(proof)?;
                     return Ok(Some((position, true)));
@@ -225,7 +229,7 @@ impl Engine {
         }
         work.check(proof)?;
         Ok(Some((
-            self.trace.trace_view_cursor % self.views.len(),
+            self.trace.trace_view_cursor % self.view_table.views.len(),
             false,
         )))
     }
@@ -308,6 +312,7 @@ impl Engine {
                         .expect("visited candidate");
                     let result = match &mut candidate.body {
                         TraceCandidateBody::Cgroup(registration) => self
+                            .view_table
                             .views
                             .get(candidate.position)
                             .ok_or(TraceWorkError::Unknown(TraceProofUnknown::TargetGone))
@@ -335,6 +340,7 @@ impl Engine {
                                 }
                             }),
                         TraceCandidateBody::Accepted(interest) => self
+                            .view_table
                             .views
                             .get(candidate.position)
                             .ok_or(TraceProofUnknown::TargetGone)
@@ -343,13 +349,14 @@ impl Engine {
                             .map_err(Into::into),
                         TraceCandidateBody::PidSystem(seed) => {
                             let status = self
+                                .view_table
                                 .views
                                 .get(candidate.position)
                                 .ok_or(TraceProofUnknown::TargetGone)
                                 .and_then(|view| proof.seed_status(seed, view));
                             match status {
                                 Ok((true, _)) => {
-                                    let view = &self.views[candidate.position];
+                                    let view = &self.view_table.views[candidate.position];
                                     session
                                         .cookie(view.retained_pin(), work)
                                         .and_then(|cookie| {
@@ -372,11 +379,14 @@ impl Engine {
                         Err(TraceWorkError::Unknown(reason)) => {
                             let redirect = self.trace.trace_seeds.get(&id).and_then(|candidate| {
                                 if let TraceCandidateBody::Cgroup(registration) = &candidate.body {
-                                    self.views.get(candidate.position).and_then(|view| {
-                                        proof
-                                            .redirect_cgroup(registration, view)
-                                            .map(|interest| (interest, candidate.position))
-                                    })
+                                    self.view_table
+                                        .views
+                                        .get(candidate.position)
+                                        .and_then(|view| {
+                                            proof
+                                                .redirect_cgroup(registration, view)
+                                                .map(|interest| (interest, candidate.position))
+                                        })
                                 } else {
                                     None
                                 }
@@ -411,7 +421,7 @@ impl Engine {
                         }
                         Ok(()) => {
                             if let Some(candidate) = self.trace.trace_seeds.get(&id)
-                                && let Some(view) = self.views.get(candidate.position)
+                                && let Some(view) = self.view_table.views.get(candidate.position)
                             {
                                 match &candidate.body {
                                     TraceCandidateBody::PidSystem(seed) => {
@@ -440,7 +450,7 @@ impl Engine {
                     if !proof.is_cgroup()
                         && !work.terminal()
                         && !proof.has_baseline()
-                        && !self.views.is_empty()
+                        && !self.view_table.views.is_empty()
                     {
                         if work.visit(proof).is_err() {
                             progress.deferred += 1;
@@ -450,7 +460,8 @@ impl Engine {
                         let selection = self.next_trace_view(proof, work);
                         match selection {
                             Ok(Some((position, _))) => {
-                                baseline_needed = proof.can_seed(&self.views[position]).is_ok();
+                                baseline_needed =
+                                    proof.can_seed(&self.view_table.views[position]).is_ok();
                             }
                             Err(_) => {
                                 progress.deferred += 1;
@@ -472,18 +483,21 @@ impl Engine {
                             // Revalidate it before any shared health syscall.
                             let demand = self.trace.trace_health_seed.and_then(|id| {
                                 self.trace.trace_seeds.get(&id).and_then(|candidate| {
-                                    self.views.get(candidate.position).and_then(|view| {
-                                        if let TraceCandidateBody::Cgroup(registration) =
-                                            &candidate.body
-                                        {
-                                            Some((
-                                                id,
-                                                proof.cgroup_status(registration, view, work),
-                                            ))
-                                        } else {
-                                            None
-                                        }
-                                    })
+                                    self.view_table
+                                        .views
+                                        .get(candidate.position)
+                                        .and_then(|view| {
+                                            if let TraceCandidateBody::Cgroup(registration) =
+                                                &candidate.body
+                                            {
+                                                Some((
+                                                    id,
+                                                    proof.cgroup_status(registration, view, work),
+                                                ))
+                                            } else {
+                                                None
+                                            }
+                                        })
                                 })
                             });
                             match demand {
@@ -529,6 +543,7 @@ impl Engine {
                     progress.visited += 1;
                     let candidate = &self.trace.trace_seeds[&id];
                     let result = self
+                        .view_table
                         .views
                         .get(candidate.position)
                         .ok_or(TraceWorkError::Unknown(TraceProofUnknown::TargetGone))
@@ -556,7 +571,7 @@ impl Engine {
                                         self.trace.trace_by_view.remove(&seed.view_id());
                                     }
                                     if let Ok(verified) =
-                                        proof.verified(seed, &self.views[position])
+                                        proof.verified(seed, &self.view_table.views[position])
                                     {
                                         progress.transferred += 1;
                                         accept(verified);
@@ -565,7 +580,7 @@ impl Engine {
                                 TraceCandidateBody::Cgroup(registration) => {
                                     match proof.verify_cgroup(
                                         registration,
-                                        &self.views[position],
+                                        &self.view_table.views[position],
                                         work,
                                     ) {
                                         Ok((verified, interest)) => {
@@ -610,7 +625,7 @@ impl Engine {
                 }
                 TracePhase::Seeding => {
                     if work.terminal()
-                        || self.views.is_empty()
+                        || self.view_table.views.is_empty()
                         || self.trace.trace_phase_visits >= 8
                     {
                         self.advance_trace_phase();
@@ -632,7 +647,7 @@ impl Engine {
                             break;
                         }
                     };
-                    let view = &self.views[position];
+                    let view = &self.view_table.views[position];
                     let eligible = if proof.is_cgroup() {
                         self.trace
                             .trace_by_view
@@ -662,7 +677,7 @@ impl Engine {
                     if provider {
                         self.trace.trace_provider_cursor = Some(view.id());
                     } else {
-                        self.trace.trace_view_cursor = (position + 1) % self.views.len();
+                        self.trace.trace_view_cursor = (position + 1) % self.view_table.views.len();
                     }
                     self.trace.trace_provider_turn = !provider;
                     self.trace.trace_phase_visits += 1;
@@ -686,7 +701,7 @@ impl Engine {
                                 progress.seeded += 1;
                             }
                             Err(TraceWorkError::Deferred) => {
-                                if matches!(self.scope, Scope::System)
+                                if matches!(self.inputs.scope, Scope::System)
                                     && !proof.is_cgroup()
                                     && work.check(proof).is_ok()
                                     && work
@@ -705,7 +720,8 @@ impl Engine {
                                     }
                                     self.trace.trace_provider_turn = provider;
                                 }
-                                if self.trace.trace_phase_visits as usize >= self.views.len()
+                                if self.trace.trace_phase_visits as usize
+                                    >= self.view_table.views.len()
                                     || self.trace.trace_phase_visits >= 8
                                 {
                                     self.advance_trace_phase();
@@ -717,7 +733,7 @@ impl Engine {
                         }
                     }
                     // One complete bounded view pass need not revisit a short list.
-                    if self.trace.trace_phase_visits as usize >= self.views.len() {
+                    if self.trace.trace_phase_visits as usize >= self.view_table.views.len() {
                         self.advance_trace_phase();
                         break;
                     }
@@ -747,7 +763,7 @@ impl Engine {
                 now,
                 stop.min(end),
                 true,
-                self.cancel_flag.clone(),
+                self.inputs.cancel_flag.clone(),
             );
         }
         self.trace.trace_terminal = Some(ticket.clone());

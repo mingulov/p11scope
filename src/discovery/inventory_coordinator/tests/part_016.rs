@@ -99,7 +99,7 @@ fn a_collection_exec_without_comparable_clocks_queries_no_ticket() {
 fn a_queued_old_exec_cannot_retire_a_reused_pid_inside_collection() {
     for ticket in [0, 41] {
         let (mut native, original) = NativeScene::new();
-        native.scene.coordinator.engine.scope = Scope::System;
+        native.scene.coordinator.engine.inputs.scope = Scope::System;
         native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let mut queued_old_exec = exec_hook_drain(native.domain, 300, 125);
         queued_old_exec.records[0].binding_id = ticket;

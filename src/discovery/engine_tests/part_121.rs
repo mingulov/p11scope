@@ -24,7 +24,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
@@ -38,7 +38,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
         "the flush requeues nothing"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -79,7 +79,7 @@ fn learned_pin_failure_files_immediately_when_capture_exhausted() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Spend the whole capture I/O allowance the way production scans do
     // (charged reads), so the mandatory observer mountinfo read refuses
     // with the attempted-I/O ceiling.
@@ -100,7 +100,7 @@ fn learned_pin_failure_files_immediately_when_capture_exhausted() {
         "an exhausted pin leaves no retry count"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -138,7 +138,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     // Fill the retry map with foreign identities up to its cap; the new
     // candidate's identity is not among them.
     for index in 0u64..128 {
@@ -169,7 +169,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
         "a past-cap pin evicts nothing"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -209,8 +209,8 @@ fn learned_run_learned_scan_covered_file_still_stages() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned.absorb(pins);
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned.absorb(pins);
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     engine.service_learned_files();
@@ -225,7 +225,7 @@ fn learned_run_learned_scan_covered_file_still_stages() {
         "one loader note per staged file"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -267,8 +267,8 @@ fn learned_run_learned_retained_covered_file_stages_silently() {
     ))
     .unwrap();
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.pinned.absorb(pins);
+    engine.inputs.scope = Scope::System;
+    engine.publish.pinned.absorb(pins);
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     engine.service_learned_files();
@@ -283,7 +283,7 @@ fn learned_run_learned_retained_covered_file_stages_silently() {
         "one loader note per staged file"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -341,8 +341,8 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
     assert_eq!(prearm.inputs.len(), 1, "one prearmed input");
     let prearmed_key = prearm.inputs[0].key;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    engine.prearm_input = Some(PrearmInput {
+    engine.inputs.scope = Scope::System;
+    engine.inputs.prearm_input = Some(PrearmInput {
         pins: prearm.pins,
         inputs: prearm.inputs,
     });
@@ -377,7 +377,7 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
         "the duplicate still gains the loader note"
     );
     let public: Vec<_> = engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .map(render::capture_skipped_out)
@@ -421,12 +421,12 @@ fn split_terminal_state() -> (
         .expect("the scan object")
         .id;
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let mut plan = plan_with(0, 0);
     plan.modules[0].object = scan_id;
     plan.modules[0].key = maps_key;
     plan.modules[0].path = PATH.to_string();
-    engine.plan = plan;
+    engine.publish.plan = plan;
     (engine, scan_id, fd_key, maps_key)
 }
 
@@ -473,21 +473,21 @@ fn split_note() -> render::FirstLoadedBy {
 fn terminal_learned_note_folds_onto_the_planned_split_object() {
     let (mut engine, _, fd_key, maps_key) = split_terminal_state();
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "one file stays one row: {:?}",
         engine
-            .discovery
+            .publish.discovery
             .modules
             .iter()
             .map(|m| &m.sources)
             .collect::<Vec<_>>()
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_some(),
         "the fold keeps the loader note on the live row"
     );
 }
@@ -499,15 +499,15 @@ fn terminal_learned_note_folds_onto_the_planned_split_object() {
 fn terminal_learned_note_folds_onto_a_stale_rendered_row() {
     let (mut engine, _, fd_key, _) = split_terminal_state();
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(fd_key)];
+    engine.publish.discovery.modules = vec![split_live_row(fd_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "one file stays one row across the stale rendering"
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_some(),
         "the fold keeps the loader note on the live row"
     );
 }
@@ -534,21 +534,21 @@ fn terminal_learned_note_for_a_distinct_file_keeps_its_row() {
     };
     let mut foreign = split_prearm_pin(other_fd_key, other_maps_key, SHA, 1);
     reback(&mut foreign, &other);
-    assert!(engine.pinned.absorb(foreign).is_empty());
+    assert!(engine.publish.pinned.absorb(foreign).is_empty());
     engine.learn.learned_notes.insert(other_fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "a distinct file keeps its own row"
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_none(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_none(),
         "the live row gains no foreign note"
     );
     assert!(
-        engine.discovery.modules[1].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[1].first_loaded_by.is_some(),
         "the distinct file's row carries its note"
     );
 }
@@ -568,22 +568,22 @@ fn terminal_learned_note_fold_never_clobbers_an_attached_note() {
     let mut second = split_prearm_pin(second_fd_key, maps_key, SHA, 1);
     reback(&mut second, &file);
     remap_to_key(&mut second, fd_key);
-    assert!(engine.pinned.absorb(second).is_empty());
+    assert!(engine.publish.pinned.absorb(second).is_empty());
     let mut first = split_note();
     first.exe = Some("/usr/bin/first-loader".to_string());
     let mut second_note = split_note();
     second_note.exe = Some("/usr/bin/second-loader".to_string());
     engine.learn.learned_notes.insert(fd_key, first);
     engine.learn.learned_notes.insert(second_fd_key, second_note);
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "one file stays one row under two notes"
     );
     assert_eq!(
-        engine.discovery.modules[0]
+        engine.publish.discovery.modules[0]
             .first_loaded_by
             .as_ref()
             .and_then(|note| note.exe.clone()),
@@ -599,15 +599,15 @@ fn terminal_learned_note_fold_never_clobbers_an_attached_note() {
 fn terminal_learned_note_for_an_unprojected_object_still_publishes() {
     let (mut engine, _, fd_key, _) = split_terminal_state();
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = Vec::new();
+    engine.publish.discovery.modules = Vec::new();
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "an unrepresented file keeps its record"
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_some(),
         "the record carries the note"
     );
 }
@@ -636,12 +636,12 @@ fn split_merged_terminal_state() -> (
     assert_eq!(pins.pinned().count(), 1, "the split merges once");
     let merged_id = pins.pinned().next().expect("the merged object").id;
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let mut plan = plan_with(0, 0);
     plan.modules[0].object = merged_id;
     plan.modules[0].key = maps_key;
     plan.modules[0].path = PATH.to_string();
-    engine.plan = plan;
+    engine.publish.plan = plan;
     (engine, merged_id, fd_key, maps_key)
 }
 
@@ -672,12 +672,12 @@ fn split_refiled_terminal_state() -> (
     assert_eq!(pins.pinned().count(), 1, "the refile joins the split");
     let scan_id = pins.pinned().next().expect("the joined object").id;
     let mut engine = Engine::empty();
-    engine.pinned = pins;
+    engine.publish.pinned = pins;
     let mut plan = plan_with(0, 0);
     plan.modules[0].object = scan_id;
     plan.modules[0].key = maps_key;
     plan.modules[0].path = PATH.to_string();
-    engine.plan = plan;
+    engine.publish.plan = plan;
     (engine, scan_id, fd_key, maps_key)
 }
 
@@ -688,15 +688,15 @@ fn split_refiled_terminal_state() -> (
 fn terminal_learned_note_folds_onto_a_merged_rekeyed_object() {
     let (mut engine, _, fd_key, maps_key) = split_merged_terminal_state();
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "one file stays one row across the merge"
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_some(),
         "the fold keeps the loader note on the live row"
     );
 }
@@ -708,15 +708,15 @@ fn terminal_learned_note_folds_onto_a_merged_rekeyed_object() {
 fn terminal_learned_note_folds_through_a_refiled_alias() {
     let (mut engine, _, fd_key, maps_key) = split_refiled_terminal_state();
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         1,
         "one file stays one row across the refile"
     );
     assert!(
-        engine.discovery.modules[0].first_loaded_by.is_some(),
+        engine.publish.discovery.modules[0].first_loaded_by.is_some(),
         "the fold keeps the loader note on the live row"
     );
 }
@@ -744,16 +744,16 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
     };
     let mut foreign = split_prearm_pin(other_fd_key, other_maps_key, SHA, 1);
     reback(&mut foreign, &other);
-    assert!(engine.pinned.absorb(foreign).is_empty());
+    assert!(engine.publish.pinned.absorb(foreign).is_empty());
     engine.learn.learned_notes.insert(other_fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "a distinct file keeps its own row"
     );
-    let ghost = &engine.discovery.modules[1];
+    let ghost = &engine.publish.discovery.modules[1];
     assert!(ghost.first_loaded_by.is_some(), "the row carries the note");
     assert_eq!(
         ghost.path, PATH,
@@ -773,7 +773,7 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
         ghost.skipped
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
                 && skip.reason == crate::render::LEARNED_UNJOINED_REASON
         }),
@@ -795,21 +795,21 @@ fn terminal_ambiguous_note_publishes_a_minimal_row() {
     let mut twin = split_prearm_pin(fd_key, maps_key, "deadbeef", 1);
     reback(&mut twin, &other);
     mark_pre_copy_up(&mut twin);
-    assert!(engine.pinned.absorb(twin).is_empty());
+    assert!(engine.publish.pinned.absorb(twin).is_empty());
     assert_eq!(
-        engine.pinned.pinned().count(),
+        engine.publish.pinned.pinned().count(),
         3,
         "the divergent twin pair-files beside the plain pin"
     );
     engine.learn.learned_notes.insert(fd_key, split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "an ambiguous note keeps its own row"
     );
-    let ghost = &engine.discovery.modules[1];
+    let ghost = &engine.publish.discovery.modules[1];
     assert!(
         ghost.first_loaded_by.is_some(),
         "the minimal row carries the note"
@@ -832,7 +832,7 @@ fn terminal_ambiguous_note_publishes_a_minimal_row() {
         ghost.skipped
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
                 && skip.reason == crate::render::LEARNED_NOTE_AMBIGUOUS_REASON
         }),
@@ -849,14 +849,14 @@ fn terminal_unpinned_note_publishes_a_minimal_row() {
     let maps_key = overlay(21);
     let (mut engine, _, _, _) = split_terminal_state();
     engine.learn.learned_notes.insert(overlay(99), split_note());
-    engine.discovery.modules = vec![split_live_row(maps_key)];
+    engine.publish.discovery.modules = vec![split_live_row(maps_key)];
     engine.publish_terminal_learned_records();
     assert_eq!(
-        engine.discovery.modules.len(),
+        engine.publish.discovery.modules.len(),
         2,
         "an unpinned note keeps its own row"
     );
-    let ghost = &engine.discovery.modules[1];
+    let ghost = &engine.publish.discovery.modules[1];
     assert!(
         ghost.first_loaded_by.is_some(),
         "the minimal row carries the note"
@@ -875,7 +875,7 @@ fn terminal_unpinned_note_publishes_a_minimal_row() {
         ghost.skipped
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
                 && skip.reason == crate::render::LEARNED_NOTE_UNPINNED_REASON
         }),

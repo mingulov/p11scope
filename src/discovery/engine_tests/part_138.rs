@@ -127,7 +127,7 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
         .write_all(b"go\n")
         .unwrap();
     for _ in 0..500 {
-        if owned_watch_member_image(&engine.proc_root, pid) != image_before {
+        if owned_watch_member_image(&engine.inputs.proc_root, pid) != image_before {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -354,7 +354,7 @@ fn member_stop_watchdog_loss_files_the_row_for_a_departed_unattached_hold() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -415,7 +415,7 @@ fn member_stop_watchdog_loss_after_a_departed_hold_files_the_row() {
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
         engine.member_stops_held(),
@@ -520,9 +520,9 @@ fn member_stop_selection_pass(
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
     let mut engine = member_stop_engine();
-    engine.module_hints = hints(&library);
+    engine.inputs.module_hints = hints(&library);
     engine.budget.set_excludes(excludes(&library));
-    engine.pause_owned_batch = true;
+    engine.owned_run.pause_owned_batch = true;
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     let resumed = member_resumed_for_test(pid);
@@ -588,12 +588,12 @@ fn member_stop_stages_a_provider_the_module_selection_names() {
 fn owned_run_incomplete_scan_engine(owned: bool) -> (tempfile::TempDir, Engine) {
     let dir = tempfile::tempdir().expect("run cgroup dir");
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 7,
         path: dir.path().into(),
         dir: Arc::new(File::open(dir.path()).expect("open run cgroup dir")),
     };
-    engine.owned_run_pid = owned.then(std::process::id);
+    engine.owned_run.owned_run_pid = owned.then(std::process::id);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.begin_deep_scan_tick(Some(0));
     (dir, engine)
@@ -687,7 +687,7 @@ fn owned_run_incomplete_rescans_stop_at_their_bound() {
             .find(|(view, _, _)| view.pid() == me)
             .expect("the admission staged the member");
         let id = view.id();
-        engine.views.push(view);
+        engine.view_table.views.push(view);
         for retry in 1..=OWNED_INCOMPLETE_SCAN_RETRIES {
             // Each retry is its own inventory tick.
             engine.tick.inventory_tick_serial += 1;
@@ -740,7 +740,7 @@ fn owned_run_incomplete_rescans_spend_one_retry_per_tick() {
         .find(|(view, _, _)| view.pid() == me)
         .expect("the admission staged the member");
     let id = view.id();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let rescan = |engine: &mut Engine| {
         inject_mapping_changed_scan();
         let (scans, _, deferred, _) =
@@ -795,7 +795,7 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     };
     let view = admit(&mut engine);
     let id = view.id();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     // Exhaust the old view's budget over later ticks.
     for _ in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial += 1;
@@ -806,7 +806,7 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
     // A new tick retires the view mid-tick and admits a newcomer that
     // reuses its ID.
     engine.tick.inventory_tick_serial += 1;
-    engine.views.retain(|view| view.id() != id);
+    engine.view_table.views.retain(|view| view.id() != id);
     engine.release_view_id(id);
     let newcomer = admit(&mut engine);
     assert_eq!(newcomer.id(), id, "the newcomer reuses the released ID");

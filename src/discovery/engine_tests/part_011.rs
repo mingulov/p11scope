@@ -57,7 +57,7 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
     let pid = view.pid();
     let admitted = view.admitted_ns();
     let mut engine = Engine::empty();
-    engine.views.push(view);
+    engine.view_table.views.push(view);
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LEADER_EXIT;
     record.pid_tgid = u64::from(pid) << 32;
@@ -85,7 +85,7 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
             &mut engine.leader_exit.counted_leader_exit_views,
             &mut engine.leader_exit.task_uprobe_link_losses,
             ProcessViewId(26),
-            engine.views[0].original_exited(),
+            engine.view_table.views[0].original_exited(),
         ),
         LeaderExitAssessment::LinkLoss
     );
@@ -249,21 +249,21 @@ fn cgroup_ingress_admission_and_delayed_exit_are_generation_bounded() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
-    engine.views.push(second);
+    engine.view_table.views.push(second);
     engine.record_cgroup_view_admissions([ProcessViewId(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     // A delayed exit for the first generation arrives after that view was
     // retired; its admission timestamp still authenticates it exactly once.
-    engine.views.retain(|view| view.id() != ProcessViewId(31));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(31));
     let mut delayed: DiscoveryRecord = unsafe { std::mem::zeroed() };
     delayed.kind = DISCOVERY_KIND_LEADER_EXIT;
     delayed.pid_tgid = u64::from(pid) << 32;
@@ -287,7 +287,7 @@ fn cgroup_pruned_unadmitted_newcomer_counts_a_descendant_gap() {
     // terminal drain) must still count a gap, or an unprearmed fork
     // workload reads COMPLETE while missing calls.
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -307,7 +307,7 @@ fn cgroup_pruned_newcomer_skips_an_exit_matched_birth() {
     // No double count: a birth already matched to a drained unmatched
     // exit stays a single gap when its mark prunes.
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -329,7 +329,7 @@ fn cgroup_finish_sweep_counts_a_never_admitted_never_exited_newcomer() {
     // End-of-run sweep: a marked newcomer that never admits and never
     // exit-matches still gaps at finish, so the view reads PARTIAL.
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -353,18 +353,18 @@ fn descendant_gap_admissions_split_from_never_observed() {
     let pid = first.pid();
     let admitted = first.admitted_ns();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.views.push(first);
+    engine.view_table.views.push(first);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 0);
     // A fresh mid-run admission gaps admitted.
     let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
-    engine.views.push(second);
+    engine.view_table.views.push(second);
     engine.record_cgroup_view_admissions([ProcessViewId(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
@@ -387,7 +387,7 @@ fn descendant_gap_admissions_split_from_never_observed() {
     assert_eq!(engine.pid_descendant_gaps(), 3);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // PID scope admits nothing: both sides read zero.
-    engine.scope = Scope::Pid(pid);
+    engine.inputs.scope = Scope::Pid(pid);
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 0);
 }
@@ -399,7 +399,7 @@ fn descendant_gap_admissions_split_from_never_observed() {
 fn folded_pairs_publish_and_project_with_every_record_kept() {
     use crate::render::capture_skipped_out;
     let mut engine = Engine::empty();
-    engine.scope = Scope::System;
+    engine.inputs.scope = Scope::System;
     let internals = [
         (
             "live discovery generation",
@@ -453,9 +453,9 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
         }]);
     }
     engine.record_publication_skips();
-    assert_eq!(engine.plan.skipped.len(), internals.len());
+    assert_eq!(engine.publish.plan.skipped.len(), internals.len());
     let projected: Vec<_> = engine
-        .plan
+        .publish.plan
         .skipped
         .iter()
         .map(capture_skipped_out)
@@ -667,8 +667,8 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7001), pid).expect("track the sleeper");
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 7002;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 7002;
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -676,7 +676,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     let procdir = tempfile::tempdir().expect("fixture proc root");
     let starttime = crate::process::process_start_time(pid).expect("zombie keeps starttime");
     write_proc_stat_fixture(procdir.path(), pid, "Z", 4194304, 1, starttime);
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
         !engine.newcomer.newcomer_first_seen.contains_key(&pid),
@@ -702,8 +702,8 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7003), pid).expect("track the sleeper");
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 7004;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 7004;
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -711,7 +711,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     // No fixture stat at all: reaped between enumeration and admission.
     // (fail-open user filter still desires it; the arrival filter skips it.)
     let procdir = tempfile::tempdir().expect("fixture proc root");
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
         !engine.newcomer.newcomer_first_seen.contains_key(&pid),
@@ -742,12 +742,12 @@ fn tick_still_marks_running_newcomer_without_view() {
         "sleeper must be running, got: {stat}"
     );
     write_proc_stat_fixture(procdir.path(), pid, "S", 4194304, 1, starttime);
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the running newcomer is processed, never skipped.
     let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
-    let admitted = engine.views.iter().any(|view| view.pid() == pid);
+    let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
         "running newcomer without a view must still be processed (mark/admit)"
@@ -764,7 +764,7 @@ fn tick_still_marks_unreadable_pid_without_view() {
         "test pid must stay absent"
     );
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
-    engine.proc_root = test_empty_proc_root();
+    engine.inputs.proc_root = test_empty_proc_root();
     refresh_inventory_once(&mut engine);
     assert!(
         engine.newcomer.newcomer_first_seen.contains_key(&pid),
@@ -782,18 +782,18 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7007), pid).expect("track the sleeper");
-    engine.views.push(view);
-    engine.view_ids.next_view_id = 7008;
+    engine.view_table.views.push(view);
+    engine.view_table.next_view_id = 7008;
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);
     // Settle the view as an earlier tick would after observing the exit:
     // the admission closes (retained), the view drops.
     engine.close_cgroup_admissions_at_removal(&BTreeSet::from([ProcessViewId(7007)]));
-    engine.views.retain(|view| view.id() != ProcessViewId(7007));
+    engine.view_table.views.retain(|view| view.id() != ProcessViewId(7007));
     // No fixture stat at all: reaped between enumeration and admission.
     let procdir = tempfile::tempdir().expect("fixture proc root");
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
         !engine.newcomer.newcomer_first_seen.contains_key(&pid),
@@ -816,7 +816,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
 #[test]
 fn pre_walk_kthread_exit_skips_after_initial_seed() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
@@ -824,7 +824,7 @@ fn pre_walk_kthread_exit_skips_after_initial_seed() {
     let procdir = tempfile::tempdir().expect("fixture proc root");
     write_proc_stat_fixture(procdir.path(), 4242, "S", 4194304 | 0x200000, 1, 100);
     std::fs::write(procdir.path().join("4242").join("maps"), "").expect("empty maps");
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     engine.seed_initial_kernel_threads(&[4242]);
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -845,7 +845,7 @@ fn pre_walk_kthread_exit_skips_after_initial_seed() {
 #[test]
 fn initial_kthread_seed_honours_engine_proc_root() {
     let mut engine = Engine::empty();
-    engine.proc_root = test_empty_proc_root();
+    engine.inputs.proc_root = test_empty_proc_root();
     engine.seed_initial_kernel_threads(&[4242]);
     assert!(
         !engine.newcomer.known_kernel_threads.contains_key(&4242),
@@ -854,7 +854,7 @@ fn initial_kthread_seed_honours_engine_proc_root() {
     let procdir = tempfile::tempdir().expect("fixture proc root");
     write_proc_stat_fixture(procdir.path(), 4242, "S", 4194304 | 0x200000, 1, 100);
     std::fs::write(procdir.path().join("4242").join("maps"), "").expect("empty maps");
-    engine.proc_root = procdir.path().to_path_buf();
+    engine.inputs.proc_root = procdir.path().to_path_buf();
     engine.seed_initial_kernel_threads(&[4242]);
     assert_eq!(
         engine.newcomer.known_kernel_threads.get(&4242),
@@ -868,7 +868,7 @@ fn initial_kthread_seed_honours_engine_proc_root() {
 #[test]
 fn unseeded_unknown_exit_still_gaps() {
     let mut engine = Engine::empty();
-    engine.scope = Scope::Cgroup {
+    engine.inputs.scope = Scope::Cgroup {
         id: 1,
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),

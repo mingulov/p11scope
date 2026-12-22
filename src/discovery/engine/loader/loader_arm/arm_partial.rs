@@ -33,7 +33,7 @@ impl Engine {
         // The skip is silent like NotArmable — the exploration envelope is
         // stated, not a per-capture loss — and unrecorded, so gated views
         // never inflate the `unavailable` aggregate.
-        let view_id = self.views[position].id();
+        let view_id = self.view_table.views[position].id();
         if self.loader_arming_gated(view_id) {
             return Ok(false);
         }
@@ -42,16 +42,17 @@ impl Engine {
         // stale mark would retry forever after the re-arm resolved another
         // way (success or ordinary failure on a retained entry, whose
         // ordinary re-queues leave existing fields untouched).
-        let pid = self.views[position].pid();
+        let pid = self.view_table.views[position].pid();
         if let Some(request) = self.refresh_queue.get_mut(&pid)
             && request.deferred_rearm == Some(view_id)
         {
             request.deferred_rearm = None;
         }
         self.loader.loader_arms = self.loader.loader_arms.saturating_add(1);
-        let named = matches!(self.scope, Scope::Pid(_));
+        let named = matches!(self.inputs.scope, Scope::Pid(_));
         let result = self.arm_loader_for_view(position, session, additions_allowed, pending_views);
         let generation_valid = self
+            .view_table
             .views
             .get(position)
             .is_some_and(|view| view.id() == view_id && view.still_the_same());
@@ -172,6 +173,6 @@ impl Engine {
 
     /// Pin omissions proven healed at capture end, published as notes.
     pub(crate) fn settled_pin_omission_notes(&self) -> &[render::PinOmissionNote] {
-        &self.capture_facts.settled_pin_omission_notes
+        &self.publish.capture_facts.settled_pin_omission_notes
     }
 }

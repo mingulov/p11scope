@@ -49,7 +49,7 @@ fn intra_scan_reserve_stop_defers_whole_view_for_retry() {
     }
     let live_pid = std::process::id();
     let mut engine = Engine::empty();
-    engine.module_hints = vec![provider.path.clone()];
+    engine.inputs.module_hints = vec![provider.path.clone()];
     let tick_start = 1_000_000u64;
     engine
         .scheduler
@@ -192,7 +192,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         );
     }
     let mut engine = Engine::empty();
-    engine.module_hints = hints;
+    engine.inputs.module_hints = hints;
     // One held lender (distinct from the scan's files), cap 2: the
     // loop-top admits, the first new pin fits, the second trips.
     let pins = crate::discovery::identity::test_fixture::real_scan_pin(
@@ -201,7 +201,7 @@ fn intra_scan_budget_stop_defers_whole_view_for_retry() {
         0,
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     );
-    engine.scan_inputs.insert(
+    engine.view_table.scan_inputs.insert(
         ProcessViewId(1001),
         ScanInput {
             modules: Vec::new(),
@@ -311,7 +311,7 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
             0,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             ProcessViewId(id),
             ScanInput {
                 modules: Vec::new(),
@@ -355,7 +355,7 @@ fn library_handle_deferral_marks_handles_first_and_retries() {
         "no retry yet: no delay measured"
     );
     // Release: drop one held input (2 held, cap 2 → 1 held, under cap).
-    engine.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
     engine.scheduler.begin_deep_scan_tick(Some(tick_start));
     let mut tick_now = || Some(tick_start);
     let (new_views, failed, skipped) = engine.admit_inventory_new_views(
@@ -447,7 +447,7 @@ fn tick_handle_release_owes_an_immediate_round() {
             0,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             ProcessViewId(id),
             ScanInput {
                 modules: Vec::new(),
@@ -460,7 +460,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     // fixtures first (two distinct /dev/null opens, two rows), then
     // free one.
     engine.file_fixture_pins_for_test();
-    engine.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
         engine.handles.handles_freed_frame_owed,
@@ -475,8 +475,8 @@ fn tick_handle_release_owes_an_immediate_round() {
     let mut engine = Engine::empty();
     engine.handles.handles_deferred.insert(4242, Some(7));
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
-    engine.views.push(view);
-    assert!(engine.views.pop().is_some(), "the view held, then freed");
+    engine.view_table.views.push(view);
+    assert!(engine.view_table.views.pop().is_some(), "the view held, then freed");
     engine.note_tick_handle_release(0, 1);
     assert!(
         engine.handles.handles_freed_frame_owed,
@@ -491,7 +491,7 @@ fn tick_handle_release_owes_an_immediate_round() {
             0,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         );
-        engine.scan_inputs.insert(
+        engine.view_table.scan_inputs.insert(
             ProcessViewId(id),
             ScanInput {
                 modules: Vec::new(),
@@ -501,7 +501,7 @@ fn tick_handle_release_owes_an_immediate_round() {
         );
     }
     engine.file_fixture_pins_for_test();
-    engine.scan_inputs.remove(&ProcessViewId(1001));
+    engine.view_table.scan_inputs.remove(&ProcessViewId(1001));
     engine.note_tick_handle_release(2, 0);
     assert!(
         !engine.handles.handles_freed_frame_owed,
@@ -516,7 +516,7 @@ fn tick_handle_release_owes_an_immediate_round() {
         0,
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     );
-    engine.scan_inputs.insert(
+    engine.view_table.scan_inputs.insert(
         ProcessViewId(1001),
         ScanInput {
             modules: Vec::new(),
@@ -542,10 +542,10 @@ fn tick_with_release_and_pending_handles_owes_frame() {
     let dead = spawn_execed_sleep();
     let dead_pid = dead.pid();
     let mut engine = Engine::empty();
-    engine.scope = Scope::Pid(live);
-    engine.view_ids.next_view_id = 1;
+    engine.inputs.scope = Scope::Pid(live);
+    engine.view_table.next_view_id = 1;
     engine
-        .views
+        .view_table.views
         .push(ProcessView::open(ProcessViewId(0), dead_pid).unwrap());
     dead.close();
 
@@ -582,12 +582,12 @@ fn tick_with_release_and_pending_handles_owes_frame() {
                 &mut tick_now,
             )
             .expect("the tick runs");
-        if engine.views.is_empty() {
+        if engine.view_table.views.is_empty() {
             break;
         }
     }
     assert!(
-        engine.views.is_empty(),
+        engine.view_table.views.is_empty(),
         "the stale view retired, freeing its handles"
     );
     assert!(
@@ -616,13 +616,13 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.publish_batch_tail(false).unwrap();
-    let pre_plan = engine.plan.clone();
+    let pre_plan = engine.publish.plan.clone();
     let published_before = engine.publish.published_facts_revision;
     // Observation 1 (pre-arrival): corroboration is unobservable.
-    assert_eq!(engine.discovery.uncorroborated, 1);
-    assert_eq!(engine.discovery.modules.len(), 1);
-    assert!(!engine.discovery.modules[0].corroborated);
-    let pre_arrival = engine.discovery.clone();
+    assert_eq!(engine.publish.discovery.uncorroborated, 1);
+    assert_eq!(engine.publish.discovery.modules.len(), 1);
+    assert!(!engine.publish.discovery.modules[0].corroborated);
+    let pre_arrival = engine.publish.discovery.clone();
 
     // The arrival batch: refresh commits and publishes, the tail
     // re-syncs. No step defers publication past the batch return.
@@ -632,9 +632,9 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     engine.publish_batch_tail(false).unwrap();
 
     // Synchronous: the batch return already carries the arrival.
-    assert_eq!(engine.discovery.uncorroborated, 0);
-    assert!(engine.discovery.modules[0].corroborated);
-    assert_ne!(engine.discovery, pre_arrival);
+    assert_eq!(engine.publish.discovery.uncorroborated, 0);
+    assert!(engine.publish.discovery.modules[0].corroborated);
+    assert_ne!(engine.publish.discovery, pre_arrival);
     // Sequenced: the arrival advanced the published revision, and the
     // tail left no unpublished mutation behind.
     assert!(engine.publish.published_facts_revision > published_before);
@@ -688,7 +688,7 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
         "the pre-arrival reducer observes its script"
     );
     // The reducer's post-arrival observation at R1: the published plan.
-    let mut post_state = semantics::State::new(&engine.plan);
+    let mut post_state = semantics::State::new(&engine.publish.plan);
     drain_script(&mut post_state);
     assert_eq!(post_state.sessions().opened, 0);
     assert_eq!(
@@ -753,8 +753,8 @@ fn cold_and_warm_discovery_agree_on_catalog_attach_sets_and_call_counts() {
              \"stage_invocations\":{{{}}},\"tail_publishes\":{publishes},\
              \"tail_skips\":{skips},\"newcomer_admitted\":{},\
              \"newcomer_admitted_unknown\":{},\"newcomer_pending\":{}}}",
-            engine.discovery.modules.len(),
-            engine.plan.slots.len(),
+            engine.publish.discovery.modules.len(),
+            engine.publish.plan.slots.len(),
             ms.join(","),
             calls.join(","),
             newcomer.admitted,
@@ -788,8 +788,8 @@ fn cold_and_warm_discovery_agree_on_catalog_attach_sets_and_call_counts() {
             .map(|stage| engine.stage_timings().invocations(*stage))
             .collect();
         snapshots.push((
-            engine.discovery.modules.clone(),
-            engine.plan.slots.clone(),
+            engine.publish.discovery.modules.clone(),
+            engine.publish.plan.slots.clone(),
             calls,
             engine.tail_stats(),
         ));
@@ -876,11 +876,11 @@ fn newcomer_arrival_to_admission_samples_queue_ages() {
         engine.request_refresh(fill_base + pid, Some(4_000_000_000));
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    let truncated_before = engine.discovery_truncated;
+    let truncated_before = engine.intake.discovery_truncated;
     engine.request_refresh_consumed(overflow_pid, Some(4_001_000_000));
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
     assert_eq!(
-        engine.discovery_truncated,
+        engine.intake.discovery_truncated,
         truncated_before + 1,
         "a dropped consumed request counts its loss"
     );

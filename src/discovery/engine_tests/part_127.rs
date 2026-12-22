@@ -5,8 +5,8 @@
 #[test]
 fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
     // The filed view leaves through the production release path before
@@ -17,16 +17,16 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
         "release folds the owed filing out of the list ({} left)",
         engine.getter.loader_context_gap_views.len()
     );
-    engine.views.retain(|candidate| candidate.id() != view);
+    engine.view_table.views.retain(|candidate| candidate.id() != view);
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "a filed view that left keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -39,8 +39,8 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
     use scopekit_elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let mut contexts = Vec::new();
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
@@ -69,12 +69,12 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "precondition: the ambiguity filed its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // The ambiguity collapses: one context detaches, the attach proceeds
     // under the unique survivor.
@@ -83,20 +83,20 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "a collapsed ambiguity keeps its row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
+        engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the plan row stands with the counter row: {:?}",
-        engine.plan.skipped
+        engine.publish.plan.skipped
     );
 }
 
@@ -106,7 +106,7 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
 #[test]
 fn loader_context_subjects_settle_independently() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.note_loader_context_gap(
         view,
         LoaderContextGapCause::MissingContext,
@@ -129,21 +129,21 @@ fn loader_context_subjects_settle_independently() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the settled export row withdraws: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the unsettled getter row stands: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -154,7 +154,7 @@ fn loader_context_subjects_settle_independently() {
 #[test]
 fn loader_context_missing_rows_settle_export_first() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.note_loader_context_gap(
         view,
         LoaderContextGapCause::MissingContext,
@@ -177,21 +177,21 @@ fn loader_context_missing_rows_settle_export_first() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the attached export row withdraws: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the getter missing-context row stands for its own attach: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -201,7 +201,7 @@ fn loader_context_missing_rows_settle_export_first() {
 #[test]
 fn loader_context_missing_rows_settle_getter_first() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.note_loader_context_gap(
         view,
         LoaderContextGapCause::MissingContext,
@@ -224,21 +224,21 @@ fn loader_context_missing_rows_settle_getter_first() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
+        engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live export hook"
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the export missing-context row stands for its own attach: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| {
+        !engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == "live manifest getter hook"
                 && skip.reason
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the attached getter row withdraws: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -250,8 +250,8 @@ fn loader_context_missing_rows_settle_getter_first() {
 #[test]
 fn deferred_rearm_mark_is_stamped_on_deferral_and_consumed_on_rearm() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
@@ -340,7 +340,7 @@ fn deferred_rearm_mark_cleared_on_view_release() {
 
 /// Whether the permanent no-context export gap is filed.
 fn export_no_context_gap_filed(engine: &Engine) -> bool {
-    engine.counters.object_skips.iter().any(|skip| {
+    engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == "live export hook"
             && skip.reason == "a refreshed provider had no unique attached loader context"
     })
@@ -354,9 +354,9 @@ fn export_no_context_gap_filed(engine: &Engine) -> bool {
 #[test]
 fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     // The loader arm defers: the typed mark stamps, nothing binds.
     engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
@@ -393,10 +393,10 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
         "the retry files no gap"
     );
     // A claimless retag moves the revision but leaves the mark alone.
-    let revision_before = engine.pinned.revision();
-    engine.pinned.drop_view_claims(view);
+    let revision_before = engine.publish.pinned.revision();
+    engine.publish.pinned.drop_view_claims(view);
     assert_eq!(
-        engine.pinned.revision(),
+        engine.publish.pinned.revision(),
         revision_before + 1,
         "the claimless retag bumps the revision exactly once"
     );
@@ -445,7 +445,7 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
     assert!(
         !export_no_context_gap_filed(&engine),
         "no no-context gap across defer, retag, re-arm and attach: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -455,10 +455,10 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
 #[test]
 fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     let pin_wait_skip = || Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
@@ -485,10 +485,10 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
         "a deferred arm stamps the typed mark"
     );
     // A claimless retag moves the revision but leaves the mark alone.
-    let revision_before = engine.pinned.revision();
-    engine.pinned.drop_view_claims(view);
+    let revision_before = engine.publish.pinned.revision();
+    engine.publish.pinned.drop_view_claims(view);
     assert_eq!(
-        engine.pinned.revision(),
+        engine.publish.pinned.revision(),
         revision_before + 1,
         "the claimless retag bumps the revision exactly once"
     );
@@ -506,24 +506,24 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
         .unwrap();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery generation"
                 && skip.reason
                     == "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred"),
         "the pin recheck contradicts the lost generation on this live view: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live loader arming"
                 && skip.reason == "the process generation changed before the loader-arm postcheck"),
         "the lost generation files its change row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     // Export attach retries with no permanent gap.
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
@@ -567,7 +567,7 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
     assert!(
         !export_no_context_gap_filed(&engine),
         "no no-context gap across the lost re-arm: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -577,10 +577,10 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
 #[test]
 fn generation_lost_ordinary_failure_stamps_no_mark() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let pid = engine.view_table.views[0].pid();
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     engine.loader.fail_next_loader_locate_for_test = true;
     engine.loader.lose_generation_after_arm_for_test = true;
     engine
@@ -593,13 +593,13 @@ fn generation_lost_ordinary_failure_stamps_no_mark() {
         .unwrap();
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live loader arming"
                 && skip.reason == "the process generation changed before the loader-arm postcheck"),
         "the lost generation files its change row: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert!(
         engine
@@ -618,7 +618,7 @@ fn generation_lost_ordinary_failure_stamps_no_mark() {
     assert!(
         export_no_context_gap_filed(&engine),
         "the honest no-context gap files: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
 }
 
@@ -629,11 +629,11 @@ fn generation_lost_ordinary_failure_stamps_no_mark() {
 #[test]
 fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.scope = Scope::System;
-    let view = engine.views[0].id();
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
     child.close();
     assert_eq!(
-        engine.views[0].original_exited(),
+        engine.view_table.views[0].original_exited(),
         Ok(true),
         "fixture precondition: the pin proves the exit"
     );
@@ -646,12 +646,12 @@ fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
-    assert_eq!(view, engine.views[0].id());
+    assert_eq!(view, engine.view_table.views[0].id());
     let aggregate = engine.loader_discovery();
     assert_eq!(
         aggregate.strategies.unavailable, 0,
         "a loss the exit accounts records nothing: {:?}",
-        engine.counters.object_skips
+        engine.publish.counters.object_skips
     );
     assert_eq!(aggregate.dlopen_timing.none, 0);
 }
@@ -662,7 +662,7 @@ fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
 #[test]
 fn queued_retirement_postpones_only_ending_cleanup_exactly() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     engine.retire.pending_retirements.insert(view);
     assert!(
         !engine.postpones_only_ending_cleanup(true, true),
@@ -710,20 +710,20 @@ fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
                 .map(|id| (*id, crate::process::ViewAdmission::test_new())),
         );
         engine.tick.quantum_deferral_records.push(record.clone());
-        engine.counters.object_skips.push(record.clone());
-        engine.plan.skipped.push(record.clone());
+        engine.publish.counters.object_skips.push(record.clone());
+        engine.publish.plan.skipped.push(record.clone());
     };
     let mut owed = Engine::empty();
     seed(&mut owed, &[ProcessViewId(41)]);
     owed.withdraw_completed_quantum_deferrals();
-    assert!(owed.counters.object_skips.contains(&record));
-    assert!(owed.plan.skipped.contains(&record));
+    assert!(owed.publish.counters.object_skips.contains(&record));
+    assert!(owed.publish.plan.skipped.contains(&record));
 
     let mut settled = Engine::empty();
     seed(&mut settled, &[]);
     settled.withdraw_completed_quantum_deferrals();
-    assert!(!settled.counters.object_skips.contains(&record));
-    assert!(!settled.plan.skipped.contains(&record));
+    assert!(!settled.publish.counters.object_skips.contains(&record));
+    assert!(!settled.publish.plan.skipped.contains(&record));
 }
 
 /// A generation change on a group already in its final exit is its
@@ -732,13 +732,13 @@ fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
 #[test]
 fn generation_change_on_a_group_in_final_exit_files_no_loss() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
+    let view = engine.view_table.views[0].id();
     let subject = "live loader arming";
     let reason = "the process generation changed before the loader-arm postcheck";
     engine.mark_generation_change(view, subject, reason);
     let filed = |engine: &Engine| {
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == subject && skip.reason == reason)
@@ -746,7 +746,7 @@ fn generation_change_on_a_group_in_final_exit_files_no_loss() {
     assert!(filed(&engine), "a live group's generation change is a loss");
 
     let (ending_child, mut ending, _modules) = engine_with_one_accepted_provider();
-    let ending_view = ending.views[0].id();
+    let ending_view = ending.view_table.views[0].id();
     ending.set_final_exit_for_test(ending_view);
     ending.mark_generation_change(ending_view, subject, reason);
     assert!(
@@ -765,7 +765,7 @@ fn generation_change_on_a_group_in_final_exit_files_no_loss() {
 fn quantum_deferral_owed_by_a_reused_view_id_is_never_settled_by_its_successor() {
     for same_view in [true, false] {
         let mut fixture = RefreshFairnessFixture::new();
-        let view = fixture.engine.views[0].id();
+        let view = fixture.engine.view_table.views[0].id();
         fixture.engine.scheduler.set_tick_quantum_ns_for_test(0);
         fixture.engine.scheduler.begin_deep_scan_tick(Some(0));
         let (scans, _, _, skipped) = fixture.engine.scan_inventory_views(
@@ -779,11 +779,11 @@ fn quantum_deferral_owed_by_a_reused_view_id_is_never_settled_by_its_successor()
             .find(|skip| skip.reason.contains("tick deep-scan quantum exhausted"))
             .expect("a deferral record")
             .clone();
-        fixture.engine.counters.object_skips.push(record.clone());
+        fixture.engine.publish.counters.object_skips.push(record.clone());
         if !same_view {
             // The deferred view is retired and its id goes to a new view.
             let successor = ProcessView::open(view, fixture.children[1].pid()).unwrap();
-            fixture.engine.views[0] = successor;
+            fixture.engine.view_table.views[0] = successor;
         }
         fixture
             .engine
@@ -797,7 +797,7 @@ fn quantum_deferral_owed_by_a_reused_view_id_is_never_settled_by_its_successor()
         assert_eq!(scans.len(), 1, "the rescan ran: {failed:?}");
         fixture.engine.withdraw_completed_quantum_deferrals();
         assert_eq!(
-            fixture.engine.counters.object_skips.contains(&record),
+            fixture.engine.publish.counters.object_skips.contains(&record),
             !same_view,
             "same view {same_view}: only a rescan of the deferred view settles it"
         );
@@ -806,7 +806,7 @@ fn quantum_deferral_owed_by_a_reused_view_id_is_never_settled_by_its_successor()
 
 fn arming_skips(engine: &Engine) -> Vec<&Skipped> {
     engine
-        .counters
+        .publish.counters
         .object_skips
         .iter()
         .filter(|skip| {
@@ -825,7 +825,7 @@ fn arming_skips(engine: &Engine) -> Vec<&Skipped> {
 fn generation_change_retirement_on_an_ending_group_files_no_generation_loss() {
     for ending in [true, false] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         if ending {
             engine.set_final_exit_for_test(view);
         }
@@ -868,7 +868,7 @@ fn generation_change_retirement_on_an_ending_group_files_no_generation_loss() {
 fn loader_arm_gap_is_silent_only_for_an_ending_group() {
     for ending in [true, false] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-        let view = engine.views[0].id();
+        let view = engine.view_table.views[0].id();
         if ending {
             engine.set_final_exit_for_test(view);
         }
@@ -880,7 +880,7 @@ fn loader_arm_gap_is_silent_only_for_an_ending_group() {
             assert!(arming_skips(&engine).is_empty());
         } else {
             assert!(matches!(result, Ok(false)));
-            assert!(engine.counters.object_skips.iter().any(|skip| {
+            assert!(engine.publish.counters.object_skips.iter().any(|skip| {
                 skip.subject == "live loader arming"
                     && skip.reason == "the exact loader mapping could not be pinned"
             }));

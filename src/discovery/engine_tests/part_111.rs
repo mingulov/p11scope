@@ -415,8 +415,8 @@ fn empty_anonymous_publication_with_ambiguous_owner_is_handled_as_an_observation
     second.scanned.key.inode += 1;
     second.scanned.path = "/another-provider.so".to_string();
     let mut engine = Engine::empty();
-    engine.views.push(view);
-    engine.modules = vec![first, second];
+    engine.view_table.views.push(view);
+    engine.publish.modules = vec![first, second];
     let outcome = engine
         .process_export_record(
             &record,
@@ -427,16 +427,16 @@ fn empty_anonymous_publication_with_ambiguous_owner_is_handled_as_an_observation
         .unwrap();
     assert_eq!(outcome, DiscoveryRecordOutcome::applied(false, true));
     assert_eq!(
-        engine.discovery_truncated, 0,
+        engine.intake.discovery_truncated, 0,
         "owner uncertainty is handled, not capture failure"
     );
     assert!(
         engine
-            .modules
+            .publish.modules
             .iter()
             .all(|module| module.scanned.tables.is_empty())
     );
-    assert!(engine.counters.object_skips.iter().any(|skip| {
+    assert!(engine.publish.counters.object_skips.iter().any(|skip| {
         skip.reason.contains("uncertain provider ownership")
             && skip
                 .reason
@@ -506,8 +506,8 @@ fn failed_acquisition_keeps_targets_and_discloses_uncertain_metadata() {
     record.usable_n = 1;
     record.pointers[1..].fill(0);
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,
@@ -521,19 +521,19 @@ fn failed_acquisition_keeps_targets_and_discloses_uncertain_metadata() {
         )
         .unwrap();
     assert!(outcome.required_complete());
-    assert_eq!(engine.plan.slots.len(), 1, "the observed target survives");
+    assert_eq!(engine.publish.plan.slots.len(), 1, "the observed target survives");
     assert_eq!(
-        engine.modules[0].scanned.tables[0].version,
+        engine.publish.modules[0].scanned.tables[0].version,
         (2, 40),
         "fresh metadata is factual"
     );
-    assert_eq!(engine.discovery_truncated, 0);
-    assert!(engine.counters.object_skips.iter().any(|skip|
+    assert_eq!(engine.intake.discovery_truncated, 0);
+    assert!(engine.publish.counters.object_skips.iter().any(|skip|
         skip.reason.contains("read failure") && skip.reason.contains("1 completed")),
         "unread words are diagnosed separately from NULL");
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("metadata")
@@ -597,7 +597,7 @@ fn address_only_header_availability_distinguishes_observed_zero_from_placeholder
         );
         assert_eq!(
             engine
-                .counters
+                .publish.counters
                 .object_skips
                 .iter()
                 .any(|skip| skip.reason.contains("header metadata")
@@ -631,8 +631,8 @@ fn version_only_change_keeps_matching_words_but_pointer_changes_refuse() {
         )
     ));
     let mut engine = Engine::empty();
-    engine.view_ids.next_view_id = 1;
-    engine.views.push(view);
+    engine.view_table.next_view_id = 1;
+    engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,
@@ -647,14 +647,14 @@ fn version_only_change_keeps_matching_words_but_pointer_changes_refuse() {
         .unwrap();
     assert!(outcome.required_complete());
     assert_eq!(
-        engine.plan.slots.len(),
+        engine.publish.plan.slots.len(),
         1,
         "matching observed words survive metadata changes"
     );
-    assert_eq!(engine.modules[0].scanned.tables[0].version, (2, 40));
+    assert_eq!(engine.publish.modules[0].scanned.tables[0].version, (2, 40));
     assert!(
         engine
-            .counters
+            .publish.counters
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("metadata changed")

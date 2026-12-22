@@ -247,6 +247,7 @@ fn the_counting_probe_program_is_eleven_insns_with_a_patched_map_fd() {
 #[test]
 fn the_probe_target_resolves_under_a_path_that_is_not_utf8() {
     use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::process::CommandExt as _;
     // Run the resolution test again from a second name of this binary
     // that is not UTF-8. A hard link, so no copy is held open for writing.
     let executable = std::env::current_exe().unwrap();
@@ -254,7 +255,9 @@ fn the_probe_target_resolves_under_a_path_that_is_not_utf8() {
     name.push(0xff);
     let link = executable.with_file_name(std::ffi::OsStr::from_bytes(&name));
     std::fs::hard_link(&executable, &link).unwrap();
+    // The harness cannot read a non-UTF-8 argv[0]; the mapped path still is.
     let output = std::process::Command::new(&link)
+        .arg0("probe")
         .arg("the_probe_target_resolves_to_an_executable_file_offset")
         .output();
     std::fs::remove_file(&link).unwrap();
@@ -262,7 +265,9 @@ fn the_probe_target_resolves_under_a_path_that_is_not_utf8() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && text.contains("1 passed"),
-        "{text}"
+        "{}: {text}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

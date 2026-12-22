@@ -240,7 +240,7 @@ def make_config(metadata, root, recipe):
     inputs = root / "third-party/licenses"
     text = 'accepted = ["MIT", "MIT-0", "ISC", "Zlib", "Unicode-3.0", "Apache-2.0", "GPL-2.0-or-later", "GPL-3.0-or-later", "GPL-2.0-only"]\n'
     text += 'ignore-build-dependencies = false\nignore-dev-dependencies = false\nignore-transitive-dependencies = false\nmax-depth = 10\n'
-    project = {"p11scope", "p11scope-discover", "p11scope-manifest", "p11scope-model", "p11scope-ebpf", "p11scope-ebpf-common", "scopekit-hostenv", "scopekit-cgroup", "scopekit-credit", "scopekit-procfs", "scopekit-heldfile", "scopekit-identity", "scopekit-uprobe-multi", "scopekit-elf", "p11scope-regroup"}
+    project = {"p11scope", "p11scope-discover", "p11scope-manifest", "p11scope-model", "p11scope-ebpf", "p11scope-ebpf-common", "scopekit-hostenv", "scopekit-cgroup", "scopekit-credit", "scopekit-procfs", "scopekit-heldfile", "scopekit-identity", "scopekit-uprobe-multi", "scopekit-elf"}
     clarified = set()
     matched = {}
     for package in metadata["packages"]:

@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Engine component spec for the field regroup (crates/devtools/regroup):
-#
-#   regroup plan  --spec architecture/components/engine.toml --tree . --component NAME
-#   regroup apply --spec architecture/components/engine.toml --tree . --component NAME
+# Engine component spec: which struct fields belong to which component.
 #
 # Components are listed in the order to privatize them: fewest outside uses
 # first, `selection` and `retire` last. Field lists are in struct declaration

@@ -1,1 +1,0 @@
-deny opaque_line

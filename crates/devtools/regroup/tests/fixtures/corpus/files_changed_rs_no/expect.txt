@@ -1,1 +1,0 @@
-deny file_added file_deleted

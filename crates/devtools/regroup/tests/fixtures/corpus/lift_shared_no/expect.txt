@@ -1,1 +1,0 @@
-deny lift_shared_uses

@@ -1,1 +1,0 @@
-deny chunk_use_foreign

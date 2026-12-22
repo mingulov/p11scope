@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/engine/refresh/inventory_refresh.rs
+//! split-from: src/discovery/engine/refresh.rs
 //! Whether the engine state a tick's first candidate was built from still
 //! stands, so that the first candidate can serve as the final one.
 

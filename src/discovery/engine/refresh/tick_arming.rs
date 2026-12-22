@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/engine/refresh/inventory_refresh.rs
+//! split-from: src/discovery/engine/refresh.rs
 //! The last stage of an inventory tick: arming and export attaches.
 
 use super::*;

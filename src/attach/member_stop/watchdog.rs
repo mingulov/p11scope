@@ -244,13 +244,10 @@ impl Watchdog {
 /// True when reaped.
 fn reap_child(child: &mut std::process::Child) -> bool {
     let end = std::time::Instant::now() + EXIT_WAIT;
-    while std::time::Instant::now() < end {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    false
+    crate::process::child::poll_until(end, Duration::from_millis(5), || {
+        (!matches!(child.try_wait(), Ok(None))).then_some(())
+    })
+    .is_some()
 }
 
 /// Background-reaps an owned watchdog that outlived its bounded waits

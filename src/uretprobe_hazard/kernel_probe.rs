@@ -264,32 +264,32 @@ pub(super) fn last_errno() -> libc::c_int {
 /// Bounded reap. A child that will not die within the deadline is killed and
 /// its status reported as unknown rather than blocking a capture forever.
 pub(super) fn reap(pid: u32, deadline: Duration) -> Result<i32> {
-    let started = Instant::now();
-    loop {
+    let end = Instant::now() + deadline;
+    crate::process::child::poll_until(end, Duration::from_millis(2), || {
         let mut status = 0;
         // SAFETY: this process is the parent of that exact unreaped child.
         let waited = unsafe {
             crate::process::child::waitpid(pid as libc::pid_t, &raw mut status, libc::WNOHANG)
         };
         if waited == pid as libc::pid_t {
-            return Ok(status);
+            return Some(Ok(status));
         }
         if waited < 0 && last_errno() != libc::EINTR {
-            return Err(anyhow!(
+            return Some(Err(anyhow!(
                 "waitpid on the self-probe child: {}",
                 std::io::Error::last_os_error()
-            ));
+            )));
         }
-        if started.elapsed() >= deadline {
-            // Still unreaped, so the pid cannot have been reused.
-            crate::process::child::kill(pid as libc::pid_t, libc::SIGKILL);
-            let mut status = 0;
-            // SAFETY: same child, now certain to be reapable.
-            unsafe { crate::process::child::waitpid(pid as libc::pid_t, &raw mut status, 0) };
-            return Err(anyhow!("the self-probe child did not finish in time"));
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
+        None
+    })
+    .unwrap_or_else(|| {
+        // Still unreaped, so the pid cannot have been reused.
+        crate::process::child::kill(pid as libc::pid_t, libc::SIGKILL);
+        let mut status = 0;
+        // SAFETY: same child, now certain to be reapable.
+        unsafe { crate::process::child::waitpid(pid as libc::pid_t, &raw mut status, 0) };
+        Err(anyhow!("the self-probe child did not finish in time"))
+    })
 }
 
 /// Converts a runtime code address into the file offset a uprobe wants, using

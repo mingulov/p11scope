@@ -687,27 +687,27 @@ pub(super) fn kill_and_reap_fork_child(pid: u32) -> io::Result<()> {
 }
 
 pub(super) fn reap_fork_child(pid: u32, deadline: Instant) -> io::Result<()> {
-    loop {
+    crate::process::child::poll_until(deadline, Duration::from_millis(1), || {
         // SAFETY: this process is the parent of the exact unreaped fork child.
         let waited =
             unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
         if waited == pid as libc::pid_t {
-            return Ok(());
+            return Some(Ok(()));
         }
         if waited < 0 {
             let error = io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::EINTR) {
-                return Err(error);
+                return Some(Err(error));
             }
         }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "original fork child cleanup deadline expired",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+        None
+    })
+    .unwrap_or_else(|| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "original fork child cleanup deadline expired",
+        ))
+    })
 }
 
 pub(super) fn signal_group(pid: u32, signal: i32) -> io::Result<()> {

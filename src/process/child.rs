@@ -9,6 +9,7 @@
 
 use std::ffi::OsStr;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[inline]
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
@@ -55,4 +56,23 @@ pub(crate) fn exit_child(code: libc::c_int) -> ! {
 #[inline]
 pub(crate) fn exit(code: i32) -> ! {
     std::process::exit(code)
+}
+
+/// Polls `step` every `interval` until it answers, or `None` once `deadline`
+/// has passed. `step` runs at least once; the caller says what a missed
+/// deadline means.
+pub(crate) fn poll_until<T>(
+    deadline: Instant,
+    interval: Duration,
+    mut step: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    loop {
+        if let Some(answer) = step() {
+            return Some(answer);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(interval);
+    }
 }

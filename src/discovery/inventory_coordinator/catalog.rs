@@ -330,7 +330,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
         let native_callers = native.len();
         let pass = self.passes;
-        self.passes += 1;
+        self.advance_pass_clock();
         // The scan completed: hooks that drained before it are covered
         // (or pre-pass), so only later arrivals count as post-pass.
         // Hooks drained between this collection's end and this apply
@@ -500,16 +500,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .queue_observation(caller, Vec::new(), None);
                 continue;
             }
-            if let Err(loss) = self.generation_join(caller, process) {
-                *join_losses.entry(loss).or_default() += 1;
-                // The collected mappings belong to another generation or
-                // image: they neither confirm nor refute this caller's.
-                self.registry.note_member_unscanned(caller);
-                self.tail_uncertain.insert(caller);
-                self.count_ownership
-                    .queue_observation(caller, Vec::new(), None);
-                continue;
-            }
+            let admitted = match self.admit_scanned(caller, process) {
+                Ok(admitted) => admitted,
+                Err(loss) => {
+                    *join_losses.entry(loss).or_default() += 1;
+                    // The collected mappings belong to another generation or
+                    // image: they neither confirm nor refute this caller's.
+                    self.registry.note_member_unscanned(caller);
+                    self.tail_uncertain.insert(caller);
+                    self.count_ownership
+                        .queue_observation(caller, Vec::new(), None);
+                    continue;
+                }
+            };
             let mut retirement_admission_known = true;
             let mut deep_scanned = false;
             // One mapping note per observation (not per object path):
@@ -532,13 +535,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let key = info.key.clone();
                 match observation.evidence {
                     ObservationEvidence::DeepScan => {
-                        self.registry
-                            .note_mapping(caller, process.pid, info, now_ns);
+                        self.registry.note_admitted(
+                            admitted,
+                            info,
+                            MappingEvidence::DeepScan,
+                            now_ns,
+                        );
                         deep_scanned = true;
                     }
                     ObservationEvidence::MapsMatch => {
-                        self.registry
-                            .note_maps_match(caller, process.pid, info, now_ns);
+                        self.registry.note_admitted(
+                            admitted,
+                            info,
+                            MappingEvidence::MapsMatch,
+                            now_ns,
+                        );
                     }
                 }
                 self.stage_capture_coverage(
@@ -592,8 +603,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .module(module)
                     .is_some_and(|record| shown.contains(&record.key));
                 if !shown {
-                    self.registry
-                        .note_module_absent(caller, module, complete, now_ns);
+                    self.note_absent_mapping(
+                        caller,
+                        module,
+                        complete,
+                        now_ns,
+                        catalog.collection_start_ns,
+                    );
                     if !complete {
                         self.tail_uncertain.insert(caller);
                     }
@@ -762,38 +778,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     ),
                 );
             }
-        }
-    }
-
-    /// Whether a member's collected generation is the caller incarnation
-    /// reconcile holds: equal start times, both present (both lanes); for a
-    /// maps match also equal exe identities, both present; for a deep scan
-    /// unequal exe identities refuse when both were read.
-    pub(super) fn generation_join(
-        &self,
-        caller: CallerId,
-        process: &crate::inspect_system::ProcessRecord,
-    ) -> Result<(), AttributionLoss> {
-        let record = self
-            .adapter
-            .record(caller)
-            .ok_or(AttributionLoss::GenerationChanged)?;
-        let generation = process
-            .generation
-            .as_ref()
-            .ok_or(AttributionLoss::GenerationChanged)?;
-        match (generation.start_time, record.start_time) {
-            (Some(collected), Some(admitted)) if collected == admitted => {}
-            _ => return Err(AttributionLoss::GenerationChanged),
-        }
-        let matched = process.status == crate::inspect_system::MemberStatus::MapsMatched;
-        match (&generation.exe, &record.exe) {
-            (Some(collected), Some(admitted)) if collected != admitted => {
-                Err(AttributionLoss::ExecChanged)
-            }
-            (Some(_), Some(_)) => Ok(()),
-            _ if matched => Err(AttributionLoss::ConfirmUnreadable),
-            _ => Ok(()),
         }
     }
 

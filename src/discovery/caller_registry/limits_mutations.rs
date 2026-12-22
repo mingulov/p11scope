@@ -129,8 +129,7 @@ pub(super) enum Mutation {
     InstanceSemanticLoss(InstanceSemanticLoss),
     RetireInstance(InstanceRetirement),
     NoteMapping {
-        caller: CallerId,
-        pid: u32,
+        admitted: Admitted,
         info: ModuleInfo,
         evidence: MappingEvidence,
         at_ns: u64,
@@ -282,9 +281,7 @@ pub(super) enum Mutation {
         at_ns: u64,
     },
     NoteModuleAbsent {
-        caller: CallerId,
-        module: ModuleId,
-        complete_scan: bool,
+        absent: ProvenAbsent,
         at_ns: u64,
     },
     NoteMemberUnscanned {

@@ -32,8 +32,6 @@
 ///
 /// Type parameters may carry one trait bound each; lifetimes, `where` clauses
 /// and tuple structs are not accepted.
-// Nothing outside the tests below uses it yet; the first owner drops this.
-#[cfg_attr(not(test), allow(unused_macros))]
 macro_rules! owned_state {
     (
         $(#[$meta:meta])*

@@ -200,7 +200,7 @@ pub(crate) enum CallerEvent {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum SuccessorAdmission {
+pub(crate) enum SuccessorAdmission {
     Unrestricted,
     ScopedDenied,
 }

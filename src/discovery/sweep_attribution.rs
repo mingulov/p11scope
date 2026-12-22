@@ -50,7 +50,7 @@
 
 use crate::discovery::caller_registry::{ColdMint, ExeIdentity};
 use crate::discovery::identity::{
-    ExaminedObject, FileIdentity, MapFilesDir, MappedFile, PinnedObjectId,
+    ExaminedObject, FileIdentity, MapFilesDir, MappedFile, PinnedObjectId, target_paths_equal,
 };
 use crate::discovery::proof_stats::{ProofStatPool, RangeStat, stat_batch};
 use crate::discovery::retained_member::RetainedGroupMember;

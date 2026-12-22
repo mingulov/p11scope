@@ -476,7 +476,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let scanned = collection.member_pids().count();
         self.pending_cgroup = Some((collection, now_ns));
         let pass = self.passes;
-        self.passes += 1;
+        self.advance_pass_clock();
         Ok(PassReport {
             pass,
             scanned,

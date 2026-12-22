@@ -233,21 +233,10 @@ fn folded_refused_cookie_late_shed_barriers_beside_bound_sibling() {
         ),
         "the unbound foreign sheds dispose as before: {first:?}"
     );
-    // The foreign sheds dispose AND taint at once; quiet batches
-    // past the bounded grace expire the lift window, and only
+        // The foreign sheds dispose AND taint at once; real passes
+        // past the pass-counted grace expire the lift window, and only
     // then is the never-bound image permanently refused.
-    for position in 10u64..30u64 {
-        commit_outcomes(
-            &mut coordinator,
-            &mut lane,
-            domain,
-            vec![invalidation_at(
-                domain,
-                crate::semantic_capture::InvalidationScope::CoverageFailed,
-                position,
-            )],
-        );
-    }
+        apply_own_passes(&mut coordinator, 4);
     assert!(
         coordinator
             .joint_capture

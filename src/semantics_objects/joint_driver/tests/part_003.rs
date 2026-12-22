@@ -207,6 +207,119 @@
         assert!(quantum.begin_table_full_or_refused());
     }
 
+    fn ordinary_record(pid: u32, cookie: u64, exec: u64, slot: u32, ts: u64) -> DecodedEventRecord {
+        use p11scope_ebpf_common::{Event, EventRecord, InstanceContinuity};
+        DecodedEventRecord {
+            base: EventRecord {
+                event: Event {
+                    pid_tgid: u64::from(pid) << 32,
+                    ts_ns: ts,
+                    slot,
+                    image: ImageIdentity {
+                        task_cookie: cookie,
+                        exec_id: exec,
+                    },
+                    ..Event::default()
+                },
+                continuity: InstanceContinuity::default(),
+            },
+            object: None,
+            joint_resource: None,
+        }
+    }
+
+    /// The demand trigger lists each distinct (pid, image, slot) once,
+    /// in first-seen order, with the earliest instant and the exact
+    /// count: repeats fold to the minimum and add up, unticketed
+    /// records prove no caller and are skipped, and another slot is
+    /// another source.
+    #[test]
+    fn pending_call_sources_distinct_first_seen_skips_unticketed() {
+        let mut quantum = collect_probe_quantum(vec![]);
+        quantum.ordinary = vec![
+            ordinary_record(50, 11, 1, 3, 200),
+            ordinary_record(50, 11, 1, 3, 100),
+            ordinary_record(51, 0, 0, 3, 50),
+            ordinary_record(51, 12, 1, 3, 150),
+            ordinary_record(50, 11, 1, 4, 120),
+        ];
+        assert_eq!(
+            quantum.pending_call_sources(),
+            vec![
+                PendingCallSource {
+                    pid: 50,
+                    image: ImageIdentity {
+                        task_cookie: 11,
+                        exec_id: 1
+                    },
+                    slot: 3,
+                    first_call_ns: 100,
+                    calls: 2,
+                },
+                PendingCallSource {
+                    pid: 51,
+                    image: ImageIdentity {
+                        task_cookie: 12,
+                        exec_id: 1
+                    },
+                    slot: 3,
+                    first_call_ns: 150,
+                    calls: 1,
+                },
+                PendingCallSource {
+                    pid: 50,
+                    image: ImageIdentity {
+                        task_cookie: 11,
+                        exec_id: 1
+                    },
+                    slot: 4,
+                    first_call_ns: 120,
+                    calls: 1,
+                },
+            ]
+        );
+        assert!(
+            collect_probe_quantum(vec![])
+                .pending_call_sources()
+                .is_empty()
+        );
+    }
+
+    /// The demand trigger reads calls only: FORK and FORK_INTO_CGROUP
+    /// records ride `ordinary` with slot 0 and ticketed images, and
+    /// without the call filter each would intake as a demand source
+    /// for slot 0. Mutation: drop the event-type check and the fork
+    /// pids appear as sources.
+    #[test]
+    fn pending_call_sources_skips_non_call_records() {
+        use p11scope_ebpf_common::event_type;
+        fn forked(pid: u32, cookie: u64, kind: u32, ts: u64) -> crate::events::DecodedEventRecord {
+            let mut record = ordinary_record(pid, cookie, 1, 0, ts);
+            record.base.event.event_type = kind;
+            record
+        }
+        let mut quantum = collect_probe_quantum(vec![]);
+        quantum.ordinary = vec![
+            forked(60, 21, event_type::FORK, 90),
+            ordinary_record(50, 11, 1, 3, 100),
+            forked(61, 22, event_type::FORK_INTO_CGROUP, 110),
+            forked(50, 11, event_type::FORK, 120),
+        ];
+        assert_eq!(
+            quantum.pending_call_sources(),
+            vec![PendingCallSource {
+                pid: 50,
+                image: ImageIdentity {
+                    task_cookie: 11,
+                    exec_id: 1
+                },
+                slot: 3,
+                first_call_ns: 100,
+                calls: 1,
+            }]
+        );
+    }
+
     /// Marks-report twin: a released-tainted disposition consumes
     /// its exact input without retaining an S1 subject, so it must
     /// report that it marked nothing — only the strict retained

@@ -231,49 +231,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // JK-19b: shed-tainted images that bound/admitted within grace
         // lift their taint; their pre-bind sheds were sighted below any
         // future birth cut and stay first-observed / not attributed (the
-        // Exec-to-attach fallback births above them). Expired entries
-        // drop and stay refused. Only shed-taints ever lift;
-        // contradiction taints and taint-overflow states never do.
-        if let Some(state) = self
-            .semantic_finalizer
-            .as_mut()
-            .filter(|state| state.domain == domain)
-        {
-            state.finalize_seq = state.finalize_seq.saturating_add(1);
-            let seq = state.finalize_seq;
-            let mut lift: Vec<(u64, u64)> = Vec::new();
-            state.taint_lift.retain(|image, first| {
-                // The lift needs the exact image (cookie and exec): a
-                // process keeps its ticket across exec, so another
-                // exec's binding or admission must never clear this
-                // image's taint.
-                let exact = ImageIdentity {
-                    task_cookie: image.0,
-                    exec_id: image.1,
-                };
-                let own = self
-                    .semantic_bindings
-                    .find_by_image(domain, exact)
-                    .is_some()
-                    || self
-                        .semantic_bindings
-                        .admission_images
-                        .values()
-                        .any(|history| history.domain == domain && history.image == exact);
-                let expired = seq.saturating_sub(*first) >= finalizer::TAINT_LIFT_GRACE;
-                if own && !expired {
-                    lift.push(*image);
-                    return false;
-                }
-                !expired
-            });
-            if !lift.is_empty() {
-                let adapter = self.joint_capture.adapter_mut();
-                for image in lift {
-                    adapter.untaint_shed_image(image);
-                }
-            }
-        }
+        // Exec-to-attach fallback births above them). Only shed-taints
+        // ever lift; contradiction taints and taint-overflow states
+        // never do. The lift is event-driven (a binding or admission
+        // of the exact image lifts at once) and expiry runs at the
+        // pass advance, so no finalize-time clock read exists here;
+        // the pass below only stamps fresh taints.
         for outcome in outcomes.into_iter().chain(validation_outcomes) {
             match outcome {
                 TickOutcome::Call(call) => {
@@ -534,11 +497,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // authority later (a later binding stays S1, named). An image the
         // journal already keys is left alone; its staging keeps holding
         // the seal, which the no-progress bound ends by name.
-        // JK-19b: freshly shed-tainted images additionally stay eligible
-        // to lift their taint by binding within grace. Already-refused
-        // images (contradiction taints, earlier sheds) never enter: only
-        // shed taints ever lift. Past the cap, new taints simply never
-        // lift (fail closed).
+        // JK-19b: freshly refused images may still bind within the
+        // admission owner's grace. Already-refused images (contradiction
+        // taints, earlier sheds) never enter: only shed taints ever lift.
         if !refuse_images.is_empty() {
             let mut fresh: Vec<(u64, u64)> = Vec::new();
             {
@@ -555,19 +516,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     adapter.refuse_other_caller_image(*image);
                 }
             }
-            if !fresh.is_empty()
-                && let Some(state) = self
-                    .semantic_finalizer
-                    .as_mut()
-                    .filter(|state| state.domain == domain)
+            if self
+                .semantic_finalizer
+                .as_ref()
+                .is_some_and(|state| state.domain == domain)
             {
-                let seq = state.finalize_seq;
-                for image in fresh {
-                    if state.taint_lift.len() >= crate::discovery::instances::MAX_PENDING {
-                        break;
-                    }
-                    state.taint_lift.insert(image, seq);
-                }
+                self.await_late_binding(domain, fresh);
             }
         }
         if shed_calls != 0 {

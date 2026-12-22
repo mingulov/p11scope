@@ -24,12 +24,11 @@ impl CallerRegistry {
                 self.apply_instance_retirement(input, ledger.as_deref_mut())
             }
             Mutation::NoteMapping {
-                caller,
-                pid,
+                admitted,
                 info,
                 evidence,
                 at_ns,
-            } => self.apply_mapping(caller, pid, info, evidence, at_ns),
+            } => self.apply_mapping(admitted, info, evidence, at_ns),
             Mutation::ObserveEntries {
                 caller,
                 module,
@@ -359,12 +358,13 @@ impl CallerRegistry {
                 reason,
                 at_ns,
             } => self.apply_retire(caller, reason, at_ns, ledger.as_deref_mut()),
-            Mutation::NoteModuleAbsent {
-                caller,
-                module,
-                complete_scan,
+            Mutation::NoteModuleAbsent { absent, at_ns } => self.apply_absent(
+                absent.caller(),
+                absent.module(),
+                absent.complete(),
                 at_ns,
-            } => self.apply_absent(caller, module, complete_scan, at_ns, ledger.as_deref_mut()),
+                ledger.as_deref_mut(),
+            ),
             Mutation::NoteMemberUnscanned { caller } => {
                 let mut modules = BTreeSet::new();
                 // One caller's range only; transitions replay
@@ -477,12 +477,12 @@ impl CallerRegistry {
 
     pub(super) fn apply_mapping(
         &mut self,
-        caller: CallerId,
-        pid: u32,
+        admitted: Admitted,
         info: ModuleInfo,
         evidence: MappingEvidence,
         at_ns: u64,
     ) {
+        let (caller, pid) = (admitted.caller(), admitted.pid());
         if self.retired.contains(caller) {
             self.retired_mapping_refusals = self.retired_mapping_refusals.saturating_add(1);
             self.push_gap(RegistryGap {

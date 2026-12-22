@@ -44,6 +44,27 @@ pub(super) const DEADLINE_DEFERRED: &str =
 /// pass; the backstop only bounds the exotic same-maps swap.
 pub(crate) const SKIP_BACKSTOP_EVERY: u64 = 4;
 
+/// Test snapshot of the pass-owned state the demand step must not
+/// touch; see [`InventoryCoordinator::pass_state_snapshot_for_test`].
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PassStateSnapshot {
+    pub(crate) passes: u64,
+    pub(crate) maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
+    pub(crate) mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
+    pub(crate) ever_enumerated: BTreeSet<(u32, Option<u64>)>,
+    pub(crate) post_pass_exec_newcomers: BTreeSet<(u32, Option<u64>)>,
+    pub(crate) pending_exec_newcomers: BTreeMap<u32, u8>,
+    pub(crate) short_lived_never_scanned: u64,
+    pub(crate) short_lived_untracked: u64,
+    pub(crate) last_scan_progress: Option<(usize, usize, usize)>,
+    pub(crate) scanned_owners: BTreeSet<ProcessViewId>,
+    pub(crate) churned_owners: BTreeSet<ProcessViewId>,
+    pub(crate) completed_scan_pass: bool,
+    pub(crate) walk_incomplete_passes: u64,
+    pub(crate) scan_freshness: BTreeSet<(u32, Option<u64>)>,
+}
+
 /// Collapse per-view `--module` hint-miss notes into per-pass scope misses.
 ///
 /// Every deep-scanned view reports each hint it does not map, so hints by
@@ -775,7 +796,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|caller| self.owners.contains_key(caller))
             .count();
         let pass = self.passes;
-        self.passes += 1;
+        self.advance_pass_clock();
         PassReport {
             pass,
             scanned: 0,

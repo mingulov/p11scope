@@ -717,6 +717,8 @@ pub(crate) fn collect_pid_with_count_manifests(
     prior_objects: usize,
     prior_bytes: u64,
 ) -> Result<Catalog> {
+    // The shield launch instant (see collect_identity).
+    let collection_start_ns = monotonic_ns();
     progress!("p11scope: deep-scanning pid {pid}...");
     let mut noise = DiscoveryNoiseAggregator::default();
     // One table for the run: the member pin and manifest objects
@@ -780,11 +782,15 @@ pub(crate) fn collect_pid_with_count_manifests(
         false,
     );
     progress!("p11scope: collector {}", handles.diagnostic_line());
-    Ok(assemble(
+    let mut catalog = assemble(
         collection,
         bound,
         None,
         policy,
         collector_admission_scope(hints, true),
-    ))
+    );
+    // A failed clock read stays unmeasured (None): no shield, old
+    // absence behavior. Never a silent zero stamp.
+    catalog.collection_start_ns = collection_start_ns;
+    Ok(catalog)
 }

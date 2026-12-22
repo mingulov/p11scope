@@ -8,8 +8,14 @@ use super::{
     SemanticCapture, SemanticRefusal,
 };
 use crate::attach::{AttachedSemanticSet, BirthObservationRefusal, Session, SessionDrainProducers};
+use crate::discovery::caller_registry::CallerId;
 use crate::discovery::caller_registry::instance_input::JointFeedTarget;
-use crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding;
+use crate::discovery::engine::inventory_coordinator::admission::demand::{
+    AttemptedDemand, DemandAllowance, DemandBindVerdict,
+};
+use crate::discovery::engine::inventory_coordinator::semantics::{
+    SemanticCallerBinding, SemanticRefreshAttempt,
+};
 use crate::semantic_capture::{
     CommittedAbsenceBirth, CurrentPartitionReceipt, RetainedBirthWitness,
 };
@@ -20,6 +26,7 @@ use crate::semantics_objects::journal::joint_audit::JointBirthEvidenceSource;
 use crate::semantics_objects::journal::{FaultEpoch, FaultReadError, SessionBirthEvidence};
 use std::borrow::Borrow;
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 #[path = "joint/d4_births_reach_tests.rs"]
@@ -664,6 +671,103 @@ pub(crate) fn bind_collected_semantic_callers_at_q(
     Ok(())
 }
 
+/// One Binding's demand step: admit the quantum's
+/// unbound call sources, run the restricted rotation over the
+/// admitted, and feed the verdicts back. Only on the collected
+/// path; Finish (terminal) never intakes. A failed clock skips the
+/// step: the quantum's calls take the ordinary rotation as if
+/// demand never ran.
+fn run_demand_binding_step(
+    coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
+    lane: &mut AttestedSemanticLane,
+    raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
+    producers: &SessionDrainProducers,
+) {
+    let Some(now_ns) = coordinator.demand_step_now() else {
+        return;
+    };
+    let mut allowance = DemandAllowance::production();
+    let admission =
+        coordinator.admit_demand_sources(lane, raw, now_ns, &mut || Some(now_ns), &mut allowance);
+    if admission.attempted.is_empty() {
+        return;
+    }
+    let eligible: BTreeSet<CallerId> = admission
+        .attempted
+        .iter()
+        .map(AttemptedDemand::caller)
+        .collect();
+    let mut verdicts: BTreeMap<CallerId, DemandBindVerdict> = BTreeMap::new();
+    for attempt in coordinator.demand_refresh_attempts(lane, &eligible) {
+        let verdict = demand_attempt_verdict(coordinator, lane, raw, producers, &attempt);
+        verdicts
+            .entry(attempt.caller)
+            .and_modify(|current| *current = merge_demand_verdict(*current, verdict))
+            .or_insert(verdict);
+    }
+    let verdicts: Vec<(CallerId, DemandBindVerdict)> = verdicts.into_iter().collect();
+    coordinator.note_demand_binder_verdicts(admission.attempted, &verdicts);
+}
+
+/// One restricted-rotation pick: the ordinary per-attempt admission
+/// ceremony, returning the pick's demand verdict. The prepared
+/// admission consumes and delivers exactly as the ordinary rotation.
+fn demand_attempt_verdict(
+    coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
+    lane: &mut AttestedSemanticLane,
+    raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
+    producers: &SessionDrainProducers,
+    attempt: &SemanticRefreshAttempt,
+) -> DemandBindVerdict {
+    let Some(module) = attempt.module.clone() else {
+        coordinator.semantic_admission_refused(attempt.caller, "provider_mapping_unproven");
+        return DemandBindVerdict::NoModule;
+    };
+    let Some(candidate) =
+        coordinator.prepare_legacy_semantic_candidate(attempt.caller, lane.domain())
+    else {
+        coordinator.semantic_admission_refused(attempt.caller, "caller_custody_unproven");
+        return DemandBindVerdict::CustodyRefused;
+    };
+    match lane.prepare_caller_admission_collected(
+        candidate.pin(),
+        attempt.slot,
+        &module,
+        raw,
+        coordinator.joint_capture().adapter(),
+        producers,
+        |bytes| coordinator.registry().reserve_semantic_storage(bytes),
+    ) {
+        Ok(prepared) => {
+            let (receipt, _) = coordinator.consume_semantic_admission(candidate, prepared, None);
+            lane.deliver_admission_receipt(receipt);
+            DemandBindVerdict::Bound
+        }
+        Err(reason) => {
+            let verdict = DemandBindVerdict::PrepareFailed {
+                deferral: reason.is_deferral(),
+            };
+            coordinator.semantic_admission_prepare_failed(attempt.caller, reason);
+            verdict
+        }
+    }
+}
+
+/// Merge two picks' verdicts for one caller: a bound caller is
+/// bound; otherwise the most terminal verdict stands (a custody
+/// refusal ends the image; a failed prepare retries before the pass
+/// fallback; no module falls back at once).
+fn merge_demand_verdict(current: DemandBindVerdict, next: DemandBindVerdict) -> DemandBindVerdict {
+    use DemandBindVerdict::{Bound, CustodyRefused, NoModule, PrepareFailed};
+    match (current, next) {
+        (Bound, _) | (_, Bound) => Bound,
+        (CustodyRefused, _) | (_, CustodyRefused) => CustodyRefused,
+        (PrepareFailed { .. }, _) => current,
+        (_, PrepareFailed { .. }) => next,
+        (NoModule, NoModule) => NoModule,
+    }
+}
+
 fn bind_semantic_callers_with_q(
     coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
     lane: &mut AttestedSemanticLane,
@@ -678,6 +782,12 @@ fn bind_semantic_callers_with_q(
 ) {
     if !lane.is_live() || lane.is_finished() {
         return;
+    }
+    if terminal.is_some() {
+        // Finish: no demand intake; whatever is still queued counts skipped.
+        coordinator.skip_demand_at_finish();
+    } else if let Some((raw, producers)) = collected.as_mut() {
+        run_demand_binding_step(coordinator, lane, raw, producers);
     }
     for attempt in coordinator.semantic_refresh_attempts(lane, None, |_| true) {
         let Some(module) = attempt.module else {
@@ -728,5 +838,37 @@ fn bind_semantic_callers_with_q(
             }
             Err(reason) => coordinator.semantic_admission_prepare_failed(attempt.caller, reason),
         }
+    }
+    if terminal.is_none() && collected.is_some() {
+        // This quantum's binding set is final: demand entries still
+        // unbound count their calls expired; bound ones leave.
+        coordinator.settle_demand_after_binding(lane.domain());
+    }
+}
+
+#[cfg(test)]
+mod demand_verdict_tests {
+    use super::*;
+
+    #[test]
+    fn merge_prefers_bound_then_custody_then_prepare_then_no_module() {
+        use DemandBindVerdict::{Bound, CustodyRefused, NoModule, PrepareFailed};
+        let failed = PrepareFailed { deferral: true };
+        let failed_plain = PrepareFailed { deferral: false };
+        // Bound wins over everything, both orders.
+        for other in [NoModule, CustodyRefused, failed, failed_plain, Bound] {
+            assert_eq!(merge_demand_verdict(Bound, other), Bound);
+            assert_eq!(merge_demand_verdict(other, Bound), Bound);
+        }
+        // A custody refusal ends the image; it wins over the rest, both orders.
+        for other in [NoModule, failed, failed_plain, CustodyRefused] {
+            assert_eq!(merge_demand_verdict(CustodyRefused, other), CustodyRefused);
+            assert_eq!(merge_demand_verdict(other, CustodyRefused), CustodyRefused);
+        }
+        // A failed prepare retries before the pass fallback, both orders.
+        assert_eq!(merge_demand_verdict(failed, NoModule), failed);
+        assert_eq!(merge_demand_verdict(NoModule, failed), failed);
+        assert_eq!(merge_demand_verdict(failed, failed_plain), failed);
+        assert_eq!(merge_demand_verdict(NoModule, NoModule), NoModule);
     }
 }

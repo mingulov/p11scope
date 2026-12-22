@@ -44,10 +44,10 @@ use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 use crate::discovery::caller_registry::{
     AdmissionState, AdmitFailure, BudgetRefusal, CallerAdapter, CallerEvent, CallerId,
     CallerLifecycle, CallerRegistry, CountPublication, CoverageNote, DepartedIdentity,
-    EdgeFoldFacts, EdgeRecord, ExeIdentity, ExeResolution, ImageAuthority, MappingState, ModuleId,
-    ModuleInfo, ModuleKey, PendingCountOutcome, PendingRejection, ProcessSource, RegistryGap,
-    RegistryLimits, ScopedOwnerProof, TERMINAL_GAP_RESERVE, UnboundExe, UnboundImage,
-    UnknownReason, UseCoverage,
+    EdgeFoldFacts, EdgeRecord, ExeIdentity, ExeResolution, ImageAuthority, MappingEvidence,
+    MappingState, ModuleId, ModuleInfo, ModuleKey, PendingCountOutcome, PendingRejection,
+    ProcessSource, RegistryGap, RegistryLimits, ScopedOwnerProof, TERMINAL_GAP_RESERVE, UnboundExe,
+    UnboundImage, UnknownReason, UseCoverage,
 };
 pub(crate) use crate::discovery::caller_registry::{JointFrameEvidence, RegistryJointPhase};
 use crate::discovery::inventory_attach_set::{
@@ -103,7 +103,7 @@ mod metadata;
 pub(crate) mod semantics;
 
 #[path = "inventory_coordinator/admission.rs"]
-mod admission;
+pub(crate) mod admission;
 #[path = "inventory_coordinator/catalog.rs"]
 mod catalog;
 #[path = "inventory_coordinator/cgroup_pass.rs"]
@@ -311,6 +311,8 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     prearm_stop: Option<Option<u64>>,
     adapter: CallerAdapter<Source>,
     registry: CallerRegistry,
+    /// Which process belongs to which provider: the admission owner.
+    admission: admission::Admission,
     attach_set: InventoryAttachSet,
     /// Keymeta Task 7 (spec §17.5): the INFO join, fed by the
     /// session drain (decoded records with resolved module, caller
@@ -698,15 +700,6 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// entries or semantic claims). Each caller counts once no
     /// matter how many modules its edges folded into.
     retired_with_calls: u64,
-    /// Joint-terminal contributions of folded callers, evaluated at
-    /// the fold under the seated lane subset (which never changes
-    /// afterwards): the never-admitted, refused-admission and
-    /// without-joins terminal counts add these to the live rows so
-    /// folding never silences them. Callers folded before any lane
-    /// seated contribute nothing (disclosed).
-    folded_terminal_missed: u64,
-    folded_terminal_refused: u64,
-    folded_terminal_without_joins: u64,
     /// Held exec handoffs (H6 slice 2): at most one per ended caller, keyed
     /// by it — no new unbounded table, one entry per retired caller
     /// reservation at most. Unscoped handoffs commit immediately; scoped
@@ -816,16 +809,6 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// EXEC arrivals dropped while the pending map was full:
     /// unreconciled, disclosed beside the confirmed count, then drained.
     short_lived_untracked: u64,
-    /// The terminal never-admitted disclosure already ran: the count is
-    /// computed from stop-time records, so a repeated terminal call must
-    /// stay silent instead of staging the aggregate gap twice.
-    reported_callers_never_admitted: bool,
-    /// The terminal admitted-without-joins disclosure already ran:
-    /// same stop-time rule as its never-admitted companion.
-    reported_admitted_without_joins: bool,
-    /// The terminal refused-admission disclosure already ran: same
-    /// stop-time rule as its never-admitted companion.
-    reported_callers_refused_admission: bool,
     /// At least one scan pass completed: the terminal disclosure reads
     /// against the last completed scan, never a zero-pass run.
     completed_scan_pass: bool,

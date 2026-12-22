@@ -643,6 +643,8 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             self.coordinator.note_callers_never_admitted(lane);
             self.coordinator.note_callers_refused_admission(lane);
             self.coordinator.note_admitted_callers_without_joins(lane);
+            // A run that ends without a terminal Binding still names them.
+            let _ = self.coordinator.skip_demand_at_finish();
         }
         // Terminal pre-arm close, staged before the loop's final commit so
         // the staged changed-identity gap publishes with it (no extra plain

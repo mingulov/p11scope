@@ -113,6 +113,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             prearm_stop: None,
             adapter,
             registry,
+            admission: admission::Admission::default(),
             attach_set: InventoryAttachSet::new(endpoint_budget),
             info_join: crate::inventory_provider_info::InfoJoin::new(),
             last_pass_decisions: DecisionLog::default(),
@@ -221,9 +222,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pass_reclaim: crate::inventory::PassReclaim::new(),
             retired_caller_rows: 0,
             retired_with_calls: 0,
-            folded_terminal_missed: 0,
-            folded_terminal_refused: 0,
-            folded_terminal_without_joins: 0,
             pending_successors: BTreeMap::new(),
             leader_link_loss_noted: BTreeSet::new(),
             leader_exit_witness: HashMap::new(),
@@ -246,9 +244,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pending_exec_newcomers: BTreeMap::new(),
             short_lived_never_scanned: 0,
             short_lived_untracked: 0,
-            reported_callers_never_admitted: false,
-            reported_admitted_without_joins: false,
-            reported_callers_refused_admission: false,
             completed_scan_pass: false,
             cgroup_fence: CgroupFence::default(),
             pending_cgroup: None,
@@ -364,6 +359,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .pass_owner_ref()
             .cursor()
             .examined_for_test()
+    }
+
+    /// Snapshot of the pass-owned state the demand step must not
+    /// touch: pass clock, priors, freshness inputs and
+    /// accumulators. Demand admission owns only its queue, the
+    /// caller record, the edge and the gaps it files; everything
+    /// here reads identical before and after (T6). The binder
+    /// fairness cursor is covered separately (T8); held native
+    /// batches live in the capture, which the demand call site never
+    /// receives.
+    #[cfg(test)]
+    pub(crate) fn pass_state_snapshot_for_test(&self) -> PassStateSnapshot {
+        PassStateSnapshot {
+            passes: self.passes,
+            maps_prior: self.maps_prior.clone(),
+            mapper_groups_prior: self.mapper_groups_prior.clone(),
+            ever_enumerated: self.ever_enumerated.clone(),
+            post_pass_exec_newcomers: self.post_pass_exec_newcomers.clone(),
+            pending_exec_newcomers: self.pending_exec_newcomers.clone(),
+            short_lived_never_scanned: self.short_lived_never_scanned,
+            short_lived_untracked: self.short_lived_untracked,
+            last_scan_progress: self.last_scan_progress,
+            scanned_owners: self.scanned_owners.clone(),
+            churned_owners: self.churned_owners.clone(),
+            completed_scan_pass: self.completed_scan_pass,
+            walk_incomplete_passes: self.walk_incomplete_passes,
+            scan_freshness: self.scan_freshness_for_test(),
+        }
     }
 
     #[cfg(test)]

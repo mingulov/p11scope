@@ -412,6 +412,10 @@ impl RealScene {
         )
         .unwrap();
         scene.coordinator.set_semantic_binding_clock(sight_clock);
+        // Demand mints in the scripted domain too: a real-clock
+        // demand mint predates no scripted horizon, so its bind
+        // could never prove (Pending forever).
+        scene.coordinator.set_demand_test_clock(sight_clock);
         scene.coordinator.note_extend_receipt(
             &ExtendReceipt {
                 activated_roots: true,

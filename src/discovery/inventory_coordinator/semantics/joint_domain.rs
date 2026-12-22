@@ -98,6 +98,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.pending_adjudication.remove(caller);
         }
         self.semantic_finalizer = None;
+        self.forget_late_bindings(domain);
         self.refused_semantic_domains.insert(domain);
         // Diagnostic-only (Task 0 plus the scope-round split): the
         // void counters are run-global and never reset, so the

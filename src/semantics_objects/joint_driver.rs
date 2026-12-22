@@ -21,6 +21,7 @@ use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal, SemanticResourceReserver,
 };
 use crate::semantics_objects::ObjectSemantics;
+use p11scope_ebpf_common::ImageIdentity;
 use p11scope_ebpf_common::MAX_DESCRIPTORS;
 use p11scope_ebpf_common::SlotSemantics;
 use p11scope_ebpf_common::object_journal::{JournalRecord, ValidatedJournalBegin};
@@ -53,6 +54,50 @@ mod refusals;
 mod validation;
 pub(crate) use ingested::*;
 pub(crate) use refusals::*;
+
+/// One distinct pending call source: the demand-admission trigger
+/// facts for one (pid, image, provider slot), with its first-call
+/// instant and the quantum's exact record count for it. First-seen
+/// order; a plain snapshot, no authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingCallSource {
+    pub pid: u32,
+    pub image: ImageIdentity,
+    pub slot: u32,
+    pub first_call_ns: u64,
+    pub calls: u64,
+}
+
+/// Test-only ordinary record with the demand trigger facts posed:
+/// pid, image ticket, provider slot and call instant. Everything
+/// else is the wire default; no object tail.
+#[cfg(test)]
+pub(crate) fn decoded_record_for_test(
+    pid: u32,
+    cookie: u64,
+    exec: u64,
+    slot: u32,
+    ts: u64,
+) -> DecodedEventRecord {
+    use p11scope_ebpf_common::{Event, EventRecord, InstanceContinuity};
+    DecodedEventRecord {
+        base: EventRecord {
+            event: Event {
+                pid_tgid: u64::from(pid) << 32,
+                ts_ns: ts,
+                slot,
+                image: ImageIdentity {
+                    task_cookie: cookie,
+                    exec_id: exec,
+                },
+                ..Event::default()
+            },
+            continuity: InstanceContinuity::default(),
+        },
+        object: None,
+        joint_resource: None,
+    }
+}
 
 static NEXT_RAW_QUANTUM: AtomicU64 = AtomicU64::new(0);
 

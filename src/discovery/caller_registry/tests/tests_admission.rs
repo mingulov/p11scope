@@ -458,3 +458,63 @@ pub(super) fn registry_limits_reject_empty_envelopes() {
     }
     assert!(RegistryLimits::new(1, 1, 1, 1, 1, 1).is_ok());
 }
+
+#[test]
+pub(super) fn reconcile_one_matches_reconcile_inner_across_five_branches() {
+    // Stage 2a: `reconcile_one` is a pure move of `reconcile_inner`'s
+    // loop body. Two identically scripted adapters — one reconciled
+    // whole, one per pid — must produce identical events and the same
+    // live set across all five branches: unchanged (11), gone (12),
+    // exec (13), pid reuse (14), new (15).
+    fn script() -> (ScriptedSource, CallerAdapter<ScriptedSource>) {
+        let (source, mut adapter) = adapter();
+        for pid in [11, 12, 13, 14] {
+            source.spawn(pid, 1000);
+            adapter.admit(pid, AUTHORITY, 10).unwrap();
+        }
+        source.kill(12);
+        source.exec(13, 200, "/bin/driver2");
+        source.kill(14);
+        source.spawn(14, 2000);
+        source.spawn(15, 1000);
+        (source, adapter)
+    }
+    let observed: BTreeSet<u32> = [11, 13, 14, 15].into_iter().collect();
+    let (_source, mut whole) = script();
+    let expected = whole.reconcile(&observed, &mut |_| AUTHORITY, 20);
+    let (_source, mut per_pid) = script();
+    let mut seen = Vec::new();
+    for pid in [11, 12, 13, 14] {
+        let id = per_pid.live_id(pid);
+        seen.extend(per_pid.reconcile_one(
+            pid,
+            id,
+            &mut |_| AUTHORITY,
+            20,
+            &mut || None,
+            SuccessorAdmission::Unrestricted,
+        ));
+    }
+    for pid in [11, 13, 14, 15] {
+        if per_pid.live_id(pid).is_some() {
+            continue;
+        }
+        seen.extend(per_pid.reconcile_one(
+            pid,
+            None,
+            &mut |_| AUTHORITY,
+            20,
+            &mut || None,
+            SuccessorAdmission::Unrestricted,
+        ));
+    }
+    assert_eq!(seen, expected, "per-pid events match the whole pass");
+    assert!(!expected.is_empty(), "the scenario covers live branches");
+    for pid in [11, 12, 13, 14, 15] {
+        assert_eq!(
+            per_pid.live_id(pid),
+            whole.live_id(pid),
+            "live set matches for pid {pid}"
+        );
+    }
+}

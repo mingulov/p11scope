@@ -11,4 +11,5 @@ use crate::discovery::caller_registry::instance_input::InstanceReason;
 include!("finalizer_history_tests/part_001.rs");
 include!("finalizer_history_tests/part_002.rs");
 include!("finalizer_history_tests/part_003.rs");
+include!("finalizer_history_tests/part_005.rs");
 include!("finalizer_history_tests/part_004.rs");

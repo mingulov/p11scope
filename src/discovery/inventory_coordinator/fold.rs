@@ -438,6 +438,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // adapter still held it or not, as before.
             self.rendered_callers.remove(&id);
             if self.adapter.forget_caller(id) {
+                self.admission.forget_caller(id);
                 self.semantic_bindings.release_folded_caller(id, handoff);
                 self.count_ownership.forget_caller_header(id);
                 if let Some(metadata) = self.caller_metadata.as_mut() {

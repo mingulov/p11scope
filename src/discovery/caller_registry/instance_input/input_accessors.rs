@@ -277,9 +277,9 @@ impl CallerRegistry {
             #[cfg(test)]
             self.note_registry_visits(at);
             self.staged[..at].iter().any(|mutation| {
-                matches!(mutation, Mutation::NoteMapping { caller: noted, info, .. }
+                matches!(mutation, Mutation::NoteMapping { admitted, info, .. }
                     if info.key == input.key.module
-                        && caller.is_none_or(|caller| *noted == caller))
+                        && caller.is_none_or(|caller| admitted.caller() == caller))
             })
         };
         if module.is_none() && !staged_mapping(None) {

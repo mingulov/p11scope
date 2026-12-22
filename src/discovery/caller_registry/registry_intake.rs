@@ -69,8 +69,34 @@ impl CallerRegistry {
             .is_some_and(|last| now_ns.saturating_sub(last) <= window_ns && last <= now_ns)
     }
 
-    /// Stage one observed mapping. Unknown callers (never admitted) are
-    /// refused outright — mappings never invent callers.
+    /// Stage one mapping of an admitted caller. Only the admission owner
+    /// can build the [`Admitted`] value, so nothing else can put a caller or
+    /// a "maps this provider" edge into the registry.
+    pub(crate) fn note_admitted(
+        &mut self,
+        admitted: Admitted,
+        info: ModuleInfo,
+        evidence: MappingEvidence,
+        at_ns: u64,
+    ) {
+        self.staged.push(Mutation::NoteMapping {
+            admitted,
+            info,
+            evidence,
+            at_ns,
+        });
+    }
+
+    /// Apply one admitted mapping now instead of staging it: a caller
+    /// admitted on its first call is bound in the same step, and the binder
+    /// must see the edge. A pass note staged for the same caller drains
+    /// later and overwrites by recency as usual.
+    pub(crate) fn apply_admitted(&mut self, admitted: Admitted, info: ModuleInfo, at_ns: u64) {
+        self.apply_mapping(admitted, info, MappingEvidence::MapsMatch, at_ns);
+    }
+
+    /// Scripted [`Self::note_admitted`] from a deep scan.
+    #[cfg(test)]
     pub(crate) fn note_mapping(
         &mut self,
         caller: CallerId,
@@ -78,18 +104,12 @@ impl CallerRegistry {
         info: ModuleInfo,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteMapping {
-            caller,
-            pid,
-            info,
-            evidence: MappingEvidence::DeepScan,
-            at_ns,
-        });
+        let admitted = Admitted::for_test(caller, pid);
+        self.note_admitted(admitted, info, MappingEvidence::DeepScan, at_ns);
     }
 
-    /// Stage one mapping observed by exact maps identity (C1b): the same
-    /// edge semantics as [`Self::note_mapping`], with the edge's evidence
-    /// marked `maps_match`.
+    /// Scripted [`Self::note_admitted`] from a maps match.
+    #[cfg(test)]
     pub(crate) fn note_maps_match(
         &mut self,
         caller: CallerId,
@@ -97,13 +117,8 @@ impl CallerRegistry {
         info: ModuleInfo,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteMapping {
-            caller,
-            pid,
-            info,
-            evidence: MappingEvidence::MapsMatch,
-            at_ns,
-        });
+        let admitted = Admitted::for_test(caller, pid);
+        self.note_admitted(admitted, info, MappingEvidence::MapsMatch, at_ns);
     }
 
     /// Stage one observed entry batch. Counts come from observed entries

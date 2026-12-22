@@ -1,303 +1,249 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/inventory_coordinator.rs
+//!
+//! The admission owner: the one place that decides which calling process
+//! belongs to which provider.
+//!
+//! Two kinds of evidence come in. A scan pass (or a native commit) shows
+//! the mappings of the processes it read; the first call of a process no
+//! pass has seen yet names it earlier ([`demand`]), because a short-lived
+//! program can start, call and exit inside one pass period. Both go through
+//! the same proofs and leave as an [`Admitted`] value. Only this module can
+//! build one, and the caller registry takes a caller or makes a
+//! "maps this provider" edge only from one. [`ProvenAbsent`] is the
+//! counterpart that ends an edge.
+//!
+//! Evidence that does not decide is never guessed: the calls stay
+//! unattributed, named and counted (see [`UnattributedCalls`]).
 
 use super::*;
+use crate::attach::capture::DomainCookie;
+use crate::discovery::identity::PinnedObjectId;
+use crate::discovery::instances::MAX_PENDING;
+use crate::inspect_system::ProcessRecord;
+use p11scope_ebpf_common::ImageIdentity;
 
-/// Terminal gap subject for callers that exited without semantic
-/// admission: discovery mapped a provider for them, but no semantic
-/// instance was ever registered, so none of their pre-admission calls
-/// could join. Pinned verbatim by the semantics tests.
-pub(crate) const CALLERS_NEVER_ADMITTED_SUBJECT: &str = "callers never admitted";
+#[path = "admission/demand.rs"]
+pub(crate) mod demand;
+#[path = "admission/demand_attempt.rs"]
+mod demand_attempt;
+#[path = "admission/demand_notes.rs"]
+mod demand_notes;
+#[path = "admission/evidence.rs"]
+mod evidence;
+#[path = "admission/grace.rs"]
+mod grace;
+#[path = "admission/terminal.rs"]
+mod terminal;
 
-/// Terminal gap subject for callers that were admitted but exited
-/// with zero joined calls: an instance was registered, yet none of
-/// their calls ever joined, so no row can name them. The companion
-/// to [`CALLERS_NEVER_ADMITTED_SUBJECT`]: together the two terminal
-/// counts cover every retired subset caller that contributed no
-/// row. Pinned verbatim by the semantics tests.
-pub(crate) const ADMITTED_CALLERS_WITHOUT_JOINS_SUBJECT: &str =
-    "admitted callers with no joined calls";
+#[cfg(test)]
+#[path = "admission/demand_tests.rs"]
+mod demand_tests;
+#[cfg(test)]
+#[path = "admission/owner_tests.rs"]
+mod owner_tests;
 
-/// Terminal gap subject for callers whose semantic admission was
-/// refused for cause: discovery mapped a provider for them, but an
-/// instance registration refused (identity, capacity, ...), so none
-/// of their calls could join. The companion that keeps
-/// [`CALLERS_NEVER_ADMITTED_SUBJECT`] a pure timing count: refused
-/// callers count here, never as exited-before-admission. Pinned
-/// verbatim by the semantics tests.
-pub(crate) const CALLERS_REFUSED_ADMISSION_SUBJECT: &str = "callers refused admission";
+pub(crate) use demand_notes::*;
+#[cfg(test)]
+pub(crate) use terminal::*;
 
-/// Terminal wording for the never-admitted caller count: `missed`
-/// retired callers held a provider edge but no semantic instance was
-/// ever registered for them, so their pre-admission calls shed instead
-/// of joining. The shed calls themselves are counted beside the rows
-/// (unrouted gaps and not-attributed tallies), never guessed per key.
-/// Pinned verbatim by the semantics tests.
-pub(crate) fn callers_never_admitted_reason(missed: u64) -> String {
-    format!(
-        "{missed} caller(s) with provider edges exited before semantic admission; \
-         their pre-admission calls shed instead of joining (counted under \
-         semantic-calls-unrouted and not-attributed)"
-    )
+/// A tracked caller proven to be the process some mapping evidence
+/// describes: the same process generation and program image. The registry
+/// accepts a caller and its provider edges only with this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) struct Admitted {
+    caller: CallerId,
+    pid: u32,
 }
 
-/// Terminal wording for the refused-admission count: `refused`
-/// retired callers held a provider edge but an instance registration
-/// refused for cause, so no instance was ever registered for them and
-/// their calls shed instead of joining. The shed calls themselves are
-/// counted beside the rows (unrouted gaps and not-attributed tallies),
-/// never guessed per key. Pinned verbatim by the semantics tests.
-pub(crate) fn callers_refused_admission_reason(refused: u64) -> String {
-    format!(
-        "{refused} caller(s) with provider edges were refused semantic admission; \
-         their registrations were refused, so their calls shed instead of joining (counted under \
-         semantic-calls-unrouted and not-attributed)"
-    )
+impl Admitted {
+    pub(crate) fn caller(self) -> CallerId {
+        self.caller
+    }
+
+    pub(crate) fn pid(self) -> u32 {
+        self.pid
+    }
+
+    /// Registry unit tests script callers without a coordinator.
+    #[cfg(test)]
+    pub(crate) fn for_test(caller: CallerId, pid: u32) -> Self {
+        Self { caller, pid }
+    }
 }
 
-/// Terminal wording for the admitted-without-joins count: `missed`
-/// retired callers held a subset instance yet exited with zero
-/// joined calls, so no row can name them. The unjoined calls stay
-/// counted beside the rows, never guessed per key. Pinned verbatim
-/// by the semantics tests.
-pub(crate) fn admitted_without_joins_reason(missed: u64) -> String {
-    format!(
-        "{missed} admitted caller(s) exited with zero joined calls; \
-         none of their calls joined (counted under \
-         semantic-calls-unrouted and not-attributed)"
-    )
+/// A mapping an examined process no longer shows, from evidence that is not
+/// older than the caller's first observed call. The registry ends or doubts
+/// an edge for absence only with this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) struct ProvenAbsent {
+    caller: CallerId,
+    module: ModuleId,
+    complete: bool,
 }
 
-impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// One folded caller's Joint-terminal contributions, from the
-    /// subset flags its member traversal derived: whether a folded
-    /// edge named a seated-subset module and whether a folded instance
-    /// did. Each flag derives per folded member inside the charged
-    /// traversal, so no separate module scan runs here. Evaluated
-    /// under the seated subset exactly like the terminal evaluates
-    /// live rows.
-    pub(super) fn note_folded_terminal_contribution(
-        &mut self,
-        subset_edge: bool,
-        subset_instanced: bool,
-        refused_mark: bool,
-        joined: bool,
-        seated: bool,
-    ) {
-        if !seated {
-            return;
+impl ProvenAbsent {
+    pub(crate) fn caller(self) -> CallerId {
+        self.caller
+    }
+
+    pub(crate) fn module(self) -> ModuleId {
+        self.module
+    }
+
+    /// Whether the scan was complete, so that absence ends the edge
+    /// instead of marking it uncertain.
+    pub(crate) fn complete(self) -> bool {
+        self.complete
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(caller: CallerId, module: ModuleId, complete: bool) -> Self {
+        Self {
+            caller,
+            module,
+            complete,
         }
-        if subset_edge && !subset_instanced && !refused_mark {
-            self.folded_terminal_missed = self.folded_terminal_missed.saturating_add(1);
-        }
-        if subset_edge && !subset_instanced && refused_mark {
-            self.folded_terminal_refused = self.folded_terminal_refused.saturating_add(1);
-        }
-        if subset_instanced && !joined {
-            self.folded_terminal_without_joins =
-                self.folded_terminal_without_joins.saturating_add(1);
+    }
+}
+
+/// One queued unbound source: trigger facts plus demand bookkeeping.
+/// Carried opaquely through the restricted rotation once attempted
+/// (see [`demand::AttemptedDemand`]).
+#[derive(Debug, Clone)]
+pub(crate) struct DemandEntry {
+    pid: u32,
+    image: ImageIdentity,
+    /// The first-seen call slot (reporting only: the entry stands for
+    /// every slot of its provider object).
+    slot: u32,
+    first_call_ns: u64,
+    /// Every call this entry carried, across its quanta.
+    calls: u64,
+    /// The part of `calls` whose quantum's Binding ended with the
+    /// image unbound: those calls expired, unattributed.
+    shed: u64,
+    object: PinnedObjectId,
+    attempts: u8,
+    first_seen_binding: u64,
+}
+
+/// Why calls left the queue without a caller and without a row of
+/// their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeftUnbound {
+    /// Handed to the scan pass to bind.
+    HandedToPass,
+    /// The binder could not prove its custody.
+    Refused,
+    /// Dropped at the queue bound.
+    QueueFull,
+}
+
+/// Calls of this Binding whose source left the queue unbound. The ordinary
+/// rotation may still bind the image in the same Binding, so the end of the
+/// Binding decides whether they expired.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LeavingCalls {
+    image: ImageIdentity,
+    calls: u64,
+    why: LeftUnbound,
+}
+
+/// Exact counts of the calls that reached no caller and have no row of
+/// their own yet. A call is counted in one field or in one named row,
+/// never in both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[must_use]
+pub(crate) struct UnattributedCalls {
+    /// The caller was still waiting for admission when the capture ended.
+    pub waiting: u64,
+    /// The caller was handed to the scan pass, and the calls expired
+    /// before a pass bound it.
+    pub handed_to_pass: u64,
+    /// The binder could not prove the caller's custody.
+    pub refused: u64,
+    /// The admission queue was full.
+    pub queue_full: u64,
+}
+
+impl UnattributedCalls {
+    pub(crate) fn total(self) -> u64 {
+        self.waiting
+            .saturating_add(self.handed_to_pass)
+            .saturating_add(self.refused)
+            .saturating_add(self.queue_full)
+    }
+
+    fn add(&mut self, left: LeavingCalls) {
+        let count = match left.why {
+            LeftUnbound::HandedToPass => &mut self.handed_to_pass,
+            LeftUnbound::Refused => &mut self.refused,
+            LeftUnbound::QueueFull => &mut self.queue_full,
+        };
+        *count = count.saturating_add(left.calls);
+    }
+}
+
+owned_state! {
+    /// Everything the admission decision remembers between passes and
+    /// between Bindings.
+    #[derive(Default)]
+    pub(crate) struct Admission {
+        /// Callers seen calling and not bound yet, in first-seen order.
+        queue: VecDeque<DemandEntry>,
+        /// Bindings run so far (the queue's waiting clock).
+        bindings: u64,
+        /// This Binding's calls whose source left the queue unbound.
+        leaving: Vec<LeavingCalls>,
+        unattributed: UnattributedCalls,
+        /// First observed call per caller admitted on it. A scan that
+        /// started before that instant may have read the process before it
+        /// loaded the provider, so it proves no absence. One entry per
+        /// tracked caller at most.
+        first_calls: BTreeMap<CallerId, u64>,
+        /// Images refused because their calls came before their binding,
+        /// with the pass of the first refusal. A binding within the grace
+        /// lifts the refusal.
+        grace: HashMap<(DomainCookie, u64), u64>,
+        /// Terminal contributions of folded callers, evaluated at the fold
+        /// under the seated lane subset, so folding never silences the
+        /// terminal counts. Callers folded before any lane seated
+        /// contribute nothing (disclosed).
+        folded_missed: u64,
+        folded_refused: u64,
+        folded_without_joins: u64,
+        /// Each terminal count is computed from stop-time records, so a
+        /// repeated terminal call must stay silent.
+        reported_never_admitted: bool,
+        reported_refused: bool,
+        reported_without_joins: bool,
+        /// Scripted clock of the demand step, so that scripted horizons can
+        /// cover a caller admitted on its first call.
+        #[cfg(test)]
+        demand_test_clock: Option<fn() -> Option<u64>>,
+    }
+}
+
+impl Admission {
+    /// This Binding's calls of a source that left the queue unbound.
+    fn leave(&mut self, image: ImageIdentity, calls: u64, why: LeftUnbound) {
+        if calls > 0 {
+            self.leaving.push(LeavingCalls { image, calls, why });
         }
     }
 
-    /// Terminal aggregate for callers the semantic lane never
-    /// admitted: retired records holding an edge to a subset module
-    /// with no registered instance on any subset module. An instance
-    /// on another module does not exclude: the caller was never
-    /// admitted to the observed provider set. Callers with a refused
-    /// registration count under the refused-admission companion
-    /// instead, so this stays a pure timing count of callers that
-    /// exited before admission. Their pre-admission calls shed
-    /// instead of joining, so this counts the missed callers the
-    /// per-key view cannot name; the shed calls themselves stay
-    /// counted beside the rows. Computed from
-    /// stop-time records (a repeated terminal call stays silent). No
-    /// completed-scan guard: a zero-pass run holds no records, so the
-    /// missed count is structurally zero and the call stays silent.
-    /// True when anything staged, so the tail can publish it.
-    pub(crate) fn note_callers_never_admitted(&mut self, lane: &AttestedSemanticLane) -> bool {
-        if self.reported_callers_never_admitted {
-            return false;
-        }
-        self.reported_callers_never_admitted = true;
-        let subset_modules = self
-            .subset_module_ids(lane.subset(), || false)
-            .expect("a never-abort scan completes");
-        if subset_modules.is_empty() {
-            return false;
-        }
-        let subset_instanced: BTreeSet<CallerId> = self
-            .registry
-            .instances()
-            .filter(|record| subset_modules.contains(&record.module))
-            .map(|record| record.caller)
-            .collect();
-        let mut missed = 0u64;
-        for record in self.adapter.records().filter(|record| record.retired) {
-            if subset_instanced.contains(&record.id) {
-                continue;
-            }
-            if self.registry.registration_refused(record.id) {
-                continue;
-            }
-            if self
-                .registry
-                .edges_of(record.id)
-                .any(|edge| subset_modules.contains(&edge.module))
-            {
-                missed = missed.saturating_add(1);
-            }
-        }
-        // Folded callers left the adapter records above; their carried
-        // contributions (evaluated under this same subset at the fold)
-        // join the live rows so the total stays exact.
-        missed = missed.saturating_add(self.folded_terminal_missed);
-        if missed == 0 {
-            return false;
-        }
-        self.note_scope_gap(
-            CALLERS_NEVER_ADMITTED_SUBJECT.into(),
-            callers_never_admitted_reason(missed),
-        );
-        true
+    /// The calls counted without a row since the last take. Whoever takes
+    /// them names them.
+    fn take_unattributed(&mut self) -> UnattributedCalls {
+        std::mem::take(&mut self.unattributed)
     }
 
-    /// Terminal aggregate for callers the semantic lane admitted but
-    /// whose calls never joined: retired records holding a subset
-    /// instance with zero joined calls on every instance anywhere
-    /// (`api_returns` counts every applied call, so None or zero
-    /// means nothing joined). The subset instance proves subset
-    /// contact, so no edge check applies; the join check stays
-    /// global so the published "zero joined calls" holds
-    /// literally. Together with
-    /// [`Self::note_callers_never_admitted`] this covers every
-    /// retired subset caller that contributed no row anywhere.
-    /// Computed from stop-time records (a repeated terminal call
-    /// stays silent), with the same structural zero-pass silence.
-    /// True when anything staged, so the tail can publish it.
-    pub(crate) fn note_admitted_callers_without_joins(
-        &mut self,
-        lane: &AttestedSemanticLane,
-    ) -> bool {
-        if self.reported_admitted_without_joins {
-            return false;
-        }
-        self.reported_admitted_without_joins = true;
-        let subset_modules = self
-            .subset_module_ids(lane.subset(), || false)
-            .expect("a never-abort scan completes");
-        if subset_modules.is_empty() {
-            return false;
-        }
-        let mut subset_instanced: BTreeSet<CallerId> = BTreeSet::new();
-        let mut joined: BTreeSet<CallerId> = BTreeSet::new();
-        for row in self.registry.instance_semantic_edges() {
-            if row.api_returns.unwrap_or(0) > 0 {
-                joined.insert(row.caller);
-            }
-            if subset_modules.contains(&row.module) {
-                subset_instanced.insert(row.caller);
-            }
-        }
-        let mut missed = 0u64;
-        for record in self.adapter.records().filter(|record| record.retired) {
-            if !subset_instanced.contains(&record.id) || joined.contains(&record.id) {
-                continue;
-            }
-            missed = missed.saturating_add(1);
-        }
-        missed = missed.saturating_add(self.folded_terminal_without_joins);
-        if missed == 0 {
-            return false;
-        }
-        self.note_scope_gap(
-            ADMITTED_CALLERS_WITHOUT_JOINS_SUBJECT.into(),
-            admitted_without_joins_reason(missed),
-        );
-        true
-    }
-
-    /// Terminal aggregate for callers refused semantic admission:
-    /// retired records holding an edge to a subset module with no
-    /// registered instance on any subset module and at least one
-    /// refused registration. The refused companion of
-    /// [`Self::note_callers_never_admitted`]: together they partition
-    /// every retired subset-edged uninstanced caller into refused
-    /// for cause versus exited before admission. Computed from
-    /// stop-time records (a repeated terminal call stays silent),
-    /// with the same structural zero-pass silence. True when anything
-    /// staged, so the tail can publish it.
-    pub(crate) fn note_callers_refused_admission(&mut self, lane: &AttestedSemanticLane) -> bool {
-        if self.reported_callers_refused_admission {
-            return false;
-        }
-        self.reported_callers_refused_admission = true;
-        let subset_modules = self
-            .subset_module_ids(lane.subset(), || false)
-            .expect("a never-abort scan completes");
-        if subset_modules.is_empty() {
-            return false;
-        }
-        let subset_instanced: BTreeSet<CallerId> = self
-            .registry
-            .instances()
-            .filter(|record| subset_modules.contains(&record.module))
-            .map(|record| record.caller)
-            .collect();
-        let mut refused = 0u64;
-        for record in self.adapter.records().filter(|record| record.retired) {
-            if subset_instanced.contains(&record.id) {
-                continue;
-            }
-            if !self.registry.registration_refused(record.id) {
-                continue;
-            }
-            if self
-                .registry
-                .edges_of(record.id)
-                .any(|edge| subset_modules.contains(&edge.module))
-            {
-                refused = refused.saturating_add(1);
-            }
-        }
-        refused = refused.saturating_add(self.folded_terminal_refused);
-        if refused == 0 {
-            return false;
-        }
-        self.note_scope_gap(
-            CALLERS_REFUSED_ADMISSION_SUBJECT.into(),
-            callers_refused_admission_reason(refused),
-        );
-        true
-    }
-
-    /// Modules of the seated lane subset (mirrors the terminal
-    /// computation): provider modules the subset's required objects
-    /// prove. Shared by the terminal counts and the fold's carried
-    /// contributions so both judge the same set. Counts every
-    /// examined module through `unit` and aborts (`None`) when it
-    /// asks; the scan is pure, so the caller retries.
-    pub(super) fn subset_module_ids(
-        &self,
-        subset: &AttestedSubset,
-        mut unit: impl FnMut() -> bool,
-    ) -> Option<BTreeSet<ModuleId>> {
-        let required = subset.required();
-        if required.is_empty() {
-            return Some(BTreeSet::new());
-        }
-        let mut ids = BTreeSet::new();
-        for module in self.registry.modules() {
-            if required
-                .keys()
-                .any(|object| subset.proves_provider_module(*object, &module.key))
-            {
-                ids.insert(module.id);
-            }
-            if unit() {
-                return None;
-            }
-        }
-        Some(ids)
+    /// Drop what is kept for a caller whose record folded away.
+    pub(super) fn forget_caller(&mut self, caller: CallerId) {
+        self.first_calls.remove(&caller);
     }
 }

@@ -74,6 +74,13 @@
         }
 
         fn admit(&mut self, pid: u32, at_ns: u64) -> CallerId {
+            // Mint-or-existing, like production reconcile: demand
+            // admission may already have minted this pid from pushed
+            // calls during publication, and a raw second admit would
+            // refuse a live caller the scene legitimately holds.
+            if let Some(live) = self.coordinator.adapter().live_id(pid) {
+                return live;
+            }
             self.coordinator
                 .adapter_mut()
                 .admit(pid, ImageAuthority::ScanPinned, at_ns)

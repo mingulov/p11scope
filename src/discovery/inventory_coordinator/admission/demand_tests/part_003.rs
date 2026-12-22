@@ -1,0 +1,659 @@
+/// T8: the restricted rotation never moves the fairness cursor:
+/// an ordinary rotation picks identically whether a demand
+/// rotation ran before it. Two coordinators over one lane prove
+/// it behaviorally (no cursor accessor needed). Mutation: drop
+/// the cursor restore and the second ordinary rotation starts
+/// past the demand picks.
+#[test]
+fn demand_t8_restricted_rotation_preserves_cursor() {
+    let provider = self_mapped_shared_object();
+    let (lane, object) = lane_over_file(&provider, "demand-t8-test");
+    let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .die_with_parent()
+        .spawn()
+        .expect("a second live pid");
+    let other = child.id();
+    let mut first = coordinator_for_demand();
+    let caller_a =
+        preedge_caller_for_demand(&mut first, &lane, std::process::id(), object, now);
+    preedge_caller_for_demand(&mut first, &lane, other, object, now);
+    let demand_picks = first.demand_refresh_attempts(&lane, &BTreeSet::from([caller_a]));
+    assert_eq!(demand_picks.len(), 1);
+    assert_eq!(demand_picks[0].caller, caller_a);
+    let after_demand = first.semantic_refresh_attempts(&lane, None, |_| true);
+    let mut second = coordinator_for_demand();
+    preedge_caller_for_demand(&mut second, &lane, std::process::id(), object, now);
+    preedge_caller_for_demand(&mut second, &lane, other, object, now);
+    let plain = second.semantic_refresh_attempts(&lane, None, |_| true);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(after_demand.len(), plain.len());
+    assert!(
+        after_demand
+            .iter()
+            .zip(plain.iter())
+            .all(|(a, b)| a.caller == b.caller && a.slot == b.slot && a.module == b.module),
+        "the ordinary rotation is blind to the demand rotation before it"
+    );
+}
+
+/// A provider file rotated after pinning never confirms here:
+/// on identity filesystems the proof trusts the key, so the
+/// source falls back (the pass re-pins and retries) with one
+/// aggregated note. Mutation: drop the unchanged pre-check and
+/// the rotated file reports map loss instead of falling back.
+#[test]
+fn demand_rotated_provider_falls_back_to_pass() {
+    let mut coordinator = coordinator_for_demand();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("provider.so");
+    std::fs::copy("/bin/true", &path).unwrap();
+    let (lane, _object) = lane_over_file(&path, "demand-rotated-test");
+    std::fs::write(&path, "p11scope-fixture:rotated-bytes").unwrap();
+    let pid = std::process::id();
+    let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, now,
+    )]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert!(admission.attempted.is_empty());
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::FallbackToPass {
+            pid,
+            slot: SLOT,
+            calls: 1,
+        }]
+    );
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].subject, "demand fallback to pass");
+    assert_eq!(
+        coordinator.registry().gap_classes(),
+        &[GapClass::Note(NoteKind::DemandFallback)]
+    );
+}
+
+/// T4: a live caller whose maps genuinely lack the required
+/// object reports the loss vocabulary, with no edge and one
+/// gap. The call proves past use; the fresh confirmation proves
+/// it unloaded since.
+#[test]
+fn demand_t4_unmapped_provider_reports_map_loss() {
+    let mut coordinator = coordinator_for_demand();
+    let (_dir, lane, _object) = lane_over_unmapped_file("provider.so");
+    let pid = std::process::id();
+    let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, now,
+    )]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert!(admission.attempted.is_empty());
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::MapLoss {
+            pid,
+            slot: SLOT,
+            loss: AttributionLoss::MappingChanged,
+            calls: 1,
+        }]
+    );
+    let caller = coordinator
+        .adapter()
+        .live_id(pid)
+        .expect("the live caller stays admitted");
+    assert_eq!(coordinator.registry().edges_of(caller).count(), 0);
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].subject, "demand maps attribution failed");
+}
+
+/// The incarnation rule, both directions: an ancient birth
+/// cannot postdate the call; a future birth provably does; a
+/// missing birth proves nothing.
+#[test]
+fn demand_incarnation_rule_directions() {
+    assert!(
+        !InventoryCoordinator::<OsProcessSource>::incarnation_moved_after_call(None, 1_000,)
+    );
+    assert!(
+        !InventoryCoordinator::<OsProcessSource>::incarnation_moved_after_call(
+            Some(1),
+            u64::MAX / 2,
+        )
+    );
+    let tick_ns = crate::discovery::pause::clock_tick_ns();
+    let mono_now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let future_ticks = (mono_now + 3_600_000_000_000).div_ceil(tick_ns) + 1;
+    assert!(
+        InventoryCoordinator::<OsProcessSource>::incarnation_moved_after_call(
+            Some(future_ticks),
+            mono_now,
+        )
+    );
+}
+
+/// The exec rule follows hook order: a post-call exec moves, a
+/// pre-call (stale) exec and a missing stash entry do not.
+#[test]
+fn demand_exec_rule_follows_hook_order() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_for_demand();
+    let domain = lane.domain();
+    let entry = entry_for(50, 11, 0, 1);
+    assert!(!coordinator.exec_moved_after_call(domain, &entry));
+    coordinator.exec_exe.insert(
+        DomainCookie::new(domain, 11),
+        super::super::StashedExec {
+            dev: 8,
+            ino: 99,
+            hook_ts_ns: 50,
+            pid_host: 50,
+            gone_since: None,
+        },
+    );
+    assert!(!coordinator.exec_moved_after_call(domain, &entry));
+    coordinator.exec_exe.insert(
+        DomainCookie::new(domain, 11),
+        super::super::StashedExec {
+            dev: 8,
+            ino: 99,
+            hook_ts_ns: 150,
+            pid_host: 50,
+            gone_since: None,
+        },
+    );
+    assert!(coordinator.exec_moved_after_call(domain, &entry));
+}
+
+/// The demand step's mint instant is the installed scripted
+/// clock when present, else the real monotonic clock: scripted
+/// scenes mint in their scripted domain, production always at
+/// the real clock.
+#[test]
+fn demand_step_now_prefers_the_installed_test_clock() {
+    fn scripted() -> Option<u64> {
+        Some(1_005)
+    }
+    let mut coordinator = coordinator_for_demand();
+    let real = coordinator.demand_step_now().expect("the real clock reads");
+    assert_ne!(real, 1_005);
+    coordinator.set_demand_test_clock(scripted);
+    assert_eq!(coordinator.demand_step_now(), Some(1_005));
+}
+
+/// A lane whose one provider object carries two call slots, the
+/// shape of a real provider (every PKCS#11 function is a slot).
+fn lane_two_slots_for_demand() -> AttestedSemanticLane {
+    let slot = |index: u32, name: &str| crate::plan::Slot {
+        index,
+        descriptor_index: 0,
+        object: OBJECT,
+        object_path: "demand-test".into(),
+        file_offset: 0x1000 + u64::from(index) * 0x10,
+        names: vec![name.into()],
+        aliased: false,
+        semantics: p11scope_ebpf_common::SlotSemantics::COUNT_ONLY,
+        semantic_authorized: false,
+        semantic_ambiguous: false,
+        fork_safe: false,
+        module_ids: Vec::new(),
+    };
+    let plan =
+        crate::plan::AttachPlan::from_slots(vec![slot(0, "C_Sign"), slot(1, "C_Verify")]);
+    let subset = AttestedSubset::scripted(
+        plan,
+        crate::discovery::identity::PinnedObjects::empty(),
+        BTreeMap::from([(OBJECT, BTreeSet::from([0, 1]))]),
+    );
+    AttestedSemanticLane::start(subset, &Scope::System, BackendSelection::Auto)
+        .expect("a scripted subset forms a shell lane")
+}
+
+/// No process has this pid: every attempt on it ends `Exited`.
+const DEAD: u32 = u32::MAX - 7;
+
+fn bind_demand_image(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    lane: &AttestedSemanticLane,
+    caller: u32,
+    cookie: u64,
+) {
+    coordinator
+        .semantic_bindings
+        .insert_for_test(super::super::semantics::SemanticCallerBinding::scripted(
+            CallerId(caller),
+            ModuleKey::physical(7, 7, 777, None, "/demand/provider.so"),
+            lane.domain(),
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 1,
+            },
+            std::sync::Arc::new(PidPin::test_proc_only(1234)),
+        ))
+        .expect("a scripted binding inserts");
+}
+
+/// Every demand loss row in the published gaps, as (subject, pid,
+/// reason): exact typed fields, compared by equality.
+fn demand_loss_rows(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+) -> Vec<(String, Option<u32>, String)> {
+    coordinator.registry_mut().publish();
+    coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| {
+            [
+                "caller exited before it could be identified",
+                "caller image moved before demand admission",
+                "demand maps attribution failed",
+                DEMAND_SHED_RESIDUE_SUBJECT,
+            ]
+            .contains(&gap.subject.as_str())
+        })
+        .map(|gap| (gap.subject.clone(), gap.pid, gap.reason.clone()))
+        .collect()
+}
+
+/// One caller is one entry: every slot of one provider object
+/// folds into the same queued source (first slot reported, calls
+/// summed), so a caller costs one attempt and one outcome, never
+/// one per PKCS#11 function. Mutation: key the queue by slot and
+/// two entries appear.
+#[test]
+fn demand_intake_one_entry_per_caller_object_across_slots() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_two_slots_for_demand();
+    let raw = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(50, 11, 1, 0, 100),
+        decoded_record_for_test(50, 11, 1, 1, 110),
+        decoded_record_for_test(50, 11, 1, 1, 120),
+        decoded_record_for_test(51, 12, 1, 1, 130),
+    ]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(0),
+    );
+    assert_eq!(
+        admission.outcomes,
+        vec![
+            DemandOutcome::Deferred {
+                pid: 50,
+                slot: 0,
+                calls: 3,
+            },
+            DemandOutcome::Deferred {
+                pid: 51,
+                slot: 1,
+                calls: 1,
+            },
+        ]
+    );
+    assert_eq!(coordinator.admission.queue.len(), 2);
+    // A later quantum's other slot folds into the same entry.
+    let later =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(50, 11, 1, 1, 90)]);
+    coordinator.admit_demand_sources(
+        &lane,
+        &later,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(0),
+    );
+    assert_eq!(coordinator.admission.queue.len(), 2);
+    assert_eq!(coordinator.admission.queue[0].calls, 4);
+    assert_eq!(coordinator.admission.queue[0].first_call_ns, 90);
+}
+
+/// Twin A (exact count, success side): a caller bound in the
+/// Binding that queued it leaves the queue at the settle with no
+/// loss row, and its later quanta never re-enter (bound images
+/// skip intake), even once its pid is gone. Before the settle, a
+/// queued entry outlived the bind and was re-attempted after the
+/// caller exited, filing "exited before demand admission" rows
+/// for calls that had all joined. Mutations: drop the settle's
+/// resolution (the entry stays and a later attempt files Exited);
+/// drop the bound check at intake (a later quantum re-queues).
+#[test]
+fn demand_twin_bound_caller_leaves_no_loss_row() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_two_slots_for_demand();
+    let q1 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 0, 100),
+        decoded_record_for_test(DEAD, 11, 1, 1, 110),
+        decoded_record_for_test(DEAD, 11, 1, 1, 120),
+    ]);
+    coordinator.admit_demand_sources(&lane, &q1, NOW, &mut detected_now(), &mut allowance(0));
+    assert_eq!(coordinator.admission.queue.len(), 1);
+    // The same Binding binds the image (the restricted or the
+    // ordinary rotation): the settle resolves it.
+    bind_demand_image(&mut coordinator, &lane, 40, 11);
+    assert_eq!(
+        coordinator.settle_demand_after_binding(lane.domain()),
+        vec![DemandOutcome::ResolvedBound {
+            caller: CallerId(40),
+            pid: DEAD,
+            slot: 0,
+            calls: 3,
+            shed: 0,
+        }]
+    );
+    assert!(coordinator.admission.queue.is_empty());
+    let q2 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 0, 200),
+        decoded_record_for_test(DEAD, 11, 1, 1, 210),
+    ]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &q2,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert!(admission.attempted.is_empty());
+    assert!(admission.outcomes.is_empty());
+    assert!(coordinator.admission.queue.is_empty());
+    assert_eq!(
+        coordinator.settle_demand_after_binding(lane.domain()),
+        Vec::new()
+    );
+    assert_eq!(demand_loss_rows(&mut coordinator), Vec::new());
+}
+
+/// Twin B (exact count, loss side): a caller that never binds
+/// expires every call; across two quanta it files exactly ONE
+/// loss row naming all five calls (three expired at the first
+/// settle, two staged when the attempt finds it gone). Mutation:
+/// key by slot (two rows), or count only the staged part.
+#[test]
+fn demand_twin_unbound_caller_names_every_expired_call_once() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_two_slots_for_demand();
+    let q1 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 0, 100),
+        decoded_record_for_test(DEAD, 11, 1, 1, 110),
+        decoded_record_for_test(DEAD, 11, 1, 1, 120),
+    ]);
+    coordinator.admit_demand_sources(&lane, &q1, NOW, &mut detected_now(), &mut allowance(0));
+    assert_eq!(
+        coordinator.settle_demand_after_binding(lane.domain()),
+        Vec::new()
+    );
+    assert_eq!(coordinator.admission.queue[0].shed, 3);
+    let q2 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 1, 200),
+        decoded_record_for_test(DEAD, 11, 1, 0, 210),
+    ]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &q2,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::Exited {
+            pid: DEAD,
+            image: (11, 1),
+            slot: 0,
+            calls: 5,
+            exe: None,
+        }]
+    );
+    assert_eq!(
+        demand_loss_rows(&mut coordinator),
+        vec![(
+            "caller exited before it could be identified".to_string(),
+            Some(DEAD),
+            format!("pid {DEAD} exited before demand admission; 5 calls unattributed"),
+        )]
+    );
+}
+
+/// A caller bound by another path after some of its calls expired
+/// names exactly those calls once, and nothing for the calls the
+/// bind routes. Mutations: drop the settle's expiry count (no
+/// row); name `calls` instead of `shed` (wrong count).
+#[test]
+fn demand_bound_after_expiry_names_the_expired_calls_once() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_two_slots_for_demand();
+    let q1 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 0, 100),
+        decoded_record_for_test(DEAD, 11, 1, 1, 110),
+    ]);
+    coordinator.admit_demand_sources(&lane, &q1, NOW, &mut detected_now(), &mut allowance(0));
+    coordinator.settle_demand_after_binding(lane.domain());
+    let q2 =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(DEAD, 11, 1, 1, 200)]);
+    coordinator.admit_demand_sources(&lane, &q2, NOW, &mut detected_now(), &mut allowance(0));
+    // A pass binds it before the next Binding: the resolve sweep
+    // at intake drops it without an attempt.
+    bind_demand_image(&mut coordinator, &lane, 41, 11);
+    let q3 = RawJointQuantum::scripted_for_test(Vec::new());
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &q3,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::ResolvedBound {
+            caller: CallerId(41),
+            pid: DEAD,
+            slot: 0,
+            calls: 3,
+            shed: 2,
+        }]
+    );
+    assert!(coordinator.admission.queue.is_empty());
+    assert_eq!(
+        demand_loss_rows(&mut coordinator),
+        vec![(
+            DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
+            Some(DEAD),
+            format!("pid {DEAD}: 2 calls expired unbound before demand admission; bound later"),
+        )]
+    );
+}
+
+/// A bound caller's leftover never takes the budget from a new
+/// caller: with one attempt left, the new caller is attempted
+/// (here it is gone too, so it exits with its exact count) and
+/// the bound caller files nothing. Before the settle, the bound
+/// caller's stale entries sat ahead in first-seen order, took
+/// every attempt (each a false Exited), and the new caller waited
+/// past its own exit: its whole batch shed. Mutation: drop the
+/// resolution (the old entry takes the attempt; the new one
+/// defers).
+#[test]
+fn demand_bound_leftover_never_starves_a_new_caller() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_two_slots_for_demand();
+    let q1 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(DEAD, 11, 1, 0, 100),
+        decoded_record_for_test(DEAD, 11, 1, 1, 110),
+    ]);
+    coordinator.admit_demand_sources(&lane, &q1, NOW, &mut detected_now(), &mut allowance(0));
+    bind_demand_image(&mut coordinator, &lane, 42, 11);
+    coordinator.settle_demand_after_binding(lane.domain());
+    let other = DEAD - 1;
+    let q2 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(other, 12, 1, 1, 300),
+        decoded_record_for_test(other, 12, 1, 0, 310),
+    ]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &q2,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(1),
+    );
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::Exited {
+            pid: other,
+            image: (12, 1),
+            slot: 1,
+            calls: 2,
+            exe: None,
+        }]
+    );
+    assert_eq!(
+        demand_loss_rows(&mut coordinator),
+        vec![(
+            "caller exited before it could be identified".to_string(),
+            Some(other),
+            format!("pid {other} exited before demand admission; 2 calls unattributed"),
+        )]
+    );
+}
+
+/// Leaving the queue without a loss outcome names the expired
+/// calls once per ending (bound later, custody refused, handed
+/// to the pass, retries spent); a requeued retry keeps them and
+/// names nothing yet. Mutations: drop the requeue guard (a row
+/// per retry); drop the residue (no rows).
+#[test]
+fn demand_verdict_endings_name_expired_calls_once() {
+    let mut coordinator = coordinator_for_demand();
+    coordinator.admission.bindings = 5;
+    let with_shed = |pid: u32, cookie: u64, attempts: u8, shed: u64| {
+        let mut entry = entry_for(pid, cookie, attempts, 3);
+        entry.shed = shed;
+        entry
+    };
+    let attempted = vec![
+        AttemptedDemand {
+            entry: with_shed(60, 21, 0, 1),
+            caller: CallerId(10),
+        },
+        AttemptedDemand {
+            entry: with_shed(61, 22, 0, 2),
+            caller: CallerId(11),
+        },
+        AttemptedDemand {
+            entry: with_shed(62, 23, 0, 0),
+            caller: CallerId(12),
+        },
+        AttemptedDemand {
+            entry: with_shed(63, 24, 0, 2),
+            caller: CallerId(13),
+        },
+        AttemptedDemand {
+            entry: with_shed(64, 25, DEMAND_ATTEMPTS_PER_SOURCE - 1, 1),
+            caller: CallerId(14),
+        },
+        AttemptedDemand {
+            entry: with_shed(65, 26, 0, 2),
+            caller: CallerId(15),
+        },
+    ];
+    let failed = DemandBindVerdict::PrepareFailed { deferral: true };
+    coordinator.note_demand_binder_verdicts(
+        attempted,
+        &[
+            (CallerId(10), DemandBindVerdict::Bound),
+            (CallerId(11), DemandBindVerdict::CustodyRefused),
+            (CallerId(12), DemandBindVerdict::Bound),
+            (CallerId(13), DemandBindVerdict::NoModule),
+            (CallerId(14), failed),
+            (CallerId(15), failed),
+        ],
+    );
+    assert_eq!(coordinator.admission.queue.len(), 1, "only the retry stays");
+    assert_eq!(coordinator.admission.queue[0].shed, 2);
+    let rows = demand_loss_rows(&mut coordinator);
+    let expect = |pid: u32, shed: u64, ending: &str| {
+        (
+            DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
+            Some(pid),
+            format!(
+                "pid {pid}: {shed} calls expired unbound before demand admission; {ending}"
+            ),
+        )
+    };
+    assert_eq!(
+        rows,
+        vec![
+            expect(60, 1, "bound later"),
+            expect(61, 2, "custody refused"),
+            expect(63, 2, "handed to the pass path"),
+            expect(64, 1, "handed to the pass path"),
+        ]
+    );
+}
+
+/// An attempt that hands a queued caller to the pass names the
+/// calls that already expired, once. Mutation: drop the residue
+/// at the attempt-loop handoff (no row).
+#[test]
+fn demand_attempt_fallback_names_expired_calls_once() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_for_demand();
+    let pid = std::process::id();
+    let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let q1 = RawJointQuantum::scripted_for_test(vec![
+        decoded_record_for_test(pid, 11, 1, SLOT, now),
+        decoded_record_for_test(pid, 11, 1, SLOT, now),
+    ]);
+    coordinator.admit_demand_sources(&lane, &q1, NOW, &mut detected_now(), &mut allowance(0));
+    coordinator.settle_demand_after_binding(lane.domain());
+    // The empty scripted pins name no summary for the object, so
+    // the edge probe hands the caller to the pass.
+    let q2 = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, now,
+    )]);
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &q2,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(1),
+    );
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::FallbackToPass {
+            pid,
+            slot: SLOT,
+            calls: 3,
+        }]
+    );
+    assert_eq!(
+        demand_loss_rows(&mut coordinator),
+        vec![(
+            DEMAND_SHED_RESIDUE_SUBJECT.to_string(),
+            Some(pid),
+            format!(
+                "pid {pid}: 2 calls expired unbound before demand admission; handed to the pass path"
+            ),
+        )]
+    );
+}

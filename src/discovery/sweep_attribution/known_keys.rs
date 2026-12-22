@@ -244,6 +244,53 @@ impl KnownKeyIndex {
         (index, refused)
     }
 
+    /// One object's index over caller-supplied candidate keys (demand
+    /// path): the per-key checks of [`build`](Self::build) without the
+    /// match-keys membership rule. The pass binds keys through deep
+    /// scans; demand selects them from the pid's own maps and the same
+    /// [`attribute_one`] proof decides each range, so an unproven key
+    /// can only add proof work, never a match. No refused census:
+    /// demand files losses into its own attribution, never the pass's.
+    pub(crate) fn single_object(
+        keys: impl IntoIterator<Item = ObjectKey>,
+        object: PinnedObjectId,
+        checks: &dyn ObjectChecks,
+    ) -> Self {
+        let mut index = Self::default();
+        // Both checks are per object, not per key: read once.
+        let nonunique = match checks.nonunique_inodes(object) {
+            Ok(None) => None,
+            Ok(Some(_)) => Some(AttributionLoss::InodeNotUnique),
+            // Unclassifiable: fail closed, never match by key alone.
+            Err(_) => Some(AttributionLoss::KeyRejected),
+        };
+        let mapped = checks.mapped_identity(object);
+        for key in keys {
+            if let Some(loss) = nonunique {
+                index.ineligible.insert(key, loss);
+                continue;
+            }
+            match &mapped {
+                Ok(mapped) => {
+                    if mapped.key_is_identity(key) {
+                        index.identity_keys.insert(key);
+                    }
+                    if mapped.is_overlay_or_unproven() {
+                        index.overlay_keys.insert(key);
+                    }
+                    index.by_key.insert(key, (object, mapped.identity));
+                }
+                // No privilege to read map_files: nothing can be proven.
+                Err(_) => {
+                    index
+                        .ineligible
+                        .insert(key, AttributionLoss::MapFilesUnavailable);
+                }
+            }
+        }
+        index
+    }
+
     pub(crate) fn classify(&self, key: ObjectKey) -> KeyClass {
         if let Some((object, _)) = self.by_key.get(&key) {
             KeyClass::Match(*object)

@@ -595,6 +595,37 @@ fn unbound_staging(fixture: &MachineScene) -> std::collections::BTreeSet<(u64, u
         .unbound_staging_images_for_test()
 }
 
+/// Advance exactly `count` real coordinator passes (real Pid catalog
+/// collect + apply + commit) for a live helper child, without
+/// publishing any machine quantum: pass-counted clocks move while the
+/// joint machine state stands still. The helper child is unrelated to
+/// the scripted callers, and reconcile proves liveness by pin rather
+/// than catalog membership, so scripted edges survive the applies.
+/// The bare commits publish the pass without the machine; with no
+/// staged semantic batch (the case after a publication), no finalize
+/// batch runs.
+fn advance_passes(fixture: &mut MachineScene, count: usize) {
+    let helper = OwnedStoppedChild::new();
+    let pid = helper.id();
+    for _ in 0..count {
+        let catalog = fixture.scene.real.scene.coordinator.collector(
+            InventoryScope::Pid(pid),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .expect("a real catalog for the helper child");
+        let scene = &mut fixture.scene.real.scene;
+        scene.coordinator.apply_catalog(
+            catalog,
+            &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+            &mut scene.identity,
+            u64::MAX,
+            now_ns(),
+        );
+        scene.coordinator.commit_batch(false).unwrap();
+    }
+}
+
 /// A seal that can only be retried, with nothing delivered, is no
 /// progress: the running Audited bound ends it with a named gap instead
 /// of spinning its retry budget until the run deadline. (The orphaned
@@ -715,14 +746,9 @@ fn joint_machine_refused_other_caller_binding_later_stays_s1_named() {
     fixture.published_labeled("other-caller-refused", None);
     // JK-19b: expire the lift window before the late S1-only bind, so
     // this twin still exercises the refused-image path (bind after
-    // grace never lifts). Background calls keep publishing; each
-    // publication advances the lift grace.
-    for i in 0..24u64 {
-        fixture
-            .scene
-            .push(std::process::id(), 0, "C_SignInit", 100 + i);
-        fixture.published_labeled(&format!("grace-{i}"), None);
-    }
+    // grace never lifts). The grace is pass-counted: real pass applies
+    // expire it, publications alone never do.
+    advance_passes(&mut fixture, 4);
     let caller = fixture.scene.bind(foreign.id(), FOREIGN, &[0]);
     fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
     fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
@@ -825,14 +851,9 @@ fn joint_machine_refused_image_production_binding_stays_s1_named() {
     fixture.published_labeled("other-caller-refused", None);
     // JK-19b: expire the lift window before the late production bind, so
     // this twin still exercises the refused-image path (bind after grace
-    // never lifts). Background calls keep publishing; each publication
-    // advances the lift grace.
-    for i in 0..24u64 {
-        fixture
-            .scene
-            .push(std::process::id(), 0, "C_SignInit", 100 + i);
-        fixture.published_labeled(&format!("grace-{i}"), None);
-    }
+    // never lifts). The grace is pass-counted: real pass applies expire
+    // it, publications alone never do.
+    advance_passes(&mut fixture, 4);
     let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
     super::super::sem1_feed::production_bind(
         &mut fixture.scene.real,

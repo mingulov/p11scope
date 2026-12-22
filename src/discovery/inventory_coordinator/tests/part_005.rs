@@ -152,6 +152,7 @@ pub(super) fn capture_catalog(
         })
         .collect::<Vec<_>>();
     crate::inspect_system::Catalog {
+            collection_start_ns: None,
         scan_status: "complete",
         lowering: None,
         enumerated: 1,

@@ -729,6 +729,7 @@ fn catalog_with(objects: Vec<CatalogObject>) -> Catalog {
         .count();
     let unresolved = objects.len() - admitted - partial - refused;
     Catalog {
+            collection_start_ns: None,
         lowering: None,
         scan_status: "complete",
         enumerated: 2,

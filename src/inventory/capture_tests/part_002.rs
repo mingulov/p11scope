@@ -572,6 +572,7 @@ impl Scene {
             },
         };
         crate::inspect_system::Catalog {
+            collection_start_ns: None,
             scan_status: "complete",
             lowering: Some(crate::inspect_system::CatalogLowering {
                 plan,

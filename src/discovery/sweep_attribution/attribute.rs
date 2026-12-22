@@ -280,6 +280,83 @@ pub(crate) fn attribute_unselected(
     out
 }
 
+/// What the pinned-member entry did: attribution ran (read members
+/// and losses from the attribution), or nothing ran because no
+/// executable range names the pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinnedMemberOutcome {
+    Attributed,
+    PathAbsent,
+}
+
+/// One member's attribution against one required object named by its
+/// retained manifest pin (demand path): selects candidate keys from
+/// the pid's own phase-1 snapshot — executable caller ranges whose
+/// usable path equals the pin's path or whose maps key equals the
+/// pin's retained key — builds the single-object [`KnownKeyIndex`]
+/// over them, and runs [`attribute_one`] with empty
+/// selected/unavailable sets and `prove` exactly those keys.
+///
+/// Selection is not proof: every candidate still passes the
+/// confirmation re-read and `prove_match` against the retained fd's
+/// identity (or the same identity-key shortcut the pass takes), so a
+/// wrong candidate only costs proof work. The path disjunct covers
+/// filesystems where the mapped device differs from the pin's
+/// (btrfs); the key disjunct covers lexically different spellings of
+/// the same file (symlinks). Both use the codebase's own comparators
+/// ([`target_paths_equal`], [`ObjectKey`] equality).
+///
+/// No candidate key means the provider is absent from the fresh
+/// snapshot: nothing is probed, nothing is filed, and the caller maps
+/// [`PinnedMemberOutcome::PathAbsent`] to its unloaded vocabulary.
+/// The budget gate is [`AttributeGate::PreWork`]: a collection stop
+/// files one named `Budget` loss and runs nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attribute_pinned_member(
+    out: &mut SweepAttribution,
+    pid: u32,
+    phase_one: &[MapEntry],
+    object: PinnedObjectId,
+    pin_path: &str,
+    pin_key: ObjectKey,
+    checks: &dyn ObjectChecks,
+    probe: &mut dyn MemberProbe,
+    budget: &mut CaptureWorkBudget,
+) -> PinnedMemberOutcome {
+    let mut candidates = BTreeSet::new();
+    for entry in phase_one.iter().filter(|entry| is_caller_range(entry)) {
+        let path_hit = entry
+            .raw_path
+            .as_deref()
+            .is_some_and(|raw| match mapped_path(raw) {
+                MappedPath::Usable(path) => path
+                    .to_str()
+                    .is_some_and(|path| target_paths_equal(path, pin_path)),
+                MappedPath::Unusable { .. } => false,
+            });
+        if path_hit || ObjectKey::of(entry) == pin_key {
+            candidates.insert(ObjectKey::of(entry));
+        }
+    }
+    if candidates.is_empty() {
+        return PinnedMemberOutcome::PathAbsent;
+    }
+    let index = KnownKeyIndex::single_object(candidates.iter().copied(), object, checks);
+    attribute_one(
+        out,
+        pid,
+        phase_one,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &index,
+        &candidates,
+        probe,
+        budget,
+        AttributeGate::PreWork,
+    );
+    PinnedMemberOutcome::Attributed
+}
+
 /// One swept pid's attribution: [`attribute_unselected`]'s loop body. Its
 /// only inputs beyond the pid's own phase-1 snapshot and the pass's index
 /// are the probe's answers and the budget, so the sharded confirmation

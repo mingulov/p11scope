@@ -124,12 +124,15 @@ impl InventoryCoordinator<OsProcessSource> {
             providers: SemanticProviderAssociations::new(),
             reference_module: Some(module),
         })?;
+        // Name the bind-while-refused before the lift: the binding
+        // landed while refused, and the gap row stays as residue.
         name_refused_image_binding(
             &mut self.registry,
             self.joint_capture.adapter(),
             caller,
             image,
         );
+        self.accept_late_binding(domain, image);
         Ok(())
     }
 
@@ -166,6 +169,7 @@ impl InventoryCoordinator<OsProcessSource> {
                     caller,
                     image,
                 );
+                self.accept_late_binding(domain, image);
                 Ok(())
             }
         }

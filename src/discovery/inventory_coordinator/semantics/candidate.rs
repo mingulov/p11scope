@@ -166,6 +166,21 @@ impl SemanticAdmissionCandidate {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The demand restricted rotation: the binder over `eligible`
+    /// demand-admitted callers only, with the fairness cursor saved
+    /// and restored so demand picks never move the ordinary rotation
+    /// (T8). Same picks and charges as an eligible ordinary call.
+    pub(crate) fn demand_refresh_attempts(
+        &mut self,
+        lane: &AttestedSemanticLane,
+        eligible: &BTreeSet<CallerId>,
+    ) -> Vec<SemanticRefreshAttempt> {
+        let saved = self.semantic_bindings.refresh_cursor;
+        let attempts = self.semantic_refresh_attempts(lane, Some(eligible), |_| true);
+        self.semantic_bindings.refresh_cursor = saved;
+        attempts
+    }
+
     fn seal_semantic_candidate(
         &self,
         caller: CallerId,
@@ -613,6 +628,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             provider,
             permit,
         );
+        if result.is_ok() {
+            self.accept_late_binding(receipt.domain(), receipt.image());
+        }
         (receipt, result)
     }
 

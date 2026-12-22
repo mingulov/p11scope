@@ -6,6 +6,7 @@ use super::*;
 
 fn empty_catalog() -> Catalog {
     Catalog {
+        collection_start_ns: None,
         scan_status: "complete",
         lowering: None,
         enumerated: 0,

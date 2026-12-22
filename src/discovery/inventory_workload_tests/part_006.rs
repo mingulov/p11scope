@@ -131,6 +131,7 @@ mod c1b {
             generation: None,
         }));
         Catalog {
+            collection_start_ns: None,
             scan_status: "complete",
             lowering: None,
             enumerated: (CALLERS + IDLE) as usize,

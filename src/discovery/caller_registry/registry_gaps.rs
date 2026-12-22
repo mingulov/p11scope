@@ -8,6 +8,13 @@ impl CallerRegistry {
     /// Stage one module-absence observation: a pass over the live caller
     /// did not show the module. Only a complete scan ends the edge; an
     /// incomplete one marks it uncertain.
+    pub(crate) fn note_absent(&mut self, absent: ProvenAbsent, at_ns: u64) {
+        self.staged
+            .push(Mutation::NoteModuleAbsent { absent, at_ns });
+    }
+
+    /// Scripted [`Self::note_absent`].
+    #[cfg(test)]
     pub(crate) fn note_module_absent(
         &mut self,
         caller: CallerId,
@@ -15,12 +22,7 @@ impl CallerRegistry {
         complete_scan: bool,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteModuleAbsent {
-            caller,
-            module,
-            complete_scan,
-            at_ns,
-        });
+        self.note_absent(ProvenAbsent::for_test(caller, module, complete_scan), at_ns);
     }
 
     /// Stage one unscanned-member observation: the member was not scanned

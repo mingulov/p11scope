@@ -4,6 +4,7 @@
 
 use super::audit_handoff::{acquire, attachment, claim_and_finish};
 use super::*;
+use crate::discovery::engine::inventory_coordinator::InventoryScope;
 use crate::events::BoundedRecordSource;
 use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
 use crate::semantics_objects::journal::tests::{NativeBirthRows, NativePublisher};
@@ -77,6 +78,7 @@ include!("joint_audit_fanout/part_064.rs");
 include!("joint_audit_fanout/part_065.rs");
 include!("joint_audit_fanout/part_066.rs");
 include!("joint_audit_fanout/part_067.rs");
+include!("joint_audit_fanout/part_068.rs");
 
 #[path = "joint_births_tail_meter.rs"]
 mod births_tail_meter;

@@ -60,9 +60,9 @@ impl CallerRegistry {
         self.note_registry_visits(end);
         for row in &self.staged[..end] {
             match row {
-                Mutation::NoteMapping {
-                    caller, pid, info, ..
-                } if *caller == binding.caller() => {
+                Mutation::NoteMapping { admitted, info, .. }
+                    if admitted.caller() == binding.caller() =>
+                {
                     if !names_object(&info.key) {
                         // Unidentified rows cannot disambiguate a retained
                         // physical provider; unrelated physical files can.
@@ -71,7 +71,7 @@ impl CallerRegistry {
                         }
                         continue;
                     }
-                    if *pid != current.original_pin().pid()
+                    if admitted.pid() != current.original_pin().pid()
                         || info.double_loaded
                         || !subset.proves_provider_module(object, &info.key)
                         || selected.is_some_and(|old| old != &info.key)
@@ -86,11 +86,11 @@ impl CallerRegistry {
                 {
                     return None;
                 }
-                Mutation::NoteModuleAbsent { caller, module, .. }
-                    if *caller == binding.caller()
+                Mutation::NoteModuleAbsent { absent, .. }
+                    if absent.caller() == binding.caller()
                         && self
                             .modules
-                            .get(module)
+                            .get(&absent.module())
                             .is_none_or(|module| names_object(&module.key)) =>
                 {
                     return None;

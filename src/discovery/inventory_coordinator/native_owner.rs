@@ -284,11 +284,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         verdicts: &BTreeMap<AttachModuleKey, AttachVerdict>,
         now_ns: u64,
     ) {
-        let pid = self
-            .adapter
-            .record(caller)
-            .map(|record| record.pid)
-            .unwrap_or(0);
+        let Some(admitted) = self.admit_native_caller(caller) else {
+            self.registry.record_gap(RegistryGap {
+                caller: Some(caller),
+                module: None,
+                pid: None,
+                subject: "native commit without a tracked caller".into(),
+                reason: "the owner's caller has no record; its mappings were not attributed".into(),
+                budget: None,
+                units: None,
+            });
+            return;
+        };
+        let pid = admitted.pid();
         let modules: Vec<(ModuleKey, ModuleInfo, AttachModuleKey)> = self
             .engine
             .modules
@@ -318,7 +326,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         for (key, info, attach_key) in &modules {
             self.registry
-                .note_mapping(caller, pid, info.clone(), now_ns);
+                .note_admitted(admitted, info.clone(), MappingEvidence::DeepScan, now_ns);
             let verdict = verdicts.get(attach_key);
             self.stage_capture_coverage(caller, pid, key, Some(attach_key), verdict);
         }
@@ -339,8 +347,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .module(edge.0)
                 .is_some_and(|module| committed.contains(&module.key));
             if !shown {
-                self.registry
-                    .note_module_absent(caller, edge.0, commit.complete, now_ns);
+                // Native commits carry no collection start (native scope,
+                // not --system), so their absences are taken at their word.
+                self.note_absent_mapping(caller, edge.0, commit.complete, now_ns, None);
                 if !commit.complete {
                     self.tail_uncertain.insert(caller);
                 }

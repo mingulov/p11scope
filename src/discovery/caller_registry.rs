@@ -28,6 +28,7 @@ use instance_input::{
 };
 
 use crate::attach::capture::{DomainCookie, NativeDomainId};
+use crate::discovery::engine::inventory_coordinator::admission::{Admitted, ProvenAbsent};
 use crate::discovery::native_binding::{BindingCensus, BoundImage, UnboundReason};
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan::CaptureWorkBudget;
@@ -155,6 +156,11 @@ pub(crate) enum NoteKind {
     /// custody-lost: the queue dropped them, nothing refused them,
     /// and no call was lost.
     RefreshInterestsShed,
+    /// Demand-admission overflow/fallback counts: sources the demand
+    /// queue could not take, or handed back to the pass path, in one
+    /// Binding. A delay, nothing missed: the pass binds them through
+    /// the ordinary rotation.
+    DemandFallback,
 }
 
 impl NoteKind {
@@ -167,6 +173,7 @@ impl NoteKind {
             Self::FoldDeferredOversized => "fold_deferred_oversized",
             Self::CoverageSuperseded => "coverage_superseded",
             Self::RefreshInterestsShed => "refresh_interests_shed",
+            Self::DemandFallback => "demand_fallback",
         }
     }
 }

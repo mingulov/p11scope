@@ -241,6 +241,106 @@ impl RawJointQuantum {
         self.ordinary.len()
     }
 
+    /// Demand-admission trigger: the distinct (pid, image, provider
+    /// slot) of the quantum's pending call records with each source's
+    /// first-call instant and exact record count, in first-seen order.
+    /// Records without an image ticket prove no caller and are
+    /// skipped, as are non-call records: FORK records ride `ordinary`
+    /// with slot 0 (the field is unset) and a ticketed child image,
+    /// so without the call filter every fork on the machine would
+    /// intake as a demand source for slot 0 and starve real callers
+    /// behind it. Read-only: it grants no admission or custody.
+    pub(crate) fn pending_call_sources(&self) -> Vec<PendingCallSource> {
+        let mut seen: BTreeMap<(u32, u64, u64, u32), usize> = BTreeMap::new();
+        let mut out = Vec::new();
+        for record in &self.ordinary {
+            let event = &record.base.event;
+            if event.event_type != p11scope_ebpf_common::event_type::CALL {
+                continue;
+            }
+            if event.image.task_cookie == 0 {
+                continue;
+            }
+            let pid = (event.pid_tgid >> 32) as u32;
+            let key = (
+                pid,
+                event.image.task_cookie,
+                event.image.exec_id,
+                event.slot,
+            );
+            if let Some(&at) = seen.get(&key) {
+                let kept: &mut PendingCallSource = &mut out[at];
+                kept.first_call_ns = kept.first_call_ns.min(event.ts_ns);
+                kept.calls = kept.calls.saturating_add(1);
+                continue;
+            }
+            seen.insert(key, out.len());
+            out.push(PendingCallSource {
+                pid,
+                image: event.image,
+                slot: event.slot,
+                first_call_ns: event.ts_ns,
+                calls: 1,
+            });
+        }
+        out
+    }
+
+    /// Test-only scripted quantum: owned ordinary records over
+    /// stand-in producers, for suites that read the pending records
+    /// without validating or ingesting (demand admission reads
+    /// `ordinary` only). Never ingests or releases against a live
+    /// ledger; never passes a preflight.
+    #[cfg(test)]
+    pub(crate) fn scripted_for_test(ordinary: Vec<DecodedEventRecord>) -> Self {
+        let domain = NativeDomainId::mint();
+        let events = crate::events::EventsDomain::test_standin(0x6e1);
+        let producers = crate::attach::SessionDrainProducers::test_pair(domain, events);
+        let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
+        let charge = pool
+            .reserver()
+            .reserve(std::mem::size_of::<RawJointQuantum>())
+            .expect("a test quantum reserves");
+        let capacity = ordinary.len();
+        Self {
+            identity: RawQuantumIdentity::for_test(0x6e1),
+            ordered: Vec::new(),
+            ordinary,
+            audit: crate::semantics_objects::journal::audit::JournalCollection {
+                ingested: 0,
+                ordinary: 0,
+                malformed_delta: 0,
+                discarded_delta: 0,
+                counter_error: false,
+                resource_refused: false,
+                fault_before: 0,
+                fault_after: 0,
+                fault_error: None,
+                drain_domain: 0,
+                h0_allocated_below: 0,
+            },
+            native: domain,
+            producers,
+            descriptors: [ObjectDescriptorWire::default(); MAX_DESCRIPTORS as usize],
+            capacity,
+            attempted: 0,
+            malformed_seen: 0,
+            discarded_seen: 0,
+            h0_origins: Vec::new(),
+            h0_delivered: 0,
+            completed_delivered: false,
+            h0_pending: false,
+            h0_reported: false,
+            h0_owner: None,
+            finish: None,
+            invocations: Vec::new(),
+            ledger_generation: None,
+            resource_refused: false,
+            cuts: None,
+            _charge: charge,
+        }
+    }
+
     /// Scheduling only: whether this quantum holds a journaled START
     /// whose END may still arrive. A BEGIN counts as open when this
     /// quantum owns its raw reservation, it is neither terminal nor

@@ -580,6 +580,48 @@ fn blind_sysv_hash_positive_is_unproven_through_the_ranged_proof() {
     );
 }
 
+/// GNU ld writes an empty `DT_GNU_HASH` with `symoffset` 1 for an
+/// object that exports nothing, whatever the size of `.dynsym`. The
+/// loader resolves no name through it, so the miss is certain.
+#[test]
+fn an_empty_gnu_table_proves_the_miss_over_any_symbol_count() {
+    let d = tmp("elf-hash-gnu-exports-nothing");
+    let source = "#include <stdio.h>\n#include <stdlib.h>\n\
+        __attribute__((constructor)) static void run(void) {\n\
+            const char *name = getenv(\"X\");\n\
+            if (name) { puts(name); fflush(stdout); }\n\
+        }\n";
+    let path = cc_so_with(&d, "consumer", source, &["-Wl,--hash-style=gnu"]);
+    let bytes = std::fs::read(&path).unwrap();
+    let gnu_hash = section_index(&bytes, elf::SHT_GNU_HASH).expect("a GNU hash section");
+    let base = section_entry(&bytes, gnu_hash).1 as usize;
+    let (nbuckets, symoffset) = (le_u32(&bytes, base), le_u32(&bytes, base + 4));
+    let buckets_off = base + 16 + le_u32(&bytes, base + 8) as usize * 8;
+    assert!(
+        (0..nbuckets as usize).all(|i| le_u32(&bytes, buckets_off + i * 4) == 0),
+        "the fixture's table is empty"
+    );
+    let dynsym = section_index(&bytes, elf::SHT_DYNSYM).expect("a dynsym section");
+    assert!(
+        section_entry(&bytes, dynsym).2 / 24 > u64::from(symoffset),
+        "the section holds more symbols than the table implies"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let whole = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
+    let ranged = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
+    for proof in [whole, ranged] {
+        assert!(proof.inspected.exports.is_empty());
+        assert!(proof.exports_authoritative, "{:?}", proof.partial_reason());
+    }
+}
+
 /// A GNU fixture with every bucket zeroed: the chain region is
 /// intact, but no bucket heads a chain, so the loader resolves
 /// nothing through it.

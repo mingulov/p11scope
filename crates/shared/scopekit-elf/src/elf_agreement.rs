@@ -7,8 +7,8 @@
 //! re-exports the verdicts so callers keep their paths.
 use crate::MAX_DYNAMIC_ENTRIES_SCANNED;
 use crate::elf_hash::{
-    HashReads, ProofMeter, gnu_count_from_parsed, gnu_resolve_from_parsed, parse_gnu_table,
-    parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
+    HashReads, ProofMeter, gnu_count_from_parsed, gnu_resolve_from_parsed, gnu_table_is_empty,
+    parse_gnu_table, parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
 };
 use crate::elf_tables::elf_header_layout;
 use crate::loader_view::{LoadSegment, LoaderView};
@@ -204,8 +204,15 @@ pub(crate) fn dynamic_symbol_views_agree(
         return false;
     };
     let count = if gnu {
-        parse_gnu_table(span.0, hash_end, class64, src)
-            .and_then(|mut parsed| gnu_count_from_parsed(&mut parsed, src))
+        let Some(mut parsed) = parse_gnu_table(span.0, hash_end, class64, src) else {
+            return false;
+        };
+        // An empty table needs no count: the loader resolves nothing
+        // through it, so the section walk's miss is certain.
+        if gnu_table_is_empty(&parsed) {
+            return dynsym_span.1 % stride == 0;
+        }
+        gnu_count_from_parsed(&mut parsed, src)
     } else {
         parse_sysv_table(span.0, hash_end, src)
             .and_then(|parsed| sysv_count_from_parsed(&parsed, src))

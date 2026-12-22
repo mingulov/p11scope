@@ -513,6 +513,16 @@ fn gnu_bucket(parsed: &ParsedGnu, i: usize) -> Option<u32> {
         .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
 }
 
+/// Whether a parsed GNU table resolves no name at all: its bucket
+/// array is whole and every bucket is empty, so every lookup ends at
+/// its bucket. GNU ld writes such a table, with `symoffset` 1, for an
+/// object that exports nothing, however many symbols `.dynsym` holds;
+/// the table then implies no symbol count.
+pub(crate) fn gnu_table_is_empty(parsed: &ParsedGnu) -> bool {
+    parsed.buckets.len() >= parsed.nbuckets as usize * 4
+        && parsed.buckets.iter().all(|byte| *byte == 0)
+}
+
 /// Symbol count from a parsed GNU table: each bucket starts one
 /// chain run, so the table ends where the run starting at the
 /// highest bucket value ends — walking from `symoffset` would stop

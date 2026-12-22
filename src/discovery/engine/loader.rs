@@ -6,6 +6,7 @@ use super::*;
 
 pub(super) use self::broad_pool::*;
 pub(super) use self::elf_facts::*;
+pub(super) use self::loader_arm::*;
 
 mod broad_pool;
 mod elf_facts;

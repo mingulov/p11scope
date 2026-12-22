@@ -204,9 +204,6 @@ use self::leader_exit::*;
 use self::learn::*;
 use self::loader::*;
 
-#[cfg(test)]
-use self::loader::loader_arm;
-use self::loader::loader_arm::*;
 use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;
@@ -223,8 +220,6 @@ use self::views::*;
 
 pub(crate) use self::attach_debt::SkipOrigin;
 use self::expected_exit::*;
-#[cfg(test)]
-pub(crate) use self::loader::PinProbeAnswer;
 use self::newcomer::*;
 use self::pid_class::*;
 

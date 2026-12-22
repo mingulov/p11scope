@@ -288,7 +288,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 break;
             };
             allowance.attempts_left -= 1;
-            let (pid, image, shed) = (entry.pid, entry.image, entry.shed);
+            let (provider, pid, image, shed) = (entry.provider, entry.pid, entry.image, entry.shed);
             match self.attempt_demand_source(
                 lane,
                 entry,
@@ -306,7 +306,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     if let DemandOutcome::FallbackToPass { calls, .. } = outcome {
                         self.admission
                             .leave(image, calls - shed, LeftUnbound::HandedToPass);
-                        self.note_demand_shed_residue(pid, shed, "handed to the pass path");
+                        self.note_demand_shed_residue(
+                            provider,
+                            pid,
+                            shed,
+                            "handed to the pass path",
+                        );
                     }
                     outcomes.push(outcome);
                 }
@@ -348,21 +353,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// eligible set).
     pub(crate) fn note_demand_binder_verdicts(
         &mut self,
+        domain: NativeDomainId,
         attempted: Vec<AttemptedDemand>,
         verdicts: &[(CallerId, DemandBindVerdict)],
     ) -> Vec<DemandOutcome> {
         let mut outcomes = Vec::new();
         let mut fallback = 0u64;
-        domain: NativeDomainId,
         for AttemptedDemand { mut entry, caller } in attempted {
             let verdict = verdicts
                 .iter()
                 .find_map(|(id, verdict)| (*id == caller).then_some(*verdict));
-            let requeued = matches!(verdict, Some(DemandBindVerdict::PrepareFailed { .. }))
-                && entry.attempts + 1 < DEMAND_ATTEMPTS_PER_SOURCE;
-            if !requeued {
-                // The entry leaves the queue: its already expired
-                // calls are named once (a requeued entry keeps them).
             // The process was bound, but it runs another program by now:
             // these calls belong to the one it ran before.
             if verdict == Some(DemandBindVerdict::Bound)
@@ -380,12 +380,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 });
                 continue;
             }
+            let requeued = matches!(verdict, Some(DemandBindVerdict::PrepareFailed { .. }))
+                && entry.attempts + 1 < DEMAND_ATTEMPTS_PER_SOURCE;
+            if !requeued {
+                // The entry leaves the queue: its already expired
+                // calls are named once (a requeued entry keeps them).
                 let ending = match verdict {
                     Some(DemandBindVerdict::Bound) => "bound later",
                     Some(DemandBindVerdict::CustodyRefused) => "custody refused",
                     _ => "handed to the pass path",
                 };
-                self.note_demand_shed_residue(entry.pid, entry.shed, ending);
+                self.note_demand_shed_residue(entry.provider, entry.pid, entry.shed, ending);
                 let why = match verdict {
                     Some(DemandBindVerdict::Bound) => None,
                     Some(DemandBindVerdict::CustodyRefused) => Some(LeftUnbound::Refused),
@@ -521,7 +526,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 kept.push_back(entry);
                 continue;
             };
-            self.note_demand_shed_residue(entry.pid, entry.shed, "bound later");
+            self.note_demand_shed_residue(entry.provider, entry.pid, entry.shed, "bound later");
             outcomes.push(DemandOutcome::ResolvedBound {
                 caller,
                 pid: entry.pid,

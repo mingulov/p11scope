@@ -559,9 +559,6 @@ fn demand_verdict_endings_name_expired_calls_once() {
             caller: CallerId(14),
         },
         AttemptedDemand {
-    let lane = lane_for_demand();
-    bind_demand_image(&mut coordinator, &lane, 10, 21);
-    bind_demand_image(&mut coordinator, &lane, 12, 23);
             entry: with_shed(65, 26, 0, 2),
         lane.domain(),
             caller: CallerId(15),

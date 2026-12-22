@@ -144,13 +144,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// One loss gap for the calls a queued entry saw expire before it
     /// left the queue without a loss outcome of its own (bound later,
     /// custody refused, handed to the pass). Nothing expired: no row.
-    pub(super) fn note_demand_shed_residue(&mut self, pid: u32, shed: u64, ending: &str) {
+    pub(super) fn note_demand_shed_residue(
+        &mut self,
+        provider: Option<ModuleId>,
+        pid: u32,
+        shed: u64,
+        ending: &str,
+    ) {
         if shed == 0 {
             return;
         }
         self.registry.record_gap(RegistryGap {
             caller: None,
-            module: None,
+            module: provider,
             pid: Some(pid),
             subject: DEMAND_SHED_RESIDUE_SUBJECT.into(),
             reason: format!(

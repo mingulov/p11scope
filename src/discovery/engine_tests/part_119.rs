@@ -615,38 +615,18 @@ fn learned_proof_gap_files_one_row_per_cause() {
         .iter()
         .map(render::capture_skipped_out)
         .collect();
-    for (want_reason, want_cause) in [
-        (
-            "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned",
-            crate::records::skip::LearnedReason::ProofPastRetention,
-        ),
-        (
-            "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned",
-            crate::records::skip::LearnedReason::ProofScattered,
-        ),
-        (
-            "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned",
-            crate::records::skip::LearnedReason::ProofWitness,
-        ),
-        (
-            "a provider file refused examination, so its exports could not be established; it was not learned",
-            crate::records::skip::LearnedReason::ProofRefused,
-        ),
-        (
-            "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned",
-            crate::records::skip::LearnedReason::ProofBudget,
-        ),
+    for want_reason in [
+        "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned",
+        "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned",
+        "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned",
+        "a provider file refused examination, so its exports could not be established; it was not learned",
+        "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned",
     ] {
         assert!(
             public
                 .iter()
                 .any(|skip| { skip.name == "learned provider file" && skip.reason == want_reason }),
-            "the {want_cause:?} gap row is filed: {public:?}"
-        );
-        assert_eq!(
-            crate::records::skip::SkipKind::classify("learned provider file", want_reason, false),
-            crate::records::skip::SkipKind::Learned(want_cause),
-            "the row classifies back to its typed cause"
+            "the gap row is filed: {want_reason:?} in {public:?}"
         );
     }
 }

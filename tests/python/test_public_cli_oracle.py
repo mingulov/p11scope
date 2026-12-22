@@ -4846,9 +4846,6 @@ class RockyF1Tests(unittest.TestCase):
         self.assertEqual(set(skip), {"name", "reason"})
         self.assertEqual(skip["name"], producer_const("LEARNED_SKIP_SUBJECT"))
         self.assertEqual(skip["reason"], producer_const("LEARNED_UNAVAILABLE_REASON"))
-        port = (ROOT / "src/records/skip.rs").read_text(encoding="utf-8")
-        self.assertIn('"%s"' % skip["name"], port)
-        self.assertIn('"%s"' % skip["reason"], port)
 
     def test_real_f1_evidence_reports_the_record(self):
         oracle = self.oracle()

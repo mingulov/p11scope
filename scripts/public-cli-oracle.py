@@ -138,8 +138,7 @@ LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
 # for the capture (the Rocky 5.14 vendor kernel lacks
 # FAN_REPORT_PIDFD), so short-lived first loads of new provider
 # files were not learned. Pinned to render::LEARNED_SKIP_SUBJECT and
-# render::LEARNED_UNAVAILABLE_REASON (and their records::skip ports)
-# by test_public_cli_oracle.py; the rocky-f1 shape accepts exactly
+# render::LEARNED_UNAVAILABLE_REASON by test_public_cli_oracle.py; the rocky-f1 shape accepts exactly
 # this row, never another learned reason.
 LEARNED_UNAVAILABLE_SKIP = {"name": "learned provider file",
                             "reason": "file learning was unavailable; short-lived first "

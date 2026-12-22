@@ -345,7 +345,7 @@ fn retire_shape_full_retire() -> serde_json::Map<String, Value> {
         "unprotected_live_windows",
     ]);
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::records::skip::COVERAGE_RETIRED_REASON},
+        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
         {"name": "discovery subject", "reason": "discovery unavailable"},
         {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
     ]);
@@ -457,7 +457,7 @@ fn retire_shape_second_drift_is_other() {
     );
     let mut evidence = retire_shape_full_retire();
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::records::skip::COVERAGE_RETIRED_REASON},
+        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
         {"name": "discovery subject", "reason": "discovery unavailable"},
         {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
         {"name": "discovery subject", "reason": "discovery unavailable"},

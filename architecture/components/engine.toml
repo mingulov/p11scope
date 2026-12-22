@@ -610,26 +610,6 @@ reason = "test-only field, absent from the shipped build; both drops stay field-
 
 # String literals that name a field without being a path to it.
 [[guard]]
-file = "src/records/catalogue.rs"
-line = 642
-action = "keep"
-
-[[guard]]
-file = "src/records/catalogue/tests.rs"
-line = 268
-action = "keep"
-
-[[guard]]
-file = "src/records/catalogue/tests.rs"
-line = 667
-action = "keep"
-
-[[guard]]
-file = "src/records/catalogue/tests.rs"
-line = 818
-action = "keep"
-
-[[guard]]
 file = "src/run/tests/part_025.rs"
 line = 602
 action = "keep"

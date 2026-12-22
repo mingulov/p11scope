@@ -108,7 +108,7 @@ fn full_retire_evidence() -> serde_json::Map<String, Value> {
         "unprotected_live_windows",
     ]);
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::records::skip::COVERAGE_RETIRED_REASON},
+        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
         {"name": "discovery subject", "reason": "discovery unavailable"},
         {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
     ]);

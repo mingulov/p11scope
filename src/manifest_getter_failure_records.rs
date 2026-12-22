@@ -383,7 +383,7 @@ pub(crate) fn retire_shape(
     want_retired.push(RETIRED_SLOTS_CAUSE);
     want_retired.sort_unstable();
     let mut want_retired_skips = want_skips;
-    want_retired_skips.push(crate::records::skip::COVERAGE_RETIRED_REASON);
+    want_retired_skips.push(crate::render::COVERAGE_RETIRED_REASON);
     want_retired_skips.sort_unstable();
     let counter = evidence
         .get("coverage_retired_slots")

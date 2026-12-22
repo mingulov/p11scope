@@ -358,7 +358,12 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let engine = split_sources::read("src/discovery/engine.rs").to_owned();
     let library = read("src/lib.rs");
     let main = read("src/main.rs");
-    let pause = split_sources::read("src/discovery/pause.rs").to_owned();
+    // The pause owner: the coordinator and the module that holds its map.
+    let pause = [
+        split_sources::read("src/discovery/pause.rs"),
+        split_sources::read("src/discovery/pause/cell.rs"),
+    ]
+    .concat();
     let bodies = LiveDiscoveryBodies::real();
     let timed =
         split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");

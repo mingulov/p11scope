@@ -156,9 +156,7 @@ impl PassReclaim {
         self.service();
     }
 
-    pub(in crate::inventory) fn custody_mut(
-        &mut self,
-    ) -> &mut std::collections::VecDeque<ReclaimItem> {
+    fn custody_mut(&mut self) -> &mut std::collections::VecDeque<ReclaimItem> {
         self.custody
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

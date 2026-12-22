@@ -75,7 +75,7 @@ impl RegistryPublication {
     }
 
     /// The growth a demoted pair placed on one edge, by segment.
-    pub(crate) fn demoted_growth(
+    pub(super) fn demoted_growth(
         &mut self,
         pair: (CallerId, ModuleId),
         base_edge: u64,

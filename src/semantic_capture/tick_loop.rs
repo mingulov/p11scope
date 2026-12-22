@@ -319,9 +319,10 @@ impl SemanticCapture {
                 self.router
                     .note_proven_absence(job.image, job.endpoint.file_slot);
             }
-            if io.now() >= job.deadline {
-                self.expire(job.image, &mut report);
-            } else if healthy && io.now() < attempt_deadline {
+            self.note_late_read(io.now() >= attempt_deadline);
+            // A limit says when to stop reading and let others go on. What
+            // was proven in the end is proven, however long it took.
+            if healthy {
                 match result {
                     // The task runs a later program: no scan can prove the
                     // load these calls used any more. They end here and do
@@ -361,7 +362,11 @@ impl SemanticCapture {
                 .values()
                 .any(|waiting| Self::pending_key(waiting) == job.key())
             {
-                self.jobs.push_back(job);
+                if io.now() >= job.deadline {
+                    self.expire(job.image, &mut report);
+                } else {
+                    self.jobs.push_back(job);
+                }
             }
         }
         // Take-requested partition refreshes join this same sweep,

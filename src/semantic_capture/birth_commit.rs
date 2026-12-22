@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// Reads of one process that run out of time in one pass before what they
+/// would prove waits for a later pass.
+const BIRTH_READS_PER_PASS: usize = 4;
+
 impl SemanticCapture {
     /// Acquire while the original H0 owner is idle, after the quiet prefix was
     /// ingested and before any later appearance. Both cursor snapshots must
@@ -238,9 +242,6 @@ impl SemanticCapture {
         {
             return Err(Refusal::CustodyLost);
         }
-        if !retained && io.now() >= receipt.deadline {
-            return Err(Refusal::TakeDeadline);
-        }
         let mut tolerated = false;
         let mut effective = receipt.epochs;
         match self.birth_standing(receipt) {
@@ -299,33 +300,25 @@ impl SemanticCapture {
             .now()
             .checked_add(self.limits.scan_slice)
             .ok_or(Refusal::TakeDeadline)?;
-        let deadline = if retained {
-            deadline
-        } else {
-            deadline.min(receipt.deadline)
-        };
-        let state = io
-            .receipt_state(
-                &receipt.pin,
-                receipt.image,
-                receipt.endpoint,
-                receipt.attachment_slot,
-                deadline,
-            )
-            .map_err(|refusal| match refusal {
-                CurrentReceiptRefusal::Custody => Refusal::CustodyLost,
-                CurrentReceiptRefusal::Attachment => Refusal::AttachmentMismatch,
-                CurrentReceiptRefusal::Epoch => Refusal::EpochDrift,
-                CurrentReceiptRefusal::Deadline => Refusal::TakeDeadline,
-                // A failed native read stays unclassified: unknown,
-                // not negative. Domain, Partition and Stopped cannot
-                // come out of a receipt-state read.
-                _ => Refusal::CurrentPartition,
-            })?;
+        let state = io.receipt_state(
+            &receipt.pin,
+            receipt.image,
+            receipt.endpoint,
+            receipt.attachment_slot,
+            deadline,
+        );
+        self.note_late_read(io.now() >= deadline);
+        let state = state.map_err(|refusal| match refusal {
+            CurrentReceiptRefusal::Custody => Refusal::CustodyLost,
+            CurrentReceiptRefusal::Attachment => Refusal::AttachmentMismatch,
+            CurrentReceiptRefusal::Epoch => Refusal::EpochDrift,
+            CurrentReceiptRefusal::Deadline => Refusal::TakeDeadline,
+            // A failed native read stays unclassified: unknown,
+            // not negative. Domain, Partition and Stopped cannot
+            // come out of a receipt-state read.
+            _ => Refusal::CurrentPartition,
+        })?;
         self.birth_health_with(io)?;
-        if io.now() >= deadline {
-            return Err(Refusal::TakeDeadline);
-        }
         if state.image != receipt.image {
             return Err(Refusal::WitnessStale);
         }
@@ -352,19 +345,32 @@ impl SemanticCapture {
     /// Validate a birth candidate against its live process, or, once that
     /// process has provably ended, against everything but the process: the
     /// scan that proved its load ran while it lived.
+    ///
+    /// A read that ran out of time says nothing about the process: on a busy
+    /// host the observer itself did not get to run. It is repeated at once a
+    /// few times, and after that the birth is offered again in a later pass,
+    /// so one slow process never holds up the others. Age alone refuses
+    /// nothing: every read compares the process, its program and its loads
+    /// with what the scan proved.
     pub(super) fn validate_birth_even_if_ended(
         &self,
         io: &mut impl CaptureIo,
         candidate: &H0BirthCandidate,
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
-        match self.validate_birth_candidate(io, candidate, false) {
-            Err(crate::attach::BirthObservationRefusal::CustodyLost)
-                if candidate.process_ended() =>
-            {
-                self.check_birth_standing(io, candidate, false).map(drop)
+        use crate::attach::BirthObservationRefusal as Refusal;
+        let mut outcome = Err(Refusal::TakeDeadline);
+        for _ in 0..BIRTH_READS_PER_PASS {
+            outcome = match self.validate_birth_candidate(io, candidate, false) {
+                Err(Refusal::CustodyLost) if candidate.process_ended() => self
+                    .check_birth_standing(io, candidate, false)
+                    .map(|(tolerated, _)| tolerated),
+                outcome => outcome,
+            };
+            if outcome != Err(Refusal::TakeDeadline) {
+                break;
             }
-            outcome => outcome.map(drop),
         }
+        outcome.map(drop)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -571,9 +577,6 @@ impl SemanticCapture {
         proof: &JournalDomainProof,
         adapter: &JournalAdapter,
     ) -> Result<RetainedBirthWitness, crate::attach::BirthObservationRefusal> {
-        let deadline = Instant::now()
-            .checked_add(self.limits.scan_slice)
-            .ok_or(crate::attach::BirthObservationRefusal::TakeDeadline)?;
         self.validate_birth_even_if_ended(
             &mut SessionIo {
                 session,
@@ -600,9 +603,6 @@ impl SemanticCapture {
             },
             &witness.candidate,
         )?;
-        if Instant::now() >= deadline {
-            return Err(crate::attach::BirthObservationRefusal::TakeDeadline);
-        }
         witness.last_live.set(LastLiveBirth {
             losses,
             ..witness.last_live.get()
@@ -651,9 +651,6 @@ impl SemanticCapture {
         {
             return Err(Refusal::Custody);
         }
-        if io.now() >= receipt.deadline {
-            return Err(Refusal::Deadline);
-        }
         if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
             return Err(Refusal::Attachment);
         }
@@ -672,18 +669,24 @@ impl SemanticCapture {
         if !self.receipt_partition_matches(receipt) {
             return Err(Refusal::Partition);
         }
-        let Some(slice_end) = io.now().checked_add(self.limits.scan_slice) else {
-            self.exhaust(report);
-            return Err(Refusal::Deadline);
-        };
-        let deadline = slice_end.min(receipt.deadline);
-        let state = io.receipt_state(
-            &receipt.pin,
-            receipt.image,
-            receipt.endpoint,
-            receipt.attachment_slot,
-            deadline,
-        );
+        let mut state = Err(Refusal::Deadline);
+        for _ in 0..BIRTH_READS_PER_PASS {
+            let Some(deadline) = io.now().checked_add(self.limits.scan_slice) else {
+                break;
+            };
+            state = io.receipt_state(
+                &receipt.pin,
+                receipt.image,
+                receipt.endpoint,
+                receipt.attachment_slot,
+                deadline,
+            );
+            self.note_late_read(io.now() >= deadline);
+            // Out of time says nothing about the process: read again.
+            if !matches!(state, Err(Refusal::Deadline)) {
+                break;
+            }
+        }
         if !self.audit(io, report) {
             return Err(Refusal::Audit);
         }
@@ -714,9 +717,6 @@ impl SemanticCapture {
             }
             result => result?,
         };
-        if io.now() >= deadline {
-            return Err(Refusal::Deadline);
-        }
         if state.image != receipt.image || state.epochs != receipt.epochs {
             return Err(Refusal::Epoch);
         }

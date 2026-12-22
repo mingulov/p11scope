@@ -336,7 +336,7 @@ pub(crate) fn joint_bootstraps_line(
     format!(
         "p11scope: joint seal bootstraps: take_failed={} \
          take_drift_tolerated={} take_refresh_scans={} take_refresh_yields={} take_refresh_dropped={} \
-         take_refresh_deferred={} take_refresh_restarts={} reverify_failed={} covers_failed={} pin_failed={} \
+         take_refresh_deferred={} take_refresh_restarts={} late_reads={} reverify_failed={} covers_failed={} pin_failed={} \
          other_failed={} take_detail={} reverify_detail={}",
         counts.take_failed_total(),
         take_drift_tolerated,
@@ -345,6 +345,7 @@ pub(crate) fn joint_bootstraps_line(
         take_refresh.dropped,
         take_refresh.deferred,
         take_refresh.restarts,
+        take_refresh.late_reads,
         counts.reverify_failed_total(),
         counts.covers_failed,
         counts.pin_failed,

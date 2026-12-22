@@ -772,14 +772,14 @@ fn accepted_but_refused_predecessor_keeps_custody_for_real_handoff() {
     let mut scene = Box::new(AdmissionScene::new(Selection::Pid));
     scene.prepare_without_cookie();
     scene.observe_entry();
-    let _other = install_owner_refusal(&mut scene, OwnerRefusal::Expired);
+    let _other = install_owner_refusal(&mut scene, OwnerRefusal::Epoch);
     scene.pass();
     assert_eq!(scene.h0.0.borrow().accepted, 1);
     assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
     assert_eq!(scene.coordinator.registry().instances().count(), 0);
     assert_eq!(
         scene.h0.0.borrow().last_validation_refusal,
-        Some(CurrentReceiptRefusal::Deadline)
+        Some(CurrentReceiptRefusal::Epoch)
     );
     let original = scene.h0.0.borrow().last_effective.clone().unwrap();
     let mut inventory = inventory_original(&mut scene);

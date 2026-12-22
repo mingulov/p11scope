@@ -179,6 +179,8 @@ pub(crate) struct TakeRefreshCounts {
     pub(crate) dropped: u64,
     pub(crate) deferred: u64,
     pub(crate) restarts: u64,
+    /// Scans and checks of a process that ran past their time slice.
+    pub(crate) late_reads: u64,
 }
 
 /// One take-refresh interest the cadence cursor holds between passes,

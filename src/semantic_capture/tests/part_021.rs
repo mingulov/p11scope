@@ -133,7 +133,6 @@ fn coverage_cause_receipt_row_names_audit_latch() {
                     record_flags: 0,
                 },
                 0,
-                std::time::Instant::now() + std::time::Duration::from_secs(60),
                 Vec::new(),
             );
             let mut report = TickReport::default();

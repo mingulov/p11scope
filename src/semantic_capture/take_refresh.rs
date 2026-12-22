@@ -180,6 +180,16 @@ impl SemanticCapture {
         true
     }
 
+    pub(super) fn note_late_read(&self, late: bool) {
+        self.late_reads
+            .fetch_add(u64::from(late), Ordering::Relaxed);
+    }
+
+    /// Scans and checks of a process that ran past their time slice.
+    pub(crate) fn late_reads(&self) -> u64 {
+        self.late_reads.load(Ordering::Relaxed)
+    }
+
     /// Take-refresh keys re-scanned by cadence sweeps
     /// (diagnostic only): the stop disclosure reads this beside
     /// the seal-bootstrap arms.
@@ -208,6 +218,7 @@ impl SemanticCapture {
     pub(crate) fn take_refresh_counts(&self) -> TakeRefreshCounts {
         TakeRefreshCounts {
             scans: self.take_refresh_scans,
+            late_reads: self.late_reads(),
             dropped: self
                 .take_refresh_counts
                 .dropped
@@ -649,10 +660,10 @@ impl SemanticCapture {
                     self.router
                         .note_proven_absence(job.image, job.endpoint.file_slot);
                 }
-                // A scan that ran into its window starts no further
-                // I/O: no post-scan audit, no positive evidence; the
-                // key waits for a later step.
-                if io.now() >= attempt_deadline {
+                self.note_late_read(io.now() >= attempt_deadline);
+                // A scan its window cut short proved nothing: the key
+                // waits for a later step. A finished one goes on.
+                if matches!(result, Err(ImageQueryRefusal::Deadline)) {
                     self.refuse_refresh_scan(&job, ImageQueryRefusal::Deadline, report);
                     self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
@@ -685,11 +696,6 @@ impl SemanticCapture {
                         self.defer_refresh_audit(held.key, held.interest, report);
                         return RefreshFlow::Done;
                     }
-                }
-                if io.now() >= scanned.job.deadline {
-                    self.refuse_refresh_scan(&scanned.job, ImageQueryRefusal::Deadline, report);
-                    self.release_refresh(held.key, held.interest, report);
-                    return RefreshFlow::Done;
                 }
                 if let Err(refusal) = scanned.result {
                     self.refuse_refresh_scan(&scanned.job, refusal, report);
@@ -737,11 +743,6 @@ impl SemanticCapture {
             }
             RefreshStage::Accept(scanned) => {
                 if !self.refresh_scan_current(io, held, &scanned, report) {
-                    return RefreshFlow::Done;
-                }
-                if io.now() >= scanned.job.deadline {
-                    self.refuse_refresh_scan(&scanned.job, ImageQueryRefusal::Deadline, report);
-                    self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 let Ok(proof) = &scanned.result else {
@@ -862,12 +863,8 @@ impl SemanticCapture {
             self.router
                 .note_proven_absence(job.image, job.endpoint.file_slot);
         }
-        if io.now() >= attempt_deadline {
-            report.scan_refusals.push(ImageQueryRefusal::Deadline);
-            #[cfg(test)]
-            self.last_refusal_by_key_for_test
-                .insert(job.key(), ImageQueryRefusal::Deadline);
-        } else if healthy {
+        self.note_late_read(io.now() >= attempt_deadline);
+        if healthy {
             match result {
                 Ok(proof) => self.accept_scan(io, proof, &job, fence, report),
                 Err(refusal) => {

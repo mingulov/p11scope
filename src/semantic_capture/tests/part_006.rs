@@ -705,9 +705,8 @@ fn joint_take_refresh_cadence_defers_failed_health_to_the_tick() {
 }
 
 /// A scan that runs past the service window starts no post-scan
-/// audit: the health read is not started after the window closed, the
-/// result yields no positive evidence, and the key is kept for a later
-/// step that recovers it.
+/// audit: the health read is not started after the window closed. The
+/// finished result is held for a later step, which needs no new scan.
 #[test]
 fn joint_take_refresh_cadence_starts_no_audit_after_the_window() {
     let (mut harness, witness, mut rows) = raced_refresh_witness();
@@ -724,7 +723,7 @@ fn joint_take_refresh_cadence_starts_no_audit_after_the_window() {
         "only the pre-scan health read ran; none started after the window"
     );
     assert!(report.current.is_empty() && report.observations.is_empty());
-    assert!(report.scan_refusals.contains(&ImageQueryRefusal::Deadline));
+    assert!(report.scan_refusals.is_empty());
     assert!(
         harness.capture.has_queued_take_refresh(),
         "a service yield keeps the key"
@@ -754,6 +753,7 @@ fn joint_take_refresh_cadence_starts_no_audit_after_the_window() {
             harness.fixture.binding(),
         )
         .expect("the later step recovers the take");
+    assert_eq!(harness.io.attempts.len(), 1, "the late scan is used");
 }
 
 /// The storage reads bracket the scan they gate: each is paid and

@@ -221,6 +221,48 @@ fn joint_loss_window_repeat_decision_observes_nothing() {
     );
 }
 
+/// A birth check that is still out of time goes back on the queue, with a
+/// row that has its process and its calls, and the next one is served.
+#[test]
+fn a_late_birth_check_is_offered_again_and_holds_up_nobody() {
+    use crate::attach::BirthObservationRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(2, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    let mut births = RetainedJointBirths::new();
+    let mut checked = 0;
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| {
+                checked += 1;
+                Err(if checked == 1 {
+                    BirthObservationRefusal::TakeDeadline
+                } else {
+                    BirthObservationRefusal::RowUnreadable
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!(checked, 2, "the second one is checked too");
+    assert_eq!(disposition.reoffers.len(), 1, "only the late one comes back");
+    let caller = disposition.reoffers[0].caller;
+    let rows: Vec<_> = coordinator
+        .registry()
+        .staged_gaps_for_test()
+        .into_iter()
+        .filter(|gap| gap.subject == crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT)
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(caller.is_some() && rows[0].caller == caller, "{rows:?}");
+    assert_eq!(
+        rows[0].reason,
+        "joint_birth_deferred_native_TakeDeadline: 1 calls so far without key details"
+    );
+}
+
 /// The stop flush rows a trailing outage exactly once: the first
 /// settled-aggregate finish stages it, an empty window stages
 /// nothing, and a repeat finds the window drained.

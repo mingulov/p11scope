@@ -234,6 +234,8 @@ pub(crate) struct SemanticCapture {
     terminal_cursor: u64,
     /// Bound tasks whose process was seen ended (collected ticks only).
     ended_tasks: BTreeMap<u64, ended_task::EndedTask>,
+    /// Scans and checks of a process that ran past their time slice.
+    late_reads: AtomicU64,
     /// Pins this tick may still read to make room in a full table.
     room_reads: usize,
     /// Resume cursor (awaiting token) for the held-admission requeue:

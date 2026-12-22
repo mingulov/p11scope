@@ -15,7 +15,6 @@ pub(crate) struct CurrentPartitionReceipt {
     pub(super) watched: RetainedInventoryTarget,
     pub(super) epochs: CompleteEpochs,
     pub(super) fence: u64,
-    pub(super) deadline: Instant,
     pub(super) ids: Vec<InstanceId>,
     pub(super) birth: Option<(
         u64,
@@ -43,7 +42,6 @@ impl CurrentPartitionReceipt {
         watched: RetainedInventoryTarget,
         epochs: CompleteEpochs,
         fence: u64,
-        deadline: Instant,
         ids: Vec<InstanceId>,
     ) -> Self {
         Self {
@@ -55,7 +53,6 @@ impl CurrentPartitionReceipt {
             watched,
             epochs,
             fence,
-            deadline,
             ids,
             birth: None,
             birth_retry: false,
@@ -552,9 +549,6 @@ impl RetainedBirthWitness {
         crate::attach::BirthObservationRefusal,
     > {
         self.validate_scope(attachment, binding)?;
-        let deadline = Instant::now()
-            .checked_add(capture.limits.scan_slice)
-            .ok_or(crate::attach::BirthObservationRefusal::TakeDeadline)?;
         let before = self.revalidate_for_take(
             capture,
             &mut SessionIo {
@@ -580,9 +574,6 @@ impl RetainedBirthWitness {
                 targets: &[],
             },
         )?;
-        if Instant::now() >= deadline {
-            return Err(crate::attach::BirthObservationRefusal::TakeDeadline);
-        }
         if before || after {
             capture.note_take_drift_tolerated();
         }
@@ -606,10 +597,6 @@ impl RetainedBirthWitness {
         crate::attach::BirthObservationRefusal,
     > {
         self.validate_scope(attachment, binding)?;
-        let deadline = io
-            .now()
-            .checked_add(capture.limits.scan_slice)
-            .ok_or(crate::attach::BirthObservationRefusal::TakeDeadline)?;
         let before = self.revalidate_for_take(capture, io)?;
         let evidence = crate::attach::observe_retained_birth(
             rows,
@@ -619,9 +606,6 @@ impl RetainedBirthWitness {
             self.receipt.birth(),
         )?;
         let after = self.revalidate_for_take(capture, io)?;
-        if io.now() >= deadline {
-            return Err(crate::attach::BirthObservationRefusal::TakeDeadline);
-        }
         if before || after {
             capture.note_take_drift_tolerated();
         }

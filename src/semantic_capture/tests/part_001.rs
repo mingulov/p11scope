@@ -407,17 +407,17 @@
     }
 
     #[test]
-    fn native_semantic_receipt_expires_before_finalization() {
+    fn native_semantic_receipt_is_judged_by_live_state_not_by_age() {
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = super::capture(&io);
         let mut report = initial_pair(&mut capture, &mut io);
         let held_route = report.calls().next().unwrap().route();
         let receipt = report.current.pop().expect("accepted original receipt");
         let now = io.now;
-        io.now = receipt.deadline;
+        io.now += Duration::from_secs(60);
         assert_eq!(
             capture.validate_current_with(&mut io, &receipt, &mut report),
-            Err(CurrentReceiptRefusal::Deadline)
+            Ok(())
         );
         io.now = now;
         io.local = 1; // Actual epoch I/O changes before any subsequent observation.
@@ -505,7 +505,6 @@
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = capture(&io);
         let pin = io.pin.clone();
-        let minted_at = io.now;
         let mut refresh = capture.refresh_with(&mut io, pin, 0).unwrap();
         assert_eq!(
             refresh.current().len(),
@@ -528,11 +527,6 @@
         );
         assert_eq!(merge_stash_into_report(&mut stash, &mut tick), 0);
         assert_eq!(tick.current().len(), 1);
-        assert_eq!(
-            tick.current()[0].deadline,
-            minted_at + capture.limits.pending_for,
-            "a refresh receipt stays provable across the normal pass interval"
-        );
         let mut scratch = TickReport::default();
         assert_eq!(
             capture.validate_current_with(&mut io, &tick.current()[0], &mut scratch),
@@ -868,7 +862,7 @@
     }
 
     #[test]
-    fn drained_receipt_expires_inside_quiescence_wait_but_validates_promptly() {
+    fn drained_receipt_validates_also_after_the_quiescence_wait() {
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = capture(&io);
         io.call_image(1, 1, 0);
@@ -886,11 +880,11 @@
             capture.validate_current_with(&mut io, receipt, &mut scratch),
             Ok(())
         );
-        // Buffered through a full quiescence wait, the 2s pending
-        // window expires inside the 5s stop budget.
+        // Buffered through a full quiescence wait it is judged by the
+        // process as it is then, not by its age.
         io.now += Duration::from_secs(5);
         assert_eq!(
             capture.validate_current_with(&mut io, receipt, &mut scratch),
-            Err(CurrentReceiptRefusal::Deadline)
+            Ok(())
         );
     }

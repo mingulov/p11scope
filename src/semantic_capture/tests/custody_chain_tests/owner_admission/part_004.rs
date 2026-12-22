@@ -1,6 +1,6 @@
 
 #[test]
-fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
+fn owner_admission_bound_scope_after_a_refusal_separates_loss_episodes() {
     let mut scene = AdmissionScene::new(Selection::Cgroup);
     scene.prepare_without_cookie();
     scene.observe_entry();
@@ -42,9 +42,9 @@ fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
 
     std::fs::write(&membership, format!("{pid}\n")).unwrap();
     scene.h0.0.borrow_mut().after_refresh = Some(Box::new(|owned| {
-        // Time advances only forward. Expiry refuses this receipt without
-        // ending H0; a later actual refresh has its own newly minted deadline.
-        owned.io.held.script.now += Duration::from_secs(3);
+        // A mapping change refuses this receipt without ending H0; a later
+        // actual refresh reads the new epoch.
+        owned.io.held.script.local += 1;
     }));
     for _ in 0..3 {
         scene.pass();
@@ -53,10 +53,10 @@ fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
         }
     }
     assert_eq!(scene.h0.0.borrow().accepted, accepted_after_loss + 1);
-    let accepted_after_expiry = scene.h0.0.borrow().accepted;
+    let accepted_after_refusal = scene.h0.0.borrow().accepted;
     assert_eq!(
         scene.h0.0.borrow().last_validation_refusal,
-        Some(CurrentReceiptRefusal::Deadline)
+        Some(CurrentReceiptRefusal::Epoch)
     );
     assert_eq!(scene.coordinator.semantic_bindings().len(), 1);
     assert!(
@@ -100,7 +100,7 @@ fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
         std::fs::write(leave, "").unwrap();
     }));
     scene.pass();
-    assert_eq!(scene.h0.0.borrow().accepted, accepted_after_expiry + 1);
+    assert_eq!(scene.h0.0.borrow().accepted, accepted_after_refusal + 1);
     assert_eq!(scene.coordinator.semantic_bindings().len(), 1);
     assert_eq!(unread.borrow().as_ref().unwrap().len(), 2);
     let after_second_loss = scene.h0.0.borrow().capture.continuity_cuts();

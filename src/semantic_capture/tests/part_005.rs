@@ -47,13 +47,12 @@ fn joint_retained_take_names_foreign_capture_drift() {
     );
 }
 
-/// A retained take that outruns its scan slice names the deadline
-/// (`TakeDeadline`): unknown, not negative.
+/// A retained take that finished after its scan slice proves what it read.
 #[test]
-fn joint_retained_take_names_scan_slice_deadline() {
+fn joint_retained_take_keeps_a_late_result() {
     let (mut harness, witness, mut rows) = birth_sealed_witness();
     harness.io.receipt_advance = Duration::from_millis(51);
-    let refusal = witness
+    witness
         .fresh_evidence_with(
             &mut harness.io,
             &mut rows,
@@ -61,11 +60,7 @@ fn joint_retained_take_names_scan_slice_deadline() {
             harness.fixture.attachment(),
             harness.fixture.binding(),
         )
-        .expect_err("an overrun take refuses");
-    assert_eq!(
-        refusal,
-        crate::attach::BirthObservationRefusal::TakeDeadline
-    );
+        .expect("a late take proves the same");
 }
 
 /// A retained take whose live epochs raced past the receipt names

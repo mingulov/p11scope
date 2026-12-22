@@ -700,7 +700,6 @@ fn batch_deferral_reoffers_upgrade_eligible_s1only_birth() {
     };
     use p11scope_ebpf_common::ImageIdentity;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
 
     const MECHANISM: u64 = 0x40;
     const RV_OK: u64 = 0;
@@ -826,7 +825,6 @@ fn batch_deferral_reoffers_upgrade_eligible_s1only_birth() {
                 record_flags: 0,
             },
             0,
-            Instant::now() + Duration::from_secs(60),
             vec![router],
         );
         receipt.attach_birth_for_test(

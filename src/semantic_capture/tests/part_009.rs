@@ -457,8 +457,7 @@ fn joint_birth_witness_refuses_replaced_custody_provider_native_and_fence() {
         ),
         Err(crate::attach::BirthObservationRefusal::GenerationMismatch)
     );
-    // The bounded window is measured on the fixture clock: advance it past
-    // the scan slice instead of sleeping on the wall clock.
+    // Reads that finished after the scan slice prove the same.
     harness.io.receipt_advance = harness.capture.limits.scan_slice + Duration::from_millis(1);
     assert!(
         witness
@@ -469,8 +468,8 @@ fn joint_birth_witness_refuses_replaced_custody_provider_native_and_fence() {
                 harness.fixture.attachment(),
                 harness.fixture.binding()
             )
-            .is_err(),
-        "fresh native reads share one bounded window"
+            .is_ok(),
+        "a late result is kept"
     );
     harness.io.receipt_advance = Duration::ZERO;
     assert!(
@@ -551,34 +550,38 @@ fn joint_birth_witness_stale_fence_refuses_witness_stale() {
     );
 }
 
-/// A recheck that misses its bounded window stays a contended
-/// attempt: only the witness comparison is definitive, so deadline
-/// misses keep retrying.
+/// The observer that did not get to run in time has learned nothing about
+/// the process: the read is repeated, and its age alone refuses nothing.
 #[test]
-fn joint_birth_witness_deadline_refuses_take_deadline() {
-    use crate::semantics_objects::journal::tests::{NativeBirthRows, NativePublisher};
-    let mut harness = JointBirthHarness::new();
-    harness.push_create(1);
-    let mut raw = harness.collect();
-    let (report, admitted) = harness.route(&mut raw);
-    let (_, proof) = harness.ingest(raw, &admitted);
-    let publisher = NativePublisher::build();
-    let closure = harness.fixture.attachment().generation();
-    let (row, control, _) = publisher.publish_stamped(&["0", "0"], closure);
-    let mut rows = NativeBirthRows { row, control };
-    let witness = harness.birth(report, &admitted, &proof, None, &mut rows);
-    harness.io.receipt_advance = harness.capture.limits.scan_slice + Duration::from_millis(1);
-    assert_eq!(
-        witness.fresh_evidence_with(
-            &mut harness.io,
-            &mut rows,
-            &harness.capture,
-            harness.fixture.attachment(),
-            harness.fixture.binding()
-        ),
-        Err(crate::attach::BirthObservationRefusal::TakeDeadline),
-        "a missed window stays a contended attempt"
-    );
+fn a_birth_check_that_ran_out_of_time_is_repeated() {
+    use crate::attach::BirthObservationRefusal as Refusal;
+    for (late_reads, expected) in [
+        (0, Ok(())),
+        (1, Ok(())),
+        (3, Ok(())),
+        (4, Err(Refusal::TakeDeadline)),
+    ] {
+        let mut harness = JointBirthHarness::new();
+        harness.push_create(1);
+        let mut raw = harness.collect();
+        let (mut report, _) = harness.route(&mut raw);
+        let candidate = report
+            .take_current()
+            .pop()
+            .unwrap()
+            .into_birth_candidate()
+            .unwrap_or_else(|_| panic!("actual New candidate"));
+        // Far older than the scan's own time limit.
+        harness.io.now += Duration::from_secs(60);
+        harness.io.late_receipt_reads = late_reads;
+        assert_eq!(
+            harness
+                .capture
+                .validate_birth_even_if_ended(&mut harness.io, &candidate),
+            expected,
+            "{late_reads} late reads"
+        );
+    }
 }
 
 /// Round 13 ruling 1: the capture's three never-clearing latches
@@ -692,13 +695,6 @@ fn production_consume_birth_validates_before_row_reads() {
             body.matches("LiveBirthRows").count(),
             1,
             "{name} reads rows once"
-        );
-        let deadline = body
-            .find("Instant::now() >= deadline")
-            .expect("the production port checks the scan deadline");
-        assert!(
-            validates[1].0 < deadline,
-            "{name} checks the deadline after the revalidation"
         );
     }
 }

@@ -713,6 +713,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 Err(reason) => {
                     drop(reservation);
                     drop(slot);
+                    // The observer ran out of time; the process proved
+                    // nothing against itself. Offer its birth again.
+                    if reason == crate::attach::BirthObservationRefusal::TakeDeadline {
+                        association[first].deferred = Some(DeferredBirth {
+                            image: reoffer_key.0,
+                            file: reoffer_key.1,
+                            transient_pressure: true,
+                        });
+                    }
                     association[first].refusal = Some((caller, BirthRefusal::Native(reason)));
                     continue;
                 }

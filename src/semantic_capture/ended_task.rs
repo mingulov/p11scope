@@ -192,10 +192,6 @@ impl SemanticCapture {
             return false;
         }
         let pin = binding.pin.clone();
-        let Some(deadline) = io.now().checked_add(self.limits.pending_for) else {
-            self.exhaust(report);
-            return true;
-        };
         let Some(watched) = io
             .retained_attachment(slot)
             .ok()
@@ -225,7 +221,6 @@ impl SemanticCapture {
             watched,
             epochs,
             fence,
-            deadline,
             ids,
             birth_retry: birth.is_some(),
             birth,

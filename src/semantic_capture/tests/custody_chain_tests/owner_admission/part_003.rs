@@ -194,7 +194,6 @@ enum OwnerRefusal {
     Attachment,
     Image,
     Epoch,
-    Expired,
 }
 
 fn install_owner_refusal(scene: &mut AdmissionScene, refusal: OwnerRefusal) -> HeldProviders {
@@ -220,7 +219,6 @@ fn install_owner_refusal(scene: &mut AdmissionScene, refusal: OwnerRefusal) -> H
             })
         }
         OwnerRefusal::Epoch => owned.io.held.script.local += 1,
-        OwnerRefusal::Expired => owned.io.held.script.now += Duration::from_secs(3),
     }));
     other
 }
@@ -265,7 +263,6 @@ fn owner_admission_h0_refusal_controls_are_calibrated() {
         (OwnerRefusal::Attachment, CurrentReceiptRefusal::Attachment),
         (OwnerRefusal::Image, CurrentReceiptRefusal::Epoch),
         (OwnerRefusal::Epoch, CurrentReceiptRefusal::Epoch),
-        (OwnerRefusal::Expired, CurrentReceiptRefusal::Deadline),
     ] {
         let mut scene = AdmissionScene::new(Selection::Pid);
         scene.prepare_without_cookie();
@@ -302,10 +299,6 @@ fn owner_admission_refuses_changed_full_image() {
 #[test]
 fn owner_admission_refuses_stale_epochs() {
     refuse_changed_owner_proof(OwnerRefusal::Epoch);
-}
-#[test]
-fn owner_admission_refuses_expired_receipt() {
-    refuse_changed_owner_proof(OwnerRefusal::Expired);
 }
 
 #[test]
@@ -623,7 +616,7 @@ fn owner_admission_rejected_first_scope_cuts_unread_pre_refusal_calls() {
 }
 
 #[test]
-fn owner_admission_fresh_scope_after_expiry_separates_loss_episodes() {
+fn owner_admission_fresh_scope_after_a_refusal_separates_loss_episodes() {
     let mut scene = AdmissionScene::new(Selection::Cgroup);
     scene.prepare_without_cookie();
     scene.observe_entry();
@@ -645,9 +638,9 @@ fn owner_admission_fresh_scope_after_expiry_separates_loss_episodes() {
 
     std::fs::write(&membership, format!("{pid}\n")).unwrap();
     scene.h0.0.borrow_mut().after_refresh = Some(Box::new(|owned| {
-        // Time advances only forward. Expiry refuses this receipt without
-        // ending H0; a later actual refresh has its own newly minted deadline.
-        owned.io.held.script.now += Duration::from_secs(3);
+        // A mapping change refuses this receipt without ending H0; a later
+        // actual refresh reads the new epoch.
+        owned.io.held.script.local += 1;
     }));
     for _ in 0..3 {
         scene.pass();
@@ -658,7 +651,7 @@ fn owner_admission_fresh_scope_after_expiry_separates_loss_episodes() {
     assert_eq!(scene.h0.0.borrow().accepted, 2);
     assert_eq!(
         scene.h0.0.borrow().last_validation_refusal,
-        Some(CurrentReceiptRefusal::Deadline)
+        Some(CurrentReceiptRefusal::Epoch)
     );
     assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
     assert_eq!(scene.coordinator.registry().instances().count(), 0);

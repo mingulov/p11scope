@@ -320,20 +320,31 @@ mod authority_controls {
         );
     }
     #[test]
-    fn late_scan_result_cannot_consume_or_bind_after_its_slice() {
+    fn a_scan_that_finished_after_its_slice_still_proves_its_calls() {
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = capture(&io);
         io.scan_advance = capture.limits.scan_slice + Duration::from_millis(1);
         io.call(1, 0);
         let report = capture.tick_with(&mut io).unwrap();
         assert!(
-            !report
+            report
                 .calls()
-                .any(|r| matches!(r.route(), Route::Joined(_)))
+                .all(|r| matches!(r.route(), Route::Joined(_)))
         );
-        assert_eq!(capture.router.instances_minted(), 0);
-        assert!(capture.bindings.is_empty());
-        assert_eq!(capture.jobs.len(), 1);
+        assert_eq!(capture.router.instances_minted(), 1);
+        assert_eq!(capture.late_reads(), 1);
+        assert!(capture.jobs.is_empty());
+
+        // Also when it finished after the calls' own time limit.
+        io.scan_advance = capture.limits.pending_for + Duration::from_millis(1);
+        io.call(2, 0);
+        let report = capture.tick_with(&mut io).unwrap();
+        assert!(
+            report
+                .calls()
+                .all(|r| matches!(r.route(), Route::Joined(_)))
+        );
+        assert_eq!(capture.late_reads(), 2);
     }
 
     #[test]

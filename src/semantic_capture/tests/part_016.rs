@@ -295,7 +295,6 @@
         stash: RefreshReceiptStash,
         engagement: std::rc::Rc<std::cell::RefCell<H0Engagement>>,
         attempted_drained: usize,
-        last_refresh_deadline: Option<Instant>,
         /// Counting parts of the last refresh (scan refusals plus
         /// minted (original pin, slot) pairs), taken by the lane's
         /// shared admission counting entry.
@@ -323,7 +322,6 @@
                 stash: RefreshReceiptStash::new(),
                 engagement: std::rc::Rc::new(std::cell::RefCell::new(H0Engagement::default())),
                 attempted_drained: 0,
-                last_refresh_deadline: None,
                 last_refresh_counts: None,
                 tick_advance: Duration::ZERO,
                 shed: 0,
@@ -397,7 +395,6 @@
                 .capture
                 .refresh_with(&mut self.io, pin.clone(), slot)
                 .map_err(|_| SemanticRefusal::Unavailable)?;
-            self.last_refresh_deadline = report.current().first().map(|receipt| receipt.deadline);
             self.last_refresh_counts = Some((
                 report.scan_refusals.clone(),
                 report

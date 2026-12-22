@@ -272,21 +272,6 @@
                 .iter()
                 .map(|gap| (gap.subject.clone(), gap.reason.clone()))
                 .collect();
-            if buffered {
-                assert_eq!(
-                    fixture.scene.coordinator.registry().instances().count(),
-                    0,
-                    "an expired proof registers nothing"
-                );
-                assert!(
-                    gaps.contains(&(
-                        "semantic receipt refused".to_string(),
-                        "deadline".to_string()
-                    )),
-                    "the expired proof refuses through the audited path: {gaps:?}"
-                );
-                continue;
-            }
             assert!(
                 !gaps.iter().any(|gap| gap.0 == "semantic receipt refused"),
                 "the fresh proof validates: {gaps:?}"
@@ -325,15 +310,7 @@
         assert_eq!(images, vec![image]);
         assert!(Arc::ptr_eq(&retained, &pin));
         assert!(h0.has_pending_evidence());
-        assert_eq!(
-            h0.last_refresh_deadline
-                .unwrap()
-                .saturating_duration_since(staged_at),
-            remaining,
-            "the original H0 receipt has the selected lifetime at staging"
-        );
-        // Aging preserves the minted deadline: no re-proof or new
-        // receipt is supplied by this no-call tick.
+        // No re-proof or new receipt is supplied by this no-call tick.
         h0.io.now = staged_at;
         fixture.lane.install_test_io(Box::new(h0));
         let _lane = crate::inventory::classic_semantic_tick_for_test(
@@ -344,32 +321,18 @@
     }
 
     #[test]
-    fn short_lived_refresh_receipt_commits_through_classic_driver() {
-        for (remaining, expected_instances) in
-            [(Duration::from_millis(300), 1), (Duration::ZERO, 0)]
-        {
+    fn an_old_refresh_receipt_commits_through_classic_driver() {
+        for remaining in [Duration::from_millis(300), Duration::ZERO] {
             let scene = classic_tick_with_aged_refresh(remaining);
-            assert_eq!(
-                scene.coordinator.registry().instances().count(),
-                expected_instances,
-                "original remaining={remaining:?}: registration follows real H0 validation"
+            let registry = scene.coordinator.registry();
+            assert_eq!(registry.instances().count(), 1, "{remaining:?}");
+            assert!(
+                registry
+                    .gaps()
+                    .iter()
+                    .all(|gap| gap.subject != "semantic receipt refused"),
+                "{remaining:?}"
             );
-            let refusals: Vec<&str> = scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .filter(|gap| gap.subject == "semantic receipt refused")
-                .map(|gap| gap.reason.as_str())
-                .collect();
-            if remaining.is_zero() {
-                assert_eq!(refusals, vec!["deadline"]);
-            } else {
-                assert!(
-                    refusals.is_empty(),
-                    "fresh receipt refuses nothing: {refusals:?}"
-                );
-            }
         }
     }
 

@@ -34,7 +34,6 @@ fn stashed_receipt(
             record_flags: 0,
         },
         0,
-        Instant::now() + Duration::from_secs(60),
         Vec::new(),
     )
 }

@@ -399,7 +399,6 @@ fn scripted_filler_receipt(
             record_flags: 0,
         },
         0,
-        std::time::Instant::now() + std::time::Duration::from_secs(60),
         Vec::new(),
     )
 }

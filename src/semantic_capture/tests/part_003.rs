@@ -26,6 +26,8 @@ struct ScriptIo {
     output_file: Option<u32>,
     scan_advance: Duration,
     receipt_advance: Duration,
+    /// Receipt reads that still run out of time.
+    late_receipt_reads: usize,
     collection_status: CollectionStatus,
     /// Extra records `collect` serves past its limit: scripts a
     /// collector that over-delivers (the over-limit legacy drain).
@@ -187,6 +189,7 @@ impl ScriptIo {
             output_file: None,
             scan_advance: Duration::ZERO,
             receipt_advance: Duration::ZERO,
+            late_receipt_reads: 0,
             collection_status: CollectionStatus::Complete,
             over_deliver: 0,
             extra_range: false,
@@ -341,6 +344,10 @@ impl CaptureIo for ScriptIo {
         _: Instant,
     ) -> Result<ReceiptState, CurrentReceiptRefusal> {
         self.now += self.receipt_advance;
+        if self.late_receipt_reads > 0 {
+            self.late_receipt_reads -= 1;
+            return Err(CurrentReceiptRefusal::Deadline);
+        }
         if let Some(refusal) = self.receipt_refusal {
             return Err(refusal);
         }

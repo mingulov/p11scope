@@ -11,7 +11,6 @@ use crate::semantic_capture::{Endpoint, Invalidation, InvalidationScope};
 use crate::semantics_edge::resources::{SEMANTIC_RESOURCE_LIMIT, SemanticResourcePool};
 use p11scope_ebpf_common::ImageIdentity;
 use std::sync::Arc;
-use std::time::Duration;
 
 fn watched_target() -> RetainedInventoryTarget {
     let pins = real_scan_pin(
@@ -61,7 +60,6 @@ fn scripted_receipt(
             record_flags: 0,
         },
         0,
-        Instant::now() + Duration::from_secs(60),
         ids,
     )
 }

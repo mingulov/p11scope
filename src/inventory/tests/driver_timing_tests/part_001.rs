@@ -210,7 +210,6 @@
                     record_flags: 0,
                 },
                 0,
-                Instant::now() + Duration::from_secs(60),
                 vec![id],
             );
             SemanticBatch::from_tick_report(

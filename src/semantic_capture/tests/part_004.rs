@@ -753,7 +753,6 @@ fn joint_birth_witness_uses_actual_new_once() {
     let mut model = crate::semantics_objects::ObjectSemantics::new();
     assert_eq!(harness.seal(collection, &witness, &mut rows, &mut model), 1);
     harness.io.now += Duration::from_secs(3);
-    assert!(harness.io.now > witness.candidate.receipt.deadline);
     harness.push_create(2);
     let mut raw = harness.collect();
     let (mut report, admitted) = harness.route(&mut raw);

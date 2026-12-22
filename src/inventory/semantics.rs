@@ -360,6 +360,7 @@ mod bootstraps_line_tests {
             dropped: 5,
             deferred: 6,
             restarts: 7,
+            late_reads: 8,
         };
         let line = joint_bootstraps_line(&counts, 0, refresh);
         assert!(
@@ -371,6 +372,7 @@ mod bootstraps_line_tests {
             "take_refresh_dropped=5",
             "take_refresh_deferred=6",
             "take_refresh_restarts=7",
+            " late_reads=8 ",
         ] {
             assert!(
                 line.contains(named),

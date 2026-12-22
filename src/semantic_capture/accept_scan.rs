@@ -255,7 +255,6 @@ impl SemanticCapture {
                     watched,
                     epochs,
                     fence,
-                    deadline: job.deadline,
                     ids,
                     birth,
                     birth_retry,

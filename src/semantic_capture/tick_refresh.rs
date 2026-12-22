@@ -358,9 +358,8 @@ impl SemanticCapture {
         if matches!(result, Err(ImageQueryRefusal::Empty)) {
             self.note_refresh_absence(&pin, endpoint.file_slot);
         }
-        if io.now() >= scan_deadline {
-            report.scan_refusals.push(ImageQueryRefusal::Deadline);
-        } else if healthy {
+        self.note_late_read(io.now() >= scan_deadline);
+        if healthy {
             match result {
                 Ok(proof) => {
                     // Retry custody: when an earlier accepted refresh

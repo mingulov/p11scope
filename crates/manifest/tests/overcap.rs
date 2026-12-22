@@ -80,7 +80,7 @@ fn overcap_prefix_rewritten_mid_read_refuses_as_torn() {
     .unwrap_err();
     assert!(rewritten.get(), "the rewrite landed mid-read");
     assert!(
-        error.contains("file changed during read"),
+        error.detail.contains("file changed during read"),
         "torn reads refuse by name: {error}"
     );
 }
@@ -216,7 +216,7 @@ fn overcap_perpetual_growth_refuses_as_torn() {
     })
     .unwrap_err();
     assert!(
-        error.contains("file changed during read"),
+        error.detail.contains("file changed during read"),
         "perpetual motion refuses by name: {error}"
     );
 }

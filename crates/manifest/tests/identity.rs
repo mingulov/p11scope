@@ -694,7 +694,7 @@ fn bounded_inspect_refuses_non_elf_before_any_retention() {
     })
     .expect_err("magic over zeros is not an ELF object");
     assert!(
-        error.contains("not parseable"),
+        error.detail.contains("not parseable"),
         "the refusal names the format: {error}"
     );
     assert_eq!(

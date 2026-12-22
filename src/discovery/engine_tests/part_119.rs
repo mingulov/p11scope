@@ -595,7 +595,7 @@ fn learned_proof_gap_files_one_row_per_cause() {
         G::PastRetention,
         G::ScatteredDoubt,
         G::WitnessFault,
-        G::Refused,
+        G::Refused(p11scope_manifest::identity::RefusalCause::Parse),
         G::HashBudgetExhausted,
     ] {
         tx.send(crate::fanotify::LearnMsg::ProofGap { reason })
@@ -662,7 +662,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         G::PastRetention,
         G::ScatteredDoubt,
         G::WitnessFault,
-        G::Refused,
+        G::Refused(p11scope_manifest::identity::RefusalCause::Parse),
         G::HashBudgetExhausted,
     ] {
         tx.send(crate::fanotify::LearnMsg::ProofGap { reason })

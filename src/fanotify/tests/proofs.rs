@@ -200,7 +200,9 @@ fn learn_unstable_proof_files_its_gap_then_still_proves() {
     match rx.try_recv().expect("the third strike files") {
         super::LearnMsg::ProofGap { reason } => assert_eq!(
             reason,
-            p11scope_manifest::identity::ProofGapReason::Refused,
+            p11scope_manifest::identity::ProofGapReason::Refused(
+                p11scope_manifest::identity::RefusalCause::Changing
+            ),
             "churn files the torn-read gap"
         ),
         _ => panic!("expected the ProofGap message"),
@@ -857,10 +859,12 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
         ignore_marks: 0,
         marked_this_period: std::collections::HashSet::new(),
     };
-    let generation = super::file_generation(&std::fs::File::open(&churn).unwrap()).unwrap();
+    let file = std::fs::File::open(&churn).unwrap();
+    let generation = super::file_generation(&file).unwrap();
     for strike in 1..=3u64 {
         ctx.note_negative(
             generation,
+            &file,
             super::IgnoreMarkOutcome::Changed,
             super::SendWindow::Live,
         );
@@ -874,7 +878,10 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
         matches!(
             rx.try_recv(),
             Ok(super::LearnMsg::ProofGap { reason })
-                if reason == p11scope_manifest::identity::ProofGapReason::Refused
+                if reason
+                    == p11scope_manifest::identity::ProofGapReason::Refused(
+                        p11scope_manifest::identity::RefusalCause::Changing
+                    )
         ),
         "the third strike files the torn-read gap"
     );
@@ -885,14 +892,17 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
     // Controls: settled outcomes cache the negative and strike nothing.
     let settled = dir.path().join("settled");
     std::fs::write(&settled, b"settled fixture").unwrap();
-    let generation = super::file_generation(&std::fs::File::open(&settled).unwrap()).unwrap();
+    let file = std::fs::File::open(&settled).unwrap();
+    let generation = super::file_generation(&file).unwrap();
     ctx.note_negative(
         generation,
+        &file,
         super::IgnoreMarkOutcome::Marked,
         super::SendWindow::Live,
     );
     ctx.note_negative(
         generation,
+        &file,
         super::IgnoreMarkOutcome::Refused,
         super::SendWindow::Live,
     );

@@ -478,7 +478,7 @@ impl Engine {
                         p11scope_manifest::identity::ProofGapReason::WitnessFault => {
                             crate::render::LEARNED_PROOF_WITNESS_REASON
                         }
-                        p11scope_manifest::identity::ProofGapReason::Refused => {
+                        p11scope_manifest::identity::ProofGapReason::Refused(_) => {
                             crate::render::LEARNED_PROOF_REFUSED_REASON
                         }
                         p11scope_manifest::identity::ProofGapReason::HashBudgetExhausted => {

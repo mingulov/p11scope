@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 
 /// Reads the `Pid:` of a pidfd from its fdinfo: the pid belongs to the
 /// pinned task, so it cannot name a reused process. A dead task reads
@@ -327,6 +328,7 @@ impl DrainCtx<'_> {
     pub(super) fn note_negative(
         &mut self,
         generation: FileGeneration,
+        file: &std::fs::File,
         outcome: IgnoreMarkOutcome,
         window: SendWindow,
     ) {
@@ -334,7 +336,7 @@ impl DrainCtx<'_> {
             IgnoreMarkOutcome::Marked | IgnoreMarkOutcome::Refused => {
                 self.cache.note_decided(generation, false);
             }
-            IgnoreMarkOutcome::Changed => self.note_unsettled(generation, window),
+            IgnoreMarkOutcome::Changed => self.note_unsettled(generation, file, window),
         }
     }
 
@@ -344,16 +346,35 @@ impl DrainCtx<'_> {
     /// gap for the episode — a proof that stays unstable surfaces
     /// instead of retrying silently for the whole capture. The send
     /// is best-effort like the settled park.
-    pub(super) fn note_unsettled(&mut self, generation: FileGeneration, window: SendWindow) {
+    pub(super) fn note_unsettled(
+        &mut self,
+        generation: FileGeneration,
+        file: &std::fs::File,
+        window: SendWindow,
+    ) {
         self.stats.unreadable = self.stats.unreadable.saturating_add(1);
         if self.cache.strike_unstable((generation.0, generation.1)) {
-            self.send(
-                LearnMsg::ProofGap {
-                    reason: p11scope_manifest::identity::ProofGapReason::Refused,
-                },
+            self.file_proof_gap(
+                file,
+                &ProofRefusal::refused(RefusalCause::Changing, "the file moved under its proof"),
                 window,
             );
         }
+    }
+
+    /// Sends one unproven examination's gap to the engine, and names
+    /// the file and the full reason on the verbose channel.
+    fn file_proof_gap(&mut self, file: &std::fs::File, refusal: &ProofRefusal, window: SendWindow) {
+        progress!(
+            "{}",
+            proof_gap_line(display_path_for(file).as_deref(), refusal)
+        );
+        self.send(
+            LearnMsg::ProofGap {
+                reason: refusal.gap,
+            },
+            window,
+        );
     }
 
     /// Places the kernel ignore mark for one proved-negative
@@ -553,10 +574,10 @@ impl DrainCtx<'_> {
             Ok(Some(loader)) => loader,
             Ok(None) => {
                 let outcome = self.mark_ignored_for(generation, &file);
-                self.note_negative(generation, outcome, window);
+                self.note_negative(generation, &file, outcome, window);
                 return true;
             }
-            Err(reason) => {
+            Err(refusal) => {
                 // Unprovable: park the doubt when the file sat still
                 // under its proof (the same bytes would doubt again),
                 // else retry on the next open like a transient stall.
@@ -568,12 +589,11 @@ impl DrainCtx<'_> {
                     // per generation; the send is best-effort (a
                     // disconnected engine is ending the capture
                     // anyway, and telemetry keeps the count).
-                    let gap = p11scope_manifest::identity::proof_gap_reason(&reason);
-                    self.cache.note_doubted(generation, &reason);
+                    self.cache.note_doubted(generation, &refusal.detail);
                     self.stats.doubted = self.stats.doubted.saturating_add(1);
-                    self.send(LearnMsg::ProofGap { reason: gap }, window);
+                    self.file_proof_gap(&file, &refusal, window);
                 } else {
-                    self.note_unsettled(generation, window);
+                    self.note_unsettled(generation, &file, window);
                 }
                 return true;
             }
@@ -587,7 +607,7 @@ impl DrainCtx<'_> {
             .map(|fresh| generation_unchanged(generation, fresh))
             .unwrap_or(false);
         if !settled {
-            self.note_unsettled(generation, window);
+            self.note_unsettled(generation, &file, window);
             return true;
         }
         self.stats.proved = self.stats.proved.saturating_add(1);

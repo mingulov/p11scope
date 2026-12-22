@@ -3,8 +3,8 @@
 //! Scattered (ranged) inspections: tables past the prefix retention
 //! prove from positioned reads instead of refusing.
 use p11scope_manifest::identity::{
-    IdentityKind, ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
-    proof_gap_reason,
+    IdentityKind, ProofGapReason, RefusalCause, inspect_file_with_reader_bounded,
+    inspect_scattered_with_reader,
 };
 use scopekit_elf::{
     MAX_BOUNDED_PROOF_BYTES, ProofMeter, ProofSpend, is_gate_refusal_reason, needed_libraries,
@@ -495,7 +495,7 @@ fn scattered_grown_sectionless_file_doubts_without_sections() {
         .as_ref()
         .expect("the parsed-but-unproven arm names its scattered attempt");
     assert!(
-        attempt.starts_with("scattered proof only:"),
+        attempt.detail.starts_with("scattered proof only:"),
         "the attempt carries the scattered verdict: {attempt}"
     );
     assert_eq!(
@@ -720,11 +720,10 @@ fn proof_gap_names_classify_from_real_proof_output() {
         "the attempt tears: {reason}"
     );
     assert_eq!(
-        proof_gap_reason(&format!("identify failed: {reason}")),
-        ProofGapReason::PastRetention,
+        bounded.gap_reason(),
+        Some(ProofGapReason::PastRetention),
         "growing files file past-retention gaps: {reason}"
     );
-    assert_eq!(bounded.gap_reason(), Some(ProofGapReason::PastRetention));
     // Disagreeing views doubt.
     let path = write_scattered(&d, "libdecoy.so", true, 0, false);
     let file = open_object(&path).unwrap();
@@ -739,8 +738,8 @@ fn proof_gap_names_classify_from_real_proof_output() {
     .unwrap();
     let reason = bounded.partial_reason().unwrap();
     assert_eq!(
-        proof_gap_reason(&reason),
-        ProofGapReason::ScatteredDoubt,
+        bounded.gap_reason(),
+        Some(ProofGapReason::ScatteredDoubt),
         "decoys file scattered-doubt gaps: {reason}"
     );
     // A grown in-retention decoy: the prefix parses (valid tables
@@ -787,11 +786,10 @@ fn proof_gap_names_classify_from_real_proof_output() {
         "the standing prefix fronts the joined reason: {reason}"
     );
     assert_eq!(
-        proof_gap_reason(&format!("identify failed: {reason}")),
-        ProofGapReason::ScatteredDoubt,
+        bounded.gap_reason(),
+        Some(ProofGapReason::ScatteredDoubt),
         "grown in-retention decoys file scattered doubt from the attempt: {reason}"
     );
-    assert_eq!(bounded.gap_reason(), Some(ProofGapReason::ScatteredDoubt));
     // An unreadable name faults the witness (the export still drops
     // out, so the miss cannot clear).
     let mut bytes = std::fs::read(&so).unwrap();
@@ -812,8 +810,8 @@ fn proof_gap_names_classify_from_real_proof_output() {
     assert!(bounded.inspected.witness_fault);
     let reason = bounded.partial_reason().unwrap();
     assert_eq!(
-        proof_gap_reason(&reason),
-        ProofGapReason::WitnessFault,
+        bounded.gap_reason(),
+        Some(ProofGapReason::WitnessFault),
         "faulted walks file witness gaps: {reason}"
     );
     // A grown faulted walk faults its scattered attempt too: the
@@ -839,8 +837,8 @@ fn proof_gap_names_classify_from_real_proof_output() {
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
     assert_eq!(
-        proof_gap_reason(&reason),
-        ProofGapReason::WitnessFault,
+        bounded.gap_reason(),
+        Some(ProofGapReason::WitnessFault),
         "grown faulted walks file witness gaps: {reason}"
     );
     // Refusals file refused gaps.
@@ -859,8 +857,8 @@ fn proof_gap_names_classify_from_real_proof_output() {
     })
     .unwrap_err();
     assert_eq!(
-        proof_gap_reason(&format!("identify failed: {error}")),
-        ProofGapReason::Refused,
+        error.gap,
+        ProofGapReason::Refused(RefusalCause::Tables),
         "refusals file refused gaps: {error}"
     );
     // Authoritative proofs file nothing.

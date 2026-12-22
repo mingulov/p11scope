@@ -528,7 +528,7 @@ fn learn_live_ignore_mark_counts_once_and_rechecks_the_race() {
     let file = std::fs::File::open(&path).unwrap();
     let generation = super::file_generation(&file).unwrap();
     let outcome = ctx.mark_ignored_for(generation, &file);
-    ctx.note_negative(generation, outcome, super::SendWindow::Live);
+    ctx.note_negative(generation, &file, outcome, super::SendWindow::Live);
     assert_eq!(ctx.ignore_marks, 1, "the first mark counts once");
     assert!(
         !ctx.cache.needs_check(generation),
@@ -555,7 +555,7 @@ fn learn_live_ignore_mark_counts_once_and_rechecks_the_race() {
     let stale = super::file_generation(&file2).unwrap();
     std::fs::write(&path2, b"not elf either, but longer now").unwrap();
     let outcome = ctx.mark_ignored_for(stale, &file2);
-    ctx.note_negative(stale, outcome, super::SendWindow::Live);
+    ctx.note_negative(stale, &file2, outcome, super::SendWindow::Live);
     assert!(
         ctx.cache.needs_check(stale),
         "a raced file is never cached negative"
@@ -755,7 +755,9 @@ fn learn_stable_doubt_parks_and_skips_reproof() {
     match rx.try_recv().expect("the park files its gap") {
         super::LearnMsg::ProofGap { reason } => assert_eq!(
             reason,
-            p11scope_manifest::identity::ProofGapReason::Refused,
+            p11scope_manifest::identity::ProofGapReason::Refused(
+                p11scope_manifest::identity::RefusalCause::Tables
+            ),
             "a magic-only refusal files the refused gap"
         ),
         _ => panic!("expected the ProofGap message"),
@@ -775,7 +777,9 @@ fn learn_stable_doubt_parks_and_skips_reproof() {
     match rx.try_recv().expect("the re-park files its gap") {
         super::LearnMsg::ProofGap { reason } => assert_eq!(
             reason,
-            p11scope_manifest::identity::ProofGapReason::Refused,
+            p11scope_manifest::identity::ProofGapReason::Refused(
+                p11scope_manifest::identity::RefusalCause::Tables
+            ),
             "the new generation files its own refused gap"
         ),
         _ => panic!("expected the ProofGap message"),

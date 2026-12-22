@@ -919,7 +919,15 @@ fn learn_settled_doubt_files_its_named_gap() {
         scopekit_elf::ProofMeter::tallied(|m| super::prove_with_loader(&probe, || (None, None), m))
             .0
             .expect_err("the section-less file proves no negative");
-    let expected = p11scope_manifest::identity::proof_gap_reason(&error);
+    let expected = error.gap;
+    assert_eq!(
+        crate::fanotify::proof_gap_line(Some("/lib/x.so"), &error),
+        format!(
+            "p11scope: learned provider file not examined ({}): /lib/x.so: {}",
+            error.gap.name(),
+            error.detail
+        )
+    );
     let mut live = std::process::Command::new("sleep")
         .arg("30")
         .stdin(std::process::Stdio::null())

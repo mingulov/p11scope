@@ -51,7 +51,7 @@ pub struct BoundedInspection {
     /// name the whole outcome. `None` on scattered results (their
     /// gap is the whole reason) and when the fallback ran clean or
     /// never ran.
-    pub scattered_attempt: Option<String>,
+    pub scattered_attempt: Option<ProofRefusal>,
 }
 
 #[cfg(feature = "identify")]
@@ -115,11 +115,62 @@ impl BoundedInspection {
     }
 
     /// The capture-visible name of an unproven proof: the drain files
-    /// one gap row per name plus the aggregate count. Classified from
-    /// the proof's own reason (see [`proof_gap_reason`]).
+    /// one gap row per name plus the aggregate count. Decided from the
+    /// same conjuncts, in the same order, as
+    /// [`partial_reason`](Self::partial_reason).
     pub fn gap_reason(&self) -> Option<ProofGapReason> {
-        self.partial_reason()
-            .map(|reason| proof_gap_reason(&reason))
+        if self.exports_authoritative {
+            return None;
+        }
+        if self.scattered {
+            return Some(self.scattered_gap_reason());
+        }
+        // A scattered attempt that examined the file names the cause
+        // better than the standing prefix gap; a refused attempt (torn
+        // reads, corrupt tables, I/O errors) names no cause, so the
+        // prefix story stands.
+        if let Some(attempt) = &self.scattered_attempt
+            && !matches!(attempt.gap, ProofGapReason::Refused(_))
+        {
+            return Some(attempt.gap);
+        }
+        let retained = self.file_len.min(MAX_BOUNDED_PROOF_BYTES);
+        let table_seen = !self.inspected.exports.is_empty() || self.uncovered;
+        Some(if self.inspected.witness_fault {
+            ProofGapReason::WitnessFault
+        } else if self.grew || retained < self.file_len {
+            ProofGapReason::PastRetention
+        } else if self.hash_exhausted {
+            ProofGapReason::HashBudgetExhausted
+        } else {
+            ProofGapReason::Refused(if !self.agree && table_seen {
+                RefusalCause::ViewsDisagree
+            } else if self.agree && self.uncovered {
+                RefusalCause::UncoveredName
+            } else if self.agree && !self.resolved {
+                RefusalCause::Unresolvable
+            } else {
+                RefusalCause::NoSymbolTable
+            })
+        })
+    }
+
+    /// An unproven proof as one record: its gap and its full reason.
+    pub fn refusal(&self) -> Option<ProofRefusal> {
+        Some(ProofRefusal {
+            gap: self.gap_reason()?,
+            detail: self.partial_reason()?,
+        })
+    }
+
+    fn scattered_gap_reason(&self) -> ProofGapReason {
+        if self.inspected.witness_fault {
+            ProofGapReason::WitnessFault
+        } else if self.hash_exhausted {
+            ProofGapReason::HashBudgetExhausted
+        } else {
+            ProofGapReason::ScatteredDoubt
+        }
     }
 
     /// The gap of an unproven scattered result: a faulted witness
@@ -184,15 +235,17 @@ pub fn inspect_file_with_reader_bounded(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
     meter: &mut ProofMeter,
-) -> Result<BoundedInspection, String> {
+) -> Result<BoundedInspection, ProofRefusal> {
+    use RefusalCause as Cause;
+    let refuse = |cause| move |detail: String| ProofRefusal::refused(cause, detail);
     // Message/validation length only: the capped read below enforces
     // the retention at the read call however the file moves, so this
     // stat can neither raise the retention nor skip the proof.
     let metadata = file
         .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
+        .map_err(|error| ProofRefusal::refused(Cause::Stat, format!("metadata failed: {error}")))?;
     if !metadata.file_type().is_file() {
-        return Err("not a regular file".into());
+        return Err(ProofRefusal::refused(Cause::Stat, "not a regular file"));
     }
     let file_len = metadata.len();
     // The bounds probe runs first through the same reader, so
@@ -201,9 +254,11 @@ pub fn inspect_file_with_reader_bounded(
     // so its refusals agree with the parse path exactly.
     let mut reader = reader;
     let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
-    bounds?;
+    bounds.map_err(refuse(Cause::Tables))?;
     let (data, digest, grew) =
-        match read_object_bytes_capped_with_digest(file, &mut reader, MAX_BOUNDED_PROOF_BYTES)? {
+        match read_object_bytes_capped_with_digest(file, &mut reader, MAX_BOUNDED_PROOF_BYTES)
+            .map_err(|error| ProofRefusal::refused(Cause::Read, error.to_string()))?
+        {
             CappedRead::Complete { data, digest } => (data, digest, false),
             CappedRead::OverCap { prefix } => (prefix, None, file_len <= MAX_BOUNDED_PROOF_BYTES),
         };
@@ -230,7 +285,10 @@ pub fn inspect_file_with_reader_bounded(
                 exports_matching_in_object(&object, wanted)
             };
             if walk.duplicate_flood {
-                return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+                return Err(ProofRefusal::refused(
+                    Cause::DuplicateExports,
+                    DUPLICATE_FLOOD_REFUSAL,
+                ));
             }
             let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
             // Authority is extent plus resolution plus coverage: the
@@ -282,7 +340,8 @@ pub fn inspect_file_with_reader_bounded(
                     definition_exports: walk.definition_exports,
                     getter_present: walk.getter_present,
                     witness_fault: walk.witness_fault,
-                    function_starts: function_starts_in_object(&object)?,
+                    function_starts: function_starts_in_object(&object)
+                        .map_err(refuse(Cause::FunctionStarts))?,
                 },
                 exports_authoritative,
                 agree,
@@ -318,12 +377,13 @@ pub fn inspect_file_with_reader_bounded(
             // own exports; a refusal must not drop them); only when
             // both refuse do both reasons join the refusal.
             if complete {
-                return Err(prefix_reason);
+                return Err(ProofRefusal::refused(Cause::Parse, prefix_reason));
             }
             match inspect_scattered_with_reader(file, reader, wanted, file_len, meter) {
                 Ok(scattered) => Ok(scattered),
-                Err(reason) => Err(format!(
-                    "{prefix_reason}; scattered proof unproven: {reason}"
+                Err(reason) => Err(ProofRefusal::refused(
+                    Cause::Parse,
+                    format!("{prefix_reason}; scattered proof unproven: {reason}"),
                 )),
             }
         }
@@ -422,12 +482,12 @@ pub(super) fn finish_with_scattered(
     match inspect_scattered_with_reader(file, reader, wanted, file_len, meter) {
         Ok(scattered) if scattered.exports_authoritative => scattered,
         Ok(scattered) => BoundedInspection {
-            scattered_attempt: scattered.partial_reason(),
+            scattered_attempt: scattered.refusal(),
             hash_exhausted: meter.exhausted(),
             ..prefix
         },
         Err(reason) => BoundedInspection {
-            scattered_attempt: Some(reason),
+            scattered_attempt: Some(ProofRefusal::refused(RefusalCause::Scattered, reason)),
             hash_exhausted: meter.exhausted(),
             ..prefix
         },

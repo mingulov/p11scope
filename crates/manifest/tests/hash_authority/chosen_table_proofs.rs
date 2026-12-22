@@ -441,7 +441,9 @@ fn blind_hash_contiguous_gap_names_the_unresolved_export() {
     );
     assert_eq!(
         bounded.gap_reason(),
-        Some(ProofGapReason::Refused),
+        Some(ProofGapReason::Refused(
+            p11scope_manifest::identity::RefusalCause::Unresolvable
+        )),
         "a contiguous doubt files a refused gap: {reason}"
     );
 }

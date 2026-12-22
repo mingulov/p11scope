@@ -105,7 +105,7 @@ fn bounded_inspect_writer_thread_racing_read_stays_named() {
             }
         }
         Err(error) => assert!(
-            error.contains("changed during read"),
+            error.detail.contains("changed during read"),
             "a torn read names itself: {error}"
         ),
     }
@@ -139,7 +139,7 @@ fn bounded_inspect_refuses_a_fifo_without_reading() {
     })
     .unwrap_err();
     assert!(
-        error.contains("not a regular file"),
+        error.detail.contains("not a regular file"),
         "a FIFO refuses by type: {error}"
     );
 }

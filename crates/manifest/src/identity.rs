@@ -364,4 +364,4 @@ pub fn maps_object_key(key: MapsFileKey) -> ObjectKey {
 }
 
 #[cfg(feature = "identify")]
-pub use crate::identity::proof_gaps::{ProofGapReason, proof_gap_reason};
+pub use crate::identity::proof_gaps::{ProofGapReason, ProofRefusal, RefusalCause};

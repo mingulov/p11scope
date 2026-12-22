@@ -1,12 +1,13 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Capture-visible proof-gap names: why a proof stayed unproven,
-//! classified from the proof's own fixed texts.
+//! Why a proof stayed unproven, as typed records the proof itself
+//! emits: the capture-visible gap name, and for a refusal the step
+//! that refused.
 
 /// Why a proof stayed unproven, as a fixed capture-visible name:
 /// the drain files one gap row per name plus the aggregate count.
-/// No paths, no file bytes, no lengths — the names alone file the
-/// capture gap; the full reason stays in drain telemetry.
+/// The capture's default output carries the name only; the file and
+/// the full reason go to the `-v` line (see [`ProofRefusal`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofGapReason {
     /// A file past the byte retention whose tables the held prefix
@@ -20,49 +21,91 @@ pub enum ProofGapReason {
     /// The per-open hash-work budget ran out mid-proof (a hostile
     /// chain): the proof doubted on spend, never on disagreement.
     HashBudgetExhausted,
-    /// Anything else that refused examination: gate refusals, parse
-    /// failures, I/O errors, torn reads.
-    Refused,
+    /// Anything else that refused examination, with the refusing step.
+    Refused(RefusalCause),
 }
 
-/// Classifies a proof reason into its capture-visible gap name. The
-/// drain wraps every proof failure in `identify failed: `, so the
-/// match sees through that prefix. The prefixes are the proof's own
-/// fixed texts, pinned by unit tests against real proof output: a
-/// reworded reason breaks loudly there instead of silently
-/// misfiling its gaps as refused.
-pub fn proof_gap_reason(reason: &str) -> ProofGapReason {
-    let inner = reason.strip_prefix("identify failed: ").unwrap_or(reason);
-    // A scattered attempt that examined the file names the cause
-    // better than the standing prefix: disagreement (or a faulted
-    // witness) misfiles as past-retention otherwise. A refused
-    // attempt (torn reads, corrupt tables, I/O errors) names no
-    // cause, so the prefix story — exports past the retention
-    // unproven — stands.
-    if let Some((_, attempt)) = inner.rsplit_once("; scattered proof unproven: ") {
-        let cause = classify_proof_text(attempt);
-        if cause != ProofGapReason::Refused {
-            return cause;
+/// The step that refused a file's examination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalCause {
+    /// The file's metadata could not be read, or it is not a regular file.
+    Stat,
+    /// A read of the file failed.
+    Read,
+    /// The pre-parse gate: not an ELF object, or a table over its cap.
+    Tables,
+    /// The parser refused the bytes or the loadable segments.
+    Parse,
+    /// Too many duplicate export names.
+    DuplicateExports,
+    /// The function start list could not be built.
+    FunctionStarts,
+    /// The ranged reads past the byte retention refused.
+    Scattered,
+    /// No dynamic symbol table was found in the whole file.
+    NoSymbolTable,
+    /// The section and dynamic-segment views of the tables disagree.
+    ViewsDisagree,
+    /// A wanted name matches a symbol outside the export whitelist.
+    UncoveredName,
+    /// A found export does not resolve through the loader's hash table.
+    Unresolvable,
+    /// The file kept changing while it was examined.
+    Changing,
+}
+
+impl ProofGapReason {
+    /// The fixed name printed on the `-v` line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PastRetention => "past-retention",
+            Self::ScatteredDoubt => "scattered-views-disagree",
+            Self::WitnessFault => "witness-fault",
+            Self::HashBudgetExhausted => "hash-budget-exhausted",
+            Self::Refused(cause) => cause.name(),
         }
     }
-    classify_proof_text(inner)
 }
 
-/// The fixed proof texts to their capture-visible names: the bare
-/// witness fault (prefix walk) and the scattered witness fault both
-/// faulted mid-walk; a bare scattered verdict disagrees.
-fn classify_proof_text(inner: &str) -> ProofGapReason {
-    if inner.contains("hash-work budget was exhausted") {
-        ProofGapReason::HashBudgetExhausted
-    } else if inner.starts_with("exports witness is incomplete")
-        || inner.starts_with("scattered proof only: the exports witness is incomplete")
-    {
-        ProofGapReason::WitnessFault
-    } else if inner.starts_with("prefix proof only:") {
-        ProofGapReason::PastRetention
-    } else if inner.starts_with("scattered proof only:") {
-        ProofGapReason::ScatteredDoubt
-    } else {
-        ProofGapReason::Refused
+impl RefusalCause {
+    /// The fixed name printed on the `-v` line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stat => "stat-failed",
+            Self::Read => "read-failed",
+            Self::Tables => "table-gate",
+            Self::Parse => "parse-refused",
+            Self::DuplicateExports => "duplicate-exports",
+            Self::FunctionStarts => "function-starts",
+            Self::Scattered => "ranged-reads-refused",
+            Self::NoSymbolTable => "no-symbol-table",
+            Self::ViewsDisagree => "views-disagree",
+            Self::UncoveredName => "uncovered-name",
+            Self::Unresolvable => "unresolvable-export",
+            Self::Changing => "file-changing",
+        }
+    }
+}
+
+/// One unproven examination: the gap it files and the full reason.
+/// The reason is for people to read; nothing decides from its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofRefusal {
+    pub gap: ProofGapReason,
+    pub detail: String,
+}
+
+impl ProofRefusal {
+    pub fn refused(cause: RefusalCause, detail: impl Into<String>) -> Self {
+        Self {
+            gap: ProofGapReason::Refused(cause),
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ProofRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
     }
 }

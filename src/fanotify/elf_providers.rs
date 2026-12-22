@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 
 /// Kernel identity of the opened file behind a held fd.
 #[cfg(test)]
@@ -46,7 +47,7 @@ pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, St
 #[cfg(test)]
 pub(crate) fn check_elf_provider(file: &std::fs::File) -> Result<bool, String> {
     let proved = scopekit_elf::ProofMeter::tallied(|m| prove_with_loader(file, || (None, None), m));
-    Ok(proved.0?.is_some())
+    Ok(proved.0.map_err(|refusal| refusal.detail)?.is_some())
 }
 
 /// A loader's program, or the finite reason it is unknown.
@@ -72,11 +73,13 @@ pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
     meter: &mut scopekit_elf::ProofMeter,
-) -> Result<Option<LoaderNaming>, String> {
+) -> Result<Option<LoaderNaming>, ProofRefusal> {
     use std::os::unix::fs::FileExt;
     let file_type = file
         .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?
+        .map_err(|error| {
+            ProofRefusal::refused(RefusalCause::Stat, format!("metadata failed: {error}"))
+        })?
         .file_type();
     if !file_type.is_file() {
         return Ok(None);
@@ -89,13 +92,15 @@ pub(crate) fn prove_with_loader(
         }
     }
     let mut magic = [0u8; ELF_MAGIC_LEN];
-    let read = file
-        .read_at(&mut magic, 0)
-        .map_err(|error| format!("magic read failed: {error}"))?;
+    let read = file.read_at(&mut magic, 0).map_err(|error| {
+        ProofRefusal::refused(RefusalCause::Read, format!("magic read failed: {error}"))
+    })?;
     if read < 4 || magic[0..4] != [0x7f, b'E', b'L', b'F'] {
         return Ok(None);
     }
-    if !elf_may_export_entry_points_metered(file, meter)? {
+    if !elf_may_export_entry_points_metered(file, meter)
+        .map_err(|detail| ProofRefusal::refused(RefusalCause::Read, detail))?
+    {
         return Ok(None);
     }
     let loader = name_loader();
@@ -105,7 +110,10 @@ pub(crate) fn prove_with_loader(
         &crate::discovery::scan::standard_function_names(),
         meter,
     )
-    .map_err(|error| format!("identify failed: {error}"))?;
+    .map_err(|refusal| ProofRefusal {
+        detail: format!("identify failed: {refusal}"),
+        ..refusal
+    })?;
     // Authority gates both verdicts: a section-walk positive over
     // disagreeing views is a decoy, not a provider — doubt it like a
     // negative, never trust it before the agreement bit.
@@ -115,12 +123,14 @@ pub(crate) fn prove_with_loader(
         }
         return Ok(None);
     }
-    Err(format!(
-        "identify failed: {}",
-        bounded
-            .partial_reason()
-            .unwrap_or_else(|| "exports proof is partial".to_string())
-    ))
+    // Not authoritative, so the proof names both halves of its doubt.
+    let refusal = bounded.refusal().unwrap_or_else(|| {
+        ProofRefusal::refused(RefusalCause::NoSymbolTable, "exports proof is partial")
+    });
+    Err(ProofRefusal {
+        detail: format!("identify failed: {}", refusal.detail),
+        ..refusal
+    })
 }
 
 /// Whether an export list proves a PKCS#11 provider: an entry-point
@@ -484,6 +494,18 @@ pub(super) fn names_confined(
     Ok(symbols.iter().all(|symbol| {
         span.terminates(u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize)
     }))
+}
+
+/// The `-v` line for one unproven examination: the gap's fixed name,
+/// the file and the full reason. The default output carries the gap
+/// row only.
+pub(crate) fn proof_gap_line(path: Option<&str>, refusal: &ProofRefusal) -> String {
+    format!(
+        "p11scope: learned provider file not examined ({}): {}: {}",
+        refusal.gap.name(),
+        path.unwrap_or("(path unknown)"),
+        refusal.detail
+    )
 }
 
 /// Display spelling for a held event fd: its readlink at this instant.

@@ -243,7 +243,9 @@ fn inspect_bounded_arm_refuses_duplicate_flood() {
     let wanted = [&*twin];
     let file = open_object(&path).unwrap();
     assert_eq!(
-        metered(|m| inspect_file_with_reader_bounded(&file, read_at, &wanted, m)).unwrap_err(),
+        metered(|m| inspect_file_with_reader_bounded(&file, read_at, &wanted, m))
+            .unwrap_err()
+            .detail,
         DUPLICATE_FLOOD_REFUSAL
     );
 }

@@ -62,6 +62,15 @@ versioned separately and are opaque, exact dispatch keys.
   a name that differs. For a program on a user's own FUSE mount that even root
   cannot read, such as an AppImage, the text of its link is compared instead;
   the inventory and inspect do not show it.
+- **A provider seen while it is still being loaded no longer adds calls
+  that never happened.** Its function tables hold provisional numbers
+  until the program loader has filled them in. In a program at a fixed
+  address, such as Debian's and Ubuntu's Python, a number could fall on a
+  function of the program, which was then reported as failing calls of the
+  provider. The provider's real calls were lost at the same time when
+  several child processes used it in turn. p11scope now works the final
+  values out from the file, and reads a table that needs the loader again
+  until it is done. A table still unfinished then is a named gap.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

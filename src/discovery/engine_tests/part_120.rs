@@ -855,8 +855,8 @@ fn drive_owe_incomplete_lines(
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let (capture, _file) = LearnedPinStderrCapture::start(stderr_path);
     let view = ProcessViewId(424_242);
-    let owed = engine.owe_incomplete_owned_rescan(view, true, true, true);
-    let clean = engine.owe_incomplete_owned_rescan(view, true, true, false);
+    let owed = engine.owe_incomplete_owned_rescan(view, true, true, true, false);
+    let clean = engine.owe_incomplete_owned_rescan(view, true, true, false, false);
     drop(capture);
     let stderr = std::fs::read_to_string(stderr_path).expect("read captured stderr");
     (stderr, owed, clean)

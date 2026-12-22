@@ -5,8 +5,10 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
     let table_reason = budget.table_exhaustion_reason().unwrap();
     let interface_reason = budget.interface_exhaustion_reason().unwrap();
     let undecoded_reason = undecoded_file_reason(&budget);
+    let unfinished_reason = unfinished_tables_reason();
     let truncating = [
         IO_CEILING_REASON,
+        unfinished_reason.as_str(),
         WORK_CEILING_REASON,
         SCAN_DEADLINE_REASON,
         SCAN_CLOCK_REASON,

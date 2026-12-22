@@ -53,7 +53,7 @@ use crate::discovery::scan::{
     index_maps_or_refuse, is_provider_mapping, no_table_found_reason, published_walk,
     read_elf_snapshot, scan_process_view, scan_process_view_examined,
     scan_process_view_without_memory, scan_skip_truncates, table_evidence_score,
-    table_has_only_opaque_interfaces, table_linkage, target_layout,
+    table_has_only_opaque_interfaces, table_linkage, target_layout, unfinished_tables_reason,
 };
 use crate::discovery::scheduler::{
     DiscoveryScheduler, InventoryCadence, MAX_NEWCOMER_ADMISSIONS_PER_TICK, MAX_PENDING_REFRESH,

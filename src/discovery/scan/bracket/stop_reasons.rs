@@ -64,14 +64,16 @@ pub(crate) fn scan_skip_truncates(reason: &str) -> bool {
     // would owe a rescan that can never complete; the filed gap
     // names the unproven anchors instead. Format refusals stay
     // truncating: a short or racing file can grow into a provable
-    // one, so a rescan is useful.
-    !(reason.contains(NO_TABLE_FOUND_MARKER)
-        || reason == HINT_NOT_MAPPED_REASON
-        || reason == NO_ABSOLUTE_PATHNAME_REASON
-        || reason == "ambiguous \\012 pathname"
-        || reason == "non-UTF-8 pathname"
-        || scopekit_elf::is_table_cap_reason(reason)
-        || scopekit_elf::is_flood_refusal_reason(reason))
+    // one, so a rescan is useful. A table the loader has not finished
+    // is no absence either.
+    reason == unfinished_tables_reason()
+        || !(reason.contains(NO_TABLE_FOUND_MARKER)
+            || reason == HINT_NOT_MAPPED_REASON
+            || reason == NO_ABSOLUTE_PATHNAME_REASON
+            || reason == "ambiguous \\012 pathname"
+            || reason == "non-UTF-8 pathname"
+            || scopekit_elf::is_table_cap_reason(reason)
+            || scopekit_elf::is_flood_refusal_reason(reason))
 }
 
 /// A visited module left with no decoded table because a table-decode

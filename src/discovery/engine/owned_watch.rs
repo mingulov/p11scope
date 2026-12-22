@@ -633,6 +633,13 @@ pub(crate) const OWNED_WATCH_RUN_IO_CAP_BYTES: u64 = 2_097_152;
 /// view keeps its partial result and the scan's own gaps, as before.
 pub(crate) const OWNED_INCOMPLETE_SCAN_RETRIES: u32 = 3;
 
+/// How many rescans a view gets, in every scope, while the program loader has
+/// not finished a provider's tables. The first
+/// [`OWNED_INCOMPLETE_SCAN_RETRIES`] are prompt, the others come with the
+/// ordinary ticks: on a busy machine the process may not run for a while.
+/// After the last one the gap stays named.
+pub(crate) const UNFINISHED_TABLES_RETRIES: u32 = 30;
+
 /// Lazily selects up to `limit` user pids from `pids` in order, calling
 /// `is_user` one pid at a time and stopping once `limit` are taken (or
 /// `pids` ends). With `limit == 0` calls nothing and returns empty, so a

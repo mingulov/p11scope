@@ -91,24 +91,27 @@ impl LoaderWork {
         work
     }
 
-    /// Whether one of `tables`, decoded from `snapshot`, holds a word that
-    /// only the loader can fill in and has not yet.
-    pub(in crate::discovery::scan) fn leaves_open(
+    /// Drops each of `tables`, decoded from `snapshot`, that holds a word only
+    /// the loader can fill in and has not yet. Says whether there was one.
+    pub(in crate::discovery::scan) fn drop_open(
         &self,
-        tables: &[ScannedTable],
+        tables: &mut Vec<ScannedTable>,
         snapshot: &DataSnapshot,
         layout: LinuxLayout,
     ) -> bool {
-        let Some(span) = self.spans.get(&snapshot.index) else {
-            return self.refused && !tables.is_empty();
-        };
-        let width = layout.word_bytes();
-        let words = words_of(snapshot, layout);
-        tables.iter().any(|table| {
-            let first = table.address.saturating_sub(snapshot.base) as usize / width;
-            let slots = first..first + table.decoded_slot_count() + 1;
-            span.unfinished_among(slots, &words, snapshot.base)
-        })
+        let before = tables.len();
+        if let Some(span) = self.spans.get(&snapshot.index) {
+            let width = layout.word_bytes();
+            let words = words_of(snapshot, layout);
+            tables.retain(|table| {
+                let first = table.address.saturating_sub(snapshot.base) as usize / width;
+                let slots = first..first + table.decoded_slot_count() + 1;
+                !span.unfinished_among(slots, &words, snapshot.base)
+            });
+        } else if self.refused {
+            tables.clear();
+        }
+        tables.len() < before
     }
 
     /// Whether words only the loader can fill in are still open anywhere: a

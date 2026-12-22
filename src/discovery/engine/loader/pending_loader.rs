@@ -221,6 +221,12 @@ impl Engine {
             .any(|module| module.tables.is_empty() && !module.exports.is_empty())
     }
 
+    /// Whether a scan's rows name a table the program loader had not finished.
+    pub(in crate::discovery::engine) fn tables_unfinished(skipped: &[Skipped]) -> bool {
+        let reason = unfinished_tables_reason();
+        skipped.iter().any(|skip| skip.reason == reason)
+    }
+
     /// Withdraw this scan's verified-absence rows for modules the retry
     /// will revisit: the rescan re-proves the absence (filing its own row)
     /// or decodes tables, so keeping this scan's row would strand a stale
@@ -233,9 +239,10 @@ impl Engine {
         modules: &[ScannedModule],
     ) {
         skipped.retain(|skip| {
+            let unfinished = skip.reason == unfinished_tables_reason();
             !skip.reason.contains(NO_TABLE_FOUND_MARKER)
                 || !modules.iter().any(|module| {
-                    module.tables.is_empty()
+                    (module.tables.is_empty() || unfinished)
                         && !module.exports.is_empty()
                         && skip.subject == module.path
                 })

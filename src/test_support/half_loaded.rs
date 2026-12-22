@@ -15,9 +15,15 @@ struct list { unsigned long version; void *slots[68]; };
 extern struct list table;
 unsigned long C_GetFunctionList(struct list **out) { *out = &table; return 0; }
 #define P(n) (void *)f##n,
-struct list table __attribute__((visibility("hidden"))) = { 0x2802, {
-  (void *)f70, (void *)f71, (void *)f72, (void *)C_GetFunctionList, (void *)f73, (void *)f74, (void *)f75, (void *)f76,
-  TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) } };
+#define LIST(getter) { 0x2802, { \
+  (void *)f70, (void *)f71, (void *)f72, getter, (void *)f73, (void *)f74, (void *)f75, (void *)f76, \
+  TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) } }
+#ifdef TWO
+static unsigned long own(struct list **out) { return C_GetFunctionList(out); }
+struct list second = LIST((void *)C_GetFunctionList);
+#define C_GetFunctionList own
+#endif
+struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 "#;
 
 /// Maps argv[1] unfilled and argv[2]'s code at its link-time numbers; each
@@ -95,6 +101,17 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     output
 }
 
+/// What the loader has to look up for the provider's lists.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Symbols {
+    /// Nothing: the file and the load address tell every word.
+    None,
+    /// One function of the only list.
+    InTheList,
+    /// One function of a second list; the first needs nothing.
+    InASecondList,
+}
+
 /// The provider file, the other code's file and the program that maps them.
 pub(crate) struct HalfLoadable {
     _dir: tempfile::TempDir,
@@ -104,16 +121,17 @@ pub(crate) struct HalfLoadable {
 }
 
 impl HalfLoadable {
-    /// With `symbolic`, one table entry is a symbol only the loader resolves.
-    pub(crate) fn new(symbolic: bool) -> Self {
+    pub(crate) fn new(symbols: Symbols) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut flags = vec![
             "-shared",
             "-fPIC",
             "-Wl,-Ttext-segment=0x10000000,-z,nopack-relative-relocs",
         ];
-        if !symbolic {
-            flags.push("-Wl,-Bsymbolic");
+        match symbols {
+            Symbols::None => flags.push("-Wl,-Bsymbolic"),
+            Symbols::InTheList => {}
+            Symbols::InASecondList => flags.push("-DTWO"),
         }
         let provider = compile(dir.path(), "libprov.so", PROVIDER, &flags);
         let other = dir.path().join("libother.so");

@@ -84,7 +84,7 @@ impl Engine {
         let exited = view.original_exited().unwrap_or(false);
         let image_changed =
             image.is_some() && owned_watch_member_image(self.inputs.proc_root(), pid) != image;
-        let (modules, mut pins, _complete) = match scan_result {
+        let (modules, mut pins, complete) = match scan_result {
             Ok(scan) => scan,
             Err(_) => {
                 self.release_view_id(id);
@@ -171,7 +171,13 @@ impl Engine {
         // loses nothing even when the member exits before the next
         // round.
         self.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&view));
-        self.owned_watch.owned_watch_unproven.remove(&pid);
+        if complete {
+            self.owned_watch.owned_watch_unproven.remove(&pid);
+        } else {
+            // Something is still open, such as a second table that the
+            // loader has not finished: look again within the horizon.
+            self.backoff_owned_watch_member(pid, now_ns, scan_bytes);
+        }
     }
 
     /// Backs off one watched member after an unproductive scan: its
@@ -233,12 +239,17 @@ impl Engine {
     /// spend the incomplete budget, so a racing newcomer's incomplete
     /// scan still owes its prompt retry after any number of gap ticks,
     /// and the reverse. The bound itself never rises for either.
+    ///
+    /// `unfinished` says the program loader was still at work on a table.
+    /// That ends by itself, so every scope rescans then, and longer (see
+    /// [`UNFINISHED_TABLES_RETRIES`]).
     pub(in crate::discovery::engine) fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
         complete: bool,
         found_modules: bool,
         table_gap: bool,
+        unfinished: bool,
     ) -> bool {
         // The two grounds exclude each other in production: `found_modules`
         // is `!modules.is_empty()` and `table_gap_rescan_owed` needs a
@@ -249,8 +260,9 @@ impl Engine {
         );
         let incomplete_retryable = !complete && !found_modules;
         if (!incomplete_retryable && !table_gap)
-            || self.owned_run.child_pid().is_none()
-            || !matches!(self.inputs.scope(), Scope::Cgroup { .. })
+            || !unfinished
+                && (self.owned_run.child_pid().is_none()
+                    || !matches!(self.inputs.scope(), Scope::Cgroup { .. }))
             || self.budget.stopped_now().is_some()
         {
             self.owned_watch.owned_incomplete_scans.remove(&view);
@@ -269,6 +281,7 @@ impl Engine {
         // forgets its count, so each ground retries its own bound.
         let tick = self.tick.serial();
         let mut owed = false;
+        let mut prompt = false;
         let mut retries = (0u32, 0u32);
         if incomplete_retryable {
             let entry = self
@@ -280,7 +293,7 @@ impl Engine {
                 entry.0 = entry.0.saturating_add(1);
                 entry.1 = tick;
             }
-            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            prompt |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
             retries.0 = entry.0;
         } else {
             self.owned_watch.owned_incomplete_scans.remove(&view);
@@ -295,14 +308,16 @@ impl Engine {
                 entry.0 = entry.0.saturating_add(1);
                 entry.1 = tick;
             }
-            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            prompt |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            owed |= unfinished && entry.0 <= UNFINISHED_TABLES_RETRIES;
             retries.1 = entry.0;
         } else {
             self.owned_watch.owned_table_gap_scans.remove(&view);
         }
         // The inventory tick runs on the frame cadence; only an expedited
         // frame lands the rescan inside a short-lived worker's life.
-        if owed {
+        owed |= prompt;
+        if prompt {
             self.learn.owe_frame();
         }
         if crate::run::capture_diagnostics_env_on() {

@@ -1340,10 +1340,7 @@ pub(super) fn scan_view_examined_mode(
                     frontier_tables.word = start_word.saturating_add(swept);
                 }
             }
-            if loader_work.leaves_open(&tables, shot, layout) {
-                unfinished = true;
-                tables.clear();
-            }
+            unfinished |= loader_work.drop_open(&mut tables, shot, layout);
             dependency.retain_tables(&tables, &shot.bytes, shot.base, layout, &map_index, budget);
             // A resumed frontier word is re-examined (breaks exclude
             // it), so a repeat of a cached table decodes again: dedup
@@ -1366,9 +1363,6 @@ pub(super) fn scan_view_examined_mode(
             }
         }
         unfinished |= new_tables.is_empty() && loader_work.proves_no_absence(&snapshots, layout);
-        if unfinished {
-            new_tables.clear();
-        }
         module.interfaces = std::mem::take(&mut cached_ifaces);
         module.tables = merge_resumed_module_tables(
             std::mem::take(&mut cached_tables),
@@ -1665,14 +1659,17 @@ pub(super) fn scan_view_examined_mode(
                     },
                 });
             }
+        } else if unfinished {
+            skipped.push(scan_skip(&module.path, unfinished_tables_reason()));
         }
         // The sole-table gate's "exactly one" needs a finished scan: no
         // truncating skip, I/O exhaustion, stop or refusal on this module.
         // The benign no-table skip above never truncates, so an empty module
         // from a complete scan still finishes (it refuses sole by count).
-        let truncated = skipped[skipped_before_module..]
-            .iter()
-            .any(|skip| scan_skip_truncates(&skip.reason));
+        let truncated = (skipped[skipped_before_module..].iter()).any(|skip| {
+            !(unfinished && skip.reason == unfinished_tables_reason())
+                && scan_skip_truncates(&skip.reason)
+        });
         let decode_finished = !io_exhausted
             && !truncated
             && budget.refusal_counts() == refusals_before_module

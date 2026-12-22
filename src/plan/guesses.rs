@@ -13,9 +13,9 @@ const GETTERS: [u16; 3] = [3, 68, 69];
 
 /// Drops the targets of every guessed table of a provider that also has a
 /// proven one, and names each dropped table once. A guess stays when it is
-/// tied to the provider: it shares a function at the same position with a
-/// proven table (a provider's 2.x and 3.x lists), or its getter position
-/// holds a getter the provider exports (a second list with its own getter).
+/// tied to the provider: all its functions are in the provider's own file (a
+/// second list whose getter nobody called yet), or it shares a function at the
+/// same position with a proven table.
 pub(super) fn without_guesses_beside_proven(mut found: Vec<Discovered<'_>>) -> Vec<Discovered<'_>> {
     let mut proven: BTreeMap<PinnedObjectId, BTreeSet<(u16, PinnedObjectId, u64)>> =
         BTreeMap::new();
@@ -34,32 +34,32 @@ pub(super) fn without_guesses_beside_proven(mut found: Vec<Discovered<'_>>) -> V
         }
     }
     for module in &mut found {
-        let (Some(proven), Some(evidence)) = (proven.get(&module.object), &module.scan_evidence)
-        else {
+        let Some(proven) = proven.get(&module.object) else {
             continue;
         };
-        let exports = &evidence.exports;
         let guesses: BTreeSet<usize> = (module.targets.iter())
             .filter(|target| !target.name_authorized)
             .filter_map(|target| target.table)
             .collect();
-        let tied: BTreeSet<usize> = (module.targets.iter())
+        let foreign: BTreeSet<usize> = (module.targets.iter())
+            .filter(|target| target.object != module.object)
+            .filter_map(|target| target.table)
+            .collect();
+        let shared: BTreeSet<usize> = (module.targets.iter())
             .filter(|target| {
-                target
-                    .ordinal
-                    .map(|slot| slot.ordinal)
-                    .is_some_and(|ordinal| {
-                        proven.contains(&(ordinal, target.object, target.file_offset))
-                            || (GETTERS.contains(&ordinal)
-                                && target.object == module.object
-                                && (exports.symbols.iter())
-                                    .any(|(_, offset)| *offset == target.file_offset))
-                    })
+                (target.ordinal.as_ref()).is_some_and(|slot| {
+                    proven.contains(&(slot.ordinal, target.object, target.file_offset))
+                })
             })
             .filter_map(|target| target.table)
             .collect();
-        for guess in guesses.difference(&tied) {
+        let untied = (guesses.intersection(&foreign)).filter(|table| !shared.contains(table));
+        for guess in untied {
+            let before = module.targets.len();
             module.targets.retain(|target| target.table != Some(*guess));
+            // The row takes the place of the table's entries.
+            module.entries_seen -= before - module.targets.len();
+            module.entries_seen += 1;
             module.skipped.push(Skipped {
                 subject: module.path.to_string(),
                 reason: GUESS_REASON.into(),

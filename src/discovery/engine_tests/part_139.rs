@@ -99,24 +99,50 @@ fn table_gap_owes_a_bounded_rescan() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            engine.owe_incomplete_owned_rescan(view, true, true, true, false),
             "tick {tick}: a complete scan with a table gap still owes its rescan"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        !engine.owe_incomplete_owned_rescan(view, true, true, true),
+        !engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "past the shared bound the partial result stands"
     );
     let fresh = ProcessViewId(10);
     assert!(
-        !engine.owe_incomplete_owned_rescan(fresh, true, true, false),
+        !engine.owe_incomplete_owned_rescan(fresh, true, true, false, false),
         "without the gap a complete scan with modules owes nothing"
     );
     assert!(
-        engine.owe_incomplete_owned_rescan(fresh, false, false, false),
+        engine.owe_incomplete_owned_rescan(fresh, false, false, false, false),
         "the older incomplete ground still owes"
     );
+}
+
+/// The program loader ends its work in every scope alike, so a table it has
+/// not finished is read again also where the capture owns no process, for a
+/// bounded number of ticks.
+#[test]
+fn an_unfinished_table_is_read_again_in_every_scope() {
+    for owned in [true, false] {
+        let (_dir, mut engine) = owned_run_incomplete_scan_engine(owned);
+        if !owned {
+            engine.inputs.scope = Scope::System;
+        }
+        let view = ProcessViewId(9);
+        let owed = (0..100u64)
+            .take_while(|tick| {
+                engine.tick.inventory_tick_serial = *tick;
+                engine.owe_incomplete_owned_rescan(view, false, true, true, true)
+            })
+            .count();
+        assert_eq!(owed, UNFINISHED_TABLES_RETRIES as usize);
+        engine.owe_incomplete_owned_rescan(view, true, true, false, false);
+        assert!(
+            engine.owe_incomplete_owned_rescan(view, false, true, true, true),
+            "a finished scan starts the count again"
+        );
+    }
 }
 
 /// A complete table-gap scan of a retained view that an earlier tick
@@ -185,13 +211,13 @@ fn table_gap_retries_leave_the_incomplete_scan_budget_untouched() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            engine.owe_incomplete_owned_rescan(view, true, true, true, false),
             "tick {tick}: the gap retry is owed"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        engine.owe_incomplete_owned_rescan(view, false, false, false),
+        engine.owe_incomplete_owned_rescan(view, false, false, false, false),
         "after exhausting the gap retries an incomplete scan still owes its own retry"
     );
 }
@@ -206,13 +232,13 @@ fn incomplete_scan_retries_leave_the_table_gap_budget_untouched() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, false, false, false),
+            engine.owe_incomplete_owned_rescan(view, false, false, false, false),
             "tick {tick}: the incomplete retry is owed"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "after exhausting the incomplete retries a table gap still owes its own rescan"
     );
 }
@@ -227,18 +253,18 @@ fn gap_episode_forgets_the_incomplete_count() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, false, false, false),
+            engine.owe_incomplete_owned_rescan(view, false, false, false, false),
             "tick {tick}: the incomplete retry is owed"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "the gap-only scan owes its own retry"
     );
     engine.tick.inventory_tick_serial += 1;
     assert!(
-        engine.owe_incomplete_owned_rescan(view, false, false, false),
+        engine.owe_incomplete_owned_rescan(view, false, false, false, false),
         "the gap episode forgot the exhausted incomplete count"
     );
     assert_eq!(
@@ -262,18 +288,18 @@ fn incomplete_episode_forgets_the_gap_count() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            engine.owe_incomplete_owned_rescan(view, true, true, true, false),
             "tick {tick}: the gap retry is owed"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        engine.owe_incomplete_owned_rescan(view, false, false, false),
+        engine.owe_incomplete_owned_rescan(view, false, false, false, false),
         "the incomplete-only scan owes its own retry"
     );
     engine.tick.inventory_tick_serial += 1;
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "the incomplete episode forgot the exhausted gap count"
     );
     assert_eq!(
@@ -294,13 +320,13 @@ fn clean_scan_forgets_the_gap_count() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            engine.owe_incomplete_owned_rescan(view, true, true, true, false),
             "tick {tick}: the gap retry is owed"
         );
     }
     engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
     assert!(
-        !engine.owe_incomplete_owned_rescan(view, true, true, false),
+        !engine.owe_incomplete_owned_rescan(view, true, true, false, false),
         "a clean scan owes nothing"
     );
     assert!(
@@ -309,7 +335,7 @@ fn clean_scan_forgets_the_gap_count() {
     );
     engine.tick.inventory_tick_serial += 1;
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "after the clean scan a new gap episode retries from one"
     );
 }
@@ -331,13 +357,13 @@ fn either_ground_owes_through_the_other_exhausted_budget() {
         for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
             engine.tick.inventory_tick_serial = u64::from(tick);
             assert!(
-                engine.owe_incomplete_owned_rescan(view, first.0, first.1, first.2),
+                engine.owe_incomplete_owned_rescan(view, first.0, first.1, first.2, false),
                 "tick {tick}: the first ground is owed"
             );
         }
         engine.tick.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
         assert!(
-            engine.owe_incomplete_owned_rescan(view, second.0, second.1, second.2),
+            engine.owe_incomplete_owned_rescan(view, second.0, second.1, second.2, false),
             "first {first:?}: the fresh ground still owes through the exhausted one"
         );
     }
@@ -351,17 +377,17 @@ fn table_gap_rescans_spend_one_retry_per_tick() {
     let view = ProcessViewId(9);
     engine.tick.inventory_tick_serial = 0;
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "tick 0 spends retry 1"
     );
     assert!(
-        engine.owe_incomplete_owned_rescan(view, true, true, true),
+        engine.owe_incomplete_owned_rescan(view, true, true, true, false),
         "the same tick's second gap scan still owes retry 1"
     );
     for (tick, owed) in [(1u64, true), (2, true), (3, false)] {
         engine.tick.inventory_tick_serial = tick;
         assert_eq!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            engine.owe_incomplete_owned_rescan(view, true, true, true, false),
             owed,
             "tick {tick}"
         );
@@ -394,7 +420,7 @@ fn released_view_id_starts_a_fresh_gap_budget() {
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.tick.inventory_tick_serial = u64::from(tick);
         assert!(
-            engine.owe_incomplete_owned_rescan(id, true, true, true),
+            engine.owe_incomplete_owned_rescan(id, true, true, true, false),
             "tick {tick}: the gap retry is owed"
         );
     }
@@ -405,7 +431,7 @@ fn released_view_id_starts_a_fresh_gap_budget() {
     );
     engine.tick.inventory_tick_serial += 1;
     assert!(
-        engine.owe_incomplete_owned_rescan(id, true, true, true),
+        engine.owe_incomplete_owned_rescan(id, true, true, true, false),
         "the reused ID retries from one"
     );
 }

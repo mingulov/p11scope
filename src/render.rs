@@ -459,6 +459,16 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
 }
 
 #[test]
+fn an_unfinished_table_projects_a_fixed_reason_without_the_file() {
+    let projected = capture_skipped_out(&Skipped {
+        subject: "/home/PRIVATE_user/PRIVATE_provider.so".into(),
+        reason: crate::discovery::scan::unfinished_tables_reason(),
+    });
+    assert_eq!(projected.name, "discovery subject");
+    assert_eq!(projected.reason, TABLE_UNAVAILABLE);
+}
+
+#[test]
 fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
     for (subject, reason) in [
         (PAUSE_SKIP_SUBJECT, PAUSE_ARM_FAILED_REASON),

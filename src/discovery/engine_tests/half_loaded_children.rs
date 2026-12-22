@@ -3,7 +3,7 @@
 //! Children of a run that load the same provider one after another, each
 //! first seen while the program loader still works on it.
 use super::*;
-use crate::test_support::half_loaded::HalfLoadable;
+use crate::test_support::half_loaded::{HalfLoadable, Symbols};
 
 /// Watches `child`, scans it once and returns (still watched, learned
 /// tables).
@@ -22,7 +22,7 @@ fn scan(engine: &mut Engine, cgroup: &std::path::Path, child: u32, now: u64) -> 
 
 #[test]
 fn a_file_is_not_learned_from_children_whose_loader_is_still_at_work() {
-    let files = HalfLoadable::new(true);
+    let files = HalfLoadable::new(Symbols::InTheList);
     let first = files.start();
     let (dir, mut engine) = watch_engine_with_member(first.pid());
     let mut now = 1_000;
@@ -48,11 +48,27 @@ fn a_file_is_not_learned_from_children_whose_loader_is_still_at_work() {
 
 #[test]
 fn a_file_the_scan_can_complete_is_learned_from_the_first_child() {
-    let files = HalfLoadable::new(false);
+    let files = HalfLoadable::new(Symbols::None);
     let first = files.start();
     let (dir, mut engine) = watch_engine_with_member(first.pid());
     assert_eq!(
         scan(&mut engine, dir.path(), first.pid(), 2_000),
         (false, 1)
     );
+}
+
+#[test]
+fn a_finished_list_is_learned_at_once_and_the_open_one_later() {
+    let files = HalfLoadable::new(Symbols::InASecondList);
+    let mut child = files.start();
+    let (dir, mut engine) = watch_engine_with_member(child.pid());
+    let mut now = 1_000;
+    let mut scan = |child: u32| {
+        now += 1_000_000_000;
+        scan(&mut engine, dir.path(), child, now)
+    };
+    assert_eq!(scan(child.pid()), (true, 1), "learned and still watched");
+    child.fill_half();
+    child.fill_half();
+    assert_eq!(scan(child.pid()), (false, 2));
 }

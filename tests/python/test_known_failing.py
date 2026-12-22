@@ -1940,7 +1940,7 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             [sys.executable, "-I", str(CHECKER), "--root", str(ROOT)],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("12 rows", result.stdout)
+        self.assertIn("13 rows", result.stdout)
 
 
 def check_ledger_row_identity(row):

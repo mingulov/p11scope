@@ -185,15 +185,6 @@ impl Engine {
         )
     }
 
-    pub(in crate::discovery::engine) fn refuse_selection_authority_for(
-        &mut self,
-        key: &SelectionTableKey,
-        reason: &str,
-    ) {
-        self.publish.record_refused_selection(reason);
-        self.invalidate_selection_table_coverage(key);
-    }
-
     pub(in crate::discovery::engine) fn propose_selection_claim(
         &mut self,
         binding: &SelectionBindingFact,
@@ -208,6 +199,12 @@ impl Engine {
             version: result.version,
             flags: result.flags,
         };
+        if self.selection.is_table_refused(&table_key) {
+            self.publish
+                .record_refused_selection("a refused selection table was returned again");
+            self.invalidate_selection_coverage(binding.id);
+            return None;
+        }
         let targets: Vec<_> = table
             .entries
             .iter()
@@ -233,7 +230,8 @@ impl Engine {
                 || known.file_offset != table_file_offset
                 || !same_selection_target_set(&known.targets, &targets)
             {
-                self.publish.record_refused_selection(
+                self.refuse_conflicting_selection(
+                    &table_key,
                     "conflicting selection tables shared one returned version and flags",
                 );
                 self.invalidate_selection_coverage(binding.id);
@@ -731,15 +729,16 @@ impl Engine {
             && !claim_will_truncate
             && !read_loss
             && !matches_truncated
-            && self.publish.counters().ring_loss == 0
-            && self.publish.counters().export_state_failures == 0
-            && self.publish.counters().export_bounded_read_failures == 0
-            && self.publish.counters().abi_refusals == 0
+            && self
+                .selection
+                .is_record_past_losses(record.hook_ts_ns, binding.id)
+            // An inventory cut short may lack the very table this result
+            // matches, whatever process it came from.
             && !self
                 .publish
                 .capture_facts()
                 .visible_history()
-                .selection_truncated
+                .selection_inventory_truncated
             && authority_shape
             && result.as_ref().is_some_and(|result| {
                 decoded_table.as_ref().is_some_and(|table| {

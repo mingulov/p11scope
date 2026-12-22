@@ -67,7 +67,10 @@ pub(super) struct CaptureHistory {
     pub(super) selection_surfaces: BTreeSet<InventorySurfaceKey>,
     pub(super) manifest_selection_ordinals: BTreeSet<u32>,
     pub(super) selections: Vec<LiveSelectionTuple>,
+    /// The published selection is incomplete. A report, never a gate.
     pub(super) selection_truncated: bool,
+    /// The inventory that results are matched against is incomplete.
+    pub(super) selection_inventory_truncated: bool,
     pub(super) standard_exports: BTreeMap<plan::ModuleId, BTreeSet<StandardExportFact>>,
 }
 

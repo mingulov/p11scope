@@ -345,7 +345,7 @@ impl Engine {
             live_view && binding_live && (pending || active_keys.contains(&claim.target))
         });
         for key in prune_selection_table_conflicts(&mut selection_claims) {
-            self.refuse_selection_authority_for(
+            self.refuse_conflicting_selection(
                 &key,
                 "conflicting selection claims shared one semantic table key",
             );
@@ -368,7 +368,7 @@ impl Engine {
                     || known.file_offset != table.file_offset
                     || !same_selection_target_set(&known.targets, &table.targets)
             }) {
-                self.refuse_selection_authority_for(
+                self.refuse_conflicting_selection(
                     &key,
                     "a live selection claim conflicted with its provider-generation table latch",
                 );

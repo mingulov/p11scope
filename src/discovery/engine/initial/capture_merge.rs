@@ -541,6 +541,7 @@ impl CaptureFacts {
             {
                 if manifest.selection_evidence.selection_truncated {
                     history.selection_truncated = true;
+                    history.selection_inventory_truncated = true;
                     insert_selection_loss_for(
                         &mut history,
                         "offline interface selection",
@@ -563,6 +564,7 @@ impl CaptureFacts {
                     }
                     if query.helper_failure.is_some() || match_loss {
                         history.selection_truncated = true;
+                        history.selection_inventory_truncated = true;
                         insert_selection_loss_for(
                             &mut history,
                             "offline interface selection",

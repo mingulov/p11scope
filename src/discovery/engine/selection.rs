@@ -4,10 +4,12 @@
 
 use super::*;
 
+pub(super) use self::claim_gate::ClaimLosses;
 pub(super) use self::publication::*;
 pub(super) use self::selection_names::*;
 pub(super) use self::table_reads::*;
 
+mod claim_gate;
 mod coverage;
 mod lowering;
 mod publication;
@@ -20,6 +22,7 @@ owned_state! {
         selection_bindings: BTreeMap<u64, SelectionBindingFact>,
         selection_claims: BTreeMap<SelectionClaimKey, SelectionClaim>,
         selection_tables: BTreeMap<SelectionTableKey, SelectionTableFact>,
+        gate: claim_gate::ClaimGate,
         /// Task 1.6 experiment: broad admission. Set once from
         /// `P11SCOPE_BROAD_ADMIT=1` in `discover_plan` (production) or directly
         /// by broad tests; `false` preserves selected admission everywhere.
@@ -148,6 +151,7 @@ impl SelectionState {
             selection_bindings: BTreeMap::new(),
             selection_claims: BTreeMap::new(),
             selection_tables: BTreeMap::new(),
+            gate: claim_gate::ClaimGate::default(),
             broad_admit: false,
             counter_hint: false,
         }

@@ -89,6 +89,7 @@ pub(in crate::discovery::engine) fn admit_inventory_keys(
         history.selection_surfaces.extend(keys.iter().cloned());
     } else {
         history.selection_truncated = true;
+        history.selection_inventory_truncated = true;
         insert_selection_loss(
             history,
             "the bounded selection surface inventory was truncated",

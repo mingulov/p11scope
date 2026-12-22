@@ -202,7 +202,14 @@ impl Engine {
         let grown = |before: u64, now: u64| sticky_before.is_none_or(|_| now > before);
         let (ring_was, export_was, bounded_was, abi_was, loader_was) =
             sticky_before.unwrap_or((0, 0, 0, 0, 0));
-        if !self.publish.absorb_counters(next) {
+        let losses_before = ClaimLosses::of(self.publish.counters());
+        let absorbed = self.publish.absorb_counters(next);
+        self.selection.note_claim_losses(
+            losses_before,
+            absorbed.then(|| ClaimLosses::of(self.publish.counters())),
+            crate::attach::monotonic_ns(),
+        );
+        if !absorbed {
             self.owned_run.doubt_initial_exec();
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();

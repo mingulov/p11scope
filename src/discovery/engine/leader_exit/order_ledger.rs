@@ -23,8 +23,8 @@ pub(crate) const EXIT_ORDER_RETIRE_FLOOR: usize = MAX_SCAN_PIDS / 4;
 pub(crate) const EXIT_ORDER_LEDGER_OVERFLOW_REASON: &str = "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable";
 
 /// No record is under way between the ring and the engine. Only
-/// [`ExitOrderLedger::ring_proof`] makes one, and only
-/// [`ExitOrderLedger::retire`] takes one.
+/// [`ExitOrderLedger::ring_proof`] makes one, and only forgetting recorded
+/// exits takes one.
 struct DiscoveryRingProof(());
 
 /// What the last proof attempt found; a refusal names the clause that
@@ -131,7 +131,7 @@ impl ExitOrderLedger {
     }
 
     /// Forgets every exit whose pid no waiting record names.
-    fn retire(&mut self, _proof: DiscoveryRingProof, waiting: &BTreeSet<u32>) {
+    fn retire(&mut self, _proof: &DiscoveryRingProof, waiting: &BTreeSet<u32>) {
         self.exits.retain(|(pid, _)| waiting.contains(pid));
     }
 }
@@ -153,7 +153,10 @@ impl Engine {
         session: &dyn EngineSession,
         in_hand: &[QueuedDiscoveryRecord],
     ) {
-        if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR {
+        if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR
+            && (self.leader_exit.unmatched_leader_exit_events.len() < EXIT_ORDER_RETIRE_FLOOR
+                || self.newcomer.last_walk_start().is_none())
+        {
             return;
         }
         let Ok(proof) = self
@@ -172,6 +175,28 @@ impl Engine {
         if let Some(batch) = self.terminal.batch() {
             waiting.extend(batch.records.iter().map(|queued| pid(&queued.record)));
         }
-        self.leader_exit.order.retire(proof, &waiting);
+        self.leader_exit.order.retire(&proof, &waiting);
+        self.retire_unmatched_exits(&proof, waiting);
+    }
+
+    /// Forgets the counted exits no later step can ask about: no waiting
+    /// record names the pid (a repeated delivery), no view holds it, and the
+    /// exit lies before every generation a mark can still name. A process
+    /// first listed by the next walk starts at the last walk at the earliest
+    /// ([`Self::newcomer_generation_bound`]).
+    fn retire_unmatched_exits(&mut self, _proof: &DiscoveryRingProof, mut held: BTreeSet<u32>) {
+        let Some(last_walk) = self.newcomer.last_walk_start() else {
+            return;
+        };
+        held.extend(self.view_table.views().iter().map(ProcessView::pid));
+        let listed = self.newcomer.listed_since();
+        let state = &mut self.leader_exit;
+        state.unmatched_leader_exit_events.retain(|(pid, at)| {
+            held.contains(pid) || *at >= listed.get(pid).copied().unwrap_or(last_walk)
+        });
+        let kept = &state.unmatched_leader_exit_events;
+        state
+            .consumed_leader_exit_events
+            .retain(|exit| kept.contains(exit));
     }
 }

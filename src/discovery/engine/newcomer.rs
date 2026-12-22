@@ -107,6 +107,17 @@ owned_state! {
 }
 
 impl NewcomerState {
+    /// Every listed process with the lower bound of its generation.
+    pub(in crate::discovery::engine) fn listed_since(&self) -> &BTreeMap<u32, u64> {
+        &self.scope_listed_since
+    }
+
+    /// Start of the last scope walk; `None` before the first one or when its
+    /// clock could not be read.
+    pub(in crate::discovery::engine) fn last_walk_start(&self) -> Option<u64> {
+        self.last_scope_walk.and_then(|(start, _)| start)
+    }
+
     /// No arrival waits for its first scan.
     pub(in crate::discovery::engine) fn no_arrivals(&self) -> bool {
         self.newcomer_first_seen.is_empty()

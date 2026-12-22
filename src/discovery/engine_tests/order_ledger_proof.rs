@@ -692,6 +692,59 @@ fn order_ledger_proven_frames_never_file_false_partial() {
     );
 }
 
+/// Counted exits of processes that no scope walk ever listed are forgotten
+/// once the ring is proven empty and a later walk has started: a busy machine
+/// never fills their ledger. The count keeps every one of them.
+#[test]
+fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
+    let listed = FAKE_PID_FLOOR - 1;
+    for walks in [true, false] {
+        let mut engine = Engine::empty();
+        engine.inputs.scope = Scope::System;
+        engine.frame.frame_work_budget_ns = u64::MAX;
+        let mut session = ScriptedSession::default();
+        for frame in 0..12u32 {
+            let at = 1_000_000 + u64::from(frame) * 1_000;
+            if walks {
+                engine.note_scope_walk(&BTreeSet::from([listed]), Some(at), Some(at + 1));
+            }
+            // The last exit of a frame belongs to the listed process.
+            session.dequeues = (0..256u32)
+                .map(|offset| {
+                    let pid = if offset == 255 {
+                        listed
+                    } else {
+                        FAKE_PID_FLOOR + frame * 256 + offset
+                    };
+                    Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                        pid,
+                        at + 2 + u64::from(offset),
+                    ))))
+                })
+                .collect();
+            let (pulled, malformed) = pull_scripted_records(&mut session);
+            engine
+                .apply_discovery_batch(&mut session, pulled, malformed)
+                .expect("the batch applies");
+        }
+        assert_eq!(engine.leader_exit.cgroup_ingress_overflow, !walks);
+        let held = &engine.leader_exit.unmatched_leader_exit_events;
+        if walks {
+            assert_eq!(
+                engine.pid_descendant_gaps(),
+                12 * 256,
+                "every exit is counted"
+            );
+            assert_eq!(
+                held.iter().filter(|(pid, _)| *pid == listed).count(),
+                12,
+                "exits a mark of the listed process can still claim stay"
+            );
+            assert!(held.len() <= 2 * 256 + 12, "held {}", held.len());
+        }
+    }
+}
+
 /// L8 (site B): the L8 feed through the backlog quantum. Each batch
 /// stages 255 records, then the quantum pulls the staged transfers
 /// plus fresh room: its 256th dequeue is the terminating empty read.

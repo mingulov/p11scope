@@ -141,7 +141,13 @@ impl PauseCoordinator {
         clamp_deadline(&mut self.failure_deadline, failure_candidate);
         match io.cancelled() {
             Ok(false) => {}
-            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
+            Ok(true) => {
+                // One attempt, opened before the cleanup may doubt a stop.
+                if self.armed {
+                    self.begin_attempt();
+                }
+                return self.fail_cycle(io, "pause coordination cancelled", true);
+            }
             Err(error) => return self.fail_cycle(io, error, true),
         }
         let DiscoveryItem::Record(first) = received.item else {
@@ -380,6 +386,7 @@ impl PauseCoordinator {
             Ok(sample) => sample,
             Err((error, lifecycle)) => return self.fail_cycle(io, error, lifecycle),
         };
+        self.epoch.held = true;
         if let Err(error) = io.wait_one_ms() {
             return self.fail_cycle(io, error, true);
         }
@@ -558,6 +565,7 @@ impl PauseCoordinator {
             return self.fail_cycle(io, error, true);
         }
         self.epoch.resume_succeeded = true;
+        self.epoch.held = false;
         // The first completing resume freezes the from-start hold: the
         // child runs past here, so later cycles start a new interval.
         self.hold_frozen = true;

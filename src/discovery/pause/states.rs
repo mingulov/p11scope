@@ -156,6 +156,9 @@ pub(super) struct PauseEpoch {
     pub(super) resume_succeeded: bool,
     pub(super) successor_installed: bool,
     pub(super) successor_unresolved: bool,
+    /// The child was sampled fully stopped in this cycle and not resumed
+    /// since.
+    pub(super) held: bool,
     /// A hook may have stopped the child without a trace: the key was
     /// removed, or lost, while a hook could still win it. The child is
     /// resumed on this alone; it is never reported as a stop.

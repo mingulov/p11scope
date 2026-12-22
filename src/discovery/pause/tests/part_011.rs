@@ -456,3 +456,58 @@
         assert_eq!(resumes(&io), 0);
         assert_eq!(io.stop_doubt_notes, 0);
     }
+
+    /// A stop of the capture while the successor is armed and the child is
+    /// proven stopped: no hook can have won, so nothing is doubted.
+    #[test]
+    fn a_cancel_while_the_child_is_held_doubts_nothing() {
+        for (still_stopped, doubts) in [(true, 0), (false, 1)] {
+            let mut io = successful_io(vec![record(10, 0, false)]);
+            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+            coordinator.arm_for_test();
+            coordinator.key_issued = true;
+            // The first two questions come before the successor is armed.
+            io.cancelled_after = Some(2);
+            if !still_stopped {
+                // Something else continued the child behind the last sample.
+                let running = || Ok([(41, b'R'), (42, b'T')].into_iter().collect());
+                io.states = VecDeque::from([
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    running(),
+                ]);
+            }
+
+            let error = coordinator.service(&mut io).unwrap_err();
+
+            assert_eq!(error.messages[0], "pause coordination cancelled");
+            assert!(io.events.contains(&"arm"), "the successor was armed");
+            assert_eq!(io.stop_doubt_notes, doubts, "still stopped {still_stopped}");
+            assert_eq!(resumes(&io), 1);
+            assert!(coordinator.note_cancelled_cycle());
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        }
+    }
+
+    /// A cancelled cycle whose cleanup also doubts the stop is one partial
+    /// attempt, not two.
+    #[test]
+    fn a_cancelled_cycle_with_a_doubted_stop_counts_once() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            queue: VecDeque::from([Ok(Some(DiscoveryItem::Record(record(10, 1, false))))]),
+            cancelled: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.key_issued = true;
+
+        assert!(coordinator.service(&mut io).unwrap_err().lifecycle());
+        assert!(coordinator.note_cancelled_cycle());
+
+        assert_eq!(io.stop_doubt_notes, 1);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+    }

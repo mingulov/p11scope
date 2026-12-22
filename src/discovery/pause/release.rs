@@ -51,6 +51,16 @@ impl PauseCoordinator {
         }
     }
 
+    /// Whether the child, held by this cycle, is still fully stopped. Asked
+    /// after the key is gone, a yes proves that no hook is between its win and
+    /// its stop, and that none ran while the key was removed.
+    fn still_held(&self, io: &mut impl PauseIo) -> bool {
+        self.epoch.held
+            && io
+                .task_states(self.pid)
+                .is_ok_and(|tasks| !tasks.is_empty() && tasks.values().all(|state| *state == b'T'))
+    }
+
     /// Removes the key and reads what it was. A failed removal is owed until
     /// a later one succeeds.
     pub(super) fn remove_key(&mut self, io: &mut impl PauseIo) -> Result<Authorization, String> {
@@ -63,7 +73,7 @@ impl PauseCoordinator {
                 // is known, so its stop is owed a release.
                 self.epoch.authorization_consumed |=
                     removed.state == Authorization::WonByHook && !self.epoch.rejected;
-                if removed.may_hide_win {
+                if removed.may_hide_win && !self.still_held(io) {
                     self.doubt_stop(io);
                 }
                 Ok(removed.state)
@@ -169,6 +179,7 @@ impl PauseCoordinator {
         self.epoch.accepted = false;
         self.epoch.successor_unresolved = false;
         self.epoch.stop_doubt = false;
+        self.epoch.held = false;
     }
 
     /// Retries an arm-failure disarm or release the earlier pass could

@@ -663,8 +663,8 @@
         let error = coordinator.revalidate_after_release(&mut io).unwrap_err();
 
         assert!(error.lifecycle());
-        assert_eq!(coordinator.counters(), PauseCounters::default());
-        assert!(coordinator.counters().valid());
+        assert!(coordinator.note_cancelled_cycle());
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(io.authorization, None);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),

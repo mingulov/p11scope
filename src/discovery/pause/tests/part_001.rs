@@ -49,6 +49,8 @@
         fail_first_now_after_boot: bool,
         boot_read: bool,
         cancelled: bool,
+        /// Cancelled from this many questions on.
+        cancelled_after: Option<usize>,
         same_generation: bool,
         same_generation_results: VecDeque<Result<bool, String>>,
         original_exited: bool,
@@ -126,6 +128,7 @@
                 fail_first_now_after_boot: false,
                 boot_read: false,
                 cancelled: false,
+                cancelled_after: None,
                 same_generation: true,
                 same_generation_results: VecDeque::new(),
                 original_exited: false,
@@ -472,6 +475,10 @@
         }
 
         fn cancelled(&mut self) -> Result<bool, String> {
+            if let Some(left) = &mut self.cancelled_after {
+                self.cancelled = *left == 0;
+                *left = left.saturating_sub(1);
+            }
             Ok(self.cancelled)
         }
 

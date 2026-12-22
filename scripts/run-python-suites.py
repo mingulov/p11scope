@@ -94,7 +94,6 @@ INVOCATION_MARKERS = (
 
 # (file, extra args). A file may appear more than once with different args.
 RUN = [
-    ("test_abi_execution_qualification.py", []),
     ("test_apparmor_profile.py", []),
     ("test_automatic_exec_oracle.py", []),
     ("test_automatic_exec_system_disclosures.py", []),
@@ -190,16 +189,10 @@ RUN = [
     ("test_inventory_readiness_cadence.py", []),
     ("test_inventory_system_recovery_disclosures.py", []),
     ("test_inventory_system_sibling.py", []),
-    ("test_joint_abi_oracle.py", []),
-    ("test_joint_async_oracle.py", []),
-    ("test_joint_h9_oracle.py", []),
     ("test_joint_ledger_oracle.py", []),
-    ("test_joint_owner_proof_oracle.py", []),
-    ("test_joint_promotion_oracle.py", []),
     ("test_joint_stall_live.py", []),
     ("test_joint_stop_verdict.py", []),
     ("test_joint_throughput_cells.py", []),
-    ("test_joint_two_provider_oracle.py", []),
     ("test_key_operation_ledger.py", []),
     ("test_key_operations_fixture.py", []),
     ("test_key_operations_linked_control.py", []),

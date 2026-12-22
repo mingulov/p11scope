@@ -1073,15 +1073,10 @@ jobs:
       # Network acquisition is explicit and precedes every offline validation.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
-      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/cutscan/Cargo.toml
       # The split-sources query tool (scripts/lib/splitsources.py) is a
       # detached crate too: prime it here, like the others.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/split-tool/Cargo.toml
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --manifest-path crates/devtools/split-tool/Cargo.toml --bins -- -D warnings
-      # The detached cutter is not a workspace member, so no workspace
-      # gate builds it: the cut suites shell to its binary and fail
-      # when it is missing, so build it before the suites run.
-      - run: cargo +"$(cat .release-rust-version)" build --locked --offline --manifest-path crates/devtools/cutscan/Cargo.toml
       - run: uname -r; cat /proc/sys/kernel/perf_event_paranoid; cat /proc/sys/kernel/yama/ptrace_scope
       # Unprivileged validator self-tests: every gate oracle, plus the frozen
       # evidence/object/receipt validators and the matrix oracles: every

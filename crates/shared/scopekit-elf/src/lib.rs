@@ -57,7 +57,8 @@ pub use crate::loader_view::{LoadSegment, LoaderView};
 pub use crate::ranged::{RangedElf, RangedProof, fetch_ranged_elf_with_proof};
 pub use crate::ranged_walk::ranged_exports_authoritative;
 
-pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;
+/// Longest `PT_INTERP` any reader accepts, its NUL included.
+pub const MAX_INTERPRETER_BYTES: usize = 4096;
 
 /// Bound on an ELF program-header table any parse may walk: 64 KiB
 /// (1,170 entries at 56 bytes). Tables are charged sparsely, but the

@@ -95,7 +95,7 @@ use p11scope_manifest::manifest::{
 };
 use p11scope_manifest::maps::{Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
-use scopekit_elf::{ElfAbi, ElfSnapshot};
+use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
 use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;
@@ -104,7 +104,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::num::NonZeroU64;
 use std::os::fd::AsRawFd as _;
-use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

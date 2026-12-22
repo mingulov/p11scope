@@ -512,7 +512,7 @@ fn bounded_pt_interp_reader_rejects_malformed_or_unbounded_elf() {
         assert!(bounded_interpreter(&bounded_elf(&[interpreter])).is_err());
     }
     assert!(bounded_interpreter(&bounded_elf(&[b"/a\0", b"/b\0"])).is_err());
-    let oversized = vec![b'a'; MAX_INTERPRETER_BYTES + 1];
+    let oversized = vec![b'a'; scopekit_elf::MAX_INTERPRETER_BYTES + 1];
     assert!(bounded_interpreter(&bounded_elf(&[&oversized])).is_err());
 
     let mut malformed = bounded_elf(&[b"/lib/ld.so\0"]);

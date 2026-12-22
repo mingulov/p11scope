@@ -17,5 +17,5 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     assert args.object.read_bytes() == b"controlled BPF build bytes\n"
-    value = test_manifest(args.source, "default", args.source.read_text())
+    value = test_manifest(args.source, "default", checker["read_source"](args.source))
     args.manifest.write_text(json.dumps(value))

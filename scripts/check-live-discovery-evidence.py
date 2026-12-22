@@ -265,6 +265,13 @@ def sha256_file(path):
     return sha256_bytes(Path(path).read_bytes())
 
 
+def bpf_source_digest(root):
+    """Digest of the BPF crate root with its generated parts in place, so
+    a change in any part changes the frozen claim."""
+    text = splitsources.join_parts(root, "crates/ebpf/src/main.rs")
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def repo_root():
     return Path(__file__).resolve().parents[1]
 
@@ -337,9 +344,9 @@ def source_constants(root, engine_source=None):
     loader_path = root / "src/discovery/loader.rs"
     ebpf_path = root / "crates/ebpf/src/main.rs"
     engine_path = root / "src/discovery/engine.rs"
-    common = common_path.read_text()
+    common = splitsources.read("crates/ebpf-common/src/lib.rs")
     loader = splitsources.read("src/discovery/loader.rs")
-    ebpf = ebpf_path.read_text()
+    ebpf = splitsources.join_parts(root, "crates/ebpf/src/main.rs")
     engine = splitsources.read("src/discovery/engine.rs") if engine_source is None else engine_source
     payload_mask = rust_const(common, "LOADER_STATE_PAYLOAD_MASK", common_path)
     r_state_offsets = loader_state_offsets(engine, engine_path)
@@ -774,7 +781,7 @@ def _manifest_content(private_root, root, kernel_bases, fixture_bits=None, *, hi
         "private_root": str(paths["private_root"]),
         "bpf_source": {
             "canonical_path": str((root / "crates/ebpf/src/main.rs").resolve(strict=True)),
-            "sha256": sha256_file(root / "crates/ebpf/src/main.rs"),
+            "sha256": bpf_source_digest(root),
         },
         "bpf_object": {"path": str(paths["bpf_object"]), "sha256": sha256_file(paths["bpf_object"])},
         "bpf_inventory": {
@@ -946,7 +953,7 @@ def bind_manifest(manifest, root):
         [
             (source_path == canonical, f"BPF source is not the canonical {canonical}"),
             (
-                get(manifest, "bpf_source", "sha256") == sha256_file(canonical),
+                get(manifest, "bpf_source", "sha256") == bpf_source_digest(root),
                 "frozen BPF source digest no longer matches the candidate",
             ),
         ]
@@ -1946,7 +1953,9 @@ def prepare_private_root(root, private_root, bpf_object=None, runner=None):
     source_path = (root / "crates/ebpf/src/main.rs").resolve(strict=True)
     paths["bpf_inventory"].write_text(
         json.dumps(
-            object_checker["test_manifest"](source_path, "default", source_path.read_text()),
+            object_checker["test_manifest"](
+                source_path, "default", object_checker["read_source"](source_path)
+            ),
             indent=2,
             sort_keys=True,
         )

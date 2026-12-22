@@ -13,6 +13,9 @@ import runpy
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import splitsources
+
 
 SCHEMA = "p11scope-live-discovery-object/v1"
 VARIANTS = ("default", "unsafe", "small-ring", "small-discovery-ring")
@@ -219,6 +222,11 @@ def expected_manifest_values(variant):
         "initializer_indices": list(range(115)),
         "inventory": {"maps": maps, "programs": sorted(programs)},
     }
+
+
+def read_source(source_path):
+    """The source text with its generated `include!` parts in place."""
+    return splitsources.join_parts(source_path.parent, source_path.name)
 
 
 def test_manifest(source_path, variant, source):
@@ -4003,7 +4011,7 @@ def main(argv=None):
             fail("manifest mode requires exactly --source --variant --output")
         source_path = canonical_source(args.source)
         validate_manifest_output(source_path, args.output)
-        source = source_path.read_text()
+        source = read_source(source_path)
         manifest = test_manifest(source_path, args.variant, source)
         args.output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         print(f"wrote {args.variant} source-bound manifest {args.output}")
@@ -4014,7 +4022,7 @@ def main(argv=None):
     ):
         fail("check mode requires exactly --source --object --manifest")
     source_path = canonical_source(args.source)
-    source = source_path.read_text()
+    source = read_source(source_path)
     manifest = json.loads(args.manifest.read_text())
     variant = manifest.get("variant")
     manifest_contract(manifest, source_path, source, variant)

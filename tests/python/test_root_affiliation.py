@@ -5,10 +5,13 @@ from pathlib import Path
 import argparse
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import splitsources  # noqa: E402
 
 
 def function(source, name):
@@ -145,7 +148,7 @@ def hook_contract(main, identity):
 
 class RootAffiliationTests(unittest.TestCase):
     def test_production_hook_order(self):
-        main = (ROOT / "crates/ebpf/src/main.rs").read_text()
+        main = splitsources.join_parts(ROOT, "crates/ebpf/src/main.rs")
         identity = (ROOT / "crates/ebpf/native/image_identity_fork.c").read_text()
         hook_contract(main, identity)
         exit_body = function(main, "sched_process_exit_impl")

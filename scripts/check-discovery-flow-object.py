@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 from _loader import load_sibling
 
-DECODER_SHA256 = '20f67ea065ef30c60e6b64e3663c9886d010e0b23725d3fb20fa4acee4fbc2bc'
+DECODER_SHA256 = 'e93db49975f9fba84dcfd593b88ad474db21e6f74cd6bf9db57ba3592b449fee'
 _decoder = Path(__file__).with_name('check-live-discovery-object.py')
 if hashlib.sha256(_decoder.read_bytes()).hexdigest() != DECODER_SHA256:
     raise RuntimeError('discovery decoder source hash changed; review required')

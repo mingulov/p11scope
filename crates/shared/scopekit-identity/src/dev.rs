@@ -6,12 +6,10 @@
 //!
 //! - [`KernelDev`]: the raw kernel `dev_t` word (`s_dev` as the kernel
 //!   stores it: 12-bit major at bits 20-31, 20-bit minor). From BPF
-//!   records and kernel-side identity. Ports `Device::from_kdev` and
-//!   `Device::to_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`) and `kernel_dev`
-//!   (`src/discovery/member_stop.rs`).
+//!   records and kernel-side identity. The one decode and encode of
+//!   that layout.
 //! - [`StatDev`]: the userspace `st_dev` word (fstat; the glibc layout,
-//!   the exact inverse of `libc::makedev`). Ports `stat_dev_pair`
-//!   (`src/discovery/identity/file_proofs_identity.rs`) and the `makedev`
+//!   the exact inverse of `libc::makedev`). Also the `makedev`
 //!   direction of the `key_is_identity` bridge.
 //! - [`MapsDev`]: the rendered `(major, minor)` pair (`/proc/<pid>/maps`
 //!   and mountinfo text). Same value range as the in-tree `Device`
@@ -27,6 +25,7 @@
 //! by itself: that rule lives in the `file` module.
 
 use crate::error::DevError;
+use scopekit_procfs::maps::Device;
 
 /// A raw kernel device word: `s_dev` as the kernel stores it
 /// (`dev_t`: 12-bit major at bits 20-31, 20-bit minor).
@@ -62,13 +61,31 @@ pub struct MapsDev {
     pub minor: u64,
 }
 
+impl From<Device> for MapsDev {
+    fn from(device: Device) -> Self {
+        Self {
+            major: device.major,
+            minor: device.minor,
+        }
+    }
+}
+
+impl From<MapsDev> for Device {
+    fn from(dev: MapsDev) -> Self {
+        Self {
+            major: dev.major,
+            minor: dev.minor,
+        }
+    }
+}
+
 impl KernelDev {
     /// Wrap a kernel-recorded device word (BPF records, `s_dev`).
     ///
     /// Infallible: every `u64` is a storable word. Values above the
     /// 32-bit `dev_t` are carried, not refused, like the in-tree
     /// `(u64, u64)` pairs; [`KernelDev::decode`] masks to the
-    /// kernel's 12+20 bits exactly as `Device::from_kdev` does.
+    /// kernel's 12+20 bits.
     pub fn from_word(word: u64) -> Self {
         Self(word)
     }
@@ -80,8 +97,9 @@ impl KernelDev {
 
     /// Decode the kernel word into the rendered pair.
     ///
-    /// Ports `Device::from_kdev` exactly (12-bit major at bits 20-31,
-    /// 20-bit minor; high bits masked away). The kernel layout only:
+    /// The one decode: 12-bit major at bits 20-31, 20-bit minor, high
+    /// bits masked away, giving the pair `/proc/<pid>/maps` renders. The
+    /// kernel layout only:
     /// a userspace `st_dev` word must go through [`StatDev::decode`]
     /// instead (past minor 255 the two decoders disagree).
     pub fn decode(self) -> MapsDev {
@@ -105,7 +123,7 @@ impl StatDev {
 
     /// Decode the userspace word into the rendered pair.
     ///
-    /// Ports `stat_dev_pair` exactly: the glibc layout via
+    /// The glibc layout via
     /// `libc::major`/`libc::minor`, the exact inverse of
     /// `libc::makedev`. NEVER [`KernelDev::decode`] here: the
     /// layouts agree only for major 0 with minor below 256.
@@ -120,8 +138,7 @@ impl StatDev {
 impl MapsDev {
     /// Encode the pair into the raw kernel word.
     ///
-    /// Ports `Device::to_kdev` (and the identical `kernel_dev`)
-    /// exactly: `(major << 20) | minor` with no masks, the exact
+    /// The one encode: `(major << 20) | minor` with no masks, the exact
     /// inverse of [`KernelDev::decode`] for every pair the kernel's
     /// `new_encode_dev` can hold (major < 4096, minor < 2^20).
     /// Wider pairs are carried through the shift like the in-tree
@@ -363,7 +380,7 @@ mod tests {
     }
 
     /// Kernel decode masks to the kernel's 12+20 bits (ported
-    /// `from_kdev` arithmetic): high bits are dropped, never refused.
+    /// the kernel decode's arithmetic): high bits are dropped, never refused.
     #[test]
     fn kernel_decode_masks_to_12_plus_20_bits() {
         assert_eq!(
@@ -381,7 +398,7 @@ mod tests {
     }
 
     /// Kernel encode carries wide pairs through the shift without
-    /// masking (ported `to_kdev` arithmetic); they do not round-trip.
+    /// masking (the kernel encode's arithmetic); they do not round-trip.
     #[test]
     fn kernel_encode_carries_wide_pairs_without_round_trip() {
         let wide = MapsDev {
@@ -394,6 +411,35 @@ mod tests {
             KernelDev::from_word(word).decode(),
             wide,
             "a wide pair does not survive the masked decode"
+        );
+    }
+
+    /// The kernel `s_dev` word round-trips through the one decode and
+    /// encode on every device family the observer meets: spinning disk,
+    /// device-mapper, NVMe, loop, and a big overlay minor. Each twin
+    /// pins the exact raw word, so a `makedev` regression fails here
+    /// instead of silently passing on btrfs.
+    #[test]
+    fn kdev_word_round_trips_on_every_device_family() {
+        for (major, minor, raw) in [
+            (8u64, 1u64, (8u64 << 20) | 1),
+            (253u64, 1u64, (253u64 << 20) | 1),
+            (259u64, 3u64, (259u64 << 20) | 3),
+            (7u64, 0u64, 7u64 << 20),
+            (0u64, 0x14du64, 0x14d),
+        ] {
+            let decoded = KernelDev::from_word(raw).decode();
+            assert_eq!((decoded.major, decoded.minor), (major, minor));
+            assert_eq!(decoded.to_kernel().word(), raw);
+            assert_eq!(
+                MapsDev { major, minor }.to_kernel().word(),
+                raw,
+                "maps {major:x}:{minor:x} encodes the kernel word"
+            );
+        }
+        assert_eq!(
+            KernelDev::from_word(0).decode(),
+            MapsDev { major: 0, minor: 0 }
         );
     }
 }

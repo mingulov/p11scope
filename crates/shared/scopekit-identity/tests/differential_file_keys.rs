@@ -422,13 +422,6 @@ fn corpus_keys_round_trip_and_match_live_layouts() {
                     (major, minor),
                     "{provenance}"
                 );
-                // The kernel half agrees with the live manifest decode.
-                let live = scopekit_procfs::maps::Device::from_kdev(dev);
-                assert_eq!(
-                    (live.major, live.minor),
-                    (key.dev.decode().major, key.dev.decode().minor),
-                    "{provenance}"
-                );
             }
             KeyRecord::Row { major, minor, ino } => {
                 let key = MapsFileKey::from_row(major, minor, ino);

@@ -180,7 +180,7 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
 
 /// Parse our own maps for the mapping covering `addr`: `(dev, ino)`
 /// with the device reconstructed from the hex major:minor pair
-/// through the one shared kernel encode ([`scopekit_procfs::maps::Device::to_kdev`]), so the
+/// through the one shared kernel encode ([`scopekit_identity::dev::MapsDev::to_kernel`]), so the
 /// pair compares like for like with the kernel's raw `s_dev` word.
 /// `libc::makedev` builds the userspace `st_dev` layout instead and
 /// must never meet a maps pair. Malformed lines are skipped, never fatal.
@@ -188,7 +188,14 @@ fn maps_identity_at(maps: &[u8], addr: u64) -> Option<(u64, u64)> {
     maps.split(|byte| *byte == b'\n')
         .filter_map(|line| scopekit_procfs::maps::parse_maps(line).ok()?.pop())
         .find(|entry| (entry.start..entry.end).contains(&addr))
-        .map(|entry| (entry.device.to_kdev(), entry.inode))
+        .map(|entry| {
+            (
+                scopekit_identity::dev::MapsDev::from(entry.device)
+                    .to_kernel()
+                    .word(),
+                entry.inode,
+            )
+        })
 }
 
 /// Scan-learned identities for source (b): maps-domain

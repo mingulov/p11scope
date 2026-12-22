@@ -99,7 +99,7 @@ fn check_makedev_allowlist(hits: &[(String, String, usize, usize)]) -> Result<()
     }
     Err(format!(
         "production `makedev(` sites do not match the reviewed allowlist; a maps/fstat \
-         comparison here is a device-domain bridge (see the `Device::from_kdev` docs). \
+         comparison here is a device-domain bridge (see the `KernelDev::decode` docs). \
          Same-domain uses need a reviewed allowlist entry with justification; a moved entry \
          needs re-pinning with review.\nmissing reviewed entries:\n{}\nunexpected hits:\n{}",
         missing.join("\n"),

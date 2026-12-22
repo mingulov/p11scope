@@ -70,7 +70,7 @@ pub(in crate::inventory_present) fn unknown_exe_label(
 ) -> String {
     match exe.resolution {
         ExeResolution::PathUnknown => {
-            let device = scopekit_procfs::maps::Device::from_kdev(exe.dev);
+            let device = scopekit_identity::dev::KernelDev::from_word(exe.dev).decode();
             format!(
                 "unknown executable (dev {}:{}, ino {})",
                 device.major, device.minor, exe.ino

@@ -13,7 +13,7 @@
 //!   `scripts/mapped-provider-pin.py` (hash and privately map the same
 //!   held fd, never reopen by pathname). Control: the swapped pathname
 //!   pins a different digest, so a path-reopening implementation fails.
-//! - `device_domains_*` pins [`Device::to_kdev`] over recorded live btrfs
+//! - `device_domains_*` pins [`scopekit_identity::dev::MapsDev::to_kernel`] over recorded live btrfs
 //!   pairs (maps device vs fstat device). Controls: the major-0 layout
 //!   coincidence and the ext4 same-pairs control.
 //! - `non_system_scopes_never_arm_file_learning` pins the scope gate in
@@ -485,7 +485,7 @@ const BTRFS_RECORDED: [(u64, u64, u32, u32); 2] = [(0, 35, 0, 37), (0, 35, 0, 47
 /// and the fstat word differ too. A domain-mixing comparison (treating
 /// one as the other) fails here.
 ///
-/// Pins `Device::to_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`).
+/// Pins `MapsDev::to_kernel` (`crates/shared/scopekit-identity/src/dev.rs`).
 #[test]
 fn device_domains_recorded_btrfs_pairs_differ() {
     for (maps_major, maps_minor, fstat_major, fstat_minor) in BTRFS_RECORDED {
@@ -505,7 +505,9 @@ fn device_domains_recorded_btrfs_pairs_differ() {
             "maps and fstat render different pairs on btrfs",
         );
         assert_ne!(
-            maps.to_kdev(),
+            scopekit_identity::dev::MapsDev::from(maps)
+                .to_kernel()
+                .word(),
             st_dev,
             "the kernel word and the fstat word differ across domains",
         );
@@ -513,18 +515,19 @@ fn device_domains_recorded_btrfs_pairs_differ() {
 }
 
 /// Why the btrfs trap is silent: on major-0/minor<256 devices the two
-/// layouts agree numerically (see the `Device::from_kdev` docs), so a
+/// layouts agree numerically (see the `KernelDev::decode` docs), so a
 /// domain-mixing comparison passes on btrfs-shaped devices and fails
 /// everywhere else. Pin the coincidence so the row above is read as
 /// structure (different minors), never as layout.
 #[test]
 fn device_domains_major_zero_layout_coincidence_is_pinned() {
     assert_eq!(
-        Device {
+        scopekit_identity::dev::MapsDev {
             major: 0,
             minor: 35
         }
-        .to_kdev(),
+        .to_kernel()
+        .word(),
         35
     );
     assert_eq!(libc::makedev(0, 35), 35);
@@ -538,9 +541,16 @@ fn device_domains_major_zero_layout_coincidence_is_pinned() {
 fn device_domains_ext4_control_agrees_pairs_only() {
     let st_dev = libc::makedev(8, 1);
     assert_eq!((libc::major(st_dev), libc::minor(st_dev)), (8, 1));
-    assert_eq!(Device { major: 8, minor: 1 }.to_kdev(), (8 << 20) | 1);
+    assert_eq!(
+        scopekit_identity::dev::MapsDev { major: 8, minor: 1 }
+            .to_kernel()
+            .word(),
+        (8 << 20) | 1
+    );
     assert_ne!(
-        Device { major: 8, minor: 1 }.to_kdev(),
+        scopekit_identity::dev::MapsDev { major: 8, minor: 1 }
+            .to_kernel()
+            .word(),
         st_dev,
         "raw words differ even where the pairs agree",
     );

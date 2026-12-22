@@ -78,20 +78,6 @@ pub(crate) fn tmpfs_nonunique_kind(super_options: Option<&str>) -> Option<&'stat
     }
 }
 
-/// Decode a userspace `st_dev` word (fstat) into the `(major, minor)`
-/// pair mountinfo text renders: the glibc layout, the exact inverse
-/// of `libc::makedev`. NEVER [`Device::from_kdev`] here: that decodes
-/// raw kernel kdev_t words (BPF/kernel records), and the two layouts
-/// agree only for major 0 with minor below 256 — a tmpfs minor at or
-/// past 256 would look up the wrong device (see the
-/// `device_domains_major_zero_layout_coincidence_is_pinned` guard).
-pub(super) fn stat_dev_pair(st_dev: u64) -> Device {
-    Device {
-        major: u64::from(libc::major(st_dev)),
-        minor: u64::from(libc::minor(st_dev)),
-    }
-}
-
 pub(super) fn filesystem_without_unique_inodes(fd: RawFd) -> Result<Option<&'static str>, String> {
     filesystem_without_unique_inodes_metered(fd, &mut || true)
         .expect("an unmetered classification admits every step")
@@ -163,7 +149,9 @@ pub(super) fn filesystem_without_unique_inodes_metered(
                     )));
                 }
             };
-            let device = stat_dev_pair(stat.st_dev as u64);
+            // The userspace decode, never the kernel-word one: the two layouts
+            // agree only for major 0 with minor below 256.
+            let device = scopekit_identity::dev::StatDev::from_word(stat.st_dev as u64).decode();
             match metered_find_line("/proc/self/mountinfo", admit, |line| {
                 mount_super_options_for_tmpfs_device(line, device.major, device.minor)
                     .map(str::to_owned)

@@ -253,7 +253,9 @@ impl ExtensiveState {
         let mut candidates: Vec<(PathBuf, (u64, u64))> = Vec::new();
         for (key, path) in &self.path_cache {
             if path_basename(path).is_some_and(|base| base == name) {
-                let dev = key.device.to_kdev();
+                let dev = scopekit_identity::dev::MapsDev::from(key.device)
+                    .to_kernel()
+                    .word();
                 candidates.push((path.clone(), (dev, key.inode)));
             }
         }

@@ -393,7 +393,7 @@ fn prefault_call_site_precedes_attach_and_never_decodes_st_dev() {
     let prefault =
         crate::test_support::split_sources::read("src/discovery/engine/getter/prefault.rs");
     assert!(
-        !prefault.contains("from_kdev"),
+        !prefault.contains("KernelDev"),
         "the kernel-layout device decoder never sees a userspace st_dev word"
     );
 }

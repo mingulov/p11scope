@@ -427,7 +427,7 @@ fn verbose_ambiguous_executable_lists_every_candidate() {
         &presentation,
         crate::cli::TextVerbosity::Verbose,
     );
-    let device = scopekit_procfs::maps::Device::from_kdev(dev);
+    let device = scopekit_identity::dev::KernelDev::from_word(dev).decode();
     let detail = format!(
         "{} host pid 9 (first call 1.8us ago; dev {}:{} ino {ino}; via scan record; ambiguous: same identity as 1 other file: {})",
         first.display(),
@@ -618,7 +618,7 @@ fn verbose_unidentified_use_lists_executable_detail() {
         &presentation,
         crate::cli::TextVerbosity::Verbose,
     );
-    let device = scopekit_procfs::maps::Device::from_kdev(dev);
+    let device = scopekit_identity::dev::KernelDev::from_word(dev).decode();
     let resolved = format!(
         "{} host pid 9 (first call 1.8us ago; dev {}:{} ino {ino}; via system index)",
         path.display(),
@@ -711,7 +711,7 @@ fn json_unbound_use_carries_complete_executables() {
         native.row(42, 1, 11, 220, 0),
     ]);
     let (_, document) = slice_one_views(&native);
-    let device = scopekit_procfs::maps::Device::from_kdev(dev);
+    let device = scopekit_identity::dev::KernelDev::from_word(dev).decode();
     assert_eq!(
         document["modules"][0]["unbound_use"]["executables"],
         serde_json::json!([

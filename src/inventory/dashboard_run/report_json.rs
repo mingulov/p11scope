@@ -178,7 +178,7 @@ pub(in crate::inventory) fn module_json(
                     // `modules[].identity.device` — never the raw word and
                     // never the stat-domain `callers[].image.exe.dev`.
                     let device =
-                        scopekit_procfs::maps::Device::from_kdev(pid.exe.dev);
+                        scopekit_identity::dev::KernelDev::from_word(pid.exe.dev).decode();
                     serde_json::json!({
                         "exe": pid.exe.path,
                         "dev": {"major": device.major, "minor": device.minor},

@@ -898,7 +898,8 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
                                 Some(path) => escape_controls(path).into_owned(),
                                 None => unknown_exe_label(&pid.exe),
                             };
-                            let device = scopekit_procfs::maps::Device::from_kdev(pid.exe.dev);
+                            let device =
+                                scopekit_identity::dev::KernelDev::from_word(pid.exe.dev).decode();
                             // Verbose lists every candidate: the shown
                             // path plus each other spelling that
                             // verified to the same pair.

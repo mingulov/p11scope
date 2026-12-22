@@ -181,7 +181,6 @@ fn kernel_decode_matches_frozen_live_and_recorded() {
             "recorded kernel decode of {raw:#x}"
         );
     }
-    let live = scopekit_procfs::maps::Device::from_kdev;
     let mut generated: Vec<u64> = edge_words();
     let mut rng = Lcg(0x1234_5678_9abc_def0);
     for _ in 0..50_000 {
@@ -189,24 +188,17 @@ fn kernel_decode_matches_frozen_live_and_recorded() {
     }
     for word in generated {
         let frozen = oracle::Device::from_kdev(word);
-        let reference = live(word);
         let got = KernelDev::from_word(word).decode();
         assert_eq!(
-            (frozen.major, frozen.minor),
-            (reference.major, reference.minor),
-            "frozen copy drifted from live in-tree code at {word:#x}"
-        );
-        assert_eq!(
             (got.major, got.minor),
-            (reference.major, reference.minor),
+            (frozen.major, frozen.minor),
             "crate drifted from in-tree from_kdev at {word:#x}"
         );
     }
 }
 
 #[test]
-fn kernel_encode_matches_frozen_live_and_kernel_dev() {
-    let live = scopekit_procfs::maps::Device::to_kdev;
+fn kernel_encode_matches_frozen_and_kernel_dev() {
     let mut generated: Vec<(u64, u64)> = edge_pairs();
     let mut rng = Lcg(0x0fed_cba9_8765_4321);
     for _ in 0..50_000 {
@@ -214,19 +206,14 @@ fn kernel_encode_matches_frozen_live_and_kernel_dev() {
     }
     for (major, minor) in generated {
         let frozen = oracle::Device { major, minor }.to_kdev();
-        let reference = live(scopekit_procfs::maps::Device { major, minor });
         let spelled = oracle::kernel_dev(major, minor);
         let got = MapsDev { major, minor }.to_kernel().word();
         assert_eq!(
-            frozen, reference,
-            "frozen copy drifted from live in-tree code at {major}:{minor}"
-        );
-        assert_eq!(
-            spelled, reference,
+            spelled, frozen,
             "in-tree kernel_dev disagrees with to_kdev at {major}:{minor}"
         );
         assert_eq!(
-            got, reference,
+            got, frozen,
             "crate drifted from in-tree to_kdev at {major}:{minor}"
         );
     }

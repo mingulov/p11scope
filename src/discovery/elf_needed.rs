@@ -132,12 +132,14 @@ impl ExeIdentity {
 }
 
 /// Decode the kernel kdev_t `(major, minor)` pair from a raw `s_dev`
-/// word through the one shared decode ([`Device::from_kdev`]), the
+/// word through the one shared decode ([`scopekit_identity::dev::KernelDev::decode`]), the
 /// same decode the watched-file calibration and the unidentified-caller
 /// maps probe use. `libc::major`/`libc::minor` would misread the raw word.
 pub(crate) fn kdev_key(dev: u64, ino: u64) -> ObjectKey {
     ObjectKey {
-        device: Device::from_kdev(dev),
+        device: scopekit_identity::dev::KernelDev::from_word(dev)
+            .decode()
+            .into(),
         inode: ino,
     }
 }
@@ -260,16 +262,13 @@ struct WalkProof {
 
 /// The raw `(dev, ino)` pair the kernel records for the file behind an
 /// open handle: `fstat` major/minor recombined into the kernel kdev_t
-/// layout through the one shared encode ([`Device::to_kdev`]) plus the
+/// layout through the one shared encode ([`scopekit_identity::dev::MapsDev::to_kernel`]) plus the
 /// inode. Comparing this against the recorded pair is the same-file
 /// proof; the path alone never is.
 fn identity_of(file: &File) -> std::io::Result<(u64, u64)> {
     let meta = file.metadata()?;
-    let device = Device {
-        major: u64::from(libc::major(meta.dev())),
-        minor: u64::from(libc::minor(meta.dev())),
-    };
-    Ok((device.to_kdev(), meta.ino()))
+    let device = scopekit_identity::dev::StatDev::from_word(meta.dev()).decode();
+    Ok((device.to_kernel().word(), meta.ino()))
 }
 
 fn snapshot_of(file: &File) -> std::io::Result<(u64, i64, i64, i64, i64)> {

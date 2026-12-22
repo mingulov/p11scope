@@ -188,10 +188,10 @@
     /// The `st_dev` bridge decodes the userspace layout: `makedev`
     /// round-trips exactly, including past the raw-layout coincidence
     /// (major 0 minor 256) and past major 255. A raw-word decoder
-    /// (`Device::from_kdev`) answers (1, 44) for `makedev(0, 300) and
+    /// (`KernelDev::decode`) answers (1, 44) for `makedev(0, 300) and
     /// would look up the wrong mountinfo row.
     #[test]
-    fn stat_dev_pair_decodes_userspace_words_past_both_boundaries() {
+    fn stat_words_decode_past_both_boundaries() {
         for (major, minor) in [
             (0u32, 66u32),
             (0, 255),
@@ -202,7 +202,7 @@
             (300, 5),
         ] {
             let word = libc::makedev(major, minor);
-            let decoded = stat_dev_pair(word);
+            let decoded = scopekit_identity::dev::StatDev::from_word(word).decode();
             assert_eq!(
                 (decoded.major, decoded.minor),
                 (u64::from(major), u64::from(minor)),
@@ -215,17 +215,17 @@
     /// userspace tmpfs word as a different device once the minor
     /// passes 255, so the same-superblock row is missed and uniqueness
     /// fails closed wrongly. Pinned so a future "simplification" back
-    /// to `from_kdev` fails loudly here instead of shipping silent.
+    /// to the kernel decode fails loudly here instead of shipping silent.
     #[test]
-    fn stat_dev_pair_rejects_the_raw_word_decode() {
+    fn the_kernel_decode_misreads_a_userspace_word() {
         let word = libc::makedev(0, 300);
-        let raw = Device::from_kdev(word);
+        let raw = scopekit_identity::dev::KernelDev::from_word(word).decode();
         assert_eq!(
             (raw.major, raw.minor),
             (1, 44),
             "the raw decoder misreads makedev(0, 300); the bridge must not use it"
         );
-        let bridged = stat_dev_pair(word);
+        let bridged = scopekit_identity::dev::StatDev::from_word(word).decode();
         assert_eq!(
             (bridged.major, bridged.minor),
             (0, 300),
@@ -552,7 +552,7 @@
             mount_super_options(&table, observer_mid).is_some(),
             "the observer mount ID must resolve: {observer_mid}"
         );
-        let shared_dev = stat_dev_pair(observer.metadata().expect("stat").dev());
+        let shared_dev = scopekit_identity::dev::StatDev::from_word(observer.metadata().expect("stat").dev()).decode();
         assert!(
             shared_dev.minor >= 256,
             "the shared mount must prove the high-minor shape, got {}:{}",
@@ -565,7 +565,7 @@
             "the observer must see the shared superblock"
         );
         let twin_stat = twin.metadata().expect("twin stat");
-        let twin_dev = stat_dev_pair(twin_stat.dev());
+        let twin_dev = scopekit_identity::dev::StatDev::from_word(twin_stat.dev()).decode();
         assert!(
             mount_super_options_for_tmpfs_device(&table, twin_dev.major, twin_dev.minor).is_none(),
             "no observer row may share the twin superblock"
@@ -589,7 +589,7 @@
         // itself (reflexivity the join's member check assumes) and
         // merges with the observer-side pin of the same file.
         let key = ObjectKey {
-            device: shared_dev,
+            device: shared_dev.into(),
             inode: observer.metadata().expect("stat").ino(),
         };
         let spelling = file_path.to_str().expect("utf8 file").to_owned();

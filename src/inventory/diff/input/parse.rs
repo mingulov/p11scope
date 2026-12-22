@@ -140,7 +140,9 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
                         };
                         Ok::<_, anyhow::Error>(UnboundExe {
                             exe: e.text_null("exe")?,
-                            dev: device.to_kdev(),
+                            dev: scopekit_identity::dev::MapsDev::from(device)
+                                .to_kernel()
+                                .word(),
                             ino: e.uint("ino")?,
                             resolution: e.text("resolution")?,
                             pid_host: e.uint32("pid_host")?,

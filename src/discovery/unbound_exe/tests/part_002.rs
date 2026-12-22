@@ -262,7 +262,7 @@ fn privileged_shortlived_tool_run_names_its_executable() {
         .find(|path| std::path::Path::new(path).is_file())
         .expect("a SoftHSM2 provider must be installed for the cell");
     let (kdev, ino) = real_maps_identity(tool).expect("the tool maps");
-    let device = Device::from_kdev(kdev);
+    let device = scopekit_identity::dev::KernelDev::from_word(kdev).decode().into();
     let dir = tempfile::tempdir().expect("cell dir");
     let tokens = dir.path().join("tokens");
     std::fs::create_dir_all(&tokens).expect("token dir");

@@ -11,6 +11,7 @@
 use crate::discovery::handle_table::{DeferredReason, HandleTable};
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::{PinnedObjects, pin_scanned_view_objects_with_table};
+use crate::discovery::scan::ScannedInterface;
 use crate::discovery::scan::{
     CaptureWorkBudget, ScanOutcome, ScanRequest, ScannedModule, Skipped, scan_process_view,
 };
@@ -381,6 +382,25 @@ fn pin_for_module<'a>(
         .find(|p| p.pre_copy_up == want_pre)
 }
 
+/// One `interface` line of a module's listing; `table` is the version of the
+/// table it points at, when that table was read.
+pub(crate) fn interface_line(interface: &ScannedInterface, table: Option<(u8, u8)>) -> String {
+    let name = interface
+        .name_lossy
+        .as_deref()
+        .unwrap_or(match interface.name_class {
+            "null" => "(null)",
+            "unreadable" => "(unreadable)",
+            _ => "(unknown)",
+        });
+    let name = name.escape_default();
+    let target = table.map_or("-".to_string(), |(major, minor)| format!("{major}.{minor}"));
+    format!(
+        "interface  [{}] \"{name}\"  flags {:#x}  -> table {target}",
+        interface.index, interface.flags
+    )
+}
+
 fn render_module(out: &mut String, module: &ScannedModule, pinned: &PinnedObjects) {
     let _ = writeln!(
         out,
@@ -420,26 +440,11 @@ fn render_module(out: &mut String, module: &ScannedModule, pinned: &PinnedObject
     push_collapsed_lines(out, table_lines);
 
     for interface in &module.interfaces {
-        let name = interface
-            .name_lossy
-            .as_deref()
-            .unwrap_or(match interface.name_class {
-                "null" => "(null)",
-                "unreadable" => "(unreadable)",
-                _ => "(unknown)",
-            });
-        let name = name.escape_default();
-        let target = interface
+        let table = interface
             .table
             .and_then(|index| module.tables.get(index))
-            .map_or("-".to_string(), |t| {
-                format!("{}.{}", t.version.0, t.version.1)
-            });
-        let _ = writeln!(
-            out,
-            "  interface  [{}] \"{name}\"  flags {:#x}  -> table {target}",
-            interface.index, interface.flags
-        );
+            .map(|table| table.version);
+        let _ = writeln!(out, "  {}", interface_line(interface, table));
     }
 
     // Table entries whose slot pointer resolved into a different mapped object —

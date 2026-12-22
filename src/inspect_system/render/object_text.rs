@@ -235,25 +235,14 @@ pub(in crate::inspect_system) fn render_object(
         });
         crate::inspect::push_collapsed_lines(out, table_lines);
         for interface in &observation.interfaces {
-            let name = interface
-                .name_lossy
-                .as_deref()
-                .unwrap_or(match interface.name_class {
-                    "null" => "(null)",
-                    "unreadable" => "(unreadable)",
-                    _ => "(unknown)",
-                });
-            let name = name.escape_default();
-            let target = interface
+            let table = interface
                 .table
                 .and_then(|index| observation.tables.get(index))
-                .map_or("-".to_string(), |table| {
-                    format!("{}.{}", table.version.0, table.version.1)
-                });
+                .map(|table| table.version);
             let _ = writeln!(
                 out,
-                "    interface  [{}] \"{name}\"  flags {:#x}  -> table {target}",
-                interface.index, interface.flags
+                "    {}",
+                crate::inspect::interface_line(interface, table)
             );
         }
     }

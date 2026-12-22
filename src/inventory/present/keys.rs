@@ -3,6 +3,7 @@
 //! split-from: src/inventory/present.rs
 
 use super::*;
+use crate::semantics_key_use::PQC_SETS;
 
 /// One operation category's terminal counts across the proved and
 /// unknown buckets: completed, failed and active with the category's
@@ -16,31 +17,12 @@ pub(crate) struct KeyOpTally {
 }
 
 /// F16 (7.05 PQC): the concise display name for a PQC
-/// `metadata_at_use` label, or `None` for every non-PQC label. The
-/// single display authority behind the snapshot's PQC spotlight; the
-/// contract test pins coverage against all eighteen labels.
+/// `metadata_at_use` label, or `None` for every non-PQC label.
 pub(crate) fn pqc_display_label(metadata_at_use: &str) -> Option<&'static str> {
-    match metadata_at_use {
-        "ml_dsa_44" => Some("ML-DSA-44"),
-        "ml_dsa_65" => Some("ML-DSA-65"),
-        "ml_dsa_87" => Some("ML-DSA-87"),
-        "ml_kem_512" => Some("ML-KEM-512"),
-        "ml_kem_768" => Some("ML-KEM-768"),
-        "ml_kem_1024" => Some("ML-KEM-1024"),
-        "slh_dsa_sha2_128s" => Some("SLH-DSA-SHA2-128S"),
-        "slh_dsa_shake_128s" => Some("SLH-DSA-SHAKE-128S"),
-        "slh_dsa_sha2_128f" => Some("SLH-DSA-SHA2-128F"),
-        "slh_dsa_shake_128f" => Some("SLH-DSA-SHAKE-128F"),
-        "slh_dsa_sha2_192s" => Some("SLH-DSA-SHA2-192S"),
-        "slh_dsa_shake_192s" => Some("SLH-DSA-SHAKE-192S"),
-        "slh_dsa_sha2_192f" => Some("SLH-DSA-SHA2-192F"),
-        "slh_dsa_shake_192f" => Some("SLH-DSA-SHAKE-192F"),
-        "slh_dsa_sha2_256s" => Some("SLH-DSA-SHA2-256S"),
-        "slh_dsa_shake_256s" => Some("SLH-DSA-SHAKE-256S"),
-        "slh_dsa_sha2_256f" => Some("SLH-DSA-SHA2-256F"),
-        "slh_dsa_shake_256f" => Some("SLH-DSA-SHAKE-256F"),
-        _ => None,
-    }
+    PQC_SETS
+        .iter()
+        .find(|(_, label, _)| *label == metadata_at_use)
+        .map(|(_, _, display)| *display)
 }
 
 /// F16 (7.05 PQC): the v5 vocabulary rank of a PQC
@@ -48,27 +30,10 @@ pub(crate) fn pqc_display_label(metadata_at_use: &str) -> Option<&'static str> {
 /// `None` for every non-PQC label. The spotlight's sort authority;
 /// the rank test pins this order against `METADATA_LABELS_V5`.
 pub(super) fn pqc_label_rank(metadata_at_use: &str) -> Option<u8> {
-    match metadata_at_use {
-        "ml_dsa_44" => Some(0),
-        "ml_dsa_65" => Some(1),
-        "ml_dsa_87" => Some(2),
-        "ml_kem_512" => Some(3),
-        "ml_kem_768" => Some(4),
-        "ml_kem_1024" => Some(5),
-        "slh_dsa_sha2_128s" => Some(6),
-        "slh_dsa_shake_128s" => Some(7),
-        "slh_dsa_sha2_128f" => Some(8),
-        "slh_dsa_shake_128f" => Some(9),
-        "slh_dsa_sha2_192s" => Some(10),
-        "slh_dsa_shake_192s" => Some(11),
-        "slh_dsa_sha2_192f" => Some(12),
-        "slh_dsa_shake_192f" => Some(13),
-        "slh_dsa_sha2_256s" => Some(14),
-        "slh_dsa_shake_256s" => Some(15),
-        "slh_dsa_sha2_256f" => Some(16),
-        "slh_dsa_shake_256f" => Some(17),
-        _ => None,
-    }
+    PQC_SETS
+        .iter()
+        .position(|(_, label, _)| *label == metadata_at_use)
+        .and_then(|rank| u8::try_from(rank).ok())
 }
 
 /// F16 (7.05 PQC): one proved (label, category) aggregate for the

@@ -3,6 +3,7 @@
 //! split-from: src/inventory/cbom/render.rs
 
 use super::*;
+use crate::keymeta::{KeyFamily, family_value};
 
 /// Presentation names from the object-observations contract; unknown
 /// codes stay numeric, never guessed.
@@ -18,22 +19,24 @@ pub(super) fn class_name(code: u64) -> &'static str {
 }
 
 pub(super) fn key_type_name(code: u64) -> &'static str {
-    match code {
-        0 => "rsa",
-        1 => "dsa",
-        2 => "dh",
-        3 => "ec",
-        4 => "x9_42_dh",
-        16 => "generic_secret",
-        31 => "aes",
-        64 => "ec_edwards",
-        65 => "ec_montgomery",
-        66 => "hkdf",
-        73 => "ml_kem",
-        74 => "ml_dsa",
-        75 => "slh_dsa",
-        _ => "unknown",
-    }
+    let family = match code {
+        0 => KeyFamily::Rsa,
+        1 => KeyFamily::Dsa,
+        2 => KeyFamily::Dh,
+        3 => KeyFamily::Ec,
+        16 => KeyFamily::GenericSecret,
+        31 => KeyFamily::Aes,
+        66 => KeyFamily::Hkdf,
+        73 => KeyFamily::MlKem,
+        74 => KeyFamily::MlDsa,
+        75 => KeyFamily::SlhDsa,
+        // Key types with no mechanism family of their own.
+        4 => return "x9_42_dh",
+        64 => return "ec_edwards",
+        65 => return "ec_montgomery",
+        _ => return "unknown",
+    };
+    family_value(family)
 }
 
 pub(super) fn render_dependencies(projection: &Projection) -> Vec<Value> {

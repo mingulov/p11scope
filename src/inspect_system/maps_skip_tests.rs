@@ -525,6 +525,36 @@ fn system_collection_publishes_collection_phases() {
     );
 }
 
+/// Shard completions a sweep of this host publishes now. The number steps with
+/// the host's process count, so a test that compares two sweeps asks again
+/// after them: a step in between compares two different hosts.
+fn shard_completions_now() -> usize {
+    use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
+    use crate::discovery::sweep_shards;
+    let mut budget = CaptureWorkBudget::default();
+    budget.set_deadline(Some(1));
+    let swept = collect_members_identity(
+        &[],
+        &HookRegistry::builtin(),
+        Some(1),
+        &mut StageTimings::new(),
+        false,
+        budget,
+        false,
+        &crate::discovery::scan_pass::MemberTiers::default(),
+        &ScanPriors::empty(),
+        &mut crate::discovery::handle_table::HandleTable::new(1000),
+        false,
+    )
+    .0
+    .enumerated
+    .len();
+    match sweep_shards::shard_count(swept, sweep_shards::shard_threads()) {
+        0 | 1 => 0,
+        shards => shards,
+    }
+}
+
 /// Row "phase boundaries": the same read-refused run through the
 /// full collect pipeline publishes members + shard completions +
 /// one heartbeat per phase boundary crossed (after bind, after
@@ -605,6 +635,9 @@ fn system_collection_without_reads_publishes_boundaries() {
         !catalog.processes.is_empty(),
         "the run must inventory a member even with reads refused"
     );
+    if shard_completions_now() != completions {
+        return system_collection_without_reads_publishes_boundaries();
+    }
     assert_eq!(
         progress.get(),
         (probe.members.len() + completions + 2) as u64,
@@ -702,6 +735,9 @@ fn identity_system_collection_without_reads_publishes_boundaries() {
         !catalog.processes.is_empty(),
         "the run must inventory a member even with reads refused"
     );
+    if shard_completions_now() != completions {
+        return identity_system_collection_without_reads_publishes_boundaries();
+    }
     assert_eq!(
         progress.get(),
         (probe.members.len() + completions + 3) as u64,

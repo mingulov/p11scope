@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# run-flake-quarantine.sh — serial, isolated re-runs of the seven ledgered
+# run-flake-quarantine.sh — serial, isolated re-runs of the six ledgered
 # flakes (docs/notes/known-flakes.md, mapping in
 # docs/notes/test-quarantine.md). Triage evidence only: a green quarantine
 # run never greens the workflow (CI runs it failure-gated), and no test is
@@ -127,7 +127,6 @@ run_lib() {
     report "$1" "$status"
 }
 
-run_artifact "lane13_evidence_finalizes_only_after_owned_cleanup"
 run_artifact "metadata_canary_matrix"
 run_artifact "stopped_canary_capture_lifecycle"
 run_artifact "native_helper_suite_recorded_launcher_requires_authenticated_generations_and_bounded_cleanup"

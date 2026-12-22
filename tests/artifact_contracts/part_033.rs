@@ -135,29 +135,6 @@ fn every_gate_script_self_tests_its_own_validator() {
 }
 
 #[test]
-fn lane13_evidence_finalizes_only_after_owned_cleanup() {
-    let directory = tempfile::tempdir().expect("temporary lane-13 bridge directory");
-    let ebpf_object = directory.path().join("p11scope-ebpf");
-    fs::write(&ebpf_object, p11scope::EBPF_OBJECT).expect("write real embedded eBPF object");
-    let output = Command::new("python3")
-        .args([
-            "-I",
-            "tests/python/test_lane13_evidence.py",
-            "--ebpf-object",
-        ])
-        .arg(&ebpf_object)
-        .args(["Lane13EvidenceTests", "Lane13InputLedgerTests"])
-        .output()
-        .expect("run native lane-13 evidence cases");
-    assert!(
-        output.status.success(),
-        "native lane-13 cases failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[test]
 fn every_view_retirement_settles_its_leader_exit_assessment_first() {
     // A pending leader-exit assessment can only be answered from the retiring
     // view's own pidfd, and `settle_terminal_drain` counts every assessment

@@ -14,7 +14,6 @@
     "image_identity_native_core_fixture_is_independent": 364.2,
     "immutable_policy_maps": 0.5,
     "lane02_driver_binds_prepared_dependencies_after_cleanup": 340.6,
-    "lane13_evidence_finalizes_only_after_owned_cleanup": 227.2,
     "lane13_port_forward_snapshot_requires_authenticated_identity": 0.7,
     "lane13_preflight_and_release_reject_tool_error_redirect_and_cap_before_apply": 4.1,
     "lane14_container_ownership_follows_creation_not_names": 64.7,

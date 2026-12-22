@@ -888,11 +888,10 @@ class ResidualGates(unittest.TestCase):
         )
 
     def test_flake_quarantine_mapping_exists(self):
-        """F-29: the 7 documented flakes have a quarantine mapping."""
+        """F-29: the 6 documented flakes have a quarantine mapping."""
         self.assertTrue(QUARANTINE.is_file(), f"{QUARANTINE} missing")
         text = QUARANTINE.read_text(encoding="utf-8")
         for name in (
-            "lane13_evidence_finalizes_only_after_owned_cleanup",
             "metadata_canary_matrix",
             "stopped_canary_capture_lifecycle",
             "native_helper_suite_recorded_launcher_requires_authenticated_generations_and_bounded_cleanup",
@@ -953,7 +952,6 @@ class ResidualGates(unittest.TestCase):
 
 
 QUARANTINE_CASES = (
-    ("artifact", "lane13_evidence_finalizes_only_after_owned_cleanup"),
     ("artifact", "metadata_canary_matrix"),
     ("artifact", "stopped_canary_capture_lifecycle"),
     ("artifact", "native_helper_suite_recorded_launcher_requires_authenticated_generations_and_bounded_cleanup"),
@@ -1065,39 +1063,39 @@ class QuarantineRunnerTests(unittest.TestCase):
             self.assertFalse((root / "active-test").exists())
             return result, events, release, str(target)
 
-    def assert_seven_serial_runs(self, events):
-        self.assertEqual([event["event"] for event in events], ["compile"] + ["start", "finish"] * 7)
+    def assert_all_serial_runs(self, events):
+        self.assertEqual([event["event"] for event in events], ["compile"] + ["start", "finish"] * len(QUARANTINE_CASES))
         for event, (role, selector) in zip(events[1::2], QUARANTINE_CASES):
             self.assertEqual((event["role"], event["argv"]),
                              (role, [selector, "--exact", "--nocapture", "--test-threads=1"]))
         self.assertEqual(events[1::2], [{**event, "event": "start"} for event in events[2::2]])
 
-    def test_one_compile_runs_seven_exact_serial_cases(self):
+    def test_one_compile_runs_six_exact_serial_cases(self):
         result, events, release, _target = self.run_case()
         self.assertEqual(result.returncode, 0, result.stdout[-1000:] + result.stderr[-1000:])
-        self.assert_seven_serial_runs(events)
+        self.assert_all_serial_runs(events)
         self.assertEqual(events[0]["argv"], ["+" + release, "test", "--locked", "--offline", "--lib",
                                              "--test", "artifact_contracts", "--no-run", "--message-format=json"])
         self.assertEqual(events[0]["target"], "target/quarantine")
-        self.assertIn("quarantine: 7 passed, 0 failed in isolation", result.stdout)
+        self.assertIn("quarantine: 6 passed, 0 failed in isolation", result.stdout)
 
     def test_custom_target_directory_is_preserved(self):
         result, events, _release, target = self.run_case(custom_target=True)
         self.assertEqual(result.returncode, 0, result.stdout[-1000:] + result.stderr[-1000:])
-        self.assert_seven_serial_runs(events)
+        self.assert_all_serial_runs(events)
         self.assertEqual(events[0]["target"], target)
 
     def test_failed_case_does_not_skip_later_cases(self):
         result, events, _release, _target = self.run_case("failed-case")
         self.assertNotEqual(result.returncode, 0)
-        self.assert_seven_serial_runs(events)
-        self.assertIn("quarantine: 6 passed, 1 failed in isolation", result.stdout)
+        self.assert_all_serial_runs(events)
+        self.assertIn("quarantine: 5 passed, 1 failed in isolation", result.stdout)
 
     def test_zero_match_does_not_skip_later_cases(self):
         result, events, _release, _target = self.run_case("zero-match")
         self.assertNotEqual(result.returncode, 0)
-        self.assert_seven_serial_runs(events)
-        self.assertIn("quarantine: 6 passed, 1 failed in isolation", result.stdout)
+        self.assert_all_serial_runs(events)
+        self.assertIn("quarantine: 5 passed, 1 failed in isolation", result.stdout)
 
     def test_build_failure_prevents_execution(self):
         result, events, _release, _target = self.run_case("build-failure")

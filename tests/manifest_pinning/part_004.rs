@@ -761,7 +761,7 @@ fn an_unlisted_retained_memfd_never_uses_inode_only_identity() {
 #[test]
 fn an_object_over_the_byte_budget_is_skipped_with_the_named_gap() {
     // The per-operation allowance also bounds every mount-table read
-    // (read_mountinfo_with caps a table at min(per_object_bytes,
+    // (a one-read table caps at min(per_object_bytes,
     // MAX_MOUNTINFO_BYTES)), and pinning reads the child's mountinfo
     // before it can hash the object. A ~16 KB `hold` made the allowance
     // below smaller than a busy host's mount table, so the case failed on
@@ -772,12 +772,7 @@ fn an_object_over_the_byte_budget_is_skipped_with_the_named_gap() {
     // loaded. v0.8.0: the hash reads to the window allowance, then degrades
     // through the I/O ceiling's named gap (never a size refusal, and the
     // partial digest is never trusted).
-    const MOUNT_TABLE_CEILING: u64 = 64 * 1024 * 1024;
-    assert!(
-        split_sources::read("src/discovery/scan.rs")
-            .contains("const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;"),
-        "MOUNT_TABLE_CEILING must track scan.rs MAX_MOUNTINFO_BYTES"
-    );
+    const MOUNT_TABLE_CEILING: u64 = scopekit_procfs::mountinfo::MAX_MOUNTINFO_BYTES;
     let child = ScannedChild::new("byte-budget-child", Some(MOUNT_TABLE_CEILING + 2));
     let modules = child.scan();
     let exe = &child.exe;

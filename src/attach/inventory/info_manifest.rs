@@ -5,6 +5,7 @@
 //! `INFO` ring, the `INFO_KIND` publication and the `INFO_EVIDENCE`
 //! cells. The P0 manifest keeps the pre-info set.
 
+#[cfg(not(feature = "stub-object-attributes"))]
 use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 #[cfg(not(feature = "stub-object-attributes"))]
 use std::num::NonZeroU32;

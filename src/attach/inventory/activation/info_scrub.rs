@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/attach/inventory/activation.rs
 
+#[cfg(not(feature = "stub-object-attributes"))]
 use super::*;
 
 /// Rows cleared per INFO_START scrub step (spec §17.4): each

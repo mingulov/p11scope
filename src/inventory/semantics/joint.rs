@@ -397,6 +397,7 @@ pub(crate) trait JointNativeIo {
         capture: &SemanticCapture,
         attached: &AttachedSemanticSet,
         binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal>;
 
     fn fault_epoch(&self) -> Result<u64, FaultReadError>;
@@ -409,8 +410,9 @@ impl JointNativeIo for Session {
         capture: &SemanticCapture,
         attached: &AttachedSemanticSet,
         binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
-        witness.fresh_evidence(self, capture, attached, binding)
+        witness.fresh_evidence(self, capture, attached, binding, cut)
     }
 
     fn fault_epoch(&self) -> Result<u64, FaultReadError> {
@@ -454,6 +456,7 @@ impl<N: JointNativeIo, W: ReadyBirthLookup + ?Sized> JointBirthEvidenceSource
         &mut self,
         target: &JointFeedTarget,
         binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         if target.caller() != binding.caller() || binding.domain() != self.capture.router().domain()
         {
@@ -469,7 +472,7 @@ impl<N: JointNativeIo, W: ReadyBirthLookup + ?Sized> JointBirthEvidenceSource
             .native
             .try_borrow_mut()
             .map_err(|_| BirthObservationRefusal::SessionBorrowed)?;
-        native.recheck_birth(witness, self.capture, self.attached, binding)
+        native.recheck_birth(witness, self.capture, self.attached, binding, cut)
     }
 }
 

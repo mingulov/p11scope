@@ -323,6 +323,18 @@ pub(crate) struct RetainedBirthWitness {
     pub(super) admission: crate::attach::BirthAdmissionBinding,
     pub(super) original: CollectedCallOrigin,
     pub(super) receipt: BootstrapReceipt,
+    /// The last complete live read, for seals after the process ends.
+    pub(super) last_live: std::cell::Cell<LastLiveBirth>,
+}
+
+/// A birth proof read while the process lived, and how far it reaches.
+/// Records up to `through` had left the ring before the read, so the
+/// process made those calls before it. What the process did afterwards
+/// cannot change them, and is not covered.
+#[derive(Clone, Copy)]
+pub(super) struct LastLiveBirth {
+    pub(super) evidence: crate::semantics_objects::journal::SessionBirthEvidence,
+    pub(super) through: crate::semantics_objects::journal::ConsumptionOrdinal,
 }
 
 impl RetainedBirthWitness {
@@ -420,7 +432,84 @@ impl RetainedBirthWitness {
         }
     }
 
+    /// Birth evidence for one seal: read live, or, once the original
+    /// process has provably ended, the last live read if it reaches `cut`.
     pub(crate) fn fresh_evidence(
+        &self,
+        session: &mut Session,
+        capture: &SemanticCapture,
+        attachment: &crate::attach::AttachedSemanticSet,
+        binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
+    ) -> Result<
+        crate::semantics_objects::journal::SessionBirthEvidence,
+        crate::attach::BirthObservationRefusal,
+    > {
+        let live = self.live_evidence(session, capture, attachment, binding);
+        let control = {
+            let maps = session.instance_maps();
+            crate::attach::BirthRowReader::read_admission_control(
+                &mut crate::attach::LiveBirthRows::over(&maps, binding),
+            )
+        };
+        self.settle_take(
+            live,
+            &mut SessionIo {
+                session,
+                targets: &[],
+            },
+            control,
+            capture,
+            cut,
+        )
+    }
+
+    /// Keep a live read's result, or answer for an ended process from the
+    /// last one. Only the reads the ended process can no longer give are
+    /// replaced: the scope, standing, health, attachment and admission
+    /// checks run against the present here as for a live process.
+    pub(super) fn settle_take(
+        &self,
+        live: Result<
+            crate::semantics_objects::journal::SessionBirthEvidence,
+            crate::attach::BirthObservationRefusal,
+        >,
+        io: &mut impl CaptureIo,
+        control: Result<
+            p11scope_ebpf_common::JournalAdmissionControl,
+            crate::attach::BirthRowError,
+        >,
+        capture: &SemanticCapture,
+        cut: crate::semantics_objects::journal::SealCut,
+    ) -> Result<
+        crate::semantics_objects::journal::SessionBirthEvidence,
+        crate::attach::BirthObservationRefusal,
+    > {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        match live {
+            Ok(evidence) => {
+                self.last_live.set(LastLiveBirth {
+                    evidence,
+                    through: cut.consumed,
+                });
+                Ok(evidence)
+            }
+            Err(Refusal::CustodyLost)
+                if self.last_live.get().through >= cut.frontier
+                    && self.candidate.receipt.pin.pidfd().is_ok()
+                    && self.candidate.receipt.pin.original_exited() == Ok(true) =>
+            {
+                capture.check_birth_standing(io, &self.candidate, true)?;
+                if control.map_err(|_| Refusal::RowUnreadable)?.failed != 0 {
+                    return Err(Refusal::LatchTripped);
+                }
+                Ok(self.last_live.get().evidence)
+            }
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    fn live_evidence(
         &self,
         session: &mut Session,
         capture: &SemanticCapture,
@@ -522,12 +611,18 @@ pub(crate) struct RetainedBirthSource<'a> {
 impl crate::semantics_objects::journal::BirthEvidenceSource for RetainedBirthSource<'_> {
     fn take_birth_evidence(
         &mut self,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         crate::attach::BirthObservationRefusal,
     > {
-        self.witness
-            .fresh_evidence(self.session, self.capture, self.attachment, self.binding)
+        self.witness.fresh_evidence(
+            self.session,
+            self.capture,
+            self.attachment,
+            self.binding,
+            cut,
+        )
     }
 }
 

@@ -826,6 +826,7 @@ fn object_journal_failed_birth_take_refuses_without_void() {
     impl BirthEvidenceSource for FailingBirthSource {
         fn take_birth_evidence(
             &mut self,
+ _cut: crate::semantics_objects::journal::SealCut,
         ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal> {
             Err(crate::attach::BirthObservationRefusal::CustodyLost)
         }

@@ -167,6 +167,7 @@ impl ScriptedBirthSource {
 impl BirthEvidenceSource for ScriptedBirthSource {
     fn take_birth_evidence(
         &mut self,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal> {
         Ok(self
             .0

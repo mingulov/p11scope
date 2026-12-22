@@ -192,6 +192,26 @@ impl std::fmt::Debug for H3VoidAcknowledgement {
     }
 }
 
+/// Where one seal stands in the consumed stream when it asks for birth
+/// evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SealCut {
+    /// The seal answers for records up to here.
+    pub(crate) frontier: ConsumptionOrdinal,
+    /// Every record up to here left the ring before this take.
+    pub(crate) consumed: ConsumptionOrdinal,
+}
+
+#[cfg(test)]
+impl SealCut {
+    pub(crate) fn scripted(frontier: u64, consumed: u64) -> Self {
+        Self {
+            frontier: ConsumptionOrdinal(frontier),
+            consumed: ConsumptionOrdinal(consumed),
+        }
+    }
+}
+
 /// Production birth-evidence source: the seal pulls one fresh
 /// observation per seal through this, never receiving a reusable
 /// evidence value. Each take re-runs the birth observation against
@@ -202,5 +222,6 @@ impl std::fmt::Debug for H3VoidAcknowledgement {
 pub(crate) trait BirthEvidenceSource {
     fn take_birth_evidence(
         &mut self,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal>;
 }

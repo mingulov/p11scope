@@ -659,7 +659,7 @@ fn production_consume_birth_validates_before_row_reads() {
             "validate_birth_candidate(",
         ),
         (
-            "pub(crate) fn fresh_evidence(",
+            "    fn live_evidence(",
             "fn fresh_evidence_with(",
             "revalidate_for_take(",
         ),

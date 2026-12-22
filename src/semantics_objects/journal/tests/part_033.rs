@@ -405,6 +405,7 @@ fn seal_failed_take_reports_its_refusal() {
     impl BirthEvidenceSource for FailingBirthSource {
         fn take_birth_evidence(
             &mut self,
+ _cut: crate::semantics_objects::journal::SealCut,
         ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal> {
             Err(self.0)
         }

@@ -302,8 +302,9 @@ fn finish_reserved_birth_frame(
             &mut self,
             target: &JointFeedTarget,
             binding: &SemanticCallerBinding,
+ cut: crate::semantics_objects::journal::SealCut,
         ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
-            self.0.take_for(target, binding)
+            self.0.take_for(target, binding, cut)
         }
     }
     struct Fault<'a>(&'a dyn crate::semantics_objects::journal::FaultEpoch);

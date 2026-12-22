@@ -643,6 +643,7 @@ impl<R: BirthRowReader> crate::semantics_objects::journal::BirthEvidenceSource
 {
     fn take_birth_evidence(
         &mut self,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> std::result::Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         BirthObservationRefusal,
@@ -703,6 +704,7 @@ impl<R: BirthRowReader> crate::semantics_objects::journal::BirthEvidenceSource
 {
     fn take_birth_evidence(
         &mut self,
+        _cut: crate::semantics_objects::journal::SealCut,
     ) -> std::result::Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         BirthObservationRefusal,

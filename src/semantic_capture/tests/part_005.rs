@@ -883,3 +883,95 @@ fn joint_take_refresh_shed_breaks_tick_quiet() {
         "control: an empty report stays quiet"
     );
 }
+
+/// The witness and its capture over a child's pin, with the last live
+/// read reaching record 10.
+fn witness_over_child() -> (
+    JointBirthHarness,
+    RetainedBirthWitness,
+    crate::semantics_objects::journal::SessionBirthEvidence,
+    std::process::Child,
+) {
+    let (mut harness, mut witness, mut rows) = birth_sealed_witness();
+    let evidence = witness
+        .fresh_evidence_with(
+            &mut harness.io,
+            &mut rows,
+            &harness.capture,
+            harness.fixture.attachment(),
+            harness.fixture.binding(),
+        )
+        .expect("the live process proves the birth");
+    witness.last_live.set(LastLiveBirth {
+        evidence,
+        through: crate::semantics_objects::journal::SealCut::scripted(0, 10).consumed,
+    });
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn sleep");
+    let pin = Arc::new(PidPin::open(child.id()).expect("pin the child"));
+    witness.candidate.receipt.pin = pin.clone();
+    harness
+        .capture
+        .bindings
+        .get_mut(&witness.candidate.receipt.image.task_cookie)
+        .expect("the witness is bound")
+        .pin = pin;
+    (harness, witness, evidence, child)
+}
+
+/// After the process ended, its last live proof answers for the records
+/// it covers and for none after them.
+#[test]
+fn joint_take_after_exit_answers_only_up_to_the_last_live_read() {
+    use crate::attach::BirthObservationRefusal as Refusal;
+    let (mut harness, witness, evidence, mut child) = witness_over_child();
+    let healthy = p11scope_ebpf_common::JournalAdmissionControl::default();
+    let mut settle = |frontier| {
+        witness.settle_take(
+            Err(Refusal::CustodyLost),
+            &mut harness.io,
+            Ok(healthy),
+            &harness.capture,
+            crate::semantics_objects::journal::SealCut::scripted(frontier, 20),
+        )
+    };
+    // Alive: a lost custody stays lost, whatever was read before.
+    assert_eq!(settle(10), Err(Refusal::CustodyLost));
+    child.kill().expect("kill sleep");
+    child.wait().expect("reap sleep");
+    assert_eq!(settle(10), Ok(evidence));
+    assert_eq!(settle(11), Err(Refusal::CustodyLost));
+}
+
+/// The process's end replaces only the reads it can no longer give: a
+/// tripped latch, moved health or any other refusal still refuses.
+#[test]
+fn joint_take_after_exit_keeps_every_other_refusal() {
+    use crate::attach::BirthObservationRefusal as Refusal;
+    let (mut harness, witness, _, mut child) = witness_over_child();
+    child.kill().expect("kill sleep");
+    child.wait().expect("reap sleep");
+    let healthy = p11scope_ebpf_common::JournalAdmissionControl::default();
+    let tripped = p11scope_ebpf_common::JournalAdmissionControl {
+        failed: 1,
+        ..healthy
+    };
+    let cut = crate::semantics_objects::journal::SealCut::scripted(10, 20);
+    let settle = |harness: &mut JointBirthHarness, live, control| {
+        witness.settle_take(Err(live), &mut harness.io, Ok(control), &harness.capture, cut)
+    };
+    assert_eq!(
+        settle(&mut harness, Refusal::CustodyLost, tripped),
+        Err(Refusal::LatchTripped)
+    );
+    for other in [Refusal::EpochDrift, Refusal::WitnessStale] {
+        assert_eq!(settle(&mut harness, other, healthy), Err(other));
+    }
+    harness.capture.stopped = true;
+    assert_eq!(
+        settle(&mut harness, Refusal::CustodyLost, healthy),
+        Err(Refusal::Stopped)
+    );
+}

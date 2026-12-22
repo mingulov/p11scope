@@ -501,6 +501,7 @@ impl JointBirthEvidenceSource for NoFrameBirths {
         &mut self,
         _: &JointFeedTarget,
         _: &SemanticCallerBinding,
+ _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         panic!("collection-wide loss must fan out before any fresh per-domain birth");
     }

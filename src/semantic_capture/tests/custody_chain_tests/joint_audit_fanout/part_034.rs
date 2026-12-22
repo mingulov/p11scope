@@ -278,6 +278,7 @@ impl crate::semantics_objects::journal::joint_audit::JointBirthEvidenceSource
         &mut self,
         _: &crate::discovery::caller_registry::instance_input::JointFeedTarget,
         _: &SemanticCallerBinding,
+ _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         crate::attach::BirthObservationRefusal,

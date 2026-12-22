@@ -156,6 +156,7 @@ fn seal_bootstrap_take_failure_counts_its_refusal() {
     impl BirthEvidenceSource for FailingBirthSource {
         fn take_birth_evidence(
             &mut self,
+ _cut: crate::semantics_objects::journal::SealCut,
         ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal> {
             Err(self.0)
         }

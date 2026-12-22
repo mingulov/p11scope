@@ -285,6 +285,7 @@ impl JointBirthHarness {
         impl<R: crate::attach::BirthRowReader> BirthEvidenceSource for Fresh<'_, R> {
             fn take_birth_evidence(
                 &mut self,
+ _cut: crate::semantics_objects::journal::SealCut,
             ) -> Result<
                 crate::semantics_objects::journal::SessionBirthEvidence,
                 crate::attach::BirthObservationRefusal,

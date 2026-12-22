@@ -164,11 +164,12 @@ impl JointBirthEvidenceSource for BorrowedBirths<'_> {
         &mut self,
         target: &crate::discovery::caller_registry::instance_input::JointFeedTarget,
         binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         crate::attach::BirthObservationRefusal,
     > {
-        self.0.take_for(target, binding)
+        self.0.take_for(target, binding, cut)
     }
 }
 

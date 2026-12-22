@@ -24,7 +24,7 @@ fn object_journal_session_exec_birth_recheck_withdraws_after_latch_or_cap() {
         scene.fixture.attachment(),
         &admitted,
     );
-    first.take_birth_evidence().expect("below-cap birth takes");
+    first.take_birth_evidence(SealCut::scripted(0, 0)).expect("below-cap birth takes");
     // The latch trips natively after the take (an admit/exec
     // mismatch); the same process re-taken refuses.
     let (_, latched, latched_wins) = publisher.publish(&["0", "1", "0", "1"]);
@@ -40,7 +40,7 @@ fn object_journal_session_exec_birth_recheck_withdraws_after_latch_or_cap() {
         &admitted,
     );
     assert_eq!(
-        retake.take_birth_evidence(),
+        retake.take_birth_evidence(SealCut::scripted(0, 0)),
         Err(BirthObservationRefusal::LatchTripped)
     );
     // Spending the cap natively after the take refuses the same way.
@@ -55,7 +55,7 @@ fn object_journal_session_exec_birth_recheck_withdraws_after_latch_or_cap() {
         &admitted,
     );
     assert_eq!(
-        capped.take_birth_evidence(),
+        capped.take_birth_evidence(SealCut::scripted(0, 0)),
         Err(BirthObservationRefusal::SpentExhausted)
     );
 }
@@ -524,11 +524,11 @@ fn object_journal_session_stale_negative_discards_on_gap_take() {
         &admitted,
     );
     assert_eq!(
-        source.take_birth_evidence(),
+        source.take_birth_evidence(SealCut::scripted(0, 0)),
         Err(BirthObservationRefusal::NegativeFenceMismatch)
     );
     assert_eq!(
-        source.take_birth_evidence(),
+        source.take_birth_evidence(SealCut::scripted(0, 0)),
         Err(BirthObservationRefusal::AppearanceRejected),
         "the refused take consumed the single-shot pair"
     );
@@ -552,7 +552,7 @@ fn object_journal_session_stale_negative_discards_on_gap_take() {
         &admitted,
     );
     fresh
-        .take_birth_evidence()
+        .take_birth_evidence(SealCut::scripted(0, 0))
         .expect("a current consistent pair takes");
 }
 

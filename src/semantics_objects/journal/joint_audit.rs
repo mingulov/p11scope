@@ -194,6 +194,7 @@ pub(crate) trait JointBirthEvidenceSource {
         &mut self,
         target: &JointFeedTarget,
         binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal>;
 }
 

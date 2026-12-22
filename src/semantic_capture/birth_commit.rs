@@ -209,30 +209,16 @@ impl SemanticCapture {
         Ok(())
     }
 
-    /// Read-only birth checks never run H0's mutating audit or consume pending
-    /// originals. The next actual H0 tick publishes every negative/resolution.
-    ///
-    /// Returns whether the take tolerated same-instance drift: a
-    /// retained receipt whose instance still names the current
-    /// partition validates the live re-read against current truth
-    /// instead of failing the stale receipt forever. Registration
-    /// (`retained == false`) keeps demanding the newest exact
-    /// observation. Every current-truth check stays strict under
-    /// tolerance: capture, custody, attachment, health, fence and
-    /// the live re-read must all agree with now.
-    ///
-    /// Router standing cannot move mid-validate: this takes only
-    /// `&self`, the router holds no interior mutability, and the
-    /// I/O leaf reaches no router state, so one standing check
-    /// decides. Live moves between takes are caught by the
-    /// before/after re-validation pair around the native read,
-    /// not here.
-    pub(super) fn validate_birth_candidate(
+    /// Everything the capture can say about the candidate without asking
+    /// its process: identity, health, custody of the pin, standing of the
+    /// observation and the attachment. Returns whether the observation
+    /// moved on within the same instance, and its current epochs.
+    pub(super) fn check_birth_standing(
         &self,
         io: &mut impl CaptureIo,
         candidate: &H0BirthCandidate,
         retained: bool,
-    ) -> Result<bool, crate::attach::BirthObservationRefusal> {
+    ) -> Result<(bool, CompleteEpochs), crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
         use crate::discovery::instances::BirthPartitionStanding;
         if candidate.capture != self.identity {
@@ -279,6 +265,36 @@ impl SemanticCapture {
         {
             return Err(Refusal::AttachmentMismatch);
         }
+        Ok((tolerated, effective))
+    }
+
+    /// Read-only birth checks never run H0's mutating audit or consume pending
+    /// originals. The next actual H0 tick publishes every negative/resolution.
+    ///
+    /// Returns whether the take tolerated same-instance drift: a
+    /// retained receipt whose instance still names the current
+    /// partition validates the live re-read against current truth
+    /// instead of failing the stale receipt forever. Registration
+    /// (`retained == false`) keeps demanding the newest exact
+    /// observation. Every current-truth check stays strict under
+    /// tolerance: capture, custody, attachment, health, fence and
+    /// the live re-read must all agree with now.
+    ///
+    /// Router standing cannot move mid-validate: this takes only
+    /// `&self`, the router holds no interior mutability, and the
+    /// I/O leaf reaches no router state, so one standing check
+    /// decides. Live moves between takes are caught by the
+    /// before/after re-validation pair around the native read,
+    /// not here.
+    pub(super) fn validate_birth_candidate(
+        &self,
+        io: &mut impl CaptureIo,
+        candidate: &H0BirthCandidate,
+        retained: bool,
+    ) -> Result<bool, crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        let receipt = &candidate.receipt;
+        let (tolerated, effective) = self.check_birth_standing(io, candidate, retained)?;
         let deadline = io
             .now()
             .checked_add(self.limits.scan_slice)
@@ -506,6 +522,10 @@ impl SemanticCapture {
             Err(_) => return Err(Refusal::AbsenceHistory),
         };
         Ok(RetainedBirthWitness {
+            last_live: std::cell::Cell::new(LastLiveBirth {
+                evidence,
+                through: adapter.consumed_frontier(),
+            }),
             candidate,
             admission,
             original: admitted

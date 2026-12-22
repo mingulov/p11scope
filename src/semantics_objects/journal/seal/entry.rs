@@ -285,7 +285,11 @@ impl JournalAdapter {
         // Pull one fresh birth observation: the seal never receives a
         // reusable evidence value. A failed take refuses (the next tick
         // takes again), exactly like moved native evidence.
-        let fresh = match births.take_birth_evidence() {
+        let cut = SealCut {
+            frontier: ConsumptionOrdinal(frontier),
+            consumed: self.consumed_frontier(),
+        };
+        let fresh = match births.take_birth_evidence(cut) {
             Ok(fresh) => fresh,
             Err(refusal) => {
                 // Diagnostic-only (bootstrap arms): count which refusal

@@ -407,8 +407,9 @@ pub(super) struct SelectedBirth<'a, B> {
 impl<B: JointBirthEvidenceSource> BirthEvidenceSource for SelectedBirth<'_, B> {
     fn take_birth_evidence(
         &mut self,
+        cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal> {
-        self.source.take_for(self.target, self.binding)
+        self.source.take_for(self.target, self.binding, cut)
     }
 }
 

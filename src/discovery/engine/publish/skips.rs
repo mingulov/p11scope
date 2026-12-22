@@ -142,6 +142,8 @@ impl PublishState {
             &self.counters.object_skips,
             &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
         );
+        // A plan that is never committed has gaps of its own.
+        report_new_gaps(&mut self.capture_facts.told_gaps, &plan.skipped);
     }
 
     /// Files the first rebuild's skips into its plan: its counters are not

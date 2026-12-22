@@ -730,6 +730,32 @@ fn index_skips_final_component_symlinks() {
     assert_eq!(resolver.index_len(), 1);
 }
 
+/// A tree that did not change is not walked again, however old the index.
+#[test]
+fn index_keeps_an_unchanged_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tool"), b"tool").unwrap();
+    let settle = |age| {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        std::fs::File::open(dir.path())
+            .and_then(|file| file.set_modified(old))
+            .unwrap();
+    };
+    settle(3_600);
+    let mut resolver = ExeResolver::new();
+    resolver.set_index_dirs(vec![dir.path().to_path_buf(), dir.path().join("absent")]);
+    resolver.set_now(1_000_000_000);
+    resolver.refresh_index_if_stale();
+    resolver.set_now(1_000_000_000 + 2 * INDEX_REFRESH_WINDOW_NS);
+    resolver.refresh_index_if_stale();
+    assert_eq!(resolver.index_builds(), 1, "nothing changed");
+    std::fs::write(dir.path().join("other"), b"other").unwrap();
+    settle(1_800);
+    resolver.set_now(1_000_000_000 + 4 * INDEX_REFRESH_WINDOW_NS);
+    resolver.refresh_index_if_stale();
+    assert_eq!((resolver.index_builds(), resolver.index_len()), (2, 2));
+}
+
 /// The walk reads directories only: a file whose inode cannot be read
 /// (a listable directory that refuses lookups) is indexed all the same.
 #[test]

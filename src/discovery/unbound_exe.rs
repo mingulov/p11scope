@@ -18,6 +18,7 @@ use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
 use std::collections::HashMap;
 use std::os::unix::fs::{DirEntryExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// Fixed system binary dirs for source (c): never the user's PATH
 /// or environment. `/usr/libexec` is additionally indexed one level
@@ -200,6 +201,18 @@ pub(crate) struct ScanLearned<'a> {
     pub all_by_identity: Option<&'a HashMap<(u64, u64), Vec<String>>>,
 }
 
+/// The directory's last change, if a later change is certain to move it: a
+/// second change within the file system's clock step would keep the value.
+/// A missing directory reads as the epoch, so its creation is a change.
+fn change_time(dir: &Path) -> Option<SystemTime> {
+    let changed = match std::fs::metadata(dir) {
+        Ok(meta) => meta.modified().ok()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => SystemTime::UNIX_EPOCH,
+        Err(_) => return None,
+    };
+    (changed.elapsed().ok()? > Duration::from_secs(2)).then_some(changed)
+}
+
 /// Lazy system-binary index plus resolution.
 pub(crate) struct ExeResolver {
     cap: usize,
@@ -210,6 +223,9 @@ pub(crate) struct ExeResolver {
     /// Indexed paths (the unit the cap bounds).
     paths: usize,
     built_at: Option<u64>,
+    /// Every directory the walk listed with its change time just before,
+    /// so an unchanged tree is not walked again.
+    walked: Vec<(PathBuf, Option<SystemTime>)>,
     /// Builds so far (test-observed; production keeps the count so
     /// the lazy-build policy stays measurable).
     #[allow(dead_code)]
@@ -234,6 +250,7 @@ impl ExeResolver {
             entries: HashMap::new(),
             paths: 0,
             built_at: None,
+            walked: Vec::new(),
             builds: 0,
             shed: 0,
             clock: crate::attach::monotonic_ns,
@@ -414,9 +431,9 @@ impl ExeResolver {
         real_maps_identity(path)
     }
 
-    /// Build the index on the first miss, then at most every few
-    /// seconds. Without a clock the cache is kept, never
-    /// rebuild-looped.
+    /// Build the index on the first miss, then again only when a listed
+    /// directory changed, checked at most every few seconds. Without a
+    /// clock the cache is kept, never rebuild-looped.
     fn refresh_index_if_stale(&mut self) {
         if self.built_at.is_some() {
             match (self.built_at, self.now_ns()) {
@@ -424,10 +441,22 @@ impl ExeResolver {
                     return;
                 }
                 (_, None) => return,
+                (_, now) if self.tree_unchanged() => {
+                    self.built_at = now;
+                    return;
+                }
                 _ => {}
             }
         }
         self.rebuild();
+    }
+
+    /// Adding, removing or replacing a file changes its directory. An
+    /// unreadable change time proves nothing.
+    fn tree_unchanged(&self) -> bool {
+        self.walked
+            .iter()
+            .all(|(dir, stamp)| stamp.is_some() && *stamp == change_time(dir))
     }
 
     fn now_ns(&self) -> Option<u64> {
@@ -447,6 +476,7 @@ impl ExeResolver {
         self.builds += 1;
         self.entries.clear();
         self.paths = 0;
+        self.walked.clear();
         for dir in self.index_dirs() {
             if self.paths >= self.cap {
                 break;
@@ -462,6 +492,7 @@ impl ExeResolver {
     /// file system needs: calls of a process that ends meanwhile stay
     /// unattributed.
     fn index_dir(&mut self, dir: &Path, depth: usize) {
+        self.walked.push((dir.to_path_buf(), change_time(dir)));
         let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
             Ok(read) => read.filter_map(Result::ok).collect(),
             Err(_) => return,

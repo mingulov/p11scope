@@ -47,7 +47,6 @@
     "test_mem_churn.py": 5,
     "test_mt_system_barrier.py": 8,
     "test_multi_host_refusal.py": 8,
-    "test_nullable_sweep.py": 11,
     "test_package_preview.py": 38,
     "test_prepared_dependency_evidence.py": 5,
     "test_privileged_tests_workflow.py": 63,

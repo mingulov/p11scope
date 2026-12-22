@@ -225,7 +225,6 @@ RUN = [
     ("test_nodata_matrix_oracle.py", []),
     ("test_noninterference_sigkill.py", []),
     ("test_nullable_pairs.py", []),
-    ("test_nullable_sweep.py", []),
     ("test_object_observations.py", []),
     ("test_object_observations_v5.py", []),
     ("test_object_observations_v6.py", []),

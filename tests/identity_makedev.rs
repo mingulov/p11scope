@@ -46,7 +46,7 @@ const ALLOWED_MAKEDEV_SITES: &[AllowedMakedevSite] = &[
     AllowedMakedevSite {
         file: "src/discovery/identity/file_proofs_keys.rs",
         func: "key_is_identity",
-        line: 174,
+        line: 213,
         occurrence: 0,
         reason: "the reviewed bridge: compares a makedev-rebuilt maps pair \
                  with fstat identity only on KEY_IS_IDENTITY_FILESYSTEMS",
@@ -154,7 +154,7 @@ fn makedev_allowlist_accepts_exact_entries() {
         (
             "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            174,
+            213,
             0,
         ),
         (
@@ -189,7 +189,7 @@ fn makedev_allowlist_rejects_duplicate_encoder() {
         (
             "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            174,
+            213,
             0,
         ),
         (
@@ -218,7 +218,7 @@ fn makedev_allowlist_rejects_same_line_duplicate() {
         (
             "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            174,
+            213,
             0,
         ),
         (

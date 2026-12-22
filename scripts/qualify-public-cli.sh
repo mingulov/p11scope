@@ -713,8 +713,10 @@ counter_cell() {
   fi
   counter_refused "$cell" "$@"
 }
+# P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr
+# names why a learned provider file was not examined.
 system_cell() {
-  gated system system "$GATED" profile --system --module "$MODULE" --duration 25 -o "$OUT/system.json"
+  gated system system "$GATED" profile --system ${P11SCOPE_QUALIFY_VERBOSE:+-v} --module "$MODULE" --duration 25 -o "$OUT/system.json"
 }
 # One metrics short-lived twin: a --system metrics capture beside N
 # short-lived gated runs over a private provider copy, then the typed

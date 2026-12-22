@@ -159,6 +159,9 @@ shape_build_and_judge "$FIX" || exit 2
 SO=$FIX/legacy32.so
 
 started=$(date +%s)
+# The system cells run with -v: a gap row from a file that could not be
+# examined is only diagnosable from the line that names it (system.stderr).
+export P11SCOPE_QUALIFY_VERBOSE=1
 run_qualify() {
   local module=$1 dest=$2 rc=0
   mkdir -p "$dest"

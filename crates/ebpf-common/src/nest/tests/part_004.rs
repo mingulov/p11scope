@@ -464,9 +464,22 @@ fn bpf_nest_wiring_is_pinned() {
     fn squash(text: &str) -> std::string::String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
+    // The BPF source with each `include!`d part in place of its line.
     fn read(rel: &str) -> std::string::String {
         let path = std::format!("{}/../ebpf/src/{rel}", env!("CARGO_MANIFEST_DIR"));
-        squash(&std::fs::read_to_string(&path).expect("BPF source"))
+        let text = std::fs::read_to_string(&path).expect("BPF source");
+        let mut joined = std::string::String::new();
+        for line in text.lines() {
+            match line
+                .strip_prefix("include!(\"")
+                .and_then(|rest| rest.strip_suffix("\");"))
+            {
+                Some(part) => joined.push_str(&read(part)),
+                None => joined.push_str(line),
+            }
+            joined.push('\n');
+        }
+        squash(&joined)
     }
     let pins: &[&str] = &[
         // Narrowing, at the helper and its call.

@@ -792,17 +792,17 @@ fn start_selected(
                 && failure.requires_backend_fallback() =>
         {
             let mut quiet = std::io::sink();
-            loop {
-                match failure.poll_cleanup(&mut quiet) {
-                    SelectedCleanupStatus::Settled => break,
-                    SelectedCleanupStatus::Unproved => return Err(failure),
-                    SelectedCleanupStatus::Pending => {
-                        if std::time::Instant::now() >= window.deadline() {
-                            return Err(failure);
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
+            let settled = crate::process::child::poll_until(
+                window.deadline(),
+                std::time::Duration::from_millis(10),
+                || match failure.poll_cleanup(&mut quiet) {
+                    SelectedCleanupStatus::Settled => Some(true),
+                    SelectedCleanupStatus::Unproved => Some(false),
+                    SelectedCleanupStatus::Pending => None,
+                },
+            );
+            if settled != Some(true) {
+                return Err(failure);
             }
             let mut session = start_selected_attempt(
                 plan,

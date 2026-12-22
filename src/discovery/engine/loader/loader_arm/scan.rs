@@ -188,19 +188,15 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
             }
         }
     } else {
-        loop {
-            if view.original_exited() == Ok(true)
+        // A passed deadline needs no verdict of its own: the proof below
+        // reads the group's state either way.
+        crate::process::child::poll_until(deadline, Duration::from_millis(10), || {
+            (view.original_exited() == Ok(true)
                 || crate::process::process_is_zombie(pid)
                 || crate::process::process_proven_exited(pid)
-                || cancelled()
-            {
-                break;
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+                || cancelled())
+            .then_some(())
+        });
     }
     teardown.consume(start.elapsed());
     process::whole_group_proven_exited(view, budget.effective_deadline_ns())

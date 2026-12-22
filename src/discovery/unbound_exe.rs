@@ -544,9 +544,10 @@ impl ExeResolver {
     /// admits callers, and hold it for as long as a slow file system needs:
     /// calls of a process that ends meanwhile stay unattributed. Only where
     /// the directory can name another inode than the one that runs is the
-    /// file itself asked: under a mount, and on overlayfs, which lists a
-    /// copied-up file with its upper inode when its layers sit on different
-    /// file systems.
+    /// file itself asked too: under a mount, and on overlayfs with layers on
+    /// different file systems, where a copied-up file is listed with its
+    /// upper inode. Kernels disagree there on which of the two a mapping
+    /// shows, so both are indexed; every hit is confirmed by mapping.
     fn index_dir(&mut self, dir: &Path, depth: usize) {
         self.walked.push((dir.to_path_buf(), change_time(dir)));
         let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
@@ -573,19 +574,16 @@ impl ExeResolver {
                 self.shed = self.shed.saturating_add(1);
                 continue;
             }
-            let ino = if listed_inode_runs(entry) {
-                entry.ino()
-            } else {
-                match entry.metadata() {
-                    Ok(meta) => meta.ino(),
-                    Err(_) => continue,
-                }
-            };
             self.paths += 1;
-            self.entries
-                .entry(ino)
-                .or_default()
-                .push(entry.path().to_string_lossy().into_owned());
+            let listed = entry.ino();
+            let own = (!listed_inode_runs(entry))
+                .then(|| entry.metadata().ok().map(|meta| meta.ino()))
+                .flatten()
+                .filter(|own| *own != listed);
+            let path = entry.path().to_string_lossy().into_owned();
+            for ino in own.into_iter().chain([listed]) {
+                self.entries.entry(ino).or_default().push(path.clone());
+            }
         }
         if depth == 0 && dir == Path::new(LIBEXEC_SUBDIR_ROOT) {
             for entry in &entries {

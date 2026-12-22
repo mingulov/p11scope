@@ -621,10 +621,12 @@ fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
             .open(merged.join("tool"))
             .and_then(|mut file| std::io::Write::write_all(&mut file, b"copied up"))
             .unwrap();
-        for dir in [&bin, &merged] {
-            let (_, ino) = runs(&dir.join("tool"));
-            assert_ne!(listed(dir, "tool"), ino, "{} differs", dir.display());
-        }
+        let (_, under_mount) = runs(&bin.join("tool"));
+        assert_ne!(listed(&bin, "tool"), under_mount, "the mount hides a file");
+        // Older kernels map a copied-up file under the listed inode, newer
+        // ones under its own.
+        let own = std::fs::metadata(merged.join("tool")).unwrap().ino();
+        assert_ne!(listed(&merged, "tool"), own, "the overlay shows two inodes");
 
         resolver.set_now(1_000_000_000 + 4 * INDEX_REFRESH_WINDOW_NS);
         for dir in [&bin, &merged] {

@@ -490,13 +490,12 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // STATS map and the disclosure cannot disagree mid-capture.
     let detailed_slots = discovered.publish.size_slots()?;
     let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input(), &pinned);
-    let mut plan = build_current_plan(
+    let mut plan = discovered.publish.build_current_plan(
         &modules,
         &accepted,
         &prearm_pieces,
         &pinned,
         &mut counters,
-        discovered.publish.gap_tombstones(),
         &corroborated,
         identity_mismatches,
         manifest_fallbacks,
@@ -542,11 +541,9 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             reason,
         });
     }
-    record_object_skips(
-        &mut plan,
-        &counters.object_skips,
-        discovered.publish.gap_tombstones(),
-    );
+    discovered
+        .publish
+        .record_skips_into(&mut plan, &counters.object_skips);
     if let Some(fallback) = counters
         .manifest_fallbacks
         .iter()

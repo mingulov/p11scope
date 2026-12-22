@@ -116,12 +116,53 @@ impl PublishState {
         );
     }
 
-    /// The skip shapes a full same-path table contradicted, for the first
-    /// rebuild, whose counters are not committed yet.
-    pub(in crate::discovery::engine) fn gap_tombstones(
+    /// Files the first rebuild's skips into its plan: its counters are not
+    /// committed yet, but the contradicted shapes are kept here.
+    pub(in crate::discovery::engine) fn record_skips_into(
         &mut self,
-    ) -> &mut BTreeSet<(String, String)> {
-        &mut self.capture_facts.visible_history_mut().scan_gap_tombstones
+        plan: &mut plan::AttachPlan,
+        skips: &[Skipped],
+    ) {
+        record_object_skips(
+            plan,
+            skips,
+            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+        );
+    }
+
+    /// Builds the first rebuild's plan against the contradicted shapes
+    /// kept here: a gap this plan contradicts is remembered as contradicted.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::discovery::engine) fn build_current_plan(
+        &mut self,
+        modules: &[ReconciledModule],
+        manifests: &[Manifest],
+        prearm: &[plan::PrearmPlanPiece],
+        pinned: &PinnedObjects,
+        counters: &mut DiscoveryCounters,
+        corroborated: &BTreeSet<PinnedObjectId>,
+        identity_mismatches: usize,
+        manifest_fallbacks: usize,
+        broad_admit: bool,
+        admission_scope: plan::AdmissionScope,
+        counter_hint: bool,
+        detailed_slots: u32,
+    ) -> Result<plan::AttachPlan> {
+        initial_plan::build_current_plan(
+            modules,
+            manifests,
+            prearm,
+            pinned,
+            counters,
+            &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
+            corroborated,
+            identity_mismatches,
+            manifest_fallbacks,
+            broad_admit,
+            admission_scope,
+            counter_hint,
+            detailed_slots,
+        )
     }
 
     /// A gap the published history keeps, first text winning.

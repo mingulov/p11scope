@@ -59,7 +59,7 @@ fn capture_native_programs_match_classified_gate() {
     // by the inventory-only module line in main.rs.
     // Runtime read, not `include_str!` (round-7 depcheck rule).
     let inventory = crate::test_support::split_sources::read("crates/ebpf/src/inventory.rs");
-    let usage = scan_rust_programs(&inventory);
+    let usage = scan_rust_programs(inventory);
     let mut usage_names: Vec<(&str, RustProgramAttr)> = usage
         .iter()
         .map(|program| (program.name.as_str(), program.attr))
@@ -91,7 +91,7 @@ fn capture_native_programs_match_classified_gate() {
     // check is their only guard; each passes the gate rule.
     // Runtime read, not `include_str!` (round-7 depcheck rule).
     let proof = crate::test_support::split_sources::read("crates/ebpf/src/counter_bank_proof.rs");
-    let banks = scan_rust_programs(&proof);
+    let banks = scan_rust_programs(proof);
     let bank_names: Vec<(&str, RustProgramAttr)> = banks
         .iter()
         .map(|program| (program.name.as_str(), program.attr))

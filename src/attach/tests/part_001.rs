@@ -649,13 +649,13 @@ fn template_pair_continuation_cannot_split_across_a_flip() {
     // launder through (round 7); the bytes are identical.
     let bpf_text = crate::test_support::split_sources::read("crates/ebpf/src/main.rs");
     assert!(
-        contract(attach, &bpf_text),
+        contract(attach, bpf_text),
         "the template continuation resolves the stored bit with no re-read"
     );
     let start = attach.find("    pub fn downgrade_in_place(").unwrap();
     let tail = attach[start..].replacen("unsafe-decoder build takes today's path", "REMOVED", 1);
     assert!(
-        !contract(&format!("{}{}", &attach[..start], tail), &bpf_text),
+        !contract(&format!("{}{}", &attach[..start], tail), bpf_text),
         "removed the unsafe refusal"
     );
     let start = bpf_text.find("fn p11_entry_template_second_impl(").unwrap();

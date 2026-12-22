@@ -3,6 +3,7 @@
 //! split-from: src/process.rs
 
 use super::*;
+use scopekit_heldfile::{TRANSIENT_PROBE_RETRIES, is_transient_probe_error};
 
 pub(crate) fn raise_nofile() -> io::Result<usize> {
     scopekit_hostenv::fd::raise_nofile()
@@ -35,23 +36,6 @@ pub(super) fn pidfd_ready_with_timeout(fd: &OwnedFd, timeout_ms: i32) -> io::Res
     pidfd_poll_retry_with(timeout_ms, std::time::Instant::now, |timeout| {
         poll_pidfd_once(fd, timeout)
     })
-}
-
-/// Bounded retries across transient kernel refusals of a fail-fast probe
-/// (a pidfd poll, a rooted open). `EAGAIN`/`EINTR` are
-/// "try again" signals and `ENOMEM` clears when transient pressure passes;
-/// anything else — including a genuinely missing process — reports at once.
-/// The bound keeps a persistently refusing kernel fail-fast.
-pub(crate) const TRANSIENT_PROBE_RETRIES: u32 = 64;
-
-/// Whether this probe error is worth one more attempt: transient
-/// scheduling or allocation pressure, or signal delivery — never a
-/// verdict about the process or file itself.
-pub(crate) fn is_transient_probe_error(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted | io::ErrorKind::OutOfMemory
-    )
 }
 
 /// Retries an interrupted pidfd readiness poll, preserving the caller's

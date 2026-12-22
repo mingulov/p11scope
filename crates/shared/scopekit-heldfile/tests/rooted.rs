@@ -69,13 +69,6 @@ fn read_via(file: &std::fs::File) -> String {
     body
 }
 
-fn rooted(error: held::HeldError) -> held::RootedOpenError {
-    match error {
-        held::HeldError::Rooted(error) => error,
-        other => panic!("rooted error expected, got {other:?}"),
-    }
-}
-
 /// Recorded in-tree target-root reasons (`pin_rooted_regular_detailed`,
 /// `view_filesystem.rs:1126-1215`): scenario, quoted reason, typed kind,
 /// resolution errno, open errno.
@@ -171,7 +164,6 @@ fn recorded_target_reasons_match_in_tree_verbatim() {
     );
     for (path, reason, kind, resolution, errno) in TARGET_RECORDS {
         let error = held::open_rooted(&tree.handle, Path::new(path)).unwrap_err();
-        let error = rooted(error);
         assert_eq!(error.reason(), *reason, "reason for {path}");
         assert_eq!(format!("{error}"), *reason, "Display for {path}");
         assert_eq!(error.kind(), *kind, "kind for {path}");
@@ -188,7 +180,6 @@ fn recorded_target_reasons_match_in_tree_verbatim() {
 fn recorded_host_reasons_match_in_tree_verbatim() {
     for (path, reason, kind) in HOST_RECORDS {
         let error = held::open_host_regular(Path::new(path)).unwrap_err();
-        let error = rooted(error);
         assert_eq!(error.reason(), *reason, "reason for {path}");
         assert_eq!(error.kind(), *kind, "kind for {path}");
         // Reason-only shape: a host failure never carries errnos.
@@ -196,7 +187,7 @@ fn recorded_host_reasons_match_in_tree_verbatim() {
         assert_eq!(error.errno(), None);
     }
     let missing = Path::new("/private/definitely-missing-scopekit-heldfile-host");
-    let error = rooted(held::open_host_regular(missing).unwrap_err());
+    let error = held::open_host_regular(missing).unwrap_err();
     assert_eq!(
         error.reason(),
         format!(
@@ -215,7 +206,7 @@ fn absolute_symlink_resolves_inside_the_root_never_the_host() {
     // The link target exists on the host but not in the root: under
     // RESOLVE_IN_ROOT the absolute target resolves inside the root, so
     // the open misses there instead of leaking host bytes.
-    let error = rooted(held::open_rooted(&tree.handle, Path::new("/abslink")).unwrap_err());
+    let error = held::open_rooted(&tree.handle, Path::new("/abslink")).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
     assert_eq!(error.resolution_errno(), Some(libc::ENOENT));
     // Chroot semantics: the FULL absolute path resolves under the root,
@@ -249,7 +240,7 @@ fn rooted_pin_refuses_magic_links_inside_the_root() {
         .open("/")
         .unwrap();
     let magic = format!("/proc/self/fd/{}", held.as_raw_fd());
-    let error = rooted(held::pin_rooted_regular(&root, Path::new(&magic)).unwrap_err());
+    let error = held::pin_rooted_regular(&root, Path::new(&magic)).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
     assert_eq!(
         error.reason(),
@@ -267,7 +258,7 @@ fn dotdot_symlink_cannot_escape_the_root() {
     let tree = root_tree("dotslink");
     // `../OUTSIDE.txt` from the root cannot climb above the root: it
     // resolves to <root>/OUTSIDE.txt, which is missing here.
-    let error = rooted(held::open_rooted(&tree.handle, Path::new("/dotslink")).unwrap_err());
+    let error = held::open_rooted(&tree.handle, Path::new("/dotslink")).unwrap_err();
     assert_eq!(error.resolution_errno(), Some(libc::ENOENT));
     std::fs::write(tree.root.join("OUTSIDE.txt"), b"ROOT BYTES").unwrap();
     let file = held::open_rooted(&tree.handle, Path::new("/dotslink")).unwrap();
@@ -278,7 +269,7 @@ fn dotdot_symlink_cannot_escape_the_root() {
 fn symlink_loop_refuses_eloop_and_authorizes_the_fallback_gate() {
     let tree = root_tree("eloop");
     for link in ["/reloop-a", "/selflink"] {
-        let error = rooted(held::open_rooted(&tree.handle, Path::new(link)).unwrap_err());
+        let error = held::open_rooted(&tree.handle, Path::new(link)).unwrap_err();
         assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
         assert_eq!(error.resolution_errno(), Some(libc::ELOOP));
         assert_eq!(error.errno(), Some(libc::ELOOP));
@@ -290,7 +281,7 @@ fn symlink_loop_refuses_eloop_and_authorizes_the_fallback_gate() {
 fn magic_link_is_refused_on_the_host_open_never_followed() {
     let held_null = std::fs::File::open("/dev/null").unwrap();
     let magic = format!("/proc/self/fd/{}", held_null.as_raw_fd());
-    let error = rooted(held::open_host_regular(Path::new(&magic)).unwrap_err());
+    let error = held::open_host_regular(Path::new(&magic)).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
     assert_eq!(
         error.reason(),
@@ -308,7 +299,7 @@ fn magic_link_is_refused_on_the_host_open_never_followed() {
     // The same absolute path under a held root is root-relative, so it
     // misses inside the root instead of reaching the host fd table.
     let tree = root_tree("magic-rooted");
-    let error = rooted(held::open_rooted(&tree.handle, Path::new(&magic)).unwrap_err());
+    let error = held::open_rooted(&tree.handle, Path::new(&magic)).unwrap_err();
     assert_eq!(error.resolution_errno(), Some(libc::ENOENT));
 }
 
@@ -327,7 +318,7 @@ fn rooted_fifo_is_rejected_without_a_readable_open() {
     assert!(
         unsafe { libc::inotify_add_watch(watcher.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) } >= 0
     );
-    let error = rooted(held::open_rooted(&tree.handle, Path::new("/pipe")).unwrap_err());
+    let error = held::open_rooted(&tree.handle, Path::new("/pipe")).unwrap_err();
     assert_eq!(error.reason(), "target-root object is not a regular file");
     let mut events = [0u8; 512];
     let read = std::io::Read::read(&mut watcher, &mut events);
@@ -361,7 +352,7 @@ fn unreopenable_fd() -> std::fs::File {
 #[test]
 fn host_nul_byte_fails_the_name_before_the_kernel() {
     let path = Path::new(std::ffi::OsStr::from_bytes(b"/bad-\x00-name"));
-    let error = rooted(held::open_host_regular(path).unwrap_err());
+    let error = held::open_host_regular(path).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::InvalidName);
     // The full path (not stripped) puts the NUL at index 5.
     assert_eq!(
@@ -376,7 +367,7 @@ fn host_nul_byte_fails_the_name_before_the_kernel() {
 fn reopen_failure_keeps_each_path_own_reason() {
     let pin = unreopenable_fd();
     let expected = std::io::Error::from_raw_os_error(libc::ENXIO).to_string();
-    let error = rooted(held::reopen_pinned_regular(&pin).unwrap_err());
+    let error = held::reopen_pinned_regular(&pin).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::PinnedReopen);
     assert_eq!(
         error.reason(),
@@ -408,7 +399,7 @@ fn rooted_successes_match_kernel_ground_truth() {
     }
     // A symlink to a directory refuses as non-regular (it resolves, then
     // the type check refuses).
-    let error = rooted(held::open_rooted(&tree.handle, Path::new("/dirlink")).unwrap_err());
+    let error = held::open_rooted(&tree.handle, Path::new("/dirlink")).unwrap_err();
     assert_eq!(error.reason(), "target-root object is not a regular file");
 }
 

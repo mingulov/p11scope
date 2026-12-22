@@ -280,32 +280,21 @@ struct OpenHow {
 pub fn pin_rooted_regular(
     root: &std::fs::File,
     path: &Path,
-) -> Result<std::fs::File, crate::HeldError> {
+) -> Result<std::fs::File, RootedOpenError> {
     if path_needs_absolute_no_traversal(path) {
         return Err(rooted_error(
             RootedOpenKind::Precondition,
             "target-root object requires an absolute path without parent traversal".into(),
             None,
             None,
-        )
-        .into());
+        ));
     }
     let relative = path.strip_prefix("/").map_err(|error| {
-        crate::HeldError::from(rooted_error(
-            RootedOpenKind::InvalidName,
-            error.to_string(),
-            None,
-            None,
-        ))
+        rooted_error(RootedOpenKind::InvalidName, error.to_string(), None, None)
     })?;
     let name =
         std::ffi::CString::new(relative.as_os_str().as_encoded_bytes()).map_err(|error| {
-            crate::HeldError::from(rooted_error(
-                RootedOpenKind::InvalidName,
-                error.to_string(),
-                None,
-                None,
-            ))
+            rooted_error(RootedOpenKind::InvalidName, error.to_string(), None, None)
         })?;
     let how = OpenHow {
         flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
@@ -336,12 +325,12 @@ pub fn pin_rooted_regular(
         }
     })
     .map_err(|error| {
-        crate::HeldError::from(rooted_error(
+        rooted_error(
             RootedOpenKind::Resolve,
             format!("opening object within retained target root: {error}"),
             error.raw_os_error(),
             error.raw_os_error(),
-        ))
+        )
     })?;
     // SAFETY: successful openat2 returned a newly owned descriptor.
     let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(result as i32) });
@@ -355,8 +344,7 @@ pub fn pin_rooted_regular(
             "target-root object is not a regular file".into(),
             None,
             None,
-        )
-        .into());
+        ));
     }
     Ok(file)
 }
@@ -367,13 +355,13 @@ pub fn pin_rooted_regular(
 /// implementation serves the plain, rooted and host opens; the reason
 /// here is the in-tree target-root one
 /// (`opening pinned target-root regular file: …`).
-pub fn reopen_pinned_regular(pinned: &std::fs::File) -> Result<std::fs::File, crate::HeldError> {
-    crate::open::reopen_pinned(pinned, |error| RootedOpenError::target_reopen(error).into())
+pub fn reopen_pinned_regular(pinned: &std::fs::File) -> Result<std::fs::File, RootedOpenError> {
+    crate::open::reopen_pinned(pinned, |error| RootedOpenError::target_reopen(error))
 }
 
 /// [`pin_rooted_regular`] plus the readable reopen: the full confined
 /// open of one regular file under a held root.
-pub fn open_rooted(root: &std::fs::File, path: &Path) -> Result<std::fs::File, crate::HeldError> {
+pub fn open_rooted(root: &std::fs::File, path: &Path) -> Result<std::fs::File, RootedOpenError> {
     let pinned = pin_rooted_regular(root, path)?;
     reopen_pinned_regular(&pinned)
 }
@@ -385,23 +373,17 @@ pub fn open_rooted(root: &std::fs::File, path: &Path) -> Result<std::fs::File, c
 /// The pinned inode is verified regular before the readable reopen.
 /// No transient retry and no errno carriage: exactly the in-tree
 /// reason-only shape, because a host failure never retries further.
-pub fn open_host_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
+pub fn open_host_regular(path: &Path) -> Result<std::fs::File, RootedOpenError> {
     if path_needs_absolute_no_traversal(path) {
         return Err(rooted_error(
             RootedOpenKind::Precondition,
             "host-root object requires an absolute path without parent traversal".into(),
             None,
             None,
-        )
-        .into());
+        ));
     }
     let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|error| {
-        crate::HeldError::from(rooted_error(
-            RootedOpenKind::InvalidName,
-            error.to_string(),
-            None,
-            None,
-        ))
+        rooted_error(RootedOpenKind::InvalidName, error.to_string(), None, None)
     })?;
     let how = OpenHow {
         flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
@@ -428,8 +410,7 @@ pub fn open_host_regular(path: &Path) -> Result<std::fs::File, crate::HeldError>
             format!("open failed: {error}"),
             None,
             None,
-        )
-        .into());
+        ));
     }
     // SAFETY: successful openat2 returned a newly owned descriptor.
     let pinned = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(result as i32) });
@@ -443,10 +424,9 @@ pub fn open_host_regular(path: &Path) -> Result<std::fs::File, crate::HeldError>
             "not a regular file".into(),
             None,
             None,
-        )
-        .into());
+        ));
     }
-    crate::open::reopen_pinned(&pinned, |error| RootedOpenError::host_reopen(error).into())
+    crate::open::reopen_pinned(&pinned, |error| RootedOpenError::host_reopen(error))
 }
 
 fn rooted_error(

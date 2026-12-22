@@ -1,125 +1,4 @@
 
-    #[test]
-    fn host_fallback_gate_needs_a_foreign_root_in_a_shared_namespace() {
-        let home = (1u64, 2u64);
-        let away = (3u64, 4u64);
-        let ns_a = MountNamespaceId {
-            device: 5,
-            inode: 6,
-        };
-        let ns_b = MountNamespaceId {
-            device: 7,
-            inode: 8,
-        };
-        assert!(host_fallback_allowed(away, home, ns_a, ns_a));
-        assert!(!host_fallback_allowed(home, home, ns_a, ns_a));
-        assert!(!host_fallback_allowed(away, home, ns_a, ns_b));
-        assert!(!host_fallback_allowed(home, home, ns_a, ns_b));
-        // Live negative control: this test's own root and namespace never
-        // qualify, however the host numbers them.
-        let root = observer_root_identity().unwrap();
-        let namespace = observer_mount_namespace().unwrap();
-        assert!(!host_fallback_allowed(root, root, namespace, namespace));
-    }
-
-    /// The extracted fallback decision: a resolution failure in a gated
-    /// view retries; a non-resolution failure in the same gated view never
-    /// does (the errno half of the gate), nor does any failure in an
-    /// ungated view or with an unstated identity.
-    #[test]
-    fn fallback_allowed_needs_a_resolution_failure_in_a_gated_view() {
-        let home = (1u64, 2u64);
-        let away = (3u64, 4u64);
-        let ns_a = MountNamespaceId {
-            device: 5,
-            inode: 6,
-        };
-        let ns_b = MountNamespaceId {
-            device: 7,
-            inode: 8,
-        };
-        let resolution = RootedOpenFailure {
-            reason:
-                "opening object within retained target root: No such file or directory (os error 2)"
-                    .into(),
-            resolution_errno: Some(libc::ENOENT),
-            errno: Some(libc::ENOENT),
-        };
-        let refused = RootedOpenFailure {
-            reason: "target-root object is not a regular file".into(),
-            resolution_errno: None,
-            errno: None,
-        };
-        let denied = RootedOpenFailure {
-            reason: "opening object within retained target root: Permission denied (os error 13)"
-                .into(),
-            resolution_errno: Some(libc::EACCES),
-            errno: Some(libc::EACCES),
-        };
-        // Healthy: a resolution failure in a gated view retries.
-        assert!(fallback_allowed(
-            &resolution,
-            Some(away),
-            Some(home),
-            ns_a,
-            Some(ns_a)
-        ));
-        // The errno half: neither a refusal without errno nor a
-        // non-resolution errno retries in the same gated view.
-        assert!(!fallback_allowed(
-            &refused,
-            Some(away),
-            Some(home),
-            ns_a,
-            Some(ns_a)
-        ));
-        assert!(!fallback_allowed(
-            &denied,
-            Some(away),
-            Some(home),
-            ns_a,
-            Some(ns_a)
-        ));
-        // The view half: a resolution failure never retries under the
-        // observer's own root, in a foreign mount namespace, or with an
-        // unstated identity.
-        assert!(!fallback_allowed(
-            &resolution,
-            Some(home),
-            Some(home),
-            ns_a,
-            Some(ns_a)
-        ));
-        assert!(!fallback_allowed(
-            &resolution,
-            Some(away),
-            Some(home),
-            ns_a,
-            Some(ns_b)
-        ));
-        assert!(!fallback_allowed(
-            &resolution,
-            None,
-            Some(home),
-            ns_a,
-            Some(ns_a)
-        ));
-        assert!(!fallback_allowed(
-            &resolution,
-            Some(away),
-            None,
-            ns_a,
-            Some(ns_a)
-        ));
-        assert!(!fallback_allowed(
-            &resolution,
-            Some(away),
-            Some(home),
-            ns_a,
-            None
-        ));
-    }
-
     /// The stored gap reason: only a retained-root open failure gains
     /// the target-root suffix; precondition and same-root failures keep
     /// their exact wording.
@@ -626,7 +505,7 @@
                 proof
                     .open_rooted_detailed(&fifo)
                     .unwrap_err()
-                    .reason
+                    .reason()
                     .contains("not a regular file")
             );
             let mut events = [0u8; 512];
@@ -671,7 +550,7 @@
                 std::ffi::CString::new(regular.as_os_str().as_encoded_bytes()).unwrap();
             // SAFETY: owned pathname; replacement occurs after the regular pin.
             assert_eq!(unsafe { libc::mkfifo(replacement.as_ptr(), 0o600) }, 0);
-            let mut file = ViewFilesystem::open_pinned_regular(&pinned).unwrap();
+            let mut file = scopekit_heldfile::reopen_pinned_regular(&pinned).unwrap();
             let actual = file.metadata().unwrap();
             assert_eq!((actual.dev(), actual.ino()), (held.dev(), held.ino()));
             let mut body = String::new();
@@ -681,7 +560,7 @@
                 proof
                     .open_rooted_detailed(&alias)
                     .unwrap_err()
-                    .reason
+                    .reason()
                     .contains("not a regular file")
             );
             proof.validate(&mut work).unwrap();

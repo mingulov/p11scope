@@ -10,121 +10,12 @@
             let error = proof
                 .open_rooted_detailed(Path::new(path))
                 .unwrap_err()
-                .reason;
+                .reason()
+                .to_owned();
             assert!(error.contains("without parent traversal"), "{error}");
         }
         proof.validate(&mut work).unwrap();
         group.call_three();
-    }
-
-    /// A transiently refused open repeats identically until one attempt
-    /// succeeds: pressure, then a signal, then the file.
-    #[test]
-    fn transient_open_retries_pressure_and_signals_then_succeeds() {
-        use std::io::{Error, ErrorKind};
-        let mut scripted = [
-            Err::<(), _>(Error::new(ErrorKind::WouldBlock, "EAGAIN")),
-            Err(Error::from_raw_os_error(libc::EINTR)),
-            Err(Error::from_raw_os_error(libc::ENOMEM)),
-        ]
-        .into_iter();
-        let mut calls = 0;
-        let result = retry_transient_open(|| {
-            calls += 1;
-            match scripted.next() {
-                Some(Err(error)) => Err(error),
-                _ => Ok(7),
-            }
-        });
-        assert_eq!(result.unwrap(), 7);
-        assert_eq!(calls, 4);
-    }
-
-    /// A persistently pressured kernel stays fail-fast: the bound caps the
-    /// attempts and the last pressure error reports unchanged.
-    #[test]
-    fn transient_open_gives_up_after_the_bound() {
-        use std::io::{Error, ErrorKind};
-        let mut calls = 0u32;
-        let error = retry_transient_open(|| {
-            calls += 1;
-            Err::<(), _>(Error::from_raw_os_error(libc::EAGAIN))
-        })
-        .expect_err("exhausted retries must propagate");
-        assert_eq!(error.kind(), ErrorKind::WouldBlock);
-        assert_eq!(calls, crate::process::TRANSIENT_PROBE_RETRIES + 1);
-    }
-
-    /// Only pressure and signals retry: a missing path, a refusal, or a
-    /// directory where a file belongs reports on the first attempt.
-    #[test]
-    fn transient_open_fails_fast_on_permanent_errors() {
-        use std::io::{Error, ErrorKind};
-        for kind in [
-            ErrorKind::NotFound,
-            ErrorKind::PermissionDenied,
-            ErrorKind::IsADirectory,
-        ] {
-            let mut calls = 0;
-            let error = retry_transient_open(|| {
-                calls += 1;
-                Err::<(), _>(Error::new(kind, "permanent"))
-            })
-            .expect_err("a permanent failure must propagate");
-            assert_eq!(error.kind(), kind);
-            assert_eq!(calls, 1, "{kind:?} must not retry");
-        }
-    }
-    /// The host fallback retries only resolution failures from the
-    /// target-root open (a missing path under a chroot); any other
-    /// errno never reaches the host.
-    #[test]
-    fn host_fallback_opens_only_on_resolution_errnos() {
-        for errno in [libc::ENOENT, libc::ENOTDIR, libc::EXDEV, libc::ELOOP] {
-            assert!(
-                is_resolution_errno(errno),
-                "errno {errno} must allow the fallback"
-            );
-        }
-        for errno in [
-            libc::EACCES,
-            libc::EPERM,
-            libc::EINVAL,
-            libc::ENOMEM,
-            libc::EBUSY,
-        ] {
-            assert!(
-                !is_resolution_errno(errno),
-                "errno {errno} must never reach the host"
-            );
-        }
-    }
-
-    /// The host fallback opens with `RESOLVE_NO_MAGICLINKS`, so a
-    /// `/proc/self/fd`-style magic link is refused instead of followed;
-    /// ordinary host files still open, and the absolute/no-`..`
-    /// precondition applies again.
-    #[test]
-    fn host_fallback_open_refuses_magic_links() {
-        use std::os::unix::io::AsRawFd as _;
-        let held = std::fs::File::open("/dev/null").unwrap();
-        let magic = format!("/proc/self/fd/{}", held.as_raw_fd());
-        let error = ViewFilesystem::open_host_regular(Path::new(&magic)).unwrap_err();
-        assert!(
-            error.contains("Too many levels of symbolic links") || error.contains("os error 40"),
-            "a magic link must be refused, not followed: {error}"
-        );
-        for path in ["relative", "/../outside", "/owned/../../outside"] {
-            let error = ViewFilesystem::open_host_regular(Path::new(path)).unwrap_err();
-            assert!(error.contains("without parent traversal"), "{error}");
-        }
-        let exe = std::env::current_exe().unwrap();
-        ViewFilesystem::open_host_regular(&exe).expect("an ordinary host file opens");
-        // v0.8.0: no object cap remains, so the over-cap test binary
-        // itself is the positive control now.
-        ViewFilesystem::open_host_object(&exe).expect("a host object opens at any size");
-        ViewFilesystem::open_host_object(Path::new("/bin/sh"))
-            .expect("a small host object still opens");
     }
 
     /// A precondition refusal carries no resolution errno, so the host
@@ -141,10 +32,10 @@
             .open_rooted_detailed(Path::new("/../outside"))
             .unwrap_err();
         assert!(
-            precondition.reason.contains("without parent traversal"),
+            precondition.reason().contains("without parent traversal"),
             "{precondition:?}"
         );
-        assert_eq!(precondition.resolution_errno, None);
+        assert_eq!(precondition.resolution_errno(), None);
         let large = group.program.with_file_name("large-sparse-no-fallback");
         let file = std::fs::File::create(&large).unwrap();
         let len = 600 * 1024 * 1024u64;
@@ -195,11 +86,11 @@
         let failure = proof
             .open_rooted_detailed(Path::new("/../outside"))
             .unwrap_err();
-        assert_eq!(failure.resolution_errno, None);
+        assert_eq!(failure.resolution_errno(), None);
         let error = proof
-            .open_mapped_fallback(Path::new("/bin/sh"), failure.clone(), false)
+            .open_mapped_fallback(Path::new("/bin/sh"), failure.clone())
             .unwrap_err();
-        assert_eq!(error.reason, failure.reason);
+        assert_eq!(error.reason, failure.reason());
         assert!(
             !error.reason.contains("(host-root fallback:"),
             "a non-resolution failure must never retry: {}",
@@ -223,9 +114,9 @@
         let missing = proof
             .open_rooted_detailed(Path::new("/definitely/not/under/any/root"))
             .unwrap_err();
-        assert_eq!(missing.resolution_errno, Some(libc::ENOENT));
+        assert_eq!(missing.resolution_errno(), Some(libc::ENOENT));
         proof
-            .open_mapped_fallback(Path::new("/bin/sh"), missing, false)
+            .open_mapped_fallback(Path::new("/bin/sh"), missing)
             .expect("a resolution failure in a gated view retries on the host");
         let missing = proof
             .open_rooted_detailed(Path::new("/definitely/not/under/any/root"))
@@ -233,7 +124,7 @@
         let held = std::fs::File::open("/dev/null").unwrap();
         let magic = format!("/proc/self/fd/{}", held.as_raw_fd());
         let error = proof
-            .open_mapped_fallback(Path::new(&magic), missing, false)
+            .open_mapped_fallback(Path::new(&magic), missing)
             .unwrap_err();
         assert!(
             error.reason.contains("(host-root fallback:"),

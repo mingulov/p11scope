@@ -221,23 +221,15 @@ impl<'a> ViewFilesystem<'a> {
     pub(crate) fn open_rooted_detailed(
         &self,
         path: &Path,
-    ) -> Result<std::fs::File, RootedOpenFailure> {
+    ) -> Result<std::fs::File, RootedOpenError> {
         let pinned = self.pin_rooted_regular_detailed(path)?;
-        Self::open_pinned_regular(&pinned).map_err(|reason| RootedOpenFailure {
-            reason,
-            resolution_errno: None,
-            errno: None,
-        })
+        reopen_pinned_regular(&pinned)
     }
 
-    /// v0.8.0: objects open at any size; the old shared object size cap
-    /// is retired (callers stream or map, bounded by time/progress
-    /// budgets instead). Kept as a named entry so mapped-object opens
-    /// stay distinguishable from plain rooted opens at call sites.
     pub(crate) fn open_rooted_object_detailed(
         &self,
         path: &Path,
-    ) -> Result<std::fs::File, RootedOpenFailure> {
+    ) -> Result<std::fs::File, RootedOpenError> {
         self.open_rooted_detailed(path)
     }
 
@@ -255,7 +247,7 @@ impl<'a> ViewFilesystem<'a> {
     pub(crate) fn open_mapped(&self, path: &Path) -> Result<std::fs::File, MappedOpenError> {
         match self.open_rooted_detailed(path) {
             Ok(file) => Ok(file),
-            Err(failure) => self.open_mapped_fallback(path, failure, false),
+            Err(failure) => self.open_mapped_fallback(path, failure),
         }
     }
 
@@ -264,15 +256,14 @@ impl<'a> ViewFilesystem<'a> {
     pub(crate) fn open_mapped_object(&self, path: &Path) -> Result<std::fs::File, MappedOpenError> {
         match self.open_rooted_object_detailed(path) {
             Ok(file) => Ok(file),
-            Err(failure) => self.open_mapped_fallback(path, failure, true),
+            Err(failure) => self.open_mapped_fallback(path, failure),
         }
     }
 
     pub(super) fn open_mapped_fallback(
         &self,
         path: &Path,
-        failure: RootedOpenFailure,
-        for_object: bool,
+        failure: RootedOpenError,
     ) -> Result<std::fs::File, MappedOpenError> {
         let target = self.target_root_identity();
         let observer = observer_root_identity();
@@ -283,84 +274,32 @@ impl<'a> ViewFilesystem<'a> {
             }
             _ => None,
         };
-        let allowed = fallback_allowed(&failure, target, observer, self.namespace, observer_ns);
+        let namespace_id = |ns: MountNamespaceId| NamespaceId(ns.device, ns.inode);
+        let allowed = fallback_allowed(
+            &failure,
+            target,
+            observer,
+            namespace_id(self.namespace),
+            observer_ns.map(namespace_id),
+        );
         if !allowed {
             return Err(MappedOpenError {
-                reason: failure.reason,
+                reason: failure.reason().to_owned(),
                 foreign_target_root: foreign,
-                errno: failure.errno,
+                errno: failure.errno(),
             });
         }
-        let fallback = if for_object {
-            Self::open_host_object(path)
-        } else {
-            Self::open_host_regular(path)
-        };
-        match fallback {
+        match open_host_regular(path) {
             Ok(file) => Ok(file),
             Err(fallback_reason) => Err(MappedOpenError {
-                reason: format!("{} (host-root fallback: {fallback_reason})", failure.reason),
+                reason: format!(
+                    "{} (host-root fallback: {fallback_reason})",
+                    failure.reason()
+                ),
                 foreign_target_root: foreign,
-                errno: failure.errno,
+                errno: failure.errno(),
             }),
         }
-    }
-
-    /// The host side of the mapping fallback: the same absolute/no-`..`
-    /// precondition as the target open, then an `openat2` pin from the
-    /// observer's own root with `RESOLVE_NO_MAGICLINKS`, so a
-    /// `/proc/self/fd`-style magic link is refused instead of followed.
-    /// The pinned inode is verified regular before the readable reopen.
-    pub(super) fn open_host_regular(path: &Path) -> Result<std::fs::File, String> {
-        if path_needs_absolute_no_traversal(path) {
-            return Err(
-                "host-root object requires an absolute path without parent traversal".into(),
-            );
-        }
-        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|error| error.to_string())?;
-        let how = OpenHow {
-            flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
-            mode: 0,
-            // No root scope here (the observer's own `/` is the frame),
-            // but magic links still cannot redirect this open elsewhere.
-            resolve: 0x02, // RESOLVE_NO_MAGICLINKS
-        };
-        // SAFETY: `AT_FDCWD` with a bounded NUL-terminated absolute name
-        // and the kernel's fixed open_how layout.
-        let result = unsafe {
-            libc::syscall(
-                libc::SYS_openat2,
-                libc::AT_FDCWD,
-                name.as_ptr(),
-                &how,
-                std::mem::size_of::<OpenHow>(),
-            )
-        };
-        if result < 0 {
-            return Err(format!("open failed: {}", io::Error::last_os_error()));
-        }
-        // SAFETY: successful openat2 returned a newly owned descriptor.
-        let pinned = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(result as i32) });
-        if !pinned
-            .metadata()
-            .map_err(|error| error.to_string())?
-            .is_file()
-        {
-            return Err("not a regular file".into());
-        }
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_CLOEXEC)
-            .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-            .map_err(|error| format!("opening pinned regular file failed: {error}"))
-    }
-
-    /// [`open_host_regular`](Self::open_host_regular) for mapped
-    /// objects; v0.8.0 retired the shared object size cap, so this is
-    /// the same open under the mapped-object name.
-    pub(super) fn open_host_object(path: &Path) -> Result<std::fs::File, String> {
-        Self::open_host_regular(path)
     }
 
     /// The target root's `(device, inode)` identity: the retained root for a
@@ -392,20 +331,7 @@ impl<'a> ViewFilesystem<'a> {
     pub(super) fn pin_rooted_regular_detailed(
         &self,
         path: &Path,
-    ) -> Result<std::fs::File, RootedOpenFailure> {
-        if path_needs_absolute_no_traversal(path) {
-            return Err(RootedOpenFailure {
-                reason: "target-root object requires an absolute path without parent traversal"
-                    .into(),
-                resolution_errno: None,
-                errno: None,
-            });
-        }
-        let relative = path.strip_prefix("/").map_err(|error| RootedOpenFailure {
-            reason: error.to_string(),
-            resolution_errno: None,
-            errno: None,
-        })?;
+    ) -> Result<std::fs::File, RootedOpenError> {
         let ordinary_root;
         let root = match &self.cold {
             Some(cold) => &cold.filesystem.root,
@@ -414,84 +340,10 @@ impl<'a> ViewFilesystem<'a> {
                     .read(true)
                     .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
                     .open(self.owned_path("root"))
-                    .map_err(|error| RootedOpenFailure {
-                        reason: error.to_string(),
-                        resolution_errno: None,
-                        errno: error.raw_os_error(),
-                    })?;
+                    .map_err(RootedOpenError::root_handle)?;
                 &ordinary_root
             }
         };
-        let name =
-            std::ffi::CString::new(relative.as_os_str().as_encoded_bytes()).map_err(|error| {
-                RootedOpenFailure {
-                    reason: error.to_string(),
-                    resolution_errno: None,
-                    errno: None,
-                }
-            })?;
-        let how = OpenHow {
-            flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
-            mode: 0,
-            // Resolve symlinks within the held target root; magic links
-            // cannot redirect an internally scoped target open elsewhere.
-            resolve: 0x10 | 0x02, // RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS
-        };
-        // SAFETY: live root fd, bounded NUL-terminated relative name, and
-        // the kernel's fixed open_how layout. Only a gated resolution
-        // failure retries on the host.
-        // Each attempt re-resolves the same confined path, so a transient
-        // refusal retries identically and only the final error reports.
-        let result = retry_transient_open(|| {
-            let raw = unsafe {
-                libc::syscall(
-                    libc::SYS_openat2,
-                    root.as_raw_fd(),
-                    name.as_ptr(),
-                    &how,
-                    std::mem::size_of::<OpenHow>(),
-                )
-            };
-            if raw < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(raw)
-            }
-        })
-        .map_err(|error| RootedOpenFailure {
-            reason: format!("opening object within retained target root: {error}"),
-            resolution_errno: error.raw_os_error(),
-            errno: error.raw_os_error(),
-        })?;
-        // SAFETY: successful openat2 returned a newly owned descriptor.
-        let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(result as i32) });
-        if !file
-            .metadata()
-            .map_err(|error| RootedOpenFailure {
-                reason: error.to_string(),
-                resolution_errno: None,
-                errno: None,
-            })?
-            .is_file()
-        {
-            return Err(RootedOpenFailure {
-                reason: "target-root object is not a regular file".into(),
-                resolution_errno: None,
-                errno: None,
-            });
-        }
-        Ok(file)
-    }
-
-    pub(super) fn open_pinned_regular(pinned: &std::fs::File) -> Result<std::fs::File, String> {
-        // pin_rooted_regular_detailed proved the inode before any readable
-        // open. Reopen that held inode, so pathname replacement cannot invoke
-        // special-file open semantics and ordinary provider symlinks remain
-        // supported.
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_CLOEXEC)
-            .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-            .map_err(|error| format!("opening pinned target-root regular file: {error}"))
+        pin_rooted_regular(root, path)
     }
 }

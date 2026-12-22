@@ -579,37 +579,6 @@ int main(int argc, char **argv) {
         assert_eq!(calls.get(), 2);
     }
 
-    /// Only scheduling/allocation pressure and signal delivery retry: a
-    /// missing process, a refusal, or a malformed read never does.
-    #[test]
-    fn transient_probe_errors_cover_pressure_and_signals_only() {
-        for transient in [
-            io::Error::from(io::ErrorKind::WouldBlock),
-            io::Error::from_raw_os_error(libc::EAGAIN),
-            io::Error::from(io::ErrorKind::Interrupted),
-            io::Error::from_raw_os_error(libc::EINTR),
-            io::Error::from(io::ErrorKind::OutOfMemory),
-            io::Error::from_raw_os_error(libc::ENOMEM),
-        ] {
-            assert!(
-                is_transient_probe_error(&transient),
-                "{transient:?} must retry"
-            );
-        }
-        for permanent in [
-            io::Error::from(io::ErrorKind::NotFound),
-            io::Error::from_raw_os_error(libc::ENOENT),
-            io::Error::from(io::ErrorKind::PermissionDenied),
-            io::Error::from(io::ErrorKind::IsADirectory),
-            io::Error::from(io::ErrorKind::InvalidData),
-        ] {
-            assert!(
-                !is_transient_probe_error(&permanent),
-                "{permanent:?} must report at once"
-            );
-        }
-    }
-
     /// Scripted twin of the interruption test: allocation pressure retries
     /// with the same timeout until one probe succeeds.
     #[test]
@@ -640,7 +609,7 @@ int main(int argc, char **argv) {
         })
         .expect_err("exhausted retries must propagate");
         assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
-        assert_eq!(calls.get(), TRANSIENT_PROBE_RETRIES + 1);
+        assert_eq!(calls.get(), scopekit_heldfile::TRANSIENT_PROBE_RETRIES + 1);
     }
 
     /// Mutation caught: classifying a changed `/proc` start time as an exit

@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: crates/shared/scopekit-heldfile/src/rooted.rs
 use super::*;
-use crate::HeldError;
 use std::os::unix::fs::OpenOptionsExt as _;
 
 fn lane_tempdir(name: &str) -> std::path::PathBuf {
@@ -80,9 +79,6 @@ fn open_rooted_precondition_carries_no_resolution_errno() {
     let (_dir, root) = fixture_root("precondition");
     for bad in ["relative", "/../outside", "/owned/../../outside"] {
         let error = open_rooted(&root, Path::new(bad)).unwrap_err();
-        let HeldError::Rooted(error) = &error else {
-            panic!("rooted kind for {bad}: {error:?}");
-        };
         assert_eq!(error.kind(), RootedOpenKind::Precondition);
         assert_eq!(
             error.reason(),
@@ -97,9 +93,6 @@ fn open_rooted_precondition_carries_no_resolution_errno() {
 fn open_rooted_missing_path_reports_the_resolution_errno() {
     let (_dir, root) = fixture_root("missing");
     let error = open_rooted(&root, Path::new("/definitely/not/here")).unwrap_err();
-    let HeldError::Rooted(error) = &error else {
-        panic!("rooted kind: {error:?}");
-    };
     assert_eq!(error.kind(), RootedOpenKind::Resolve);
     assert_eq!(
         error.reason(),
@@ -112,11 +105,8 @@ fn open_rooted_missing_path_reports_the_resolution_errno() {
     assert_eq!(error.errno(), Some(libc::ENOENT));
 }
 
-fn assert_not_regular(error: &crate::HeldError, what: &str) {
-    let HeldError::Rooted(error) = error else {
-        panic!("rooted kind for {what}: {error:?}");
-    };
-    assert_eq!(error.kind(), RootedOpenKind::NotRegular);
+fn assert_not_regular(error: &RootedOpenError, what: &str) {
+    assert_eq!(error.kind(), RootedOpenKind::NotRegular, "{what}");
     assert_eq!(error.reason(), "target-root object is not a regular file");
     assert_eq!(error.resolution_errno(), None);
     assert_eq!(error.errno(), None);
@@ -174,9 +164,6 @@ fn open_rooted_nul_byte_fails_the_name_before_the_kernel() {
     let (_dir, root) = fixture_root("nul");
     let path = Path::new(std::ffi::OsStr::from_bytes(b"/bad-\x00-name"));
     let error = open_rooted(&root, path).unwrap_err();
-    let HeldError::Rooted(error) = &error else {
-        panic!("rooted kind: {error:?}");
-    };
     assert_eq!(error.kind(), RootedOpenKind::InvalidName);
     // The std CString error, verbatim (position included since the
     // message change; the stripped name puts the NUL at index 4).
@@ -244,9 +231,6 @@ fn open_host_regular_opens_plain_files_and_refuses_traversal() {
     open_host_regular(Path::new("/bin/sh")).expect("a small host file opens");
     for bad in ["relative", "/../outside", "/owned/../../outside"] {
         let error = open_host_regular(Path::new(bad)).unwrap_err();
-        let HeldError::Rooted(error) = &error else {
-            panic!("rooted kind for {bad}: {error:?}");
-        };
         assert_eq!(error.kind(), RootedOpenKind::Precondition);
         assert_eq!(
             error.reason(),
@@ -257,11 +241,8 @@ fn open_host_regular_opens_plain_files_and_refuses_traversal() {
     }
 }
 
-fn assert_host_not_regular(error: &crate::HeldError, what: &str) {
-    let HeldError::Rooted(error) = error else {
-        panic!("rooted kind for host {what}: {error:?}");
-    };
-    assert_eq!(error.kind(), RootedOpenKind::NotRegular);
+fn assert_host_not_regular(error: &RootedOpenError, what: &str) {
+    assert_eq!(error.kind(), RootedOpenKind::NotRegular, "{what}");
     assert_eq!(error.reason(), "not a regular file");
     assert_eq!(error.resolution_errno(), None);
     assert_eq!(error.errno(), None);
@@ -303,9 +284,6 @@ fn open_host_regular_failure_is_reason_only_like_in_tree() {
     // resolution-shaped failure. The typed port keeps that shape.
     let missing = Path::new("/private/definitely-missing-scopekit-heldfile-host");
     let error = open_host_regular(missing).unwrap_err();
-    let HeldError::Rooted(error) = &error else {
-        panic!("rooted kind: {error:?}");
-    };
     assert_eq!(error.kind(), RootedOpenKind::Resolve);
     assert_eq!(
         error.reason(),

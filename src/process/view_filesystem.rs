@@ -3,9 +3,13 @@
 //! Transient filesystem access for a retained group whose leader exited.
 
 use super::*;
+use scopekit_heldfile::{
+    NamespaceId, RootedOpenError, fallback_allowed, open_host_regular, pin_rooted_regular,
+    reopen_pinned_regular,
+};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAX_MEMBERS: usize = 128;
@@ -538,84 +542,6 @@ impl MappedOpenError {
     }
 }
 
-/// Whether the observer may retry a mapping open in its own root: only a
-/// chroot-like view qualifies — the target root differs from the observer's,
-/// but both share one mount namespace, so the target's mount table resolves
-/// a host fd and maps renders host identities. A foreign mount namespace
-/// (containers) never falls back: the host path may name another filesystem
-/// entirely.
-fn host_fallback_allowed(
-    target_root: (u64, u64),
-    observer_root: (u64, u64),
-    target_mount_ns: MountNamespaceId,
-    observer_mount_ns: MountNamespaceId,
-) -> bool {
-    target_root != observer_root && target_mount_ns == observer_mount_ns
-}
-
-/// Whether a target-root open failure may retry on the host: only a
-/// resolution failure (a path missing under a chroot) in a chroot-like
-/// view (foreign root, shared mount namespace). A precondition, size,
-/// type or reopen refusal never retries, whatever the view; a foreign
-/// mount namespace (containers) never retries, whatever the failure;
-/// an unstated identity fails closed.
-fn fallback_allowed(
-    failure: &RootedOpenFailure,
-    target_root: Option<(u64, u64)>,
-    observer_root: Option<(u64, u64)>,
-    target_mount_ns: MountNamespaceId,
-    observer_mount_ns: Option<MountNamespaceId>,
-) -> bool {
-    failure.resolution_errno.is_some_and(is_resolution_errno)
-        && match (target_root, observer_root, observer_mount_ns) {
-            (Some(target), Some(observer), Some(namespace)) => {
-                host_fallback_allowed(target, observer, target_mount_ns, namespace)
-            }
-            _ => false,
-        }
-}
-
-/// A target-root open failure with its resolution errno when the
-/// failure came from the `openat2` resolution itself. Only a
-/// resolution errno can authorize the host fallback; a precondition,
-/// size, type or reopen refusal carries `None` and never retries.
-/// `errno` carries the open(2)-family errno from either the root-handle
-/// open or the `openat2` resolution, so the scan can detect an
-/// unreachable target root (`ESRCH`); every other refusal carries `None`.
-#[derive(Debug, Clone)]
-pub(crate) struct RootedOpenFailure {
-    pub reason: String,
-    pub resolution_errno: Option<i32>,
-    pub errno: Option<i32>,
-}
-
-/// Whether an `openat2` errno from the target-root open may retry on
-/// the host: only resolution failures (a path missing under a chroot,
-/// including symlink and magic-link loops) qualify. Any other errno —
-/// permission, memory, busy — fails where it happened.
-fn is_resolution_errno(errno: i32) -> bool {
-    matches!(
-        errno,
-        x if x == libc::ENOENT || x == libc::ENOTDIR || x == libc::EXDEV || x == libc::ELOOP
-    )
-}
-
-/// True when `path` cannot be opened under either root: relative or
-/// carrying parent traversal. Both roots enforce the same shape.
-fn path_needs_absolute_no_traversal(path: &Path) -> bool {
-    !path.is_absolute()
-        || path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir | Component::Prefix(_)))
-}
-
-#[repr(C)]
-struct OpenHow {
-    flags: u64,
-    mode: u64,
-    resolve: u64,
-}
-
 fn observer_root_identity() -> Option<(u64, u64)> {
     std::fs::metadata("/")
         .ok()
@@ -705,33 +631,6 @@ impl ColdFilesystem<'_> {
             return Err("original process exited during cold filesystem proof".into());
         }
         Ok(())
-    }
-}
-
-/// Runs one fail-fast open across transient kernel refusals. A refused
-/// `EAGAIN` is the kernel's scoped-lookup escape-race check (a concurrent
-/// mount or rename moved a `..` step mid-walk, notably through the
-/// `/lib64` symlink chain), `EINTR`/`ENOMEM` a signal or transient
-/// pressure — never a verdict about the path. The identical confined open
-/// repeats; never replace a refusal with an unconfined fallback. The bound
-/// keeps a persistently refusing kernel fail-fast and the final error
-/// reports exactly as a single attempt would.
-fn retry_transient_open<R>(
-    mut open: impl FnMut() -> Result<R, std::io::Error>,
-) -> Result<R, std::io::Error> {
-    let mut retries = 0;
-    loop {
-        match open() {
-            Ok(value) => return Ok(value),
-            Err(error)
-                if super::is_transient_probe_error(&error)
-                    && retries < super::TRANSIENT_PROBE_RETRIES =>
-            {
-                retries += 1;
-                std::thread::yield_now();
-            }
-            Err(error) => return Err(error),
-        }
     }
 }
 

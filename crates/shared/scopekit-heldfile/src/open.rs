@@ -120,10 +120,10 @@ pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
 /// pathname re-resolve. Plain, rooted and host opens all end here; the
 /// caller supplies the error constructor so each path keeps its own
 /// byte-identical reason.
-pub(crate) fn reopen_pinned(
+pub(crate) fn reopen_pinned<E>(
     pinned: &std::fs::File,
-    describe: impl FnOnce(std::io::Error) -> crate::HeldError,
-) -> Result<std::fs::File, crate::HeldError> {
+    describe: impl FnOnce(std::io::Error) -> E,
+) -> Result<std::fs::File, E> {
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_CLOEXEC)
@@ -310,7 +310,8 @@ mod tests {
     fn pinned_reopen_failure_keeps_the_plain_reason() {
         let pin = unreopenable_fd();
         let error =
-            reopen_pinned(&pin, |error| OpenError::pinned_reopen(error).into()).unwrap_err();
+            reopen_pinned::<crate::HeldError>(&pin, |error| OpenError::pinned_reopen(error).into())
+                .unwrap_err();
         assert_eq!(
             error.reason(),
             format!(

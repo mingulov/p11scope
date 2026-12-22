@@ -309,7 +309,7 @@ fn cold_target_object_and_cached_mountinfo_use_the_same_retained_filesystem() {
                     |filesystem| {
                         filesystem
                             .open_rooted_detailed(&group.program)
-                            .map_err(|failure| failure.reason)
+                            .map_err(|failure| failure.reason().to_owned())
                     },
                     &mut cache,
                     &mut work,

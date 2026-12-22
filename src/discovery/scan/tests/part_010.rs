@@ -535,7 +535,8 @@ fn privileged_chrooted_process_scan_resolves_host_mappings() {
         let error = filesystem
             .open_rooted_detailed(&exe)
             .expect_err("target-root open must fail inside the chroot")
-            .reason;
+            .reason()
+            .to_owned();
         assert!(
             error.contains("opening object within retained target root"),
             "unexpected primitive error: {error}"
@@ -671,7 +672,8 @@ fn privileged_foreign_mount_namespace_scan_collapses_unopenable_objects() {
         let error = filesystem
             .open_rooted_detailed(&exe)
             .expect_err("target-root open must fail inside the chroot")
-            .reason;
+            .reason()
+            .to_owned();
         assert!(
             error.contains("opening object within retained target root"),
             "unexpected primitive error: {error}"

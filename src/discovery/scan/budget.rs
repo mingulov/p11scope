@@ -3,6 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
+use scopekit_procfs::mountinfo::MAX_MOUNTINFO_BYTES;
 
 mod budget_admission;
 mod budget_resume;
@@ -65,11 +66,9 @@ pub(crate) const IO_CEILING_REASON: &str = scopekit_procfs::maps_read::MAPS_IO_C
 pub(crate) const PER_OBJECT_ALLOWANCE_REASON: &str =
     "per-object I/O allowance reached; remaining bytes of this object were not read";
 
-pub(crate) const WORK_CEILING_REASON: &str =
-    "capture discovery work ceiling reached; remaining provider bytes were not scanned";
+pub(crate) const WORK_CEILING_REASON: &str = scopekit_procfs::mountinfo::MOUNTINFO_WORK_STOP;
 
-pub(crate) const SCAN_DEADLINE_REASON: &str =
-    "capture discovery deadline reached; remaining provider bytes were not scanned";
+pub(crate) const SCAN_DEADLINE_REASON: &str = scopekit_procfs::mountinfo::MOUNTINFO_DEADLINE_STOP;
 
 pub(crate) const SCAN_CLOCK_REASON: &str =
     "monotonic clock read failed; remaining provider bytes were not scanned";

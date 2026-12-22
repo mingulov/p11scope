@@ -213,7 +213,7 @@ fn inventory_reader_exhausts_window_a_and_progresses_in_b_with_sticky_totals() {
     let scan = budget.checkpoint(first.clone()).unwrap();
     let mut first_reader = std::io::Cursor::new(b"17 1\n".as_slice());
     assert_eq!(
-        read_mountinfo_with(&mut first_reader, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut first_reader, &mut budget, 8, |_| None).unwrap_err().to_string(),
         IO_CEILING_REASON
     );
     assert_eq!(budget.attempted_io_bytes(), 4);

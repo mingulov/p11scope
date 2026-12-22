@@ -8,6 +8,17 @@ use scopekit_procfs::maps_read::{
     read_maps_with_limits,
 };
 
+use scopekit_procfs::mountinfo::{
+    MAX_MOUNTINFO_BYTES, MAX_MOUNTINFO_ENTRIES, MOUNTINFO_BYTE_STRIDE, MOUNTINFO_CEILING_REASON,
+    MOUNTINFO_ENTRY_CEILING_REASON, MOUNTINFO_STRIDE, MountStopReason, MountinfoProgress,
+    MountinfoStep, read_mountinfo_resumable_with, read_mountinfo_with,
+    test_hook::{
+        bytes_scanned as reader_bytes_scanned_for_test,
+        newlines_scanned as reader_newlines_scanned_for_test,
+        reset_scanned as reset_reader_scan_counters_for_test,
+    },
+};
+
 mod mountinfo_interrupt;
 mod proof_meter;
 mod resume_matrix;

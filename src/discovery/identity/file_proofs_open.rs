@@ -230,7 +230,7 @@ pub(crate) fn learned_retry_maps_key(
     };
     let mountinfo = std::fs::File::open("/proc/self/mountinfo")
         .map_err(|error| format!("cannot open observer mount table: {error}"))
-        .and_then(|table| read_mountinfo(table, budget));
+        .and_then(|table| read_mountinfo(table, budget).map_err(|error| error.to_string()));
     let Ok(mountinfo) = mountinfo else {
         return derived;
     };

@@ -2,12 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Bounded Linux process identity tracking for node-wide captures.
 
-use crate::discovery::scan::{
-    CaptureWorkBudget, MountinfoProgress, MountinfoStep, read_mountinfo, read_mountinfo_resumable,
-};
+use crate::discovery::scan::CaptureWorkBudget;
 use crate::semantics::ProcessKey;
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal, SemanticResourceReserver,
+};
+use scopekit_procfs::mountinfo::{
+    MountinfoProgress, MountinfoStep, read_mountinfo, read_mountinfo_resumable,
 };
 #[cfg(test)]
 use std::collections::BTreeMap;

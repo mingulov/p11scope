@@ -263,8 +263,8 @@
         for error in [
             wrapped(COLLECTION_STOP_REASON),
             "cannot open pid 7's mount table: os error 2".to_string(),
-            crate::discovery::scan::MOUNTINFO_CEILING_REASON.to_string(),
-            wrapped(crate::discovery::scan::MOUNTINFO_CEILING_REASON),
+            scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON.to_string(),
+            wrapped(scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON),
             wrapped(crate::discovery::scan::MOUNTINFO_RESUME_REASON),
             wrapped(crate::discovery::scan::MOUNTINFO_GENERATION_CHANGED_REASON),
             "synthetic stop nobody latches".to_string(),

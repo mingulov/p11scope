@@ -363,9 +363,8 @@ pub const MOUNTINFO_ENTRY_CEILING_REASON: &str =
 pub const MOUNTINFO_DEADLINE_STOP: &str =
     "capture discovery deadline reached; remaining provider bytes were not scanned";
 /// The I/O-ceiling stop that re-parks a resumable read (the scan's
-/// `IO_CEILING_REASON`).
-pub const MOUNTINFO_IO_STOP: &str =
-    "capture attempted-I/O ceiling reached; remaining provider bytes were not read";
+/// `IO_CEILING_REASON`, the same text the maps reader stops with).
+pub const MOUNTINFO_IO_STOP: &str = crate::maps_read::MAPS_IO_CEILING_REASON;
 /// The work-ceiling stop that re-parks a resumable read (the scan's
 /// `WORK_CEILING_REASON`).
 pub const MOUNTINFO_WORK_STOP: &str =
@@ -455,6 +454,12 @@ pub trait MountTableBudget {
     /// Note that the window-I/O ceiling stopped the pass (the capture
     /// budget latches its scan stop on inventory policy here).
     fn note_io_stop(&mut self);
+    /// The stop a freshly observed deadline names, if any; the default
+    /// for a budget without a deadline is none (the pass loop already
+    /// polls [`MountTableBudget::stopped_reason`]).
+    fn check_deadline(&mut self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// [`MountTableBudget`] for one-shot paths without a capture budget:
@@ -582,6 +587,25 @@ impl MountinfoProgress {
     pub fn held_bytes(&self) -> usize {
         self.table.capacity()
     }
+
+    /// The line meters, for tests of the stride accounting: (newlines,
+    /// lines observed, lines pending, segment newlines, segment charges).
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn line_meters(&self) -> (usize, usize, usize, usize, usize) {
+        (
+            self.newline_count,
+            self.observed_lines,
+            self.pending_lines,
+            self.chunk_newlines,
+            self.lines_charged,
+        )
+    }
+
+    /// The scan cursor, the bytes held and the byte-stride meter.
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn scan_position(&self) -> (usize, usize, usize) {
+        (self.scanned, self.table.len(), self.byte_stride_used)
+    }
 }
 
 /// How one mount-table read pass ended without an error.
@@ -625,13 +649,12 @@ fn mountinfo_stop_parks(reason: &str) -> bool {
 }
 
 /// Read one whole mount table within `min(per_object, 64 MiB)` in one
-/// call; one byte past it refuses. No independent deadline (see
-/// [`read_mountinfo_with`]).
+/// call; one byte past it refuses. Polls the budget's deadline.
 pub fn read_mountinfo<R: Read, B: MountTableBudget>(
     reader: R,
     budget: &mut B,
 ) -> Result<String, MountReadError> {
-    read_mountinfo_with(reader, budget, MOUNTINFO_READ_CHUNK, no_deadline)
+    read_mountinfo_with(reader, budget, MOUNTINFO_READ_CHUNK, B::check_deadline)
 }
 
 /// [`read_mountinfo`] with an explicit chunk size and deadline rule.
@@ -663,13 +686,19 @@ pub fn read_mountinfo_with<R: Read, B: MountTableBudget>(
 /// stops at this pass's per-object leg ([`MountinfoStep::LegReached`])
 /// instead of refusing, so the caller can park the read and resume it next
 /// pass. The 64 MiB absolute cap and the entry cap still refuse.
-/// No independent deadline (see [`read_mountinfo_resumable_with`]).
+/// Polls the budget's deadline.
 pub fn read_mountinfo_resumable<R: Read, B: MountTableBudget>(
     reader: R,
     budget: &mut B,
     progress: &mut MountinfoProgress,
 ) -> Result<MountinfoStep, MountReadError> {
-    read_mountinfo_resumable_with(reader, budget, MOUNTINFO_READ_CHUNK, no_deadline, progress)
+    read_mountinfo_resumable_with(
+        reader,
+        budget,
+        MOUNTINFO_READ_CHUNK,
+        B::check_deadline,
+        progress,
+    )
 }
 
 /// [`read_mountinfo_resumable`] with an explicit chunk size and deadline rule.
@@ -690,21 +719,30 @@ pub fn read_mountinfo_resumable_with<R: Read, B: MountTableBudget>(
     )
 }
 
-/// The default deadline rule used by [`read_mountinfo`] and
-/// [`read_mountinfo_resumable`]: no independent deadline, the sticky
-/// stop only. Callers with a real deadline pass their own closure to
-/// the `_with` forms (the in-tree pass passes
-/// `CaptureWorkBudget::check_deadline_now`).
-fn no_deadline<B: MountTableBudget>(_: &mut B) -> Option<&'static str> {
-    // No fresh observation: the pass loop already polls
-    // `stopped_reason` itself.
-    None
-}
+/// What the reader actually scanned, per thread.
+#[cfg(any(test, feature = "test-hook"))]
+pub mod test_hook {
+    use std::cell::Cell;
 
-#[cfg(test)]
-thread_local! {
-    static READER_BYTES_SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static READER_NEWLINES_SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    thread_local! {
+        pub(super) static BYTES: Cell<u64> = const { Cell::new(0) };
+        pub(super) static NEWLINES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Bytes scanned since the last reset.
+    pub fn bytes_scanned() -> u64 {
+        BYTES.with(Cell::get)
+    }
+
+    /// Newline terminators scanned since the last reset.
+    pub fn newlines_scanned() -> u64 {
+        NEWLINES.with(Cell::get)
+    }
+
+    pub fn reset_scanned() {
+        BYTES.with(|counter| counter.set(0));
+        NEWLINES.with(|counter| counter.set(0));
+    }
 }
 
 #[cfg(test)]

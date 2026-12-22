@@ -33,7 +33,9 @@ fn roomy_budget() -> CaptureWorkBudget {
 fn mountinfo_reader_fails_a_hundred_first_consecutive_interrupts() {
     let mut hostile = RecordingReader::new(interrupted_steps(101));
     let mut budget = roomy_budget();
-    let error = read_mountinfo_with(&mut hostile, &mut budget, 8, |_| None).unwrap_err();
+    let error = read_mountinfo_with(&mut hostile, &mut budget, 8, |_| None)
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("cannot read mount table"),
         "the budget names the failed read: {error}"

@@ -15,7 +15,7 @@ fn mountinfo_resumable_reader_refuses_past_the_absolute_cap() {
     let mut progress = MountinfoProgress::default();
     assert_eq!(
         read_mountinfo_resumable_with(&mut excess, &mut budget, 8 << 20, |_| None, &mut progress)
-            .unwrap_err(),
+            .unwrap_err().to_string(),
         MOUNTINFO_CEILING_REASON
     );
     assert_eq!(excess.requests, [vec![8 << 20; 8], vec![1]].concat());
@@ -33,7 +33,7 @@ fn mountinfo_resumable_reader_refuses_a_zero_leg() {
     let mut progress = MountinfoProgress::default();
     assert_eq!(
         read_mountinfo_resumable_with(&mut reader, &mut budget, 8, |_| None, &mut progress)
-            .unwrap_err(),
+            .unwrap_err().to_string(),
         MOUNTINFO_CEILING_REASON
     );
     assert!(reader.requests.is_empty());
@@ -47,7 +47,7 @@ fn mountinfo_reader_refuses_a_zero_per_object_leg() {
         total_bytes: u64::MAX,
     });
     assert_eq!(
-        read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err().to_string(),
         MOUNTINFO_CEILING_REASON
     );
     assert!(reader.requests.is_empty(), "nothing is read");
@@ -66,7 +66,7 @@ fn mountinfo_reader_charges_lines_and_reused_aggregate_budget() {
     let mut excess =
         RecordingReader::new([ReaderStep::Bytes(vec![b'\n'; MAX_MOUNTINFO_ENTRIES + 1])]);
     assert_eq!(
-        read_mountinfo_with(&mut excess, &mut budget, 2 * 1024 * 1024, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut excess, &mut budget, 2 * 1024 * 1024, |_| None).unwrap_err().to_string(),
         MOUNTINFO_ENTRY_CEILING_REASON
     );
     assert_eq!(
@@ -126,7 +126,7 @@ fn mountinfo_reader_never_reads_after_exhaustion_and_rechecks_deadline_before_pu
     ] {
         let mut reader = RecordingReader::new([ReaderStep::Bytes(b"x".to_vec())]);
         assert_eq!(
-            read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err(),
+            read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err().to_string(),
             reason
         );
         assert!(reader.requests.is_empty());
@@ -139,7 +139,7 @@ fn mountinfo_reader_never_reads_after_exhaustion_and_rechecks_deadline_before_pu
         total_bytes: 4,
     });
     assert_eq!(
-        read_mountinfo_with(&mut aggregate_exact, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut aggregate_exact, &mut budget, 8, |_| None).unwrap_err().to_string(),
         IO_CEILING_REASON
     );
     assert_eq!(
@@ -153,7 +153,7 @@ fn mountinfo_reader_never_reads_after_exhaustion_and_rechecks_deadline_before_pu
     assert!(!budget.charge(u64::MAX));
     let mut stopped = RecordingReader::new([ReaderStep::Bytes(b"x".to_vec())]);
     assert_eq!(
-        read_mountinfo_with(&mut stopped, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut stopped, &mut budget, 8, |_| None).unwrap_err().to_string(),
         WORK_CEILING_REASON
     );
     assert!(stopped.requests.is_empty());
@@ -166,7 +166,7 @@ fn mountinfo_reader_never_reads_after_exhaustion_and_rechecks_deadline_before_pu
         polls += 1;
         (polls == 3).then_some(SCAN_DEADLINE_REASON)
     })
-    .unwrap_err();
+    .unwrap_err().to_string();
     assert_eq!(error, SCAN_DEADLINE_REASON);
     assert_eq!(deadline.requests.len(), 2);
     assert_eq!(polls, 3, "before each read and after EOF publication");
@@ -182,7 +182,7 @@ fn mountinfo_reader_never_reads_after_exhaustion_and_rechecks_deadline_before_pu
             polls += 1;
             (polls == 2).then_some(SCAN_DEADLINE_REASON)
         })
-        .unwrap_err(),
+        .unwrap_err().to_string(),
         SCAN_DEADLINE_REASON
     );
     assert_eq!(between.requests.len(), 1, "expiry prevents the next chunk");
@@ -223,7 +223,7 @@ fn mountinfo_reader_stop_between_strides_charges_only_finished_strides() {
         polls += 1;
         (polls == 2).then_some(SCAN_DEADLINE_REASON)
     })
-    .unwrap_err();
+    .unwrap_err().to_string();
     assert_eq!(error, SCAN_DEADLINE_REASON);
     assert_eq!(
         budget.work_units_count(),
@@ -249,7 +249,7 @@ fn mountinfo_reader_stop_between_strides_scans_only_finished_strides() {
         polls += 1;
         (polls == 2).then_some(SCAN_DEADLINE_REASON)
     })
-    .unwrap_err();
+    .unwrap_err().to_string();
     assert_eq!(error, SCAN_DEADLINE_REASON);
     assert_eq!(
         budget.work_units_count(),
@@ -286,7 +286,7 @@ fn mountinfo_reader_long_line_stops_between_byte_strides() {
         polls += 1;
         (polls == 2).then_some(SCAN_DEADLINE_REASON)
     })
-    .unwrap_err();
+    .unwrap_err().to_string();
     assert_eq!(error, SCAN_DEADLINE_REASON);
     assert_eq!(
         reader_bytes_scanned_for_test(),
@@ -405,7 +405,7 @@ fn mountinfo_reader_invalid_utf8_fails_fast() {
     bytes[0] = 0xFF;
     let mut reader = RecordingReader::new([ReaderStep::Bytes(bytes), ReaderStep::Eof]);
     let mut budget = CaptureWorkBudget::default();
-    let error = read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err();
+    let error = read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err().to_string();
     assert!(
         error.starts_with("mount table is not valid UTF-8"),
         "invalid bytes refuse as an encoding error: {error}"
@@ -439,7 +439,7 @@ fn mountinfo_reader_truncated_utf8_at_eof_refuses() {
     let bytes = b"1 1 8:1 / /mnt rw - ext4 /dev/root rw\nabc\xC3".to_vec();
     let mut reader = RecordingReader::new([ReaderStep::Bytes(bytes), ReaderStep::Eof]);
     let mut budget = CaptureWorkBudget::default();
-    let error = read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err();
+    let error = read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err().to_string();
     assert!(
         error.starts_with("mount table is not valid UTF-8"),
         "a truncated sequence refuses as an encoding error: {error}"
@@ -457,7 +457,7 @@ fn mountinfo_reader_entry_ceiling_stops_the_newline_scan() {
         RecordingReader::new([ReaderStep::Bytes(vec![b'\n'; MAX_MOUNTINFO_ENTRIES + 640])]);
     let mut budget = CaptureWorkBudget::default();
     assert_eq!(
-        read_mountinfo_with(&mut excess, &mut budget, 2 * 1024 * 1024, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut excess, &mut budget, 2 * 1024 * 1024, |_| None).unwrap_err().to_string(),
         MOUNTINFO_ENTRY_CEILING_REASON
     );
     assert_eq!(
@@ -491,7 +491,7 @@ fn mountinfo_reader_line_stride_covers_its_bytes() {
     let mut budget = CaptureWorkBudget::default();
     assert!(budget.charge(budget.work_ceiling() - 65));
     assert_eq!(
-        read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut reader, &mut budget, 1024 * 1024, |_| None).unwrap_err().to_string(),
         WORK_CEILING_REASON
     );
     assert_eq!(

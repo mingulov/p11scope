@@ -374,3 +374,56 @@ fn utf8_validator_matches_str() {
         assert!(validator.complete());
     }
 }
+
+/// A drain stopped inside its remainder strides folds the paid
+/// charges and every scanned newline, parks the uncharged remainder
+/// and the byte meter untouched, and reports the stop: seventy
+/// counted lines under a 64 ceiling pay one stride and owe six.
+#[test]
+fn drain_folds_paid_charges_when_its_strides_stop() {
+    struct Ceiling(u64);
+    impl MountTableBudget for Ceiling {
+        fn spend(&mut self, units: u64) -> Result<(), &'static str> {
+            self.0 = self.0.checked_sub(units).ok_or(MOUNTINFO_WORK_STOP)?;
+            Ok(())
+        }
+        fn stopped_reason(&self) -> Option<&'static str> {
+            None
+        }
+        fn record_io(&mut self, _bytes: usize) {}
+        fn remaining_window_io(&self) -> u64 {
+            u64::MAX
+        }
+        fn per_object_bytes(&self) -> u64 {
+            u64::MAX
+        }
+        fn note_io_stop(&mut self) {}
+    }
+
+    let mut progress = MountinfoProgress {
+        table: b"a\n".to_vec(),
+        scanned: 2,
+        pending_lines: 70,
+        byte_stride_used: 8000,
+        chunk_newlines: 70,
+        ..MountinfoProgress::default()
+    };
+    let outcome = super::pass::drain_mountinfo_segment(
+        &mut progress,
+        &mut Ceiling(64),
+        &|reason: &'static str| Ok(MountinfoStep::Stopped(MountStopReason(reason))),
+        MountinfoBound::Resumable,
+        u64::MAX,
+        0,
+        MAX_MOUNTINFO_BYTES,
+    );
+    let std::ops::ControlFlow::Break(Ok(step)) = outcome else {
+        panic!("the spent ceiling parks the drain");
+    };
+    assert_eq!(
+        step,
+        MountinfoStep::Stopped(MountStopReason(MOUNTINFO_WORK_STOP))
+    );
+    assert_eq!(progress.line_meters(), (70, 64, 6, 0, 0));
+    assert_eq!(progress.scan_position(), (2, 2, 8000));
+}

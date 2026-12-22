@@ -188,3 +188,90 @@ pub(in crate::discovery::scan) fn mountinfo_read_is_empty(
         Ok(((), text)) if text.is_empty()
     )
 }
+
+/// `entry.start + start_offset..entry.end` from the target: a resumed
+/// pass continues the mapping from its byte frontier instead of
+/// re-acquiring bytes it already swept, so a mapping larger than one
+/// pass's per-object leg still converges. Byte counts in the short
+/// reason stay mapping-relative, so the gap names the whole unexamined
+/// tail exactly like a from-zero read.
+pub(in crate::discovery::scan) fn read_mapping_from(
+    mem: &impl ScanMemory,
+    entry: &MapEntry,
+    start_offset: usize,
+    budget: &mut CaptureWorkBudget,
+    operation_bytes: &mut u64,
+) -> (Vec<u8>, Option<String>, bool) {
+    let Some(mapping_len) = entry.end.checked_sub(entry.start).map(|len| len as usize) else {
+        return (Vec::new(), None, false);
+    };
+    let start_offset = start_offset.min(mapping_len);
+    let len = mapping_len - start_offset;
+    let mut bytes = Vec::with_capacity(len.min(READ_CHUNK));
+    let mut done = 0usize;
+    let mut short = None;
+    let mut exhausted = false;
+    while done < len {
+        if budget.check_deadline_now().is_some() {
+            short = budget.take_scan_stop_reason().map(str::to_owned);
+            exhausted = true;
+            break;
+        }
+        let requested = READ_CHUNK.min(len - done);
+        let want = budget.allowed_io(*operation_bytes, requested);
+        if want == 0 {
+            short = Some(budget.io_shortfall_reason(*operation_bytes).to_string());
+            exhausted = true;
+            break;
+        }
+        let Some(at) = entry
+            .start
+            .checked_add(start_offset as u64)
+            .and_then(|base| base.checked_add(done as u64))
+        else {
+            short = Some("address arithmetic overflowed".to_string());
+            break;
+        };
+        bytes.resize(done + want, 0);
+        match mem.read_memory_at(&mut bytes[done..], at) {
+            Ok(0) => {
+                bytes.truncate(done);
+                // Addresses stay out of the reason: it is published in the capture
+                // document, which does not carry a target's runtime layout. The
+                // byte counts say exactly how much of the mapping went unexamined.
+                short = Some(ZERO_READ_CAUSE.to_string());
+                break;
+            }
+            Err(error) => {
+                bytes.truncate(done);
+                short = Some(format!("the read failed: {error}"));
+                break;
+            }
+            Ok(read) => {
+                bytes.truncate(done + read);
+                // Window-only debit: snapshot bytes bound the per-pass I/O
+                // window, never the progress budget. Charging re-reads as
+                // collection work would let the redo exceed the allowance
+                // and stall every pass before any decode; decode words
+                // (charged through `spend`) are the progress the per-pass
+                // work budget bounds. No-op for DetailedLegacy budgets
+                // (no collection leg); the I/O and per-operation legs
+                // above still fence every read.
+                budget.record_window_io(read);
+                *operation_bytes = (*operation_bytes).saturating_add(read as u64);
+                done += read;
+            }
+        }
+    }
+    let short = short.map(|cause| {
+        if exhausted {
+            cause
+        } else {
+            format!(
+                "partial snapshot of one data mapping: read {} of {mapping_len} bytes: {cause}",
+                start_offset.saturating_add(done),
+            )
+        }
+    });
+    (bytes, short, exhausted)
+}

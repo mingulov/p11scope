@@ -12,10 +12,13 @@ fn restated_scan_consts_equal_old() {
         MAPS_ENTRY_CEILING_REASON,
         old_scan::MAPS_ENTRY_CEILING_REASON
     );
-    assert_eq!(MOUNTINFO_CEILING_REASON, old_scan::MOUNTINFO_CEILING_REASON);
+    assert_eq!(
+        MOUNTINFO_CEILING_REASON,
+        scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON
+    );
     assert_eq!(
         MOUNTINFO_ENTRY_CEILING_REASON,
-        old_scan::MOUNTINFO_ENTRY_CEILING_REASON
+        scopekit_procfs::mountinfo::MOUNTINFO_ENTRY_CEILING_REASON
     );
     assert_eq!(MOUNTINFO_RESUME_REASON, old_scan::MOUNTINFO_RESUME_REASON);
     assert_eq!(

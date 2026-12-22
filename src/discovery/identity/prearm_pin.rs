@@ -16,9 +16,10 @@ pub(super) fn read_mountinfo_for_prearm<R: std::io::Read>(
         // No `Read` import: `R: std::io::Read` resolves `chain`
         // through the generic bound alone.
         let synthetic = synthetic_mountinfo_append(append_bytes);
-        return read_mountinfo(reader.chain(synthetic.as_bytes()), budget);
+        return read_mountinfo(reader.chain(synthetic.as_bytes()), budget)
+            .map_err(|error| error.to_string());
     }
-    read_mountinfo(reader, budget)
+    read_mountinfo(reader, budget).map_err(|error| error.to_string())
 }
 
 /// Prefix of every prearm-worker refusal reason

@@ -643,7 +643,7 @@
             error,
             crate::discovery::scan::mount_table_read_reason(
                 std::process::id(),
-                crate::discovery::scan::MOUNTINFO_CEILING_REASON
+                scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON
             ),
             "the one-shot refusal keeps its own reason"
         );

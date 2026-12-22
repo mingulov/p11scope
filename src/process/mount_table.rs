@@ -103,7 +103,9 @@ pub(super) fn read_view_mountinfo_resumable(
             (table, MountinfoProgress::default(), false)
         }
     };
-    match read_mountinfo_resumable(&table, budget, &mut progress).map_err(|error| reason(&error))? {
+    match read_mountinfo_resumable(&table, budget, &mut progress)
+        .map_err(|error| reason(&error.to_string()))?
+    {
         MountinfoStep::Complete(text) => {
             // A resumed table spans passes: prove its generation held up to
             // EOF, or discard it rather than splice two generations.
@@ -135,7 +137,7 @@ pub(super) fn read_view_mountinfo_resumable(
             // keep classifying it as the budget wait it is.
             park_mount_table(&mut slot, parking, table, progress)
                 .map_err(|error| reason(&error))?;
-            Err(reason(&stop))
+            Err(reason(stop.0))
         }
     }
 }
@@ -150,8 +152,9 @@ pub(crate) fn read_view_mountinfo(
     let table = open().map_err(|error| format!("cannot open pid {pid}'s mount table: {error}"))?;
     #[cfg(test)]
     MOUNTINFO_READS.with(|reads| reads.set(reads.get() + 1));
-    let text = read_mountinfo(&table, budget)
-        .map_err(|error| crate::discovery::scan::mount_table_read_reason(pid, &error))?;
+    let text = read_mountinfo(&table, budget).map_err(|error| {
+        crate::discovery::scan::mount_table_read_reason(pid, &error.to_string())
+    })?;
     Ok((table, text))
 }
 

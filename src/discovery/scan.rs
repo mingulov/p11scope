@@ -37,7 +37,6 @@ use pkcs11_module::{
     table_bytes, tables_for,
 };
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
-use scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use scopekit_heldfile::open_object;
 use scopekit_procfs::maps::{
     Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
@@ -78,31 +77,6 @@ pub use self::scan_results::*;
 const WORD: usize = 8;
 #[cfg(test)]
 const INTERFACE_BYTES: usize = 3 * WORD;
-
-#[cfg(test)]
-thread_local! {
-    static READER_NEWLINES_SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static READER_BYTES_SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Newline terminators the mount-table reader actually scanned (test seam).
-#[cfg(test)]
-pub(crate) fn reader_newlines_scanned_for_test() -> u64 {
-    READER_NEWLINES_SCANNED.with(std::cell::Cell::get)
-}
-
-/// Bytes the mount-table reader actually scanned for newlines (test seam).
-#[cfg(test)]
-pub(crate) fn reader_bytes_scanned_for_test() -> u64 {
-    READER_BYTES_SCANNED.with(std::cell::Cell::get)
-}
-
-/// Reset the reader scan counters (test seam).
-#[cfg(test)]
-pub(crate) fn reset_reader_scan_counters_for_test() {
-    READER_NEWLINES_SCANNED.with(|counter| counter.set(0));
-    READER_BYTES_SCANNED.with(|counter| counter.set(0));
-}
 
 // v0.8.0: the inventory full-length mapped-byte reservation is retired
 // with the other size gates. Unretained export checks read bounded

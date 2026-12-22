@@ -19,7 +19,7 @@
     fn learned_pin_stage_names_every_production_detail() {
         let io_ceiling = crate::discovery::scan::IO_CEILING_REASON;
         let work_ceiling = crate::discovery::scan::WORK_CEILING_REASON;
-        let mountinfo_ceiling = crate::discovery::scan::MOUNTINFO_CEILING_REASON;
+        let mountinfo_ceiling = scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON;
         let cases = [
             (
                 "file changed while it was being identified - retry",

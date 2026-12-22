@@ -78,14 +78,14 @@ pub(super) fn scan_mountinfo_segment<B: MountTableBudget>(
                 return Break(stop(reason));
             }
         }
-        #[cfg(test)]
-        READER_BYTES_SCANNED.with(|counter| counter.set(counter.get() + 1));
+        #[cfg(any(test, feature = "test-hook"))]
+        test_hook::BYTES.with(|counter| counter.set(counter.get() + 1));
         progress.encoding = probe;
         progress.byte_stride_used += 1;
         progress.scanned += 1;
         if byte == b'\n' {
-            #[cfg(test)]
-            READER_NEWLINES_SCANNED.with(|counter| counter.set(counter.get() + 1));
+            #[cfg(any(test, feature = "test-hook"))]
+            test_hook::NEWLINES.with(|counter| counter.set(counter.get() + 1));
             progress.chunk_newlines += 1;
             if first_newline_free {
                 first_newline_free = false;

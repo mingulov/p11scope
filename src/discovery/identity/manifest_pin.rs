@@ -243,7 +243,7 @@ pub(super) fn identity_of_in_loader_table_with_verifier(
     // exact-id scan, so each credit stays bounded.
     let held = std::fs::File::open(format!("/proc/{}/mountinfo", pin.pid()))
         .map_err(|error| format!("cannot open loader mount table: {error}"))?;
-    let text = read_mountinfo(&held, budget)?;
+    let text = read_mountinfo(&held, budget).map_err(|error| error.to_string())?;
     let key = identity_of_in_mountinfo(file, &text, budget)?;
     verify(pin)?;
     drop(held);

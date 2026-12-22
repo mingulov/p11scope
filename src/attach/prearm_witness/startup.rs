@@ -418,7 +418,9 @@ pub(crate) fn start_with<B: WitnessBackend>(
             let cached = mountinfo_cache.get_or_insert_with(|| {
                 std::fs::File::open("/proc/self/mountinfo")
                     .ok()
-                    .and_then(|table| crate::discovery::scan::read_mountinfo(table, budget).ok())
+                    .and_then(|table| {
+                        scopekit_procfs::mountinfo::read_mountinfo(table, budget).ok()
+                    })
             });
             let accepted = cached
                 .as_deref()

@@ -138,7 +138,9 @@ fn mountinfo_reader_proves_eof_at_the_exact_byte_cap_and_refuses_excess() {
         total_bytes: 5,
     });
     assert_eq!(
-        read_mountinfo_with(&mut excess, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut excess, &mut budget, 8, |_| None)
+            .unwrap_err()
+            .to_string(),
         MOUNTINFO_CEILING_REASON
     );
     assert_eq!(excess.requests, [5]);
@@ -158,7 +160,9 @@ fn mountinfo_reader_proves_eof_at_the_exact_byte_cap_and_refuses_excess() {
         total_bytes: u64::MAX,
     });
     assert_eq!(
-        read_mountinfo_with(&mut excess, &mut budget, 8 << 20, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut excess, &mut budget, 8 << 20, |_| None)
+            .unwrap_err()
+            .to_string(),
         MOUNTINFO_CEILING_REASON
     );
     let mut want_requests = vec![8 << 20; 8];
@@ -358,7 +362,7 @@ fn mountinfo_resumable_reader_keeps_its_progress_across_every_healable_stop() {
         let reads = reader.requests.len() as u64;
         assert_eq!(
             (
-                stopped(step).as_str(),
+                stopped(step).0,
                 progress.bytes_read(),
                 work.saturating_sub(reads)
             ),
@@ -404,16 +408,10 @@ fn mountinfo_resumable_reader_charges_owed_lines_at_eof() {
     let mut progress = MountinfoProgress::default();
     let step = read_mountinfo_resumable_with(&mut reader, &mut budget, 64, |_| None, &mut progress)
         .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(WORK_CEILING_REASON.into()));
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(WORK_CEILING_REASON)));
     assert_eq!(progress.bytes_read(), table.len() as u64);
     assert_eq!(
-        (
-            progress.newline_count,
-            progress.observed_lines,
-            progress.pending_lines,
-            progress.chunk_newlines,
-            progress.lines_charged,
-        ),
+        progress.line_meters(),
         (1, 0, 1, 0, 0),
         "a failed drain folds its scanned newline and parks the uncharged line"
     );
@@ -433,58 +431,6 @@ fn mountinfo_resumable_reader_charges_owed_lines_at_eof() {
         resume.work_units_count(),
         2,
         "one read charge plus the one owed line"
-    );
-}
-
-/// A drain stopped inside its remainder strides folds the paid
-/// charges and every scanned newline, parks the uncharged remainder
-/// and the byte meter untouched, and reports the stop: seventy
-/// counted lines under a 64 ceiling pay one stride and owe six.
-#[test]
-fn mountinfo_drain_folds_paid_charges_when_its_strides_stop() {
-    let mut progress = MountinfoProgress {
-        table: b"a\n".to_vec(),
-        observed_lines: 0,
-        newline_count: 0,
-        encoding: MountinfoUtf8::default(),
-        scanned: 2,
-        pending_lines: 70,
-        byte_stride_used: 8000,
-        lines_charged: 0,
-        chunk_newlines: 70,
-    };
-    let mut budget = CaptureWorkBudget::new(ScanLimits {
-        per_object_bytes: u64::MAX,
-        total_bytes: u64::MAX,
-    });
-    budget.set_work_ceiling_for_test(64);
-    let outcome = drain_mountinfo_segment(
-        &mut progress,
-        &mut budget,
-        &|reason: &str| Ok(MountinfoStep::Stopped(reason.to_string())),
-        MountinfoBound::Resumable,
-        u64::MAX,
-        0,
-        MAX_MOUNTINFO_BYTES,
-    );
-    assert_eq!(
-        outcome,
-        std::ops::ControlFlow::Break(Ok(MountinfoStep::Stopped(WORK_CEILING_REASON.into())))
-    );
-    assert_eq!(
-        (
-            progress.newline_count,
-            progress.observed_lines,
-            progress.pending_lines,
-            progress.chunk_newlines,
-            progress.lines_charged,
-        ),
-        (70, 64, 6, 0, 0),
-        "the paid stride folds, the six owed lines park"
-    );
-    assert_eq!(
-        progress.byte_stride_used, 8000,
-        "the stop fold keeps the byte meter for the resume"
     );
 }
 
@@ -536,15 +482,15 @@ fn mountinfo_resumable_reader_stops_mid_chunk_and_resumes_byte_exact() {
         &mut progress,
     )
     .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(SCAN_DEADLINE_REASON.into()));
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(SCAN_DEADLINE_REASON)));
     assert_eq!(
         reader.requests,
         vec![2048],
         "pass 1 reads the whole table at once"
     );
-    assert_eq!(progress.table.len(), table.len(), "every byte read is kept");
+    assert_eq!(progress.scan_position().1, table.len(), "every byte read is kept");
     assert_eq!(
-        progress.scanned,
+        progress.scan_position().0,
         64 * 17,
         "the cursor parks right past the 64th newline"
     );
@@ -617,10 +563,10 @@ fn mountinfo_byte_stride_stops_and_resumes_with_exact_work() {
         &mut progress,
     )
     .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(SCAN_DEADLINE_REASON.into()));
-    assert_eq!(progress.table.len(), table.len(), "every byte read is kept");
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(SCAN_DEADLINE_REASON)));
+    assert_eq!(progress.scan_position().1, table.len(), "every byte read is kept");
     assert_eq!(
-        progress.scanned, 8192,
+        progress.scan_position().0, 8192,
         "the cursor parks exactly at the byte-stride boundary"
     );
     assert_eq!(
@@ -687,9 +633,9 @@ fn mountinfo_byte_meter_resets_at_each_segment_fold() {
         &mut progress,
     )
     .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(SCAN_DEADLINE_REASON.into()));
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(SCAN_DEADLINE_REASON)));
     assert_eq!(
-        progress.scanned,
+        progress.scan_position().0,
         10_000 + 8192,
         "the second stride fires 8192 bytes into its own segment"
     );
@@ -741,9 +687,9 @@ fn mountinfo_byte_meter_persists_across_a_stop() {
     let step =
         read_mountinfo_resumable_with(&mut reader, &mut budget, 8000, |_| None, &mut progress)
             .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(WORK_CEILING_REASON.into()));
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(WORK_CEILING_REASON)));
     assert_eq!(
-        (progress.scanned, progress.table.len()),
+        (progress.scan_position().0, progress.scan_position().1),
         (8000, 8000),
         "the failed trailing spend parks a fully scanned segment"
     );
@@ -798,9 +744,9 @@ fn mountinfo_resumable_reader_refuses_invalid_utf8_after_a_mid_chunk_stop() {
         &mut progress,
     )
     .unwrap();
-    assert_eq!(step, MountinfoStep::Stopped(SCAN_DEADLINE_REASON.into()));
+    assert_eq!(step, MountinfoStep::Stopped(MountStopReason(SCAN_DEADLINE_REASON)));
     assert_eq!(
-        progress.scanned,
+        progress.scan_position().0,
         64 * 17,
         "pass 1 stops before the invalid byte"
     );
@@ -810,9 +756,9 @@ fn mountinfo_resumable_reader_refuses_invalid_utf8_after_a_mid_chunk_stop() {
     });
     let error =
         read_mountinfo_resumable_with(&mut reader, &mut resume, 2048, |_| None, &mut progress)
-            .unwrap_err();
+            .unwrap_err().to_string();
     assert_eq!(
-        error,
+        error.to_string(),
         "mount table is not valid UTF-8: invalid sequence at byte 1150"
     );
 }
@@ -828,7 +774,7 @@ fn mountinfo_one_shot_reader_keeps_budget_stops_as_errors() {
     });
     budget.set_work_ceiling_for_test(0);
     assert_eq!(
-        read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err(),
+        read_mountinfo_with(&mut reader, &mut budget, 8, |_| None).unwrap_err().to_string(),
         WORK_CEILING_REASON
     );
 }
@@ -874,9 +820,9 @@ fn mountinfo_resumable_reader_refuses_non_healable_stops() {
             },
             &mut progress,
         )
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(
-            error,
+            error.to_string(),
             latched.or(trip).unwrap_or("unreachable"),
             "{site}: a non-healable stop refuses with its reason"
         );

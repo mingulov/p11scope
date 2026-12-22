@@ -734,7 +734,7 @@
             refused,
             crate::discovery::scan::mount_table_read_reason(
                 std::process::id(),
-                crate::discovery::scan::MOUNTINFO_CEILING_REASON
+                scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON
             )
         );
         assert_eq!(transient.parked_mount_table_bytes_for_test(), None);

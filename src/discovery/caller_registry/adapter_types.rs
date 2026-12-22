@@ -42,6 +42,9 @@ pub(super) struct TrackedCaller<Pin> {
     /// lived (see [`CallerAdapter::leader_alive_ns`]); `None` when never
     /// proven.
     pub(super) leader_alive_ns: Option<u64>,
+    /// The start of the first later pass that found the pin and the image
+    /// unchanged: every read of the admission ended before it.
+    pub(super) rechecked_ns: Option<std::num::NonZeroU64>,
 }
 
 /// Tracks caller incarnations: admission, exit/exec/reuse retirement with

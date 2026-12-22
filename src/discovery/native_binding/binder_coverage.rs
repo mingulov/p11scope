@@ -77,6 +77,23 @@ impl NativeBinder {
         self.decide_ready(index, exit_validator);
     }
 
+    /// Whether `domain` recorded every exec from `first_seen_ns` on.
+    pub(crate) fn execs_covered_since(&self, domain: NativeDomainId, first_seen_ns: u64) -> bool {
+        self.domain_indices
+            .get(&domain)
+            .and_then(|index| self.domains.get(*index))
+            .is_some_and(|state| !state.predates_coverage(first_seen_ns))
+    }
+
+    /// Whether the revalidation pass of `domain` found `caller`, admitted
+    /// before its coverage start, unchanged.
+    pub(crate) fn revalidated(&self, domain: NativeDomainId, caller: CallerId) -> bool {
+        self.domain_indices
+            .get(&domain)
+            .and_then(|index| self.domains.get(*index)?.revalidated.as_ref())
+            .is_some_and(|revalidated| revalidated.contains(&caller))
+    }
+
     /// Domains whose revalidation pass is due for a scan pass that started
     /// at `pass_start_ns`: coverage known, started no later than the pass,
     /// and not yet revalidated. Each with its coverage start (the admission

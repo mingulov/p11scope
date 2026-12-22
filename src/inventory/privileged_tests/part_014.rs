@@ -134,11 +134,11 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         &[],
     )?;
     // Release C/H (`go`) and E-post's late gate (`late_e`) before the
-    // spanning drive: the fixture's gate wait times out after 30 s
-    // (live-joint.c `wait_for_file`: 3000 x 10 ms, then it exits), and
-    // the 16-pass drive runs past that on a loaded host (47 s with 459
-    // processes on the dev host, where C/H died waiting and C was
-    // unmapped at the check). Neither gate depends on the drive's
+    // spanning drive: the fixture's gate wait times out after 180 s
+    // (live-joint.c `wait_for_file`: 18000 x 10 ms, then it exits), and
+    // the 16-pass drive is slow on a loaded host (47 s with 459
+    // processes on the dev host; a caller that dies waiting is unmapped
+    // at the check). Neither gate depends on the drive's
     // phase: the lane is already attached, so C/H/E-post still run
     // under it, and q1 is the first semantic service either way. E's
     // exec gates (go_e/exec/trig) stay pass-gated: the mint needs gen
@@ -246,7 +246,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     );
 
     // E-post, C and H run under the attached lane (`go` and `late_e`
-    // opened before the drive, so the fixture's 30 s gate wait cannot
+    // opened before the drive, so the fixture's gate wait cannot
     // expire mid-drive). Both probes ran after attach too: gen 0's
     // sheds (its image is retired at conversion) while gen 1's stages,
     // so the ledger counts the b script plus the gen 1 probe.

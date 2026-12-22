@@ -265,7 +265,9 @@ static void wait_for_file(const char *path, const char *what)
     unsigned waited;
     if (!path || !strcmp(path, "-"))
         return;
-    for (waited = 0; waited < 3000; waited++) {
+    /* 180 s: only a guard against a test that died. The test opens its gates
+     * by scan passes, which take seconds each on a loaded machine. */
+    for (waited = 0; waited < 18000; waited++) {
         struct stat st;
         if (!stat(path, &st))
             return;

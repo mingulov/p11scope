@@ -731,6 +731,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 revalidated,
                 Some(&gate),
             );
+            self.programs
+                .note_revalidated(domain, crate::attach::monotonic_ns());
         }
         self.record_holder_pool_exhaustion();
         self.stage_binder_output(identity, pass_start_ns).events

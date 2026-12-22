@@ -32,6 +32,12 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.get(&id)?.leader_alive_ns
     }
 
+    /// An instant after every read of the admission of `id`; `None` until a
+    /// later pass found it unchanged.
+    pub(crate) fn rechecked_ns(&self, id: CallerId) -> Option<u64> {
+        Some(self.callers.get(&id)?.rechecked_ns?.get())
+    }
+
     pub(super) fn retire(
         &mut self,
         id: CallerId,
@@ -322,6 +328,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             TrackedCaller {
                 leader_exit_pending: false,
                 leader_alive_ns: None,
+                rechecked_ns: None,
                 record: CallerRecord {
                     id,
                     pid,
@@ -529,6 +536,9 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 }
             } else if let Some(tracked) = self.callers.get_mut(&id) {
                 tracked.record.last_seen_ns = now_ns;
+                if tracked.rechecked_ns.is_none() && now_ns > tracked.record.admitted_ns {
+                    tracked.rechecked_ns = std::num::NonZeroU64::new(now_ns);
+                }
             }
             return events;
         }

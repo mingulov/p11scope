@@ -71,9 +71,9 @@ owned_state! {
         by_pid: HashMap<u32, PidPrograms>,
         /// The capture these records come from.
         domain: Option<NativeDomainId>,
-        /// The first exec record: execs are recorded since then at the
-        /// latest.
-        recorded_from_ns: Option<u64>,
+        /// When the pass that revalidated the callers older than each
+        /// capture's exec records had read them all.
+        revalidated_ns: HashMap<NativeDomainId, u64>,
         /// The latest exec of any pid that is not kept at all.
         forgotten_ns: u64,
         /// Every record committed before this instant has been read.
@@ -90,6 +90,7 @@ impl Programs {
         if self.domain != Some(batch.domain) {
             *self = Self {
                 domain: Some(batch.domain),
+                revalidated_ns: std::mem::take(&mut self.revalidated_ns),
                 ..Self::default()
             };
         }
@@ -123,7 +124,6 @@ impl Programs {
 
     fn note_exec(&mut self, pid: u32, program: Program) {
         let at_ns = program.since_ns;
-        self.recorded_from_ns = Some(self.recorded_from_ns.map_or(at_ns, |from| from.min(at_ns)));
         if let Some(known) = self.by_pid.get_mut(&pid) {
             known.take(program);
             return;
@@ -156,6 +156,13 @@ impl Programs {
         );
     }
 
+    /// The revalidation of `domain` is complete.
+    pub(super) fn note_revalidated(&mut self, domain: NativeDomainId, at_ns: Option<u64>) {
+        if let Some(at_ns) = at_ns {
+            self.revalidated_ns.entry(domain).or_insert(at_ns);
+        }
+    }
+
     /// Whether the pid is known to have run exec after that instant.
     pub(crate) fn exec_after(&self, pid: u32, at_ns: u64) -> bool {
         self.by_pid
@@ -163,12 +170,11 @@ impl Programs {
             .is_some_and(|known| known.last.since_ns > at_ns)
     }
 
-    /// Whether the records prove that the pid ran no exec after `from_ns`
-    /// and up to `to_ns`. The caller answers for lost records and for
-    /// comparable clocks.
+    /// Whether the records hold no exec of the pid after `from_ns` and up to
+    /// `to_ns`. The caller answers for the start of the records, for lost
+    /// ones and for comparable clocks.
     fn no_exec_between(&self, pid: u32, from_ns: u64, to_ns: u64) -> bool {
-        self.recorded_from_ns.is_some_and(|from| from <= from_ns)
-            && self.forgotten_ns <= from_ns
+        self.forgotten_ns <= from_ns
             && self.read_through_ns >= to_ns
             && self.by_pid.get(&pid).is_none_or(|known| {
                 known.forgotten_ns <= from_ns
@@ -210,8 +216,10 @@ impl Programs {
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The caller that made a call at `at_ns` and then ran another program:
     /// it was admitted before the call, its pin held until the exec that
-    /// ended it, and no exec lies between the start of its scan and the
-    /// call. `None` when any of this is not proven.
+    /// ended it, and no exec lies between the start of its scan and both the
+    /// call and the last read of its image. A caller older than the exec
+    /// records counts when the binder's revalidation found it unchanged.
+    /// `None` when any of this is not proven.
     pub(super) fn caller_before_exec(&self, pid: u32, at_ns: u64) -> Option<CallerId> {
         let domain = self.programs.domain?;
         if self.exec_evidence_lost(domain) || !self.leader_exit.clocks_comparable() {
@@ -227,11 +235,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             })
             .max_by_key(|record| record.admitted_ns)
             .filter(|record| {
-                self.programs.no_exec_between(
-                    pid,
-                    record.first_seen_ns.min(record.admitted_ns),
-                    at_ns,
-                )
+                let from_ns = record.first_seen_ns;
+                let last_read = if self.binder.execs_covered_since(domain, from_ns) {
+                    self.adapter.rechecked_ns(record.id)
+                } else if self.binder.revalidated(domain, record.id) {
+                    self.programs.revalidated_ns.get(&domain).copied()
+                } else {
+                    None
+                };
+                last_read.is_some_and(|read_ns| {
+                    self.programs
+                        .no_exec_between(pid, from_ns, at_ns.max(read_ns))
+                })
             })
             .map(|record| record.id)
     }

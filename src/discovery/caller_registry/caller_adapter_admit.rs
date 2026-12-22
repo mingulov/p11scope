@@ -255,6 +255,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             TrackedCaller {
                 leader_exit_pending: false,
                 leader_alive_ns: None,
+                rechecked_ns: None,
                 record: CallerRecord {
                     id,
                     pid,
@@ -431,6 +432,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             TrackedCaller {
                 leader_exit_pending: false,
                 leader_alive_ns: None,
+                rechecked_ns: None,
                 record: CallerRecord {
                     id,
                     pid: prepared.pid,
@@ -551,6 +553,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             TrackedCaller {
                 leader_exit_pending: false,
                 leader_alive_ns: None,
+                rechecked_ns: None,
                 record: CallerRecord {
                     id,
                     pid,

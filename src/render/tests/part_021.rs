@@ -232,8 +232,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
             .map(|value| value.as_str().unwrap().to_owned())
             .collect()
     };
-    let allowed =
-        names("/properties/evidence/properties/skipped/items/properties/reason/enum");
+    let allowed = names("/properties/evidence/properties/skipped/items/properties/reason/enum");
     assert_eq!(
         names("/properties/evidence/properties/verdict_detail/enum"),
         [
@@ -456,7 +455,10 @@ fn every_internal_skip_publishes_a_documented_reason() {
             "discovery transport unavailable: dequeue failed after 2 records",
             DISCOVERY_TRANSPORT_UNAVAILABLE,
         ),
-        ("some unclassified failure (os error 5)", DISCOVERY_UNAVAILABLE),
+        (
+            "some unclassified failure (os error 5)",
+            DISCOVERY_UNAVAILABLE,
+        ),
         ("", DISCOVERY_UNAVAILABLE),
     ] {
         row(PRIVATE, reason, public);
@@ -525,7 +527,11 @@ fn every_internal_skip_publishes_a_documented_reason() {
 
     // Function rows keep the function name and nothing else.
     row("C_Sign", "null pointer", NULL_POINTER_REASON);
-    row("C_Sign", "cannot open /opt/secret (os error 13)", ENTRY_UNAVAILABLE);
+    row(
+        "C_Sign",
+        "cannot open /opt/secret (os error 13)",
+        ENTRY_UNAVAILABLE,
+    );
     row(
         crate::plan::UNKNOWN_FUNCTION_NAME,
         "null pointer",

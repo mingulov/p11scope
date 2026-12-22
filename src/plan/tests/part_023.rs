@@ -15,6 +15,8 @@ fn slot_holders_name_three_and_count_the_rest() {
         let text = slot_use(511, 3, &holders[..count]);
         assert_eq!(text, format!("511 are in use (508 active, 3 retired{tail}"));
     }
+    // More retired than in use saturates instead of wrapping.
+    assert_eq!(slot_use(3, 9, &[]), "3 are in use (0 active, 9 retired)");
 }
 
 /// The counts a written reason states are the counts its reader returns,

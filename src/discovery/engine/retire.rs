@@ -78,8 +78,9 @@ owned_state! {
         /// when its replay settles or the id is reallocated.
         exit_proven_views: BTreeSet<ProcessViewId>,
         /// Retained views once reported stale while their pin could not
-        /// confirm it. Each keeps its hooks until a later pass answers.
-        doubted_views: BTreeSet<ProcessViewId>,
+        /// confirm it. Each keeps its hooks until a later pass answers. A view
+        /// number is used again, so the admission is kept with it.
+        doubted_views: Vec<(ProcessViewId, ViewAdmission)>,
         /// Such a report was never answered, or its view was lost.
         doubt_stands: bool,
         /// Views a test declares to be in their final exit; the live answer
@@ -248,12 +249,21 @@ impl RetireState {
         self.exit_proven_views.insert(view);
     }
 
-    /// A stale report of this view was not confirmed; `retained` tells whether
-    /// the view is there for a later pass to ask again. A view that left as
-    /// expected before the report came has answered it already.
-    pub(in crate::discovery::engine) fn doubt(&mut self, view: ProcessViewId, retained: bool) {
-        if retained {
-            self.doubted_views.insert(view);
+    /// A stale report of this view was not confirmed. While it is retained, a
+    /// later pass asks again; a view that left as expected before the report
+    /// came has answered it already.
+    pub(in crate::discovery::engine) fn doubt(
+        &mut self,
+        view: ProcessViewId,
+        retained: Option<ViewAdmission>,
+    ) {
+        if let Some(admission) = retained {
+            let known = |(id, held): &(ProcessViewId, ViewAdmission)| {
+                *id == view && held.same_allocation(&admission)
+            };
+            if !self.doubted_views.iter().any(known) {
+                self.doubted_views.push((view, admission));
+            }
         } else if self.intent(view) != Some(RetirementCause::ExpectedRemoval)
             && !self.exit_proven_views.contains(&view)
         {
@@ -265,20 +275,28 @@ impl RetireState {
     pub(in crate::discovery::engine) fn answer_doubt(
         &mut self,
         view: ProcessViewId,
+        retained: Option<&ViewAdmission>,
         cause: RetirementCause,
     ) {
-        if self.doubted_views.remove(&view) && cause == RetirementCause::GenerationLost {
-            self.doubt_stands = true;
-        }
+        let before = self.doubted_views.len();
+        self.doubted_views.retain(|(id, held)| {
+            *id != view || retained.is_none_or(|admission| !held.same_allocation(admission))
+        });
+        self.doubt_stands |=
+            self.doubted_views.len() != before && cause == RetirementCause::GenerationLost;
     }
 
     /// Every unconfirmed report was answered: its view ended as expected, or
     /// `current` says it is the same process still, with its hooks in place.
     pub(in crate::discovery::engine) fn doubts_answered(
         &self,
-        current: impl Fn(ProcessViewId) -> bool,
+        current: impl Fn(ProcessViewId, &ViewAdmission) -> bool,
     ) -> bool {
-        !self.doubt_stands && self.doubted_views.iter().all(|view| current(*view))
+        !self.doubt_stands
+            && self
+                .doubted_views
+                .iter()
+                .all(|(view, admission)| current(*view, admission))
     }
 
     /// The number names a new view: no earlier proof speaks for it.
@@ -320,7 +338,7 @@ impl RetireState {
             ended_loader_origins: VecDeque::new(),
             coverage_retire: Default::default(),
             exit_proven_views: BTreeSet::new(),
-            doubted_views: BTreeSet::new(),
+            doubted_views: Vec::new(),
             doubt_stands: false,
             #[cfg(test)]
             final_exit_views_for_test: BTreeSet::new(),

@@ -117,10 +117,12 @@ impl Engine {
             self.publish.withdraw_skip(&record);
         }
         let views = self.view_table.views();
-        if self.retire.doubts_answered(|doubted| {
+        if self.retire.doubts_answered(|doubted, admission| {
             views
                 .iter()
-                .find(|view| view.id() == doubted)
+                .find(|view| {
+                    view.id() == doubted && view.view_admission().same_allocation(admission)
+                })
                 .is_some_and(|view| view.still_the_same() || view.original_exited() == Ok(true))
         }) {
             let [subject, reason] = UNCONFIRMED_STALE.map(String::from);

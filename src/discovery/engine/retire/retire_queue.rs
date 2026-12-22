@@ -80,6 +80,15 @@ impl Engine {
         self.original_exited(view)
     }
 
+    /// The admission of the view retained under this number now.
+    fn view_admission_of(&self, view: ProcessViewId) -> Option<ViewAdmission> {
+        let views = self.view_table.views();
+        views
+            .iter()
+            .find(|retained| retained.id() == view)
+            .map(ProcessView::view_admission)
+    }
+
     /// Whether an inventory preflight's stale views include a generation
     /// that was *lost*, not one that merely ended. A retained view whose
     /// original pin proves it exited is the process ending, which
@@ -227,8 +236,9 @@ impl Engine {
                 {
                     cause = RetirementCause::ExpectedRemoval;
                 }
-                state @ (Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None) => {
-                    self.retire.doubt(view, state.is_some());
+                Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None => {
+                    let admission = self.view_admission_of(view);
+                    self.retire.doubt(view, admission);
                     self.mark_partial(UNCONFIRMED_STALE[0], UNCONFIRMED_STALE[1]);
                     return;
                 }
@@ -249,7 +259,8 @@ impl Engine {
             cause
         };
         let cause = previous.map_or(cause, |current| current.merge(cause));
-        self.retire.answer_doubt(view, cause);
+        let admission = self.view_admission_of(view);
+        self.retire.answer_doubt(view, admission.as_ref(), cause);
         if cause != RetirementCause::ExpectedRemoval
             && self
                 .retire

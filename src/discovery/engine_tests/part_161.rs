@@ -28,6 +28,17 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
     engine.withdraw_completed_quantum_deferrals();
     assert!(!has_row(&engine), "it is the same process still");
 
+    // Another process under the same number answers nothing.
+    let mut reused = Engine::empty();
+    reused
+        .view_table
+        .views
+        .push(ProcessView::open(view, child.id()).unwrap());
+    report(&mut reused, view);
+    reused.view_table.views[0] = ProcessView::open(view, child.id()).unwrap();
+    reused.withdraw_completed_quantum_deferrals();
+    assert!(has_row(&reused));
+
     // A view nobody retains can never answer.
     report(&mut engine, ProcessViewId(77));
     engine.withdraw_completed_quantum_deferrals();

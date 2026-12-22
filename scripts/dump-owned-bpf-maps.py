@@ -92,7 +92,10 @@ PROC_EPOCH_FILE_SLOTS = 1024
 PROC_EPOCH_SHARED_MM = 1 << 2
 PROC_EPOCH_OVERFLOW = 1 << 3
 PROC_EPOCH_LOCAL_FAULT = 1 << 4
-PROC_EPOCH_FLAG_MASK = PROC_EPOCH_SHARED_MM | PROC_EPOCH_OVERFLOW | PROC_EPOCH_LOCAL_FAULT
+# Set by the observer on its own record before the hooks attach.
+PROC_EPOCH_OBSERVER = 1 << 8
+PROC_EPOCH_FLAG_MASK = (PROC_EPOCH_SHARED_MM | PROC_EPOCH_OVERFLOW | PROC_EPOCH_LOCAL_FAULT
+                        | PROC_EPOCH_OBSERVER)
 
 
 def idle_owner_value(raw):
@@ -1508,7 +1511,8 @@ def self_test():
         cells = list(slots) + [0] * (PROC_EPOCH_RECORD_SLOTS - len(slots))
         counts = list(epochs) + [0] * (PROC_EPOCH_RECORD_SLOTS - len(epochs))
         return PROC_EPOCH_RECORD.pack(*cells, *counts, flags, exec_gen, marker)
-    for value in (epoch(), epoch((3,), (7,)), epoch((1024, 1), (1, 0), PROC_EPOCH_SHARED_MM, 9),
+    for value in (epoch(), epoch((), (), PROC_EPOCH_OBSERVER), epoch((3,), (7,)),
+                  epoch((1024, 1), (1, 0), PROC_EPOCH_SHARED_MM, 9),
                   epoch(range(1, 9), (1,) * 8, PROC_EPOCH_OVERFLOW | PROC_EPOCH_LOCAL_FAULT)):
         assert proc_epoch_value_valid(value, 9)
     for value in (epoch(marker=1), epoch((), (), 0, 3, (7 << 2) | 2), epoch((), (), 0, 9, 2)):

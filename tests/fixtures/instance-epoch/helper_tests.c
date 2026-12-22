@@ -47,6 +47,7 @@ static unsigned long long test_cas(unsigned long long *cell, unsigned long long 
         *cell = replacement;
     return seen;
 }
+static int field_missing;
 #include "instance_epoch.c"
 #if defined(P11SCOPE_JOURNAL_MARKER) || defined(P11SCOPE_JOURNAL_GAP)
 /* The real marker leaves over a host control cell served by the
@@ -120,8 +121,8 @@ static struct task_struct___p11inst thread = { .mm = &mm, .group_leader = &leade
 static struct task_struct___p11inst child;
 static struct task_struct___p11inst borrower;
 static struct task_struct___p11inst *current_task = &thread;
-static struct vm_area_struct___p11inst vma = { 0x7f0000001000UL, &mm, &file };
-static struct vm_area_struct___p11inst other_vma = { 0x7f0000009000UL, &mm, &other_file };
+static struct vm_area_struct___p11inst vma = { 0x7f0000001000UL, &mm, &file, 0 };
+static struct vm_area_struct___p11inst other_vma = { 0x7f0000009000UL, &mm, &other_file, 0 };
 
 static struct instance_start_key start_keys[4];
 static struct instance_entry start_values[4];
@@ -1181,6 +1182,61 @@ int main(int argc, char **argv)
     read_fail_at = 7;
     map_hook(&vma);
     assert(g_epoch[5] == 1 && counters.remote == 1 && !storage_creates);
+
+    /* The observer, marked by userspace, with several threads: its private
+     * mapping notes itself and moves no shared epoch. */
+    reset();
+    mm.mm_users.counter = 9;
+    record_present[0] = 1;
+    records[0].flags = INST_RECORD_OBSERVER;
+    map_hook(&vma);
+    unmap_hook(&vma);
+    assert(!g_epoch[5] && !counters.global_bumps && counters.watched_hits == 2);
+    assert(records[0].slot_plus1[0] == 6 && records[0].epoch[0] == 2);
+    assert(counters.local_bumps == 2 && !counters.shared && !storage_creates);
+    assert(!(stamp(3).flags & (1U << 8)));
+    /* A shared and writable one moves the epoch; so do unreadable or missing
+     * flags, a kernel thread, another mm and a shared mm. */
+    vma.vm_flags = INST_VM_SHARED;
+    map_hook(&vma);
+    assert(g_epoch[5] == 1 && counters.shared == 1);
+    vma.vm_flags = 0;
+    field_missing = 1;
+    map_hook(&vma);
+    assert(g_epoch[5] == 2);
+    field_missing = 0;
+    reads = 0;
+    read_fail_at = 9;
+    map_hook(&vma);
+    assert(g_epoch[5] == 3);
+    read_fail_at = -1;
+    thread.flags = INST_PF_KTHREAD;
+    map_hook(&vma);
+    assert(g_epoch[5] == 4);
+    thread.flags = 0;
+    thread.mm = &other_mm;
+    map_hook(&vma);
+    assert(g_epoch[5] == 5);
+    thread.mm = &mm;
+    records[0].flags |= INST_RECORD_SHARED_MM;
+    map_hook(&vma);
+    assert(g_epoch[5] == 6 && records[0].epoch[0] == 2);
+    /* A ninth file has no cell: only the observer's own stamps stop. */
+    records[0].flags = INST_RECORD_OBSERVER;
+    for (u32 s = 0; s < INST_RECORD_SLOTS; s++) {
+        watched_slot = 100 + s;
+        map_hook(&vma);
+    }
+    assert(records[0].flags & INST_RECORD_OVERFLOW);
+    assert(g_epoch[5] == 6 && counters.global_bumps == 6);
+    watched_slot = 200;
+    records[0].flags = INST_RECORD_OBSERVER;
+    cas_lose = INST_CAS_TRIES;
+    map_hook(&vma);
+    assert(!cas_lose && g_epoch[200] == 1);
+    /* Exec runs another program: the mark goes. */
+    assert(p11_instance_exec() == 1);
+    assert(!(records[0].flags & INST_RECORD_OBSERVER));
 
     /* Record overflow: 8 files fit; the 9th goes global and marks OVERFLOW. */
     reset();

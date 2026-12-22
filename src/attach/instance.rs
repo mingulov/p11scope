@@ -23,7 +23,7 @@
 //!   hook programs' run/miss statistics.
 
 use super::{BpfMapElementAttr, StaticRoots, bpf_map_element_syscall};
-use crate::attach::bpf_sys::BPF_MAP_LOOKUP_ELEM;
+use crate::attach::bpf_sys::{BPF_MAP_LOOKUP_ELEM, BPF_MAP_UPDATE_ELEM, BPF_NOEXIST};
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::discovery::instances::MappedFileIdentity;
 use crate::plan::Slot;

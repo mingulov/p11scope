@@ -59,6 +59,12 @@ typedef unsigned long long u64;
 #define INST_RECORD_SHARED_MM (1ULL << 2)
 #define INST_RECORD_OVERFLOW (1ULL << 3)
 #define INST_RECORD_LOCAL_FAULT (1ULL << 4)
+/* Set by userspace on the observer's own leader before the hooks attach;
+ * never part of a stamp. */
+#define INST_RECORD_OBSERVER (1ULL << 8)
+/* mm.h VM_SHARED: stores through the mapping can reach the file. The kernel
+ * clears it on a shared mapping of a file opened read-only. */
+#define INST_VM_SHARED 0x00000008UL
 #define INST_RECORD_FLAG_MASK \
     (INST_RECORD_SHARED_MM | INST_RECORD_OVERFLOW | INST_RECORD_LOCAL_FAULT)
 

@@ -47,8 +47,9 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
     let own2 = single_join(&pump_until(&mut harness, &target, 1)?)?;
     ensure!(own2 != own, "the target's own unmap kept the instance");
 
-    // The unexcluded anchor path must also exercise the actual native
-    // witness. Excluding selected files changes no BPF hook semantics.
+    // Unexcluded anchors reach the actual native witness, which knows the
+    // observer's own mappings and moves no other process's epoch for them.
+    let anchor_counters = harness.session.instance_maps().counters()?;
     let unexcluded_before = harness.session.instance_maps().complete_epochs(
         target.pin.pidfd().map_err(anyhow::Error::msg)?,
         harness.file_slot,
@@ -76,10 +77,11 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
     target.command(b'c')?;
     let original = single_join(&pump_until(&mut harness, &target, 1)?)?;
     ensure!(
-        unexcluded_after.global > unexcluded_before.global
-            && unexcluded_after.local == unexcluded_before.local
+        unexcluded_after == unexcluded_before
+            && harness.session.instance_maps().counters()?.watched_hits
+                > anchor_counters.watched_hits
             && original == own2,
-        "unexcluded System identity anchors did not continue the actual watched instance"
+        "unexcluded System identity anchors moved the watched instance's epochs"
     );
 
     let retained = harness

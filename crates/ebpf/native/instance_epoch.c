@@ -56,6 +56,7 @@ struct vm_area_struct___p11inst {
     unsigned long vm_start;
     struct mm_struct___p11inst *vm_mm;
     struct file___p11inst *vm_file;
+    unsigned long vm_flags;
 } INST_BTF;
 struct task_struct___p11inst {
     struct mm_struct___p11inst *mm;
@@ -290,6 +291,33 @@ static INST_INLINE void inst_calibrate(u64 vma_addr, u64 dev, u64 ino,
         inst_add(&counters->calib_hits);
 }
 
+#ifdef P11SCOPE_INSTANCE_HOST_TEST
+#define INST_FIELD_EXISTS(field) (!field_missing)
+#else
+#define INST_FIELD_EXISTS(field) __builtin_preserve_field_info(field, 2)
+#endif
+
+/* The observer's record when this change is its own and cannot reach another
+ * process: a marked task, no shared writable mapping. No child inherits task
+ * storage, no reused pid finds it, exec clears the mark. In doubt, 0. The
+ * record notes the change, so a load of the observer's own still ends. */
+static INST_INLINE struct instance_record *
+inst_observer_private(struct task_struct___p11inst *leader, struct vm_area_struct___p11inst *vma)
+{
+    struct instance_record *rec = inst_storage_get(&PROC_EPOCH, leader, 0, 0);
+    unsigned long vm_flags = 0;
+    u64 flags;
+
+    if (!rec)
+        return 0;
+    flags = *(volatile u64 *)&rec->flags;
+    if (!(flags & INST_RECORD_OBSERVER) || (flags & INST_RECORD_SHARED_MM))
+        return 0;
+    if (!INST_FIELD_EXISTS(vma->vm_flags) || INST_READ(vm_flags, vma->vm_flags))
+        return 0;
+    return vm_flags & INST_VM_SHARED ? 0 : rec;
+}
+
 /* One file-VMA lifecycle transition. `calibrate` only on creation. */
 static INST_INLINE int inst_note_vma(u64 vma_addr, int calibrate)
 {
@@ -370,6 +398,19 @@ static INST_INLINE int inst_note_vma(u64 vma_addr, int calibrate)
     }
     leader = current->group_leader;
     if (!leader) {
+        inst_global(slot, counters);
+        return 0;
+    }
+    rec = inst_observer_private(leader, vma);
+    if (rec) {
+        index = inst_claim(rec, slot);
+        if (index < INST_RECORD_SLOTS) {
+            inst_add(&rec->epoch[index & (INST_RECORD_SLOTS - 1)]);
+            inst_count(counters ? &counters->local_bumps : 0);
+            return 0;
+        }
+        if (inst_set_flags(rec, INST_RECORD_OVERFLOW))
+            return 0;
         inst_global(slot, counters);
         return 0;
     }
@@ -538,8 +579,8 @@ __attribute__((noinline)) u32 p11_instance_fork(struct task_struct *child, u64 c
 }
 
 /* Exec: a new mm. Clear SHARED_MM (a vfork child that exec'd owns its own mm
- * again) and stamp the attach generation for Stage B bootstrap. Never
- * creates a record: absent means epoch 0, and exec_attach_gen 0. */
+ * again) and OBSERVER (a new program), and stamp the attach generation for
+ * Stage B bootstrap. Never creates a record: absent means epoch 0. */
 __attribute__((noinline)) u32 p11_instance_exec(void)
 {
     struct task_struct___p11inst *current = inst_current_task();
@@ -559,9 +600,10 @@ __attribute__((noinline)) u32 p11_instance_exec(void)
 #pragma unroll
     for (int i = 0; i < INST_CAS_TRIES; i++) {
         u64 seen = *(volatile u64 *)&rec->flags;
-        if (!(seen & INST_RECORD_SHARED_MM))
+        if (!(seen & (INST_RECORD_SHARED_MM | INST_RECORD_OBSERVER)))
             break;
-        if (__sync_val_compare_and_swap(&rec->flags, seen, seen & ~INST_RECORD_SHARED_MM) == seen)
+        if (__sync_val_compare_and_swap(&rec->flags, seen,
+                                        seen & ~(INST_RECORD_SHARED_MM | INST_RECORD_OBSERVER)) == seen)
             break;
     }
     attach = inst_map_lookup(&INSTANCE_GEN, &key);

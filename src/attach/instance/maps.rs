@@ -288,3 +288,28 @@ pub(super) fn task_storage_lookup<T: Copy + Default>(
         Err(error) => Err(anyhow!(error)).with_context(|| format!("looking up {name} by pidfd")),
     }
 }
+
+/// Marks this process as the observer in the epoch hooks' task storage. The
+/// pidfd names the task itself, so neither a pid namespace, a reused pid nor
+/// a child process can stand in for it.
+pub(super) fn mark_observer(ebpf: &Ebpf) -> Result<()> {
+    let data = match ebpf.map("PROC_EPOCH").context("PROC_EPOCH map")? {
+        aya::maps::Map::Unsupported(data) => data,
+        other => bail!("unexpected PROC_EPOCH map variant {other:?}"),
+    };
+    let own = crate::process::PidPin::open(std::process::id()).map_err(anyhow::Error::msg)?;
+    let key = own.pidfd().map_err(anyhow::Error::msg)?.as_raw_fd();
+    let value = InstanceRecord {
+        flags: instance::RECORD_OBSERVER,
+        ..InstanceRecord::default()
+    };
+    let attr = BpfMapElementAttr {
+        map_fd: data.fd().as_fd().as_raw_fd() as u32,
+        key: (&key as *const i32) as u64,
+        value: (&value as *const InstanceRecord) as u64,
+        flags: BPF_NOEXIST,
+        ..BpfMapElementAttr::default()
+    };
+    bpf_map_element_syscall(BPF_MAP_UPDATE_ELEM, &attr, size_of_val(&attr))
+        .context("marking the observer in PROC_EPOCH")
+}

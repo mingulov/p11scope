@@ -13,3 +13,4 @@ include!("instance_tests/part_004.rs");
 include!("instance_tests/part_005.rs");
 include!("instance_tests/part_006.rs");
 include!("instance_tests/part_007.rs");
+include!("instance_tests/part_008.rs");

@@ -305,6 +305,9 @@ impl InstanceTracking {
             }
         };
         let expected = loaded.program_ids.clone();
+        // Without the mark the observer counts as any other process: its own
+        // mappings can add a reload note, never a wrong attribution.
+        let _ = mark_observer(ebpf);
         let activation = activate_image_coverage_with(coverage, None, || {
             tracking.attach_hooks(ebpf, loaded)?;
             validate_hook_health_with(

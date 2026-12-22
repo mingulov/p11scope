@@ -220,6 +220,9 @@ pub mod instance {
     pub const RECORD_SHARED_MM: u64 = 1 << 2;
     pub const RECORD_OVERFLOW: u64 = 1 << 3;
     pub const RECORD_LOCAL_FAULT: u64 = 1 << 4;
+    /// The observer's own process: its private and read-only mappings of a
+    /// watched file move no other process's epoch. Never in a stamp.
+    pub const RECORD_OBSERVER: u64 = 1 << 8;
 
     /// `INSTANCE_GEN` cells.
     pub const GEN_FAULT: u32 = 0;

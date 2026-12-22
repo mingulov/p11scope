@@ -849,6 +849,7 @@ fn exit_map_native_to_abi_remap_matches_c_header() {
     };
     assert_eq!(native("INST_RECORD_SHARED_MM"), instance::RECORD_SHARED_MM);
     assert_eq!(native("INST_RECORD_OVERFLOW"), instance::RECORD_OVERFLOW);
+    assert_eq!(native("INST_RECORD_OBSERVER"), instance::RECORD_OBSERVER);
     assert_eq!(
         native("INST_RECORD_LOCAL_FAULT"),
         instance::RECORD_LOCAL_FAULT

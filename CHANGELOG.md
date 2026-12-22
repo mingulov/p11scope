@@ -21,6 +21,10 @@ versioned separately and are opaque, exact dispatch keys.
 - On a busy machine a process that ends during a look-up is
   recognised as ending when p11scope itself loses the CPU: the proof
   counts its own CPU time and no longer only the time that passes.
+- Looking at a provider file in a container no longer adds the note that
+  a library reload cannot be excluded: a private or read-only mapping
+  p11scope itself makes of a watched file leaves the calls in flight in
+  other processes with their load.
 - Functions of a library that loaded while p11scope was closing its
   search for new code are hooked again once the search reopens, and
   each one that is never hooked again is reported as a coverage gap

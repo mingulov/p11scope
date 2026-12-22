@@ -336,7 +336,7 @@ fn ending_scan_keeps_pin_wait_skips() {
             |_| {},
             Vec::new(),
             crate::discovery::handle_table::Filing::Acquire(
-                &mut table,
+                table.filer(),
                 crate::discovery::handle_table::DeferredReason::Live,
             ),
         );

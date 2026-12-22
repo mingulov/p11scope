@@ -67,7 +67,7 @@ impl Engine {
         // in-loop `acquire()` is exact, so a stale count only ever
         // defers a pid that the next tick admits.
         let library_cap = self.library_handle_cap();
-        self.handles.filer().prune(usize::MAX);
+        self.handles.prune_closed();
         while let Some(pid) = unprocessed.next() {
             // The tick quantum stops admissions before another scan: this
             // pid and the rest defer with their requests retained. This

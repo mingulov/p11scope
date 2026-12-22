@@ -57,7 +57,7 @@ impl Engine {
             cancel,
             scan,
             None,
-            Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+            Filing::Acquire(self.handles.filer(), DeferredReason::Live),
         );
         let pinning_complete = self.budget.stopped_reason().is_none()
             && before_refusals == self.budget.refusal_counts()

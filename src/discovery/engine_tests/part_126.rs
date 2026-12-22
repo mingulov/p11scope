@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
                 std::slice::from_ref(&view),
                 &mut budget,
                 crate::discovery::handle_table::Filing::Acquire(
-                    engine.handle_table_mut(),
+                    engine.handle_table_mut().filer(),
                     crate::discovery::handle_table::DeferredReason::Trusted,
                 ),
             )

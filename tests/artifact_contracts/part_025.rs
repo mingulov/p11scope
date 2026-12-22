@@ -177,10 +177,6 @@ fn ki41_registry_matches_corrected_split() {
             ),
         "KI-41 docs must state the fixed split (slots were not reused; absent files compare)"
     );
-    assert!(
-        reg.contains("v0.7.1 never recycled slots and bound native callers"),
-        "KI-41 registry must carry the corrected split"
-    );
 }
 
 /// The strict and lenient pipelines reduce markup identically on

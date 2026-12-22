@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Makedev-verdict pins: the exact-multiset allowlist over production
-//! `makedev(` sites (the reviewed bridge plus the same-domain encoder)
-//! and its negative controls. Split byte-identical out of
+//! `makedev(` sites (the one encoder) and the encoder's one caller (the
+//! reviewed bridge), with their negative controls. Split byte-identical out of
 //! `tests/identity_guards.rs` (which owns the ratchet row).
 
 #[path = "identity_guards/scan.rs"]
@@ -19,14 +19,13 @@ use scan::{hits_in_file, production_hits, scan_text, single_item_inner_in_file};
 /// `st_dev` values freely; they are excluded by [`scan::test_ranges`] and the
 /// test-file rules, never by name.
 ///
-/// Pins `MappedFile::key_is_identity` (`src/discovery/identity/file_proofs_keys.rs`): the
-/// single reviewed bridge, which compares a `makedev`-rebuilt maps pair
-/// with fstat identity only on `KEY_IS_IDENTITY_FILESYSTEMS`. Plus the
-/// one reviewed same-domain encoder: `MapsDev::to_stat`
-/// (`crates/shared/scopekit-identity/src/dev.rs`) builds the `st_dev`
-/// word from a rendered pair with no comparison and no filesystem
-/// claim; the comparison and the gate stay in `key_is_identity` until
-/// the `file` module owns the bridge at the switch.
+/// Pins `MapsDev::to_stat`
+/// (`crates/shared/scopekit-identity/src/dev.rs`): the single reviewed
+/// encoder, which builds the `st_dev` word from a rendered pair with no
+/// comparison and no filesystem claim. Its only production caller is the
+/// single reviewed bridge, `MappedFile::key_is_identity`
+/// (`crates/shared/scopekit-identity/src/file/mapped.rs`), which compares
+/// that word with fstat identity only on `KEY_IS_IDENTITY_FILESYSTEMS`.
 ///
 /// The pin is per entry (file, function, line, occurrence), compared
 /// as an exact multiset: a moved, removed, or duplicated site reds, as
@@ -42,24 +41,14 @@ struct AllowedMakedevSite {
     reason: &'static str,
 }
 
-const ALLOWED_MAKEDEV_SITES: &[AllowedMakedevSite] = &[
-    AllowedMakedevSite {
-        file: "src/discovery/identity/file_proofs_keys.rs",
-        func: "key_is_identity",
-        line: 213,
-        occurrence: 0,
-        reason: "the reviewed bridge: compares a makedev-rebuilt maps pair \
-                 with fstat identity only on KEY_IS_IDENTITY_FILESYSTEMS",
-    },
-    AllowedMakedevSite {
-        file: "crates/shared/scopekit-identity/src/dev.rs",
-        func: "to_stat",
-        line: 146,
-        occurrence: 0,
-        reason: "pure same-domain encoder: builds the st_dev word from a \
+const ALLOWED_MAKEDEV_SITES: &[AllowedMakedevSite] = &[AllowedMakedevSite {
+    file: "crates/shared/scopekit-identity/src/dev.rs",
+    func: "to_stat",
+    line: 163,
+    occurrence: 0,
+    reason: "pure same-domain encoder: builds the st_dev word from a \
                  rendered pair; no comparison, no filesystem claim",
-    },
-];
+}];
 
 /// Exact-multiset verdict over observed `(file, func, line,
 /// occurrence)` hits: `Ok` iff the sorted hits equal the sorted
@@ -133,52 +122,53 @@ fn no_new_production_makedev_bridge() {
             .collect();
         panic!("{report}\nobserved hit texts:\n{}", texts.join("\n"));
     }
+    let callers: Vec<String> = production_hits(".to_stat()")
+        .iter()
+        .map(|hit| format!("{} in `{}`", hit.rel, hit.func))
+        .collect();
+    assert_eq!(
+        callers,
+        ["crates/shared/scopekit-identity/src/file/mapped.rs in `key_is_identity`"],
+        "the `st_dev` encoder has one production caller, the reviewed bridge; any other \
+         compares across device domains until reviewed",
+    );
     let body = single_item_inner_in_file(
-        "src/discovery/identity/file_proofs_keys.rs",
+        "crates/shared/scopekit-identity/src/file/mapped.rs",
         "MappedFile::key_is_identity",
     );
     assert!(
-        body.contains("KEY_IS_IDENTITY_FILESYSTEMS"),
+        body.contains("maps_key_is_identity"),
         "the reviewed bridge lost its filesystem gate; without it the `makedev` comparison \
          runs on btrfs/overlay too",
+    );
+    let gate = single_item_inner_in_file(
+        "crates/shared/scopekit-identity/src/file/allowlist.rs",
+        "maps_key_is_identity",
+    );
+    assert!(
+        gate.contains("KEY_IS_IDENTITY_FILESYSTEMS"),
+        "the bridge's gate no longer reads the reviewed filesystem list",
     );
 }
 
 /// The allowlist verdict accepts exactly the reviewed entries.
-/// Hits arrive deliberately unsorted relative to the sorted tuple
-/// order (`src/...` before `crates/...`): the verdict sorts both
-/// sides, so removing either sort reds here.
 #[test]
 fn makedev_allowlist_accepts_exact_entries() {
-    let hits = [
-        (
-            "src/discovery/identity/file_proofs_keys.rs".to_string(),
-            "key_is_identity".to_string(),
-            213,
-            0,
-        ),
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            146,
-            0,
-        ),
-    ];
-    assert!(check_makedev_allowlist(&hits).is_ok());
-}
-
-/// Bridge call removed: one hit cannot satisfy two entries.
-#[test]
-fn makedev_allowlist_rejects_bridge_removed() {
     let hits = [(
         "crates/shared/scopekit-identity/src/dev.rs".to_string(),
         "to_stat".to_string(),
-        146,
+        163,
         0,
     )];
-    let report = check_makedev_allowlist(&hits).expect_err("bridge removal must red");
+    assert!(check_makedev_allowlist(&hits).is_ok());
+}
+
+/// Encoder call removed: no hit cannot satisfy the entry.
+#[test]
+fn makedev_allowlist_rejects_encoder_removed() {
+    let report = check_makedev_allowlist(&[]).expect_err("encoder removal must red");
     assert!(report.contains("missing reviewed entries"), "{report}");
-    assert!(report.contains("key_is_identity"), "{report}");
+    assert!(report.contains("to_stat"), "{report}");
 }
 
 /// Duplicate encoder call on another line: the extra hit matches no
@@ -187,21 +177,15 @@ fn makedev_allowlist_rejects_bridge_removed() {
 fn makedev_allowlist_rejects_duplicate_encoder() {
     let hits = [
         (
-            "src/discovery/identity/file_proofs_keys.rs".to_string(),
-            "key_is_identity".to_string(),
-            213,
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            163,
             0,
         ),
         (
             "crates/shared/scopekit-identity/src/dev.rs".to_string(),
             "to_stat".to_string(),
-            146,
-            0,
-        ),
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            147,
+            164,
             0,
         ),
     ];
@@ -216,21 +200,15 @@ fn makedev_allowlist_rejects_duplicate_encoder() {
 fn makedev_allowlist_rejects_same_line_duplicate() {
     let hits = [
         (
-            "src/discovery/identity/file_proofs_keys.rs".to_string(),
-            "key_is_identity".to_string(),
-            213,
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            163,
             0,
         ),
         (
             "crates/shared/scopekit-identity/src/dev.rs".to_string(),
             "to_stat".to_string(),
-            146,
-            0,
-        ),
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            146,
+            163,
             1,
         ),
     ];
@@ -256,48 +234,16 @@ fn makedev_scanner_emits_one_hit_per_occurrence() {
     assert_eq!(hits[0].func, "bridge");
 }
 
-/// Redistribution: the bridge loses its call while the encoder gains
-/// a second one. Total count is unchanged, so only the exact-entry
-/// comparison reds.
-#[test]
-fn makedev_allowlist_rejects_redistribution() {
-    let hits = [
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            146,
-            0,
-        ),
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            147,
-            0,
-        ),
-    ];
-    let report = check_makedev_allowlist(&hits).expect_err("redistribution must red");
-    assert!(report.contains("missing reviewed entries"), "{report}");
-    assert!(report.contains("unexpected hits"), "{report}");
-}
-
 /// A moved entry reds: the line is part of the stable key, so moving
 /// the reviewed call even by one line needs re-pinning with review.
 #[test]
 fn makedev_allowlist_rejects_moved_entry() {
-    let hits = [
-        (
-            "src/discovery/identity/file_proofs_keys.rs".to_string(),
-            "key_is_identity".to_string(),
-            175,
-            0,
-        ),
-        (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            146,
-            0,
-        ),
-    ];
+    let hits = [(
+        "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+        "to_stat".to_string(),
+        164,
+        0,
+    )];
     let report = check_makedev_allowlist(&hits).expect_err("a moved entry must red");
     assert!(report.contains("re-pinning with review"), "{report}");
 }

@@ -84,8 +84,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     twin.assert_the_head_deferred(&armed.contexts_before, &before_dispatch);
     let before_suffix = twin.pin_the_full_map();
     let mut latch = HeadLatch::Unadmitted;
-    let minted_floor = twin.serve_the_full_map(&before_suffix, &mut latch);
-    twin.assert_the_deferral_is_sticky(&before_suffix, minted_floor);
+    let serviced = twin.serve_the_full_map(&before_suffix, &mut latch);
+    twin.assert_the_deferral_is_sticky(&before_suffix, serviced);
     twin.assert_capacity_is_kept(&before_suffix, &latch);
     twin.drain_after_the_second_burst(&mut latch);
     let before_kill = twin.end_one_provider();
@@ -113,7 +113,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     cgroup.remove(WHAT);
     let fds_end = fd_count();
     println!(
-        "t8: twin: PASS: 1 deferral, sticky unfinished row, FIFO progress (minted 256->{minted_floor}), 256 contexts survive deferral, head request admitted; serial_delta={serial_delta} arm_ticks={} suffix_ticks=8 passes={passes_end} attempts={attempts_end} arms={arms_end} inter_drain_max={:?} wall={:?} VmHWM={}KiB fds {fds_start}->{fds_end} cpu={} jiffies",
+        "t8: twin: PASS: 1 deferral, sticky unfinished row, FIFO progress ({serviced} contexts replaced), 256 contexts survive deferral, head request admitted; serial_delta={serial_delta} arm_ticks={} suffix_ticks=8 passes={passes_end} attempts={attempts_end} arms={arms_end} inter_drain_max={:?} wall={:?} VmHWM={}KiB fds {fds_start}->{fds_end} cpu={} jiffies",
         armed.settle1.ticks,
         armed.settle1.inter_drain_max,
         wall_start.elapsed(),
@@ -153,7 +153,6 @@ struct BeforeDispatch {
 /// State at the start of ordinary service over the full map.
 struct BeforeSuffix {
     views: SuffixTickStart,
-    minted: usize,
     probation: u64,
     scans: u64,
     arming_skips: usize,

@@ -712,13 +712,14 @@ impl CaptureFacts {
         let history = self.visible_history();
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
-        plan.skipped = self
-            .visible_history()
+        let skipped: Vec<Skipped> = history
             .skips
             .values()
             .chain(history.losses.values())
             .cloned()
             .collect();
+        report_new_gaps(&plan.skipped, &skipped);
+        plan.skipped = skipped;
         plan.modules_skipped = history
             .refusals
             .values()

@@ -295,7 +295,7 @@ impl Engine {
         if self.budget.stopped_now().is_some()
             && let Some(reason) = self.budget.take_scan_stop_reason()
         {
-            self.mark_live_loss("live discovery drain", reason);
+            self.mark_live_loss(DRAIN_SUBJECT, reason);
         }
     }
     /// Records were taken off the session and dropped unapplied (a

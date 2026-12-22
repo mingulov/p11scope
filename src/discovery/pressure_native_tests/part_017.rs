@@ -334,9 +334,10 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     let rows = mid_flight_rows(&engine);
     assert!(
         rows.is_empty(),
-        "{WHAT}: {rows:?}; doubted {:?}, stands {}",
+        "{WHAT}: {rows:?}; doubted {:?}, stands {}, unread {:?}",
         engine.retire.doubted_views,
-        engine.retire.doubt_stands
+        engine.retire.doubt_stands,
+        engine.tick.unread
     );
     let overflowed: Vec<_> = engine
         .publish

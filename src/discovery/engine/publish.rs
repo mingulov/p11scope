@@ -12,6 +12,7 @@ mod evidence;
 mod facts;
 mod pins;
 mod skips;
+pub(in crate::discovery::engine) use self::skips::report_new_gaps;
 
 pub(in crate::discovery::engine) use self::commit::CommittedState;
 pub(in crate::discovery::engine) use self::facts::ProjectionInputs;

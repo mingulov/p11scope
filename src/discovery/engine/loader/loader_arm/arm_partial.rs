@@ -129,7 +129,14 @@ impl Engine {
             LoaderArmOutcome::Changed(changed) => Ok(changed),
             LoaderArmOutcome::OrdinaryFailure(error) => {
                 self.invalidate_causal_timing();
-                self.mark_partial("live loader arming", &format!("{error:#}"));
+                let reason = format!("{error:#}");
+                self.mark_partial(LOADER_ARMING_SUBJECT, &reason);
+                // Only the allowance was used up: the next tick rescans the
+                // view and arms it.
+                if crate::discovery::scan::names_pass_allowance(&reason) {
+                    self.owe_cut_scan(position);
+                    self.stamp_deferred_rearm(view_id);
+                }
                 Ok(false)
             }
             LoaderArmOutcome::Invariant(error) => Err(error),

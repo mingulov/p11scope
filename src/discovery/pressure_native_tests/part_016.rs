@@ -262,13 +262,15 @@ impl BlockedTwin {
             });
             let elapsed_ms = u64::try_from(kill_instant.elapsed().as_millis()).unwrap_or(u64::MAX);
             println!(
-                "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} freed={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
+                "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} freed={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} scans={} dropped_passes={} close_wait={tick_wait:?} close_waits_total={:?}",
                 engine.refresh_queue.len(),
                 engine.view_table.views.len(),
                 engine.refresh_queue.contains_key(&head_pid),
                 freed_slot,
                 minted_ids(engine).len(),
                 engine.intake.discovery_truncated,
+                engine.turnover.deep_scans,
+                engine.newcomer.consecutive_dropped_passes,
                 waits,
             );
             match phase {

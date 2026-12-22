@@ -492,6 +492,16 @@ impl CaptureWorkBudget {
         self.pass.has_deadline()
     }
 
+    /// The pass allowance is used up, and the next pass gets a new one.
+    pub(crate) fn waits_for_next_pass(&self) -> bool {
+        self.pass.waits_for_next_pass()
+    }
+
+    /// This pass has spent `twelfths` of its allowance.
+    pub(crate) fn spent_twelfths(&self, twelfths: u64) -> bool {
+        self.pass.spent_twelfths(twelfths)
+    }
+
     /// The capture's stop, sticky reason first and otherwise one clock poll:
     /// the single question every live admission asks before doing more work.
     pub(crate) fn stopped_now(&mut self) -> Option<&'static str> {
@@ -595,6 +605,11 @@ pub(crate) fn names_capture_budget_stop(reason: &str) -> bool {
     BUDGET_EXHAUSTION_REASONS
         .iter()
         .any(|budget| reason.contains(budget))
+}
+
+/// Whether a skip reason names the renewing allowance of one pass.
+pub(crate) fn names_pass_allowance(reason: &str) -> bool {
+    reason.contains(WORK_CEILING_REASON) || reason.contains(IO_CEILING_REASON)
 }
 
 /// Whether a latched stop reason is a capture-wide budget stop: the exact

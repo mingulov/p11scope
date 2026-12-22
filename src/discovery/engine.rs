@@ -195,6 +195,7 @@ mod pid_class;
 mod prearm_watch;
 mod publish;
 mod turnover;
+mod unread;
 mod view_table;
 
 use self::carried::*;
@@ -279,12 +280,13 @@ use self::frame::FrameState;
 use self::handles::HandleState;
 use self::inputs::CaptureInputs;
 use self::intake::DiscoveryIntake;
-use self::inv_tick::TickState;
+use self::inv_tick::{NEW_PROCESSES_DEFERRED, TickState, new_processes_deferred};
 use self::losses::LossTallies;
 use self::owned_run::OwnedRunState;
 use self::prearm_watch::EnginePrearmState;
-use self::publish::{CommittedState, ProjectionInputs, PublishState};
+use self::publish::{CommittedState, ProjectionInputs, PublishState, report_new_gaps};
 use self::turnover::TurnoverState;
+use self::unread::UnreadProcesses;
 use self::view_table::ViewTable;
 pub struct Engine {
     trace: TraceState,

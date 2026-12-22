@@ -80,6 +80,11 @@ impl Engine {
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.view_table.views()[position]);
         self.turnover.note_deep_scan();
+        // Cut short by the pass allowance: what it found counts, and the next
+        // tick scans the whole view again.
+        if self.budget.waits_for_next_pass() {
+            self.owe_cut_scan(position);
+        }
         #[cfg(test)]
         if catchup_authority.is_some()
             && let Some(after_scan) = self.loader.loader_arm_scan_after_scan.take()

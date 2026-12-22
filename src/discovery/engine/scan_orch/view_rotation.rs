@@ -11,6 +11,16 @@ impl Engine {
         failure: &str,
         tick_now: &mut TickClock<'_>,
     ) -> InventoryScanOutcome {
+        self.scan_views_within(views, failure, tick_now, ScanShare::First)
+    }
+
+    pub(super) fn scan_views_within(
+        &mut self,
+        views: &BTreeSet<ProcessViewId>,
+        failure: &str,
+        tick_now: &mut TickClock<'_>,
+        share: ScanShare,
+    ) -> InventoryScanOutcome {
         let mut scans = Vec::new();
         let mut failed_pids = BTreeSet::new();
         let mut deferred_pids = BTreeSet::new();
@@ -29,36 +39,12 @@ impl Engine {
             // deferral is not a failure: the rescan never ran, so nothing
             // about the view itself is published, and a polling rescan
             // among them stays pending until its retry settles it (F1).
-            if self.scheduler.tick_expired(tick_now()) {
-                for id in &ordered[index..] {
-                    if let Some(view) = self.view_table.views().iter().find(|view| view.id() == *id)
-                    {
-                        deferred_pids.insert(view.pid());
-                    }
-                }
-                let record = Skipped {
-                    subject: "live discovery tick".into(),
-                    reason: "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
-                        .into(),
-                };
-                let views = self.view_table.views();
-                let deferred = ordered[index..]
-                    .iter()
-                    .map(|id| {
-                        let view = views.iter().find(|view| view.id() == *id);
-                        (*id, view.map(ProcessView::view_admission))
-                    })
-                    .collect();
-                self.tick.note_quantum_deferral(
-                    |owed, admission| {
-                        views.iter().any(|view| {
-                            view.id() == *owed && view.view_admission().same_allocation(admission)
-                        })
-                    },
-                    deferred,
-                    &record,
-                );
-                skipped.push(record);
+            // A used-up pass allowance stops the phase in the same way.
+            if self.scheduler.tick_expired(tick_now())
+                || self.waits_for_next_pass()
+                || (index > 0 && share == ScanShare::First && self.budget.spent_twelfths(2))
+            {
+                skipped.push(self.defer_rescans(&ordered[index..], &mut deferred_pids));
                 break;
             }
             let Some(position) = self
@@ -108,6 +94,17 @@ impl Engine {
             let hollow_ending_scan = counters.ending_suppressed_skips > 0;
             let skips_before = skipped.len();
             skipped.extend(self.absorb_scan_counters(counters));
+            // Cut short by the pass allowance that earlier scans used up: the
+            // view keeps what it has, and this scan runs again next tick.
+            let cut = self.budget.waits_for_next_pass();
+            if cut && self.retry_cut_scan(held_pid) {
+                skipped.truncate(skips_before);
+                skipped.push(self.defer_rescans(&ordered[index..], &mut deferred_pids));
+                break;
+            }
+            if !cut {
+                self.tick.note_uncut_scan(held_pid);
+            }
             match scan_result {
                 // Completeness never retains here: refreshed views are
                 // exec refreshes whose old image may be gone, so absence
@@ -169,22 +166,21 @@ impl Engine {
                     // what the deferral postponed, so like a departed
                     // view it folds into the unsettled flag instead.
                     let admission = self.view_table.views()[position].view_admission();
-                    self.tick
-                        .settle_quantum_deferral(*view_id, &admission, hollow_ending_scan);
+                    self.tick.settle_quantum_deferral(
+                        *view_id,
+                        &admission,
+                        hollow_ending_scan || cut,
+                    );
+                    if complete {
+                        self.note_view_read(*view_id);
+                    }
                     scans.push((*view_id, modules, pins));
                 }
                 Err(error) => {
                     let pid = self.view_table.views()[position].pid();
-                    // A zombie is an exited generation even when the pin fell
-                    // back to /proc identity: silent like a reaped exit
-                    // instead of an unreadable-member skip.
-                    let gone = process::scan_failure_gone(
-                        self.view_table.views()[position].original_exited() == Ok(true),
-                        pid,
-                    );
                     failed_pids.insert(pid);
                     let detail = format!("{failure}: {error:#}");
-                    skipped.extend(self.publish.unreadable_member(pid, gone, &detail));
+                    skipped.extend(self.unread_view(position, &detail));
                 }
             }
         }

@@ -123,6 +123,22 @@ impl NewcomerState {
         self.newcomer_first_seen.is_empty()
     }
 
+    /// The process under `pid` arrived and was neither scanned nor seen to end.
+    pub(in crate::discovery::engine) fn still_waits(&self, pid: u32) -> bool {
+        self.newcomer_ages.marks_dropped != 0
+            || (self.newcomer_first_seen.contains_key(&pid)
+                && self.newcomer_counted.get(&pid) != Some(&NewcomerGapCount::Exit))
+    }
+
+    /// Every process that arrived was scanned, or its exit was counted.
+    pub(in crate::discovery::engine) fn none_waits(&self) -> bool {
+        self.newcomer_ages.marks_dropped == 0
+            && self
+                .newcomer_first_seen
+                .keys()
+                .all(|pid| self.newcomer_counted.get(pid) == Some(&NewcomerGapCount::Exit))
+    }
+
     /// No process is held back after breaking a candidate.
     pub(in crate::discovery::engine) fn none_held_back(&self) -> bool {
         self.held_back.is_empty()

@@ -172,7 +172,6 @@ impl BlockedTwin {
             .count();
         BeforeSuffix {
             views: views_before_suffix,
-            minted: minted_before_suffix,
             probation: probation_before_suffix,
             scans: scans_before_suffix,
             arming_skips: arming_skips_before_suffix,
@@ -215,7 +214,7 @@ impl BlockedTwin {
         // contexts retired). Progress is the serviced prefix advancing:
         // each running tick scans its next quantum-bound prefix, so scan
         // work grows and the live floor drops below the checkpoint.
-        let mut minted_floor = before.minted;
+        let mut serviced = 0;
         let mut tick_start = before.views.clone();
         // Admission latch: every head queue event replays in ledger
         // order through the shared post function (same one the scripted
@@ -278,7 +277,7 @@ impl BlockedTwin {
             if let Some(violation) = out.latch_violation {
                 panic!("{WHAT}: suffix tick {tick}: {}", violation.reason());
             }
-            minted_floor = minted_floor.min(census.minted_after);
+            serviced += census.removes_ok;
             tick_start = suffix_tick_snapshot(engine, Some(head_pid));
             println!(
                 "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} head_arms={} admit={} scans={} truncated={} dropped={} head_pid={head_pid}",
@@ -302,16 +301,16 @@ impl BlockedTwin {
                 engine.newcomer.newcomer_ages.dropped_unknown
             );
         }
-        minted_floor
+        serviced
     }
 
     /// Service happened, and the one unfinished row still stands.
-    fn assert_the_deferral_is_sticky(&mut self, before: &BeforeSuffix, minted_floor: usize) {
+    fn assert_the_deferral_is_sticky(&mut self, before: &BeforeSuffix, serviced: usize) {
         const WHAT: &str = TWIN;
         let Self { engine, .. } = self;
         assert!(
-            minted_floor < before.minted,
-            "{WHAT}: the suffix reached a live floor below the checkpoint (FIFO progress)"
+            serviced > 0,
+            "{WHAT}: the suffix replaced loader contexts below the checkpoint (FIFO progress)"
         );
         assert!(
             engine.turnover.deep_scans > before.scans,

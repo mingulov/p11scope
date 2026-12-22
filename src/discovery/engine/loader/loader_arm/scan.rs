@@ -86,13 +86,14 @@ pub(in crate::discovery::engine) fn skip_is_ending_refusal(skip: &Skipped) -> bo
 /// new generation holds the pid), mapping changes, empty or malformed
 /// snapshots, and every budget stop — none of those is an exit finding,
 /// so they stay loud whatever the pin proves.
-pub(in crate::discovery::engine) const MID_SCAN_EXIT_RACE_DETAILS: [&str; 6] = [
+pub(in crate::discovery::engine) const MID_SCAN_EXIT_RACE_DETAILS: [&str; 7] = [
     "process generation changed before target access",
     "process generation changed during target access",
     "original process exited before proc acquisition",
     "original process exited during proc acquisition",
     "original process exited while proc identity was read",
     "original process exited while its filesystem was identified",
+    "original process exited during cold filesystem proof",
 ];
 
 /// Whether a scan skip is a mid-scan exit race: a `memory scan refused`

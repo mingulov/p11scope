@@ -112,6 +112,9 @@ impl Engine {
     /// rescanned later postponed work that then completed, so its records
     /// are withdrawn. Any view still owed keeps every record.
     pub(crate) fn withdraw_completed_quantum_deferrals(&mut self) {
+        if self.tick.all_cuts_redone() && self.newcomer.none_waits() {
+            self.withdraw_redone_cuts();
+        }
         for record in self.tick.take_completed_deferrals() {
             self.view_table.withdraw_scan_skip(&record);
             self.publish.withdraw_skip(&record);
@@ -127,6 +130,22 @@ impl Engine {
         }) {
             let [subject, reason] = UNCONFIRMED_STALE.map(String::from);
             let record = Skipped { subject, reason };
+            self.view_table.withdraw_scan_skip(&record);
+            self.publish.withdraw_skip(&record);
+        }
+        let mut records = Vec::new();
+        // Processes that ended unseen have their own count.
+        if self.newcomer.none_waits() {
+            records.extend(NEW_PROCESSES_DEFERRED.map(new_processes_deferred));
+        }
+        if self.all_unread_answered() {
+            records.push(Skipped {
+                subject: UNREADABLE_MEMBER_SUBJECT.into(),
+                reason: UNREADABLE_MEMBER_REASON.into(),
+            });
+        }
+        for record in records {
+            self.cgroup.withdraw_base_skip(&record);
             self.view_table.withdraw_scan_skip(&record);
             self.publish.withdraw_skip(&record);
         }

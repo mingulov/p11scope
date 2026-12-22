@@ -4,7 +4,11 @@
 
 use super::*;
 
+mod deferred_scans;
 mod view_rotation;
+
+use self::deferred_scans::ScanShare;
+pub(super) use self::deferred_scans::{DRAIN_SUBJECT, LOADER_ARMING_SUBJECT};
 
 pub(super) type InventoryScan = (ProcessViewId, Vec<ScannedModule>, PinnedObjects);
 

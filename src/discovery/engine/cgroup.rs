@@ -74,6 +74,13 @@ impl EngineCgroupState {
         self.base_counters.noise.merge(&counters.noise);
     }
 
+    /// A row the startup scan filed no longer holds.
+    pub(in crate::discovery::engine) fn withdraw_base_skip(&mut self, record: &Skipped) {
+        self.base_counters
+            .object_skips
+            .retain(|skip| skip != record);
+    }
+
     /// The counters of the startup scan that belong to no retained view.
     pub(in crate::discovery::engine) fn base_counters(&self) -> &DiscoveryCounters {
         &self.base_counters

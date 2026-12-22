@@ -264,6 +264,7 @@ impl Engine {
         // service pass restores this via its fairness checkpoint.)
         let newcomers: BTreeSet<u32> = self.scheduler.newcomers_in(&new_pids);
         self.scheduler.note_enumeration(&live);
+        self.tick.forget_cut_scans_except(&live);
         // A droppable carried row is scheduled work like any other: the
         // tick proceeds to assembly so a proven-unmapped carrier retires
         // on the next genuinely idle pass instead of waiting for
@@ -319,11 +320,7 @@ impl Engine {
         }
         failed_refresh_pids.extend(deferred.iter().copied());
         if !deferred.is_empty() {
-            skipped.push(Skipped {
-                subject: "live discovery tick".into(),
-                reason: "new processes pending beyond the tick admission limit; deferred to the next tick"
-                    .into(),
-            });
+            skipped.push(new_processes_deferred(NEW_PROCESSES_DEFERRED[0]));
         }
         let newcomers_first = self
             .scheduler
@@ -378,7 +375,7 @@ impl Engine {
         failed_refresh_pids.extend(failed_admission_pids);
         skipped.extend(admission_skips);
         for (view, _, _) in new_views.iter() {
-            if !view.still_the_same() {
+            if !view.still_the_same() && view.original_exited() != Ok(true) {
                 skipped.push(Skipped {
                     subject: "process view".into(),
                     reason: STALE_VIEW_REASON.into(),
@@ -664,12 +661,8 @@ impl Engine {
                 [Some(refreshed_ok.len() as u64), None, None, None],
             )
         });
-        let (rescanned, failed_rescan_pids, deferred_rescan_pids, rescan_skips) = self
-            .scan_inventory_views(
-                &refreshed_ok,
-                "a post-retirement inventory refresh failed",
-                &mut *tick_now,
-            );
+        let (rescanned, failed_rescan_pids, deferred_rescan_pids, rescan_skips) =
+            self.rescan_after_retirement(&refreshed_ok);
         #[cfg(feature = "h6-reexec-diagnostic")]
         if let Some(span) = rescan_span {
             span.finish(

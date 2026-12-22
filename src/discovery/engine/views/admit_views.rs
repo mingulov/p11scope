@@ -68,12 +68,17 @@ impl Engine {
         // defers a pid that the next tick admits.
         let library_cap = self.library_handle_cap();
         self.handles.prune_closed();
+        let mut scans_begun = false;
         while let Some(pid) = unprocessed.next() {
             // The tick quantum stops admissions before another scan: this
             // pid and the rest defer with their requests retained. This
             // poll stays first: injected clocks count polls, so no
             // earlier poll may shift the attempt budget.
-            let quantum_expired = self.scheduler.tick_expired(tick_now());
+            let quantum_expired = self.scheduler.tick_expired(tick_now())
+                || self.waits_for_next_pass()
+                // Arming scans each new process once more, and the refreshed
+                // views are scanned twice more: that is for the rest.
+                || (scans_begun && self.budget.spent_twelfths(5));
             if let Some((staged_pid, (staged_view, staged_modules, staged_pins))) =
                 staged_yield.take()
             {
@@ -105,11 +110,7 @@ impl Engine {
                     self.mark_unattempted_fresh(deferred_pid, ledger);
                     failed_refresh_pids.insert(deferred_pid);
                 }
-                skipped.push(Skipped {
-                    subject: "live discovery tick".into(),
-                    reason: "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
-                        .into(),
-                });
+                skipped.push(new_processes_deferred(NEW_PROCESSES_DEFERRED[1]));
                 break;
             }
             // FD reserve (scan-1k guard), sampled once above: after the
@@ -261,10 +262,16 @@ impl Engine {
                     // the pool instead of burning for the capture lifetime.
                     self.release_view_id(id);
                     failed_refresh_pids.insert(pid);
+                    // Not even opened: the allowance is used up, not the
+                    // process gone. The next tick opens it.
+                    if self.budget.waits_for_next_pass() && self.retry_cut_scan(pid) {
+                        skipped.push(new_processes_deferred(NEW_PROCESSES_DEFERRED[1]));
+                        continue;
+                    }
                     // A zombie is an exited generation: silent like a reaped
                     // exit instead of an unreadable-member skip.
                     let gone = process::scan_failure_gone(false, pid);
-                    skipped.extend(self.publish.unreadable_member(
+                    skipped.extend(self.unread_newcomer(
                         pid,
                         gone,
                         &format!("the process generation could not be retained: {error}"),
@@ -290,6 +297,7 @@ impl Engine {
             // The scan takes this mark on entry (see the initial scan).
             self.budget
                 .set_scan_view_held(self.member_stops.is_held(pid));
+            scans_begun = true;
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
                 self.inputs.module_hints(),
@@ -318,6 +326,19 @@ impl Engine {
             let wait_causes = std::mem::take(&mut counters.pin_wait_causes);
             let skips_before = skipped.len();
             skipped.extend(self.absorb_scan_counters(counters));
+            // Cut short by the pass allowance that earlier scans used up: the
+            // process stays new, and the next tick scans it whole.
+            if self.budget.waits_for_next_pass() {
+                if self.retry_cut_scan(pid) {
+                    skipped.truncate(skips_before);
+                    skipped.push(new_processes_deferred(NEW_PROCESSES_DEFERRED[1]));
+                    self.release_view_id(view.id());
+                    failed_refresh_pids.insert(pid);
+                    continue;
+                }
+            } else {
+                self.tick.note_uncut_scan(pid);
+            }
             match scan_result {
                 // A new view has no retained modules, so a partial first
                 // scan simply attaches what it verified with the skips as
@@ -469,7 +490,7 @@ impl Engine {
                     // back to /proc identity: silent like a reaped exit
                     // instead of an unreadable-member skip.
                     let gone = process::scan_failure_gone(view.original_exited() == Ok(true), pid);
-                    skipped.extend(self.publish.unreadable_member(
+                    skipped.extend(self.unread_newcomer(
                         pid,
                         gone,
                         &format!("the process generation could not be scanned: {error:#}"),

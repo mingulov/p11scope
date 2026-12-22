@@ -7,6 +7,26 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Passes in which one process may use up the scan allowance before its scan
+/// is taken as far as it came and the rest reported as a gap. Processes wait
+/// for each other's scans, so a few cuts are normal on a busy machine.
+const MAX_CUT_SCANS: u8 = 8;
+
+/// The gap row of processes that wait for their first scan. Withdrawn at
+/// capture end when none waits any more.
+pub(in crate::discovery::engine) const NEW_PROCESSES_DEFERRED: [&str; 2] = [
+    "new processes pending beyond the tick admission limit; deferred to the next tick",
+    "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick",
+];
+
+/// One row of [`NEW_PROCESSES_DEFERRED`].
+pub(in crate::discovery::engine) fn new_processes_deferred(reason: &str) -> Skipped {
+    Skipped {
+        subject: "live discovery tick".into(),
+        reason: reason.into(),
+    }
+}
+
 owned_state! {
     pub(in crate::discovery::engine) struct TickState {
         /// Inventory refresh ticks so far: one bounded incomplete-scan retry
@@ -44,6 +64,12 @@ owned_state! {
         /// the owed list bounded by the retained views.
         quantum_deferral_unsettled: bool,
         quantum_deferral_records: Vec<Skipped>,
+        /// How often the scan of each process was cut short by a used-up pass
+        /// allowance since its last whole scan.
+        cut_scans: BTreeMap<u32, u8>,
+        /// A process was cut short too often: what was left out stays out.
+        cut_given_up: bool,
+        unread: UnreadProcesses,
         /// Test-only seam: skip the tick-tail loader-arm phase, simulating
         /// the production tick whose tail never runs (additions blocked,
         /// frame exhausted). Lets the B1 red twins construct the
@@ -145,6 +171,44 @@ impl TickState {
         }
     }
 
+    /// The scan of `pid` was cut short because the pass allowance is used up.
+    /// `true` while it should run again in a later pass; `false` once it was
+    /// cut so often that no allowance seems large enough for it.
+    pub(in crate::discovery::engine) fn retry_cut_scan(&mut self, pid: u32) -> bool {
+        let cuts = self.cut_scans.entry(pid).or_default();
+        *cuts = cuts.saturating_add(1);
+        let again = *cuts <= MAX_CUT_SCANS;
+        self.cut_given_up |= !again;
+        again
+    }
+
+    /// Every scan that was cut short or put off ran again whole.
+    pub(in crate::discovery::engine) fn all_cuts_redone(&self) -> bool {
+        !self.cut_given_up
+            && !self.quantum_deferral_unsettled
+            && self.quantum_deferred_views.is_empty()
+    }
+
+    /// The scan of `pid` was not cut short.
+    pub(in crate::discovery::engine) fn note_uncut_scan(&mut self, pid: u32) {
+        self.cut_scans.remove(&pid);
+    }
+
+    /// Processes that could not be read once.
+    pub(in crate::discovery::engine) fn unread(&self) -> &UnreadProcesses {
+        &self.unread
+    }
+
+    /// Kept by the unread steps of the engine (`unread.rs`) only.
+    pub(in crate::discovery::engine) fn unread_mut(&mut self) -> &mut UnreadProcesses {
+        &mut self.unread
+    }
+
+    /// Only processes in scope are remembered.
+    pub(in crate::discovery::engine) fn forget_cut_scans_except(&mut self, live: &BTreeSet<u32>) {
+        self.cut_scans.retain(|pid, _| live.contains(pid));
+    }
+
     /// Capture end: the gap records of deferrals that all completed later.
     /// Empty while any deferred view is still owed.
     pub(in crate::discovery::engine) fn take_completed_deferrals(&mut self) -> Vec<Skipped> {
@@ -167,6 +231,9 @@ impl TickState {
             quantum_deferred_views: Vec::new(),
             quantum_deferral_unsettled: false,
             quantum_deferral_records: Vec::new(),
+            cut_scans: BTreeMap::new(),
+            cut_given_up: false,
+            unread: UnreadProcesses::default(),
             #[cfg(test)]
             skip_tick_arm_for_test: false,
         }

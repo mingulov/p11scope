@@ -54,6 +54,7 @@ impl ScanPassOwner {
             return None;
         }
         self.pass_io_bytes = 0;
+        self.pass_start_work = self.work_units;
         if self.scan_stop_reason == Some(IO_CEILING_REASON) && self.io_allowance() > 0 {
             self.scan_stop_reason = None;
             self.scan_stop_reported = false;
@@ -66,10 +67,33 @@ impl ScanPassOwner {
         }
         self.interval_exhaustions = self.interval_exhaustions.saturating_add(1);
         self.work_units = 0;
+        self.pass_start_work = 0;
         let unreported = !self.scan_stop_reported;
         self.scan_stop_reason = None;
         self.scan_stop_reported = false;
         unreported.then_some(WORK_CEILING_REASON)
+    }
+
+    /// The pass allowance is used up, and the next pass gets a new one: a scan
+    /// that stopped here can be run again whole.
+    pub(crate) fn waits_for_next_pass(&self) -> bool {
+        matches!(self.policy, DiscoveryPolicy::DetailedLegacy)
+            && self.scan_stop_reason.is_some_and(|reason| {
+                matches!(reason, WORK_CEILING_REASON | IO_CEILING_REASON)
+                    && self.allowance_allows_progress(reason)
+            })
+    }
+
+    /// Whether this pass has spent `twelfths` of what it had when it began. The
+    /// phases of one tick share the allowance: when an early phase takes all
+    /// of it, the later ones never run and the early one is repeated forever.
+    pub(crate) fn spent_twelfths(&self, twelfths: u64) -> bool {
+        let spent = |used: u64, had: u64| used.saturating_mul(12) >= had.saturating_mul(twelfths);
+        matches!(self.policy, DiscoveryPolicy::DetailedLegacy)
+            && (spent(
+                self.work_units.saturating_sub(self.pass_start_work),
+                self.work_ceiling.saturating_sub(self.pass_start_work),
+            ) || spent(self.pass_io_bytes, self.io_allowance()))
     }
 
     /// Whether the tripped dimension could admit anything next pass.

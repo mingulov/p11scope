@@ -321,6 +321,12 @@ pub(in crate::discovery::engine) fn discover_plan(
                 return Err(anyhow!(error));
             }
             Err(error) => {
+                // Not even opened: the allowance is used up, not the process
+                // gone.
+                if discovered.budget.waits_for_next_pass() && discovered.retry_cut_scan(*pid) {
+                    discovered.defer_startup_scans(&selected[index..]);
+                    break;
+                }
                 // A zombie is an exited generation: silent like a reaped
                 // exit instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(false, *pid);
@@ -331,6 +337,8 @@ pub(in crate::discovery::engine) fn discover_plan(
                 ) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
+                    // The first tick tries it again, or counts its end.
+                    discovered.mark_newcomer_arrival(*pid, crate::attach::monotonic_ns());
                 }
                 continue;
             }
@@ -474,6 +482,22 @@ pub(in crate::discovery::engine) fn discover_plan(
                     discovered.cgroup.note_base_skip(skipped);
                     break;
                 }
+                // Cut short by the allowance that earlier scans used up: this
+                // process and the rest are new to the first tick, which has a
+                // whole allowance.
+                if !named
+                    && discovered.budget.waits_for_next_pass()
+                    && discovered.retry_cut_scan(*pid)
+                {
+                    member_outcomes.push((
+                        (*pid, view.start_time()),
+                        crate::discovery::scan_pass::MemberOutcome::CutShortBudgetStop,
+                        0,
+                    ));
+                    discovered.release_view_id(view.id());
+                    discovered.defer_startup_scans(&selected[index..]);
+                    break;
+                }
                 // Report this view's scan to the pass cursor: a scan
                 // that ran under an already-stopped budget never got a
                 // working turn; a budget stop the scan newly latched
@@ -542,6 +566,8 @@ pub(in crate::discovery::engine) fn discover_plan(
                 ) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
+                    // The first tick tries it again, or counts its end.
+                    discovered.mark_newcomer_arrival(*pid, crate::attach::monotonic_ns());
                 }
                 // A failed scan of a live view stays fresh for a retry
                 // without accruing; an exited view reports nothing (it

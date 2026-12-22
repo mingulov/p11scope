@@ -490,21 +490,23 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // STATS map and the disclosure cannot disagree mid-capture.
     let detailed_slots = discovered.publish.size_slots()?;
     let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input(), &pinned);
-    let mut plan = discovered.publish.build_current_plan(
-        &modules,
-        &accepted,
-        &prearm_pieces,
-        &pinned,
-        &mut counters,
-        &corroborated,
-        identity_mismatches,
-        manifest_fallbacks,
-        broad_admit,
-        admission_scope,
-        counter_hint,
-        detailed_slots,
-    )
-    .inspect_err(|_| counters.report_notes())?;
+    let mut plan = discovered
+        .publish
+        .build_current_plan(
+            &modules,
+            &accepted,
+            &prearm_pieces,
+            &pinned,
+            &mut counters,
+            &corroborated,
+            identity_mismatches,
+            manifest_fallbacks,
+            broad_admit,
+            admission_scope,
+            counter_hint,
+            detailed_slots,
+        )
+        .inspect_err(|_| counters.report_notes())?;
     if !discovered.inputs.module_only().is_empty() {
         // The module-only carve, at the rebuild site that owns the
         // mode: pure-prearm modules do not count as uncorroborated

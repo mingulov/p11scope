@@ -585,10 +585,7 @@ pub(super) fn file_prearm_proved_objects(
 
 /// File proved pre-arm objects through `rows`, acquiring each: the C4
 /// filing half of [`pin_prearm_proved_in_views_with_budget`].
-pub(crate) fn file_prearm_proved(
-    proved: PrearmProvedPinning,
-    rows: RowFiler<'_>,
-) -> PrearmPinning {
+pub(crate) fn file_prearm_proved(proved: PrearmProvedPinning, rows: RowFiler<'_>) -> PrearmPinning {
     file_prearm_proved_objects(proved, &mut Filing::Acquire(rows, DeferredReason::Trusted))
 }
 

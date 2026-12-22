@@ -212,7 +212,10 @@ pub(in crate::discovery::engine) fn discover_plan(
     // cap. Released after the C1/C2 loop below.
     let trusted_reserved = discovered
         .handles
-        .reserve_trusted(count_trusted_reservation_rows(&a.manifests, &a.prearm_modules));
+        .reserve_trusted(count_trusted_reservation_rows(
+            &a.manifests,
+            &a.prearm_modules,
+        ));
     // Library-handle cap, read live from the capture-owned table: at
     // most 1000 distinct library files held at once. One prune per pass
     // keeps the O(1) `len()` pre-check below honest; the in-loop
@@ -305,7 +308,11 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // stays fatal too (deferred): generation_gone is false for
                 // zombies, only reaped exits take the gap path above.
                 if process::generation_gone(*pid) {
-                    if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, true, &format!("the named process exited before discovery: {error}")) {
+                    if let Some(skipped) = discovered.cgroup.unreadable_member(
+                        *pid,
+                        true,
+                        &format!("the named process exited before discovery: {error}"),
+                    ) {
                         attribution::note(&skipped);
                         discovered.cgroup.note_base_skip(skipped);
                     }
@@ -317,7 +324,11 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // A zombie is an exited generation: silent like a reaped
                 // exit instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(false, *pid);
-                if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, gone, &format!("the process generation could not be pinned: {error}")) {
+                if let Some(skipped) = discovered.cgroup.unreadable_member(
+                    *pid,
+                    gone,
+                    &format!("the process generation could not be pinned: {error}"),
+                ) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
                 }
@@ -524,7 +535,11 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // back to /proc identity: silent like a reaped exit
                 // instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(view.original_exited() == Ok(true), *pid);
-                if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, gone, &format!("the process could not be scanned: {error:#}")) {
+                if let Some(skipped) = discovered.cgroup.unreadable_member(
+                    *pid,
+                    gone,
+                    &format!("the process could not be scanned: {error:#}"),
+                ) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
                 }

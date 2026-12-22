@@ -109,11 +109,8 @@ impl Engine {
         let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &candidate_pins);
         let declared =
             plan::operator_target_keys(self.inputs.manifests(), &prearm_pieces, &candidate_pins);
-        self.prearm_watch.create_watches(
-            &self.publish.plan().modules,
-            &declared,
-            &candidate_pins,
-        );
+        self.prearm_watch
+            .create_watches(&self.publish.plan().modules, &declared, &candidate_pins);
         let mut lowered = self.publish.plan().clone();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut lowered,

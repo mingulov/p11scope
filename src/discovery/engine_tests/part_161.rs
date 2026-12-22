@@ -52,7 +52,7 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
 fn a_stale_report_of_an_unpublished_new_process_leaves_no_row() {
     let child = SettledChild::spawn();
     let view = ProcessViewId(5);
-    let new_views = vec![(
+    let new_views = [(
         ProcessView::open(view, child.id()).unwrap(),
         Vec::new(),
         PinnedObjects::empty(),

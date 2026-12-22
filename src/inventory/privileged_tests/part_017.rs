@@ -82,6 +82,15 @@ fn assert_quiet_twins_except_stopped(
         if excused {
             continue;
         }
+        ensure!(
+            !crate::discovery::engine::inventory_coordinator::LOST_CALL_SUBJECTS
+                .contains(&gap.subject.as_str()),
+            "{tag}: calls without a process: {}: {} (pid={:?} module={:?})",
+            gap.subject,
+            gap.reason,
+            gap.pid,
+            gap.module,
+        );
         let subject = gap.subject.to_lowercase();
         let reason = gap.reason.to_lowercase();
         // Gap labels judge loss; a bare file-path subject (an absolute

@@ -59,7 +59,6 @@ DEMAND_LOSS_SUBJECTS = frozenset((
     "demand maps attribution failed",
     "calls expired before demand admission",
     "calls not attributed to a process",
-    "demand skipped at finish",
 ))
 
 # Witness (CALLER_USE counter) reasons a module-level `unbound_use`

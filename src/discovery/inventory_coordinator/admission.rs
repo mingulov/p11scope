@@ -45,7 +45,9 @@ mod demand_tests;
 mod owner_tests;
 
 #[cfg(test)]
-pub(crate) use demand_notes::{DEMAND_SHED_RESIDUE_SUBJECT, UNATTRIBUTED_CALLS_SUBJECT};
+pub(crate) use demand_notes::{
+    DEMAND_SHED_RESIDUE_SUBJECT, LOST_CALL_SUBJECTS, UNATTRIBUTED_CALLS_SUBJECT,
+};
 #[cfg(test)]
 pub(crate) use terminal::*;
 

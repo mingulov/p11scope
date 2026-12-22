@@ -470,6 +470,12 @@ mod joint_ledger_parse_tests {
             check("semantic capture loss", "test probe").is_err(),
             "a loss label still fails"
         );
+        for subject in crate::discovery::engine::inventory_coordinator::LOST_CALL_SUBJECTS {
+            assert!(
+                check(subject, "pid 1: 2 calls").is_err(),
+                "{subject}: calls without a process fail a quiet cell"
+            );
+        }
         assert!(
             check(
                 "semantic provider file /var/tmp/p11scope-ws-tmp/x.so admission refused",

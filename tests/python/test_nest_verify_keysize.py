@@ -711,7 +711,6 @@ class AttributionTests(unittest.TestCase):
             "demand maps attribution failed",
             "calls expired before demand admission",
             "calls not attributed to a process",
-            "demand skipped at finish",
         })
 
     def test_other_gap_subjects_do_not_fail(self):

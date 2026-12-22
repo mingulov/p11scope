@@ -251,13 +251,8 @@ fn demand_loss_rows(
         .gaps()
         .iter()
         .filter(|gap| {
-            [
-                "caller exited before it could be identified",
-                "caller image moved before demand admission",
-                "demand maps attribution failed",
-                DEMAND_SHED_RESIDUE_SUBJECT,
-            ]
-            .contains(&gap.subject.as_str())
+            gap.subject != UNATTRIBUTED_CALLS_SUBJECT
+                && LOST_CALL_SUBJECTS.contains(&gap.subject.as_str())
         })
         .map(|gap| (gap.subject.clone(), gap.pid, gap.reason.clone()))
         .collect()
@@ -560,12 +555,15 @@ fn demand_verdict_endings_name_expired_calls_once() {
         },
         AttemptedDemand {
             entry: with_shed(65, 26, 0, 2),
-        lane.domain(),
             caller: CallerId(15),
         },
     ];
     let failed = DemandBindVerdict::PrepareFailed { deferral: true };
+    let lane = lane_for_demand();
+    bind_demand_image(&mut coordinator, &lane, 10, 21);
+    bind_demand_image(&mut coordinator, &lane, 12, 23);
     coordinator.note_demand_binder_verdicts(
+        lane.domain(),
         attempted,
         &[
             (CallerId(10), DemandBindVerdict::Bound),
@@ -670,6 +668,38 @@ fn demand_exited_caller_names_the_provider_it_called() {
         .registry()
         .gaps()
         .iter()
+        .filter(|gap| gap.pid == Some(DEAD))
+        .map(|gap| (gap.module, gap.caller))
+        .collect();
+    assert_eq!(named, vec![(Some(module), None)]);
+}
+
+/// The nested cell judges the same rows: its list and the product's agree.
+#[test]
+fn demand_loss_rows_and_the_nested_cell_agree() {
+    let checks = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/ci/nest_verify_keysize_checks.py"
+    ));
+    let list = checks
+        .split_once("DEMAND_LOSS_SUBJECTS = frozenset((")
+        .and_then(|(_, rest)| rest.split_once("))"))
+        .expect("the cell lists its subjects")
+        .0;
+    let judged: BTreeSet<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert_eq!(judged, BTreeSet::from(LOST_CALL_SUBJECTS));
+}
+
+/// Calls that expired in the queue keep the provider they were made to.
+#[test]
+fn demand_expired_calls_keep_their_provider() {
+    let mut coordinator = coordinator_for_demand();
+    coordinator.note_demand_shed_residue(Some(ModuleId(3)), 50, 2, "bound later");
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].module, Some(ModuleId(3)));
+}
 
 /// A process that ran another program between the call and the bind is
 /// bound for that other program: the queued calls are named as lost, never
@@ -725,9 +755,4 @@ fn demand_admission_needs_the_kernels_numbering() {
         [DemandOutcome::FallbackToPass { calls: 1, .. }]
     ));
     assert_eq!(coordinator.adapter().live_id(pid), None);
-}
-        .filter(|gap| gap.pid == Some(DEAD))
-        .map(|gap| (gap.module, gap.caller))
-        .collect();
-    assert_eq!(named, vec![(Some(module), None)]);
 }

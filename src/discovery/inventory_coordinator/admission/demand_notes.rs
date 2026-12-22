@@ -15,6 +15,20 @@ pub(crate) const UNATTRIBUTED_CALLS_SUBJECT: &str = "calls not attributed to a p
 /// loss outcome of its own.
 pub(crate) const DEMAND_SHED_RESIDUE_SUBJECT: &str = "calls expired before demand admission";
 
+const EXITED_SUBJECT: &str = "caller exited before it could be identified";
+const MOVED_SUBJECT: &str = "caller image moved before demand admission";
+const MAP_LOSS_SUBJECT: &str = "demand maps attribution failed";
+
+/// Every row that names calls this owner could not attribute to a process.
+#[cfg(test)]
+pub(crate) const LOST_CALL_SUBJECTS: [&str; 5] = [
+    EXITED_SUBJECT,
+    MOVED_SUBJECT,
+    MAP_LOSS_SUBJECT,
+    DEMAND_SHED_RESIDUE_SUBJECT,
+    UNATTRIBUTED_CALLS_SUBJECT,
+];
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The process ended before it could be admitted. Its calls keep their
     /// provider and their count, and get no caller row or key details.
@@ -46,7 +60,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             caller: None,
             module: entry.provider,
             pid: Some(entry.pid),
-            subject: "caller exited before it could be identified".into(),
+            subject: EXITED_SUBJECT.into(),
             reason,
             budget: None,
             units: None,
@@ -71,7 +85,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             caller: None,
             module: entry.provider,
             pid: Some(entry.pid),
-            subject: "caller image moved before demand admission".into(),
+            subject: MOVED_SUBJECT.into(),
             reason: format!(
                 "pid {} now proves another image (staged {}/{}); {} calls unattributed",
                 entry.pid, entry.image.task_cookie, entry.image.exec_id, entry.calls,
@@ -91,7 +105,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             caller: None,
             module: entry.provider,
             pid: Some(entry.pid),
-            subject: "demand maps attribution failed".into(),
+            subject: MAP_LOSS_SUBJECT.into(),
             reason: format!(
                 "pid {}: {}: {} ({} calls)",
                 entry.pid,

@@ -78,32 +78,48 @@
         assert_eq!(io.unconfirmed_notes, 0);
     }
 
-    /// The successor-install read-back pins the stopped-child proof: the
-    /// child was sampled stopped with a drained queue, so no hook can have
-    /// won the successor insert, and a REQUESTED read-back there is a
-    /// lifecycle failure naming the consumed successor. The queue below is
-    /// empty at the post-install check, so this failure comes from the
-    /// read-back guard itself and nothing else.
+    /// The successor's key goes out while the child is proven stopped, so
+    /// nothing can win it. If it is won all the same, or its fate is unknown,
+    /// the child is resumed once that hook has finished; under `auto` the
+    /// capture goes on.
     #[test]
-    fn successor_install_readback_requested_is_lifecycle_fatal() {
-        let mut io = successful_io(vec![record(10, 0, false)]);
-        io.authorization_results =
-            VecDeque::from([Ok(Some(PAUSE_REQUESTED)), Ok(Some(PAUSE_REQUESTED))]);
-        io.resume_authorization = Some(Some(PAUSE_REQUESTED));
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        coordinator.arm_for_test();
+    fn a_successor_key_won_early_releases_the_child() {
+        for (readback, cause) in [
+            (
+                Ok(Some(PAUSE_REQUESTED)),
+                "successor was consumed before prior resume",
+            ),
+            (Ok(None), "successor was consumed before prior resume"),
+            (Ok(Some(999)), "unknown state 999"),
+            (Err("readback".to_string()), "readback"),
+        ] {
+            for policy in [PausePolicy::Auto, PausePolicy::Always] {
+                let case = format!("{readback:?}/{policy:?}");
+                let mut io = successful_io(vec![record(10, 0, false)]);
+                io.authorization_results =
+                    VecDeque::from([Ok(Some(PAUSE_REQUESTED)), readback.clone()]);
+                io.arm_leaves = readback.clone().unwrap_or(Some(PAUSE_REQUESTED));
+                io.child_stopped = true;
+                io.stop_on_its_way = true;
+                let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
+                coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+                let result = coordinator.service(&mut io);
 
-        assert!(error.lifecycle());
-        assert_eq!(
-            error.messages[0],
-            "successor was consumed before prior resume"
-        );
-        assert_eq!(
-            io.events.iter().filter(|event| **event == "resume").count(),
-            1
-        );
+                assert!(!io.child_stopped && !io.stop_on_its_way, "{case}");
+                assert_eq!(resumes(&io), 1, "{case}");
+                assert_eq!(coordinator.counters().confirmed, 0, "{case}");
+                if policy == PausePolicy::Auto {
+                    result.unwrap();
+                    assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
+                    assert_eq!(io.unconfirmed_notes, 1, "{case}");
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.lifecycle(), "{case}");
+                    assert!(error.messages[0].contains(cause), "{case}: {error}");
+                }
+            }
+        }
     }
 
     /// A read-back that is absent, unknown or failed leaves open whether a
@@ -137,25 +153,33 @@
         }
     }
 
-    /// An orphan REQUESTED with no active epoch is impossible (no arm issued
-    /// the key it sits under), so servicing it stays a lifecycle failure
-    /// naming the orphan; the terminal cleanup still resumes the doubt.
+    /// A REQUESTED with no active epoch: a hook won a key that an earlier
+    /// failure could not delete. The child is resumed; only a required pause
+    /// ends the capture.
     #[test]
-    fn orphan_requested_without_epoch_is_lifecycle_fatal() {
-        let mut io = successful_io(vec![record(10, 0, false)]);
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+    fn a_win_without_an_epoch_releases_the_child() {
+        for policy in [PausePolicy::Auto, PausePolicy::Always] {
+            let mut io = successful_io(vec![record(10, 0, false)]);
+            io.child_stopped = true;
+            let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
 
-        let error = coordinator.service(&mut io).unwrap_err();
+            let result = coordinator.service(&mut io);
 
-        assert!(error.lifecycle());
-        assert_eq!(
-            error.messages[0],
-            "REQUESTED authorization existed without an active epoch"
-        );
-        assert_eq!(
-            io.events.iter().filter(|event| **event == "resume").count(),
-            1
-        );
+            assert!(!io.child_stopped, "{policy:?}");
+            assert_eq!(resumes(&io), 1, "{policy:?}");
+            assert_eq!(io.authorization, None, "{policy:?}");
+            if policy == PausePolicy::Auto {
+                result.unwrap();
+                assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.lifecycle());
+                assert_eq!(
+                    error.messages[0],
+                    "REQUESTED authorization existed without an active epoch"
+                );
+            }
+        }
     }
 
     /// An unarmed service that reads anything but REQUESTED clears the stop
@@ -173,56 +197,131 @@
         assert!(!io.events.contains(&"resume"));
     }
 
-    /// An unarmed service whose orphan read fails stays a lifecycle failure
-    /// carrying the I/O error.
+    /// The key is missing, reads as a value nobody writes, cannot be read or
+    /// cannot be deleted, met by the idle pass, by a stale or a current
+    /// record, or by the cleanup of another failure. Under `auto` each
+    /// resumes the child, counts one named gap and lets the capture go on; a
+    /// required pause ends it.
     #[test]
-    fn orphan_read_error_is_lifecycle_fatal() {
-        let mut io = successful_io(vec![record(10, 0, false)]);
-        io.authorization_results = VecDeque::from([Err("orphan read".into())]);
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+    fn a_key_failure_releases_the_child_and_ends_only_a_required_pause() {
+        type Break = fn(&mut FakeIo);
+        let keys: [(&str, Break); 4] = [
+            ("absent", |io| io.authorization = None),
+            ("unknown", |io| io.authorization = Some(999)),
+            ("unreadable", |io| io.fail_read = true),
+            ("undeletable", |io| io.fail_remove = true),
+        ];
+        for (key, spoil) in keys {
+            for meets in ["idle", "stale record", "record", "cleanup"] {
+                for policy in [PausePolicy::Auto, PausePolicy::Always] {
+                    let case = format!("{key}/{meets}/{policy:?}");
+                    let mut io = FakeIo {
+                        authorization: Some(PAUSE_ARMED),
+                        child_stopped: true,
+                        ..FakeIo::default()
+                    };
+                    let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
+                    coordinator.arm_for_test();
+                    coordinator.key_issued = true;
+                    spoil(&mut io);
+                    match meets {
+                        "stale record" => {
+                            coordinator.armed_at_ns = Some(50);
+                            io.queue = VecDeque::from([Ok(Some(DiscoveryItem::Record(record(
+                                10, 0, false,
+                            ))))]);
+                        }
+                        "record" => {
+                            io.queue = VecDeque::from([Ok(Some(DiscoveryItem::Record(record(
+                                10, 0, false,
+                            ))))]);
+                        }
+                        "cleanup" => io.ring_losses = VecDeque::from([Ok(1)]),
+                        _ => {}
+                    }
+                    if key == "undeletable" && meets != "cleanup" {
+                        // Only a removal meets it; the others leave the key.
+                        continue;
+                    }
 
-        let error = coordinator.service(&mut io).unwrap_err();
+                    let result = coordinator.service(&mut io);
 
-        assert!(error.lifecycle());
-        assert_eq!(error.messages[0], "orphan read");
+                    assert!(!io.child_stopped, "{case}");
+                    assert!(resumes(&io) >= 1, "{case}");
+                    assert_eq!(coordinator.counters().confirmed, 0, "{case}");
+                    if policy == PausePolicy::Always {
+                        assert!(result.unwrap_err().lifecycle(), "{case}");
+                        continue;
+                    }
+                    result.unwrap();
+                    assert_eq!(io.stop_doubt_notes, 1, "{case}");
+                    assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
+                    assert!(!coordinator.is_armed(), "{case}");
+                    assert_eq!(coordinator.disarm_owed, key == "undeletable", "{case}");
+                    // The next frame goes on without the pause, and retries
+                    // what is owed.
+                    io.fail_remove = false;
+                    assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
+                    assert!(!coordinator.disarm_owed, "{case}");
+                    assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
+                }
+            }
+        }
     }
 
-    /// The key vanished, reads as a value nobody writes, or cannot be
-    /// deleted: each ends the capture with its cause, and each first resumes
-    /// the child, since a hook may have used the key.
+    /// A stop of the capture while the successor is armed and the child is
+    /// proven stopped: no hook can have won, so nothing is doubted.
     #[test]
-    fn a_failed_cleanup_read_or_removal_still_releases_the_child() {
-        for (io, cause) in [
-            (
-                FakeIo::default(),
-                "active pause authorization was absent",
-            ),
-            (
-                FakeIo {
-                    authorization: Some(999),
-                    authorization_results: VecDeque::from([Ok(Some(PAUSE_ARMED))]),
-                    ..FakeIo::default()
-                },
-                "unknown pause authorization state",
-            ),
-            (
-                FakeIo {
-                    authorization: Some(PAUSE_ARMED),
-                    fail_remove: true,
-                    ..FakeIo::default()
-                },
-                "remove",
-            ),
-        ] {
-            let (mut coordinator, mut io) = failing_epoch(PausePolicy::Auto, io);
+    fn a_cancel_while_the_child_is_held_doubts_nothing() {
+        for (still_stopped, doubts) in [(true, 0), (false, 1)] {
+            let mut io = successful_io(vec![record(10, 0, false)]);
+            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+            coordinator.arm_for_test();
+            coordinator.key_issued = true;
+            // The first two questions come before the successor is armed.
+            io.cancelled_after = Some(2);
+            if !still_stopped {
+                // Something else continued the child behind the last sample.
+                let running = || Ok([(41, b'R'), (42, b'T')].into_iter().collect());
+                io.states = VecDeque::from([
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    Ok(stopped()),
+                    running(),
+                ]);
+            }
 
             let error = coordinator.service(&mut io).unwrap_err();
 
-            assert!(error.lifecycle(), "{cause}");
-            assert!(error.to_string().contains(cause), "{error}");
-            assert!(resumes(&io) >= 1, "{cause}");
-            assert_eq!(io.stop_doubt_notes, 1, "{cause}");
+            assert_eq!(error.messages[0], "pause coordination cancelled");
+            assert!(io.events.contains(&"arm"), "the successor was armed");
+            assert_eq!(io.stop_doubt_notes, doubts, "still stopped {still_stopped}");
+            assert_eq!(resumes(&io), 1);
+            assert!(coordinator.note_cancelled_cycle());
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         }
+    }
+
+    /// A cancelled cycle whose cleanup also doubts the stop is one partial
+    /// attempt, not two.
+    #[test]
+    fn a_cancelled_cycle_with_a_doubted_stop_counts_once() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            queue: VecDeque::from([Ok(Some(DiscoveryItem::Record(record(10, 1, false))))]),
+            cancelled: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.key_issued = true;
+
+        assert!(coordinator.service(&mut io).unwrap_err().lifecycle());
+        assert!(coordinator.note_cancelled_cycle());
+
+        assert_eq!(io.stop_doubt_notes, 1);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
     }
 
     /// A key that could not be deleted keeps the next cleanup working: once
@@ -238,7 +337,7 @@
                 ..FakeIo::default()
             },
         );
-        coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
         io.authorization = Some(PAUSE_REQUESTED);
         io.child_stopped = true;
         io.fail_remove = false;
@@ -455,59 +554,4 @@
 
         assert_eq!(resumes(&io), 0);
         assert_eq!(io.stop_doubt_notes, 0);
-    }
-
-    /// A stop of the capture while the successor is armed and the child is
-    /// proven stopped: no hook can have won, so nothing is doubted.
-    #[test]
-    fn a_cancel_while_the_child_is_held_doubts_nothing() {
-        for (still_stopped, doubts) in [(true, 0), (false, 1)] {
-            let mut io = successful_io(vec![record(10, 0, false)]);
-            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-            coordinator.arm_for_test();
-            coordinator.key_issued = true;
-            // The first two questions come before the successor is armed.
-            io.cancelled_after = Some(2);
-            if !still_stopped {
-                // Something else continued the child behind the last sample.
-                let running = || Ok([(41, b'R'), (42, b'T')].into_iter().collect());
-                io.states = VecDeque::from([
-                    Ok(stopped()),
-                    Ok(stopped()),
-                    Ok(stopped()),
-                    Ok(stopped()),
-                    running(),
-                ]);
-            }
-
-            let error = coordinator.service(&mut io).unwrap_err();
-
-            assert_eq!(error.messages[0], "pause coordination cancelled");
-            assert!(io.events.contains(&"arm"), "the successor was armed");
-            assert_eq!(io.stop_doubt_notes, doubts, "still stopped {still_stopped}");
-            assert_eq!(resumes(&io), 1);
-            assert!(coordinator.note_cancelled_cycle());
-            assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        }
-    }
-
-    /// A cancelled cycle whose cleanup also doubts the stop is one partial
-    /// attempt, not two.
-    #[test]
-    fn a_cancelled_cycle_with_a_doubted_stop_counts_once() {
-        let mut io = FakeIo {
-            authorization: Some(PAUSE_ARMED),
-            queue: VecDeque::from([Ok(Some(DiscoveryItem::Record(record(10, 1, false))))]),
-            cancelled: true,
-            ..FakeIo::default()
-        };
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        coordinator.arm_for_test();
-        coordinator.key_issued = true;
-
-        assert!(coordinator.service(&mut io).unwrap_err().lifecycle());
-        assert!(coordinator.note_cancelled_cycle());
-
-        assert_eq!(io.stop_doubt_notes, 1);
-        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
     }

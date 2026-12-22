@@ -26,6 +26,8 @@
         queue: VecDeque<Result<Option<DiscoveryItem>, String>>,
         authorization: Option<u64>,
         authorization_results: VecDeque<Result<Option<u64>, String>>,
+        /// What the map holds after an arm.
+        arm_leaves: Option<u64>,
         marker: bool,
         events: Vec<&'static str>,
         applied: Vec<DiscoveryRecord>,
@@ -108,6 +110,7 @@
                 queue: VecDeque::new(),
                 authorization: None,
                 authorization_results: VecDeque::new(),
+                arm_leaves: Some(PAUSE_ARMED),
                 marker: false,
                 events: Vec::new(),
                 applied: Vec::new(),
@@ -271,7 +274,7 @@
 
         fn arm(&mut self, _: &PauseAuthority) -> Result<ArmOutcome, String> {
             self.events.push("arm");
-            self.authorization = Some(PAUSE_ARMED);
+            self.authorization = self.arm_leaves;
             // The cell reads back what it wrote.
             Ok(ArmOutcome::of(self.authorization()))
         }
@@ -882,32 +885,30 @@
         assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
     }
 
+    /// The final cycle resumed the child, but the key is not gone: under
+    /// `auto` the cycle is partial, a required pause ends the capture.
     #[test]
-    fn final_resume_authorization_mismatch_is_lifecycle_fatal() {
+    fn a_final_resume_with_the_key_still_there_is_not_confirmed() {
         for (authorization, resumed) in [(Some(PAUSE_REQUESTED), 1), (Some(999), 2)] {
-            let mut io = successful_io(vec![record(10, 0, false)]);
-            io.resume_authorization = Some(authorization);
-            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-            coordinator.successors_left = 0;
-            coordinator.arm_for_test();
+            for policy in [PausePolicy::Auto, PausePolicy::Always] {
+                let case = format!("{authorization:?}/{policy:?}");
+                let mut io = successful_io(vec![record(10, 0, false)]);
+                io.resume_authorization = Some(authorization);
+                let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
+                coordinator.successors_left = 0;
+                coordinator.arm_for_test();
 
-            let error = coordinator.service(&mut io).unwrap_err();
+                let result = coordinator.service(&mut io);
 
-            assert!(error.lifecycle(), "authorization {authorization:?}");
-            assert_eq!(
-                coordinator.counters(),
-                PauseCounters {
-                    attempts: 1,
-                    confirmed: 0,
-                    partial: 0,
-                    unavailable: 0,
+                assert_eq!(coordinator.counters().confirmed, 0, "{case}");
+                assert_eq!(resumes(&io), resumed, "{case}");
+                if policy == PausePolicy::Auto {
+                    result.unwrap();
+                    assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
+                } else {
+                    assert!(result.unwrap_err().lifecycle(), "{case}");
                 }
-            );
-            assert_eq!(
-                io.events.iter().filter(|event| **event == "resume").count(),
-                resumed,
-                "authorization {authorization:?}"
-            );
+            }
         }
     }
 

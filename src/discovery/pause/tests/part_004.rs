@@ -283,52 +283,6 @@
     }
 
     #[test]
-    fn requested_empty_tick_authorization_error_is_lifecycle_fatal() {
-        let mut io = FakeIo {
-            authorization: Some(PAUSE_REQUESTED),
-            fail_read: true,
-            ..FakeIo::default()
-        };
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        coordinator.arm_for_test();
-
-        let error = coordinator.service(&mut io).unwrap_err();
-
-        assert!(error.lifecycle());
-        assert_eq!(coordinator.counters().partial, 0);
-        assert_eq!(
-            io.events.iter().filter(|event| **event == "resume").count(),
-            1
-        );
-    }
-
-    #[test]
-    fn armed_absent_or_unknown_authorization_is_lifecycle_and_releases_the_child() {
-        for authorization in [None, Some(999)] {
-            let mut io = FakeIo {
-                authorization,
-                ..FakeIo::default()
-            };
-            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-            coordinator.arm_for_test();
-
-            let error = coordinator.service(&mut io).unwrap_err();
-
-            assert!(error.lifecycle(), "authorization {authorization:?}");
-            assert_eq!(
-                coordinator.counters().partial,
-                1,
-                "authorization {authorization:?}"
-            );
-            assert_eq!(
-                io.events.iter().filter(|event| **event == "resume").count(),
-                1,
-                "authorization {authorization:?}"
-            );
-        }
-    }
-
-    #[test]
     fn requested_empty_tick_cancellation_is_lifecycle_fatal_and_resumes_once() {
         let mut io = FakeIo {
             authorization: Some(PAUSE_REQUESTED),
@@ -430,9 +384,9 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert!(io.events.contains(&"remove"));
         assert_eq!(resumes(&io), 1);
     }
@@ -451,9 +405,9 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
@@ -474,9 +428,9 @@
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
             coordinator.arm_for_test();
 
-            let error = coordinator.service(&mut io).unwrap_err();
+            coordinator.service(&mut io).unwrap();
 
-            assert!(error.lifecycle(), "authorization {authorization:?}");
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1));
             assert_eq!(resumes(&io), 1, "authorization {authorization:?}");
         }
     }
@@ -496,8 +450,8 @@
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
             coordinator.arm_for_test();
 
-            let error = coordinator.service(&mut io).unwrap_err();
-            assert!(error.lifecycle(), "authorization {authorization:?}");
+            coordinator.service(&mut io).unwrap();
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1));
             assert_eq!(
                 io.events.iter().filter(|event| **event == "resume").count(),
                 1,

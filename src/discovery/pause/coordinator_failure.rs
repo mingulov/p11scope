@@ -16,6 +16,22 @@ impl PauseCoordinator {
         self.fail_cycle_inner(io, message, lifecycle, false)
     }
 
+    /// Fails the cycle because of the key itself: it is missing, unreadable,
+    /// could not be deleted, or was won when nothing could win it. A required
+    /// pause ends the capture. Under `auto` the child is resumed, the cycle
+    /// counts as partial and the capture goes on without the pause.
+    pub(super) fn fail_key(
+        &mut self,
+        io: &mut impl PauseIo,
+        message: impl Into<String>,
+    ) -> Result<(), PauseError> {
+        let auto = self.policy == PausePolicy::Auto;
+        if auto {
+            self.begin_attempt();
+        }
+        self.fail_cycle(io, message, !auto)
+    }
+
     pub(super) fn fail_cycle_inner(
         &mut self,
         io: &mut impl PauseIo,
@@ -24,6 +40,11 @@ impl PauseCoordinator {
         engine_incomplete: bool,
     ) -> Result<(), PauseError> {
         self.void_hold();
+        // An armed epoch that fails is one attempt, opened before the cleanup:
+        // whatever that cleanup finds belongs to it and is not counted again.
+        if self.armed {
+            self.begin_attempt();
+        }
         let message = message.into();
         self.set_message_diagnostic(&message);
         // An engine-incomplete cycle under `auto` is a counted named gap,
@@ -97,7 +118,7 @@ impl PauseCoordinator {
             errors.push(error.to_string());
         }
         let before = errors.len();
-        self.withdraw_and_release(io, &mut errors, true);
+        self.withdraw_and_release(io, &mut errors);
         if errors.len() > before {
             return self.terminal_cleanup_with_errors(io, errors);
         }
@@ -286,7 +307,7 @@ impl PauseCoordinator {
         if unvalidated != 0 {
             io.account_unvalidated_records(unvalidated);
         }
-        self.withdraw_and_release(io, &mut errors, false);
+        self.withdraw_and_release(io, &mut errors);
         // After every resume is observed: a stopped child must never wait
         // on serialized kernel teardown (F-T4-3).
         if let Err(error) = io.detach_pause_links() {

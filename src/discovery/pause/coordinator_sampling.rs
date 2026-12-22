@@ -24,11 +24,13 @@ impl PauseCoordinator {
                 false,
             );
         }
-        let mut retained_error = None;
         let mut lifecycle_errors = Vec::new();
-        if let Err(error) = self.remove_and_account(io) {
-            lifecycle_errors.push(error.to_string());
-        }
+        // The helper refused the stop, so an undeleted key hides none; its
+        // removal stays owed.
+        let mut retained_error = self
+            .remove_and_account(io)
+            .err()
+            .map(|error| error.to_string());
         self.armed = false;
         while self.failure_items < MAX_FAILURE_ITEMS {
             match self.timed_dequeue(io, Some(deadline)) {
@@ -228,12 +230,12 @@ impl PauseCoordinator {
         io: &mut impl PauseIo,
         deadline: u64,
         install_successor: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResumeFault> {
         loop {
             if !io.same_generation(self.pid, self.generation)? {
                 return Err("owned child generation changed after resume".into());
             }
-            let authorization = io.authorization()?;
+            let authorization = io.authorization().map_err(ResumeFault::Key)?;
             if install_successor && authorization == Authorization::WonByHook {
                 if io.now_ns()? > deadline {
                     return Err(MSG_PAUSE_RESUME_DEADLINE.into());
@@ -246,7 +248,9 @@ impl PauseCoordinator {
                 Authorization::Absent
             };
             if authorization != resting {
-                return Err("pause authorization did not reach the expected resting state".into());
+                return Err(ResumeFault::Key(
+                    "pause authorization did not reach the expected resting state".into(),
+                ));
             }
             if io.original_exited()? {
                 if io.now_ns()? > deadline {

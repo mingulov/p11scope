@@ -731,12 +731,7 @@
             io.authorization = authorization;
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
             coordinator.arm_for_test();
-            let result = coordinator.service(&mut io);
-            if authorization.is_none() {
-                assert!(result.unwrap_err().lifecycle());
-            } else {
-                result.unwrap();
-            }
+            coordinator.service(&mut io).unwrap();
             coordinator.cleanup(&mut io).unwrap();
             assert_eq!(
                 io.events.iter().filter(|event| **event == "resume").count(),
@@ -765,18 +760,24 @@
         );
     }
 
+    /// The helper refused the stop, so the key that could not be deleted
+    /// hides none: the cycle is partial and only the removal stays owed.
     #[test]
-    fn rejected_helper_map_removal_failure_is_lifecycle_not_partial() {
+    fn a_rejected_stop_with_an_undeletable_key_is_partial() {
         let mut io = successful_io(vec![record(10, -libc::EPERM as i64, false)]);
         io.fail_remove = true;
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
-        assert_eq!(coordinator.counters().partial, 0);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert!(!io.events.contains(&"resume"));
+        assert!(coordinator.disarm_owed);
+        io.fail_remove = false;
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
+        assert_eq!(io.authorization, None);
+        assert!(!coordinator.disarm_owed);
     }
 
     #[test]

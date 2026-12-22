@@ -202,3 +202,22 @@ pub(crate) struct PauseGateHold {
     /// proven end, so neither moves nor voids the frozen hold.
     pub(crate) continuous: bool,
 }
+
+/// Why the child could not be observed running on after its resume.
+pub(super) enum ResumeFault {
+    /// The key: see `fail_key`.
+    Key(String),
+    Other(String),
+}
+
+impl From<String> for ResumeFault {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<&str> for ResumeFault {
+    fn from(error: &str) -> Self {
+        Self::Other(error.into())
+    }
+}

@@ -44,11 +44,11 @@
         );
         coordinator.arm_for_test();
 
-        let error = with_session_io(&mut engine, &mut session, &child, |io| {
-            coordinator.revalidate_after_release(io).unwrap_err()
+        with_session_io(&mut engine, &mut session, &child, |io| {
+            coordinator.revalidate_after_release(io).unwrap()
         });
 
-        assert!(error.lifecycle());
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(engine.malformed_discovery_for_test(), 1);
         assert_eq!(engine.dispatched_loader_records(), 0);
         assert!(coordinator.pending_records.is_empty());
@@ -419,21 +419,22 @@
         assert!(!io.events.contains(&"resume"));
     }
 
+    /// The final cleanup finds the key gone: under `auto` a counted gap, not
+    /// a failed capture.
     #[test]
-    fn round6_active_arm_with_absent_authorization_is_lifecycle_loss_and_releases_the_child() {
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        coordinator.arm_for_test();
-        let mut io = FakeIo {
-            now: VecDeque::from([Ok(0), Ok(1)]),
-            queue: VecDeque::from([Ok(None)]),
-            authorization: None,
-            ..FakeIo::default()
-        };
+    fn a_final_cleanup_without_the_key_releases_the_child() {
+        for policy in [PausePolicy::Auto, PausePolicy::Always] {
+            let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
+            coordinator.arm_for_test();
+            let mut io = FakeIo::default();
 
-        let error = coordinator.cleanup(&mut io).unwrap_err();
+            let result = coordinator.cleanup(&mut io);
 
-        assert!(error.lifecycle());
-        assert_eq!(resumes(&io), 1);
+            assert_eq!(result.is_ok(), policy == PausePolicy::Auto, "{policy:?}");
+            assert_eq!(resumes(&io), 1, "{policy:?}");
+            assert_eq!(io.stop_doubt_notes, 1, "{policy:?}");
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{policy:?}");
+        }
     }
 
     #[test]

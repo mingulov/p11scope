@@ -496,19 +496,10 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.revalidate_after_release(&mut io).unwrap_err();
+        coordinator.revalidate_after_release(&mut io).unwrap();
 
         assert_eq!(io.events.first(), Some(&"revalidate"));
-        assert!(error.lifecycle());
-        assert_eq!(
-            coordinator.counters(),
-            PauseCounters {
-                attempts: 1,
-                confirmed: 0,
-                partial: 0,
-                unavailable: 0,
-            }
-        );
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(io.authorization, None);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
@@ -574,18 +565,9 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.revalidate_after_release(&mut io).unwrap_err();
+        coordinator.revalidate_after_release(&mut io).unwrap();
 
-        assert!(error.lifecycle());
-        assert_eq!(
-            coordinator.counters(),
-            PauseCounters {
-                attempts: 1,
-                confirmed: 0,
-                partial: 0,
-                unavailable: 0,
-            }
-        );
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(io.authorization, None);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
@@ -613,18 +595,9 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.revalidate_after_release(&mut io).unwrap_err();
+        coordinator.revalidate_after_release(&mut io).unwrap();
 
-        assert!(error.lifecycle());
-        assert_eq!(
-            coordinator.counters(),
-            PauseCounters {
-                attempts: 1,
-                confirmed: 0,
-                partial: 0,
-                unavailable: 0,
-            }
-        );
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert_eq!(io.authorization, None);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),

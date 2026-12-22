@@ -12,41 +12,42 @@ use super::*;
 
 impl PauseCoordinator {
     /// Withdraws the authorization and releases any stop that may be ours.
-    /// With `stop_at_error` the first error ends the call, for a caller that
-    /// hands over to terminal cleanup; terminal cleanup itself runs every
-    /// step and collects the errors.
-    pub(super) fn withdraw_and_release(
-        &mut self,
-        io: &mut impl PauseIo,
-        errors: &mut Vec<String>,
-        stop_at_error: bool,
-    ) {
-        let before = errors.len();
+    /// Every step runs, whatever failed before it.
+    ///
+    /// A key that is missing, unreadable or impossible is an error only for a
+    /// required pause. Under `auto` it is a gap: the child is resumed and the
+    /// capture goes on (`key_error`).
+    pub(super) fn withdraw_and_release(&mut self, io: &mut impl PauseIo, errors: &mut Vec<String>) {
         self.take_stop_candidate_seen(io);
         match io.authorization() {
             Ok(state) => {
                 if let Err(error) =
                     self.classify_authorization(io, state, AuthorizationSource::Observation)
                 {
-                    errors.push(error);
+                    self.key_error(io, errors, error);
                 }
             }
             Err(error) => {
-                errors.push(error);
                 self.may_be_stopped |= self.has_proven_resume_debt();
+                // Under `auto` the removal below settles what the key was.
+                if self.policy != PausePolicy::Auto {
+                    errors.push(error);
+                }
             }
-        }
-        if stop_at_error && errors.len() > before {
-            return;
         }
         if let Err(error) = self.remove_and_account(io) {
-            errors.push(error.to_string());
-            if stop_at_error {
-                return;
-            }
+            self.key_error(io, errors, error.to_string());
         }
         self.armed = false;
         if let Err(error) = self.pay_release(io) {
+            errors.push(error);
+        }
+    }
+
+    fn key_error(&mut self, io: &mut impl PauseIo, errors: &mut Vec<String>, error: String) {
+        if self.policy == PausePolicy::Auto {
+            self.doubt_stop(io);
+        } else {
             errors.push(error);
         }
     }
@@ -67,20 +68,24 @@ impl PauseCoordinator {
         let quiet = io.hooks_quiet();
         match io.disarm(&AUTHORITY, quiet) {
             Ok(removed) => {
-                self.disarm_owed = false;
+                let counted = std::mem::take(&mut self.disarm_owed);
                 self.key_withdrawn |= removed.state != Authorization::Absent;
                 // Also for the callers that only repeat a removal: the win
                 // is known, so its stop is owed a release.
                 self.epoch.authorization_consumed |=
                     removed.state == Authorization::WonByHook && !self.epoch.rejected;
                 if removed.may_hide_win && !self.still_held(io) {
-                    self.doubt_stop(io);
+                    if counted {
+                        self.epoch.stop_doubt = true;
+                    } else {
+                        self.doubt_stop(io);
+                    }
                 }
                 Ok(removed.state)
             }
             Err(error) => {
                 if self.disarm_owed {
-                    // Already counted; the stop itself stays possible.
+                    // Counted by the first failure; the stop stays possible.
                     self.epoch.stop_doubt = true;
                 } else {
                     self.disarm_owed = true;

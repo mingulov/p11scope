@@ -433,18 +433,9 @@
         // it: unexplained, so the candidate stands.
         io.authorization = None;
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
-        assert_eq!(
-            coordinator.counters(),
-            PauseCounters {
-                attempts: 1,
-                confirmed: 0,
-                partial: 0,
-                unavailable: 0,
-            }
-        );
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert!(!coordinator.rearming_enabled());
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),

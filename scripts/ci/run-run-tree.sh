@@ -120,9 +120,13 @@ EXPECTED_FAILURES=(
 privileged_run_tree_arming_exhaustion_still_stages_and_counts
 privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage
 )
+# The miss count is capped at 64: the witnessed misses were 4, 9 and 28
+# calls (4-8 per function on the grandchild shape). A larger loss stays
+# failed even with the replace witness.
+WITNESSED_MISS='([1-9]|[1-5][0-9]|6[0-4])'
 EXPECTED_SIGNATURES=(
-'undisclosed miss: [0-9]+ calls after the pre-attach window \([^)]*; replace witness: [^)]+\)'
-'undisclosed miss: [0-9]+ calls after the pre-attach window \([^)]*; replace witness: [^)]+\)'
+"undisclosed miss: $WITNESSED_MISS calls after the pre-attach window \([^)]*; replace witness: [^)]+\)"
+"undisclosed miss: $WITNESSED_MISS calls after the pre-attach window \([^)]*; replace witness: [^)]+\)"
 )
 # Each signature counts only as the cell's own failing assertion: the
 # message of the log's first panic must match the entry's anchor (the
@@ -293,6 +297,18 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 exact accounting failed: [\"undisclosed miss: 4 calls after the pre-attach window (C_Finalize: observed 28 of 32 that entered after its first attach at 41208742991; replace witness: 4 slot rows, 32 calls entered before the last re-attach, no physical gap row)\"]
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.00s"
     check "$desc" 101 0 False expected-failure 'PLAN-REPLACE-GAP: the replace detach gap'
+    # A witnessed miss above the cap, or one that counts nothing, fails.
+    local over
+    for over in 64 65 640 0; do
+        LOG_BODY="thread 'x' panicked at tests/run_tree.rs:539:5:
+exact accounting failed: [\"undisclosed miss: $over calls after the pre-attach window (C_Finalize: observed 1 of 700 that entered after its first attach at 1; replace witness: 4 slot rows, 700 calls entered before the last re-attach)\"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.00s"
+        if [ "$over" = 64 ]; then
+            check "$desc" 101 0 False expected-failure 'PLAN-REPLACE-GAP: the replace detach gap'
+        else
+            check "$desc" 101 1 False failed 'rc=101'
+        fi
+    done
     # ...while any other failure of it stays failed (never masked): the
     # arming cell declares no capacity signature, and its reserve-row
     # failure is not declared at all...

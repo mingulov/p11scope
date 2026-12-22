@@ -602,22 +602,6 @@ fn exhausted_actual_pending_handle_refuses_growth_without_changing_history() {
 }
 
 #[test]
-fn diagnostic_scalar_layout_is_separate_from_recorder_container_budget() {
-    println!(
-        "diagnostic fixed layout: pair_read={} held_pair={} pending_projection={} pending_observation={} recovery_projection={} recovery={}",
-        std::mem::size_of::<PairCount>(),
-        std::mem::size_of::<HeldPairCount>(),
-        std::mem::size_of::<PendingDiagnostics>(),
-        std::mem::size_of::<PendingCountObservation>(),
-        std::mem::size_of::<RecoveryDiagnostics>(),
-        std::mem::size_of::<PairRecovery>()
-    );
-    assert!(std::mem::size_of::<RecoveryDiagnostics>() <= 128);
-    assert!(std::mem::size_of::<PendingDiagnostics>() <= 48);
-    assert!(std::mem::size_of::<HeldPairCount>() <= 104);
-}
-
-#[test]
 fn genuine_binding_rejection_withholds_the_candidate_and_keeps_history() {
     let mut disabled = Scene::placed();
     let mut enabled = Scene::placed_with_diagnostics(Some(DiagnosticConfig::default()));

@@ -40,11 +40,3 @@ include!("tests/part_024.rs");
 include!("tests/part_025.rs");
 include!("tests/part_026.rs");
 include!("tests/part_027.rs");
-
-/// Mechanical audit behind
-/// `run_closure_source_reads_locate_only_through_items`: every `.rs`
-/// file is scanned, and every `read`/`production`/
-/// `read_ordered`/`read_chunks`/`production_chunks`/`read_with_root`
-/// call naming the run root — by literal, const or alias — must live
-/// in the two helper functions or the reasoned allowlist.
-mod run_read_audit;

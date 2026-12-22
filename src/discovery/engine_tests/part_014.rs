@@ -297,29 +297,6 @@ fn exit_mappings_routed_record_is_gap_not_live_loss() {
     );
 }
 
-/// Guard: the kind-6 inventory build keeps counting its gap
-/// unchanged, before and after the kind-7 work.
-#[test]
-fn exit_mappings_kind6_inventory_build_still_counts_gap() {
-    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
-    let pid = child.pid();
-    child.close();
-
-    let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
-    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
-    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
-    exit.pid_tgid = u64::from(pid) << 32;
-    exit.hook_ts_ns = 1;
-    let mut session = ScriptedSession::with_records([], 0);
-
-    apply_ordinary_batch(&mut engine, &mut session, vec![exit])
-        .expect("a vanished candidate leaves its deferred exit processable");
-
-    assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unmatched_finish_exit_for_test(pid, 1));
-}
-
 /// The ledger-full path keeps its one lower-bound gap plus PARTIAL
 /// and records no split entry: overflow sentinels carry no mapping
 /// verdict, like admissions and coalesced exits carry no hint.

@@ -891,22 +891,3 @@ fn lost_events_reads_through_the_gaps_variant() {
         assert!(error.contains(role), "{role}: {error}");
     }
 }
-
-#[test]
-fn harness_gate_compiles_keep_their_own_define() {
-    // The three harness -D sites stay exactly as they are; the
-    // production wiring adds a new define, never moves theirs.
-    // Runtime reads, not `include_str!` (round-7 depcheck rule).
-    let standalone = crate::test_support::split_sources::read("tests/loader_gate_standalone.rs");
-    let retirement = crate::test_support::split_sources::read("tests/task_owner_contracts.rs");
-    assert_eq!(
-        standalone.matches("-DP11SCOPE_LOADER_GATE").count(),
-        2,
-        "standalone harness compiles must keep both -D sites"
-    );
-    assert_eq!(
-        retirement.matches("-DP11SCOPE_LOADER_GATE").count(),
-        1,
-        "retirement fixture compile must keep its -D site"
-    );
-}

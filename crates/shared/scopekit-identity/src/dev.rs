@@ -219,9 +219,8 @@ mod tests {
     }
 
     /// The kernel word round-trips on every device family the
-    /// observer meets (ported from
-    /// `kdev_word_round_trips_on_every_device_family`): spinning
-    /// disk, device-mapper, NVMe, loop, and a big overlay minor.
+    /// observer meets: spinning disk, device-mapper, NVMe, loop, and
+    /// a big overlay minor. Each row pins the exact raw word.
     #[test]
     fn kernel_words_round_trip_on_every_device_family() {
         for (major, minor, raw) in [
@@ -411,35 +410,6 @@ mod tests {
             KernelDev::from_word(word).decode(),
             wide,
             "a wide pair does not survive the masked decode"
-        );
-    }
-
-    /// The kernel `s_dev` word round-trips through the one decode and
-    /// encode on every device family the observer meets: spinning disk,
-    /// device-mapper, NVMe, loop, and a big overlay minor. Each twin
-    /// pins the exact raw word, so a `makedev` regression fails here
-    /// instead of silently passing on btrfs.
-    #[test]
-    fn kdev_word_round_trips_on_every_device_family() {
-        for (major, minor, raw) in [
-            (8u64, 1u64, (8u64 << 20) | 1),
-            (253u64, 1u64, (253u64 << 20) | 1),
-            (259u64, 3u64, (259u64 << 20) | 3),
-            (7u64, 0u64, 7u64 << 20),
-            (0u64, 0x14du64, 0x14d),
-        ] {
-            let decoded = KernelDev::from_word(raw).decode();
-            assert_eq!((decoded.major, decoded.minor), (major, minor));
-            assert_eq!(decoded.to_kernel().word(), raw);
-            assert_eq!(
-                MapsDev { major, minor }.to_kernel().word(),
-                raw,
-                "maps {major:x}:{minor:x} encodes the kernel word"
-            );
-        }
-        assert_eq!(
-            KernelDev::from_word(0).decode(),
-            MapsDev { major: 0, minor: 0 }
         );
     }
 }

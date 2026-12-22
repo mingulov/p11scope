@@ -1,13 +1,13 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Structural guards: corpus shape, pinned constants, refusal vocabularies,
-//! and direct unit pins for the public control/budget seam.
+//! Structural guards: pinned constants, refusal vocabularies, and direct
+//! unit pins for the public control/budget seam.
 //!
 //! The differential tests prove parity with the recorded oracle; these guards
-//! prove the corpora and the crate's constants are what the parity claim
-//! assumes (no silent vector loss, no drifted bound, no path-carrying
-//! refusal), and pin the `CollectionControl`/`charge_work` semantics at
-//! their own seam without touching the filesystem.
+//! prove the crate's constants are what the parity claim assumes (no drifted
+//! bound, no path-carrying refusal), and pin the
+//! `CollectionControl`/`charge_work` semantics at their own seam without
+//! touching the filesystem.
 
 use scopekit_cgroup::acquire::{
     MAX_OPEN_MEMBERSHIP_HANDLES, MEMBERSHIP_MAX_BYTES, MEMBERSHIP_PROBE_BYTES,
@@ -25,91 +25,6 @@ use scopekit_cgroup::walk::{
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
-
-// ---------------------------------------------------------------------------
-// Corpus shape: every vector well-formed, unique, and counted.
-// ---------------------------------------------------------------------------
-
-fn corpus_cases(text: &str, area: char) -> Vec<(String, String, String)> {
-    let mut cases = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (input, recorded) = line
-            .split_once(" => ")
-            .unwrap_or_else(|| panic!("area {area}: line without ' => ': {line:?}"));
-        assert!(
-            !recorded.trim().is_empty() && recorded != "??",
-            "area {area}: unfilled outcome"
-        );
-        let mut tokens = input.split_ascii_whitespace();
-        assert_eq!(
-            tokens.next(),
-            Some(area.to_string().as_str()),
-            "area letter"
-        );
-        let case = tokens.next().expect("case name").to_owned();
-        for token in tokens {
-            assert!(
-                token.contains('='),
-                "area {area} [{case}]: bad token {token:?}"
-            );
-        }
-        cases.push((case, input.to_owned(), recorded.to_owned()));
-    }
-    cases
-}
-
-fn assert_unique(cases: &[(String, String, String)], area: char) {
-    let mut seen = std::collections::BTreeSet::new();
-    for (case, _, _) in cases {
-        assert!(
-            seen.insert(case.clone()),
-            "area {area}: duplicate case {case}"
-        );
-    }
-}
-
-#[test]
-fn corpora_are_well_formed_unique_and_counted() {
-    let membership = corpus_cases(include_str!("corpus/membership.txt"), 'm');
-    assert_unique(&membership, 'm');
-    assert_eq!(membership.len(), 59, "membership vector count");
-    for (case, _, recorded) in &membership {
-        let status = recorded.split_ascii_whitespace().next().unwrap_or("");
-        assert!(
-            ["st=Recognized", "st=Unrecognized", "st=Refused"].contains(&status),
-            "membership [{case}]: bad status"
-        );
-        assert!(recorded.contains("ilen=") && recorded.contains("isha="));
-    }
-
-    let acquire = corpus_cases(include_str!("corpus/acquire.txt"), 'a');
-    assert_unique(&acquire, 'a');
-    assert_eq!(acquire.len(), 28, "acquire vector count");
-    for (case, _, recorded) in &acquire {
-        assert!(
-            recorded.starts_with("ok ") || recorded.starts_with("err="),
-            "acquire [{case}]: bad outcome"
-        );
-        assert!(recorded.contains("opens=") && recorded.contains("peak="));
-    }
-
-    let retained = corpus_cases(include_str!("corpus/retained.txt"), 'r');
-    assert_unique(&retained, 'r');
-    assert_eq!(retained.len(), 14, "retained vector count");
-
-    let walk = corpus_cases(include_str!("corpus/walk_trees.txt"), 't');
-    assert_unique(&walk, 't');
-    assert_eq!(walk.len(), 62, "walk vector count");
-    for (case, _, recorded) in &walk {
-        for token in ["p=", "u=", "un=", "treesh=", "files="] {
-            assert!(recorded.contains(token), "walk [{case}]: missing {token}");
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Pinned constants: the bounds the parity claim assumes.

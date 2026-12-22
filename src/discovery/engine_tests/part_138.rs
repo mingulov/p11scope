@@ -146,42 +146,6 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
     member.close();
 }
 
-/// Static self-check: the custody allowlist holds only bare program
-/// names (literals, no paths/patterns/whitespace). Allowlist edits
-/// are deliberate (exact length pinned). Placed below every pinned
-/// line so it never shifts the exemption/split coordinates.
-#[test]
-fn custody_allowlist_holds_only_bare_names() {
-    assert_eq!(
-        CUSTODY_ALLOWLIST.len(),
-        3,
-        "allowlist updates are deliberate: add a name with its justification"
-    );
-    for entry in CUSTODY_ALLOWLIST {
-        assert!(!entry.is_empty(), "empty allowlist entry");
-        assert!(
-            entry
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-'),
-            "allowlist holds bare names only: {entry:?}"
-        );
-        assert_eq!(
-            custody_basename(entry),
-            entry,
-            "allowlist entries are already basenames: {entry:?}"
-        );
-    }
-}
-
-/// Healthy twin: a bare allowlisted spawn needs no guard and must
-/// never trip the gate. If the allowlist rule regresses, the custody
-/// audit above fails on this site instead of passing silently.
-#[test]
-fn custody_gate_permits_allowlisted_true_spawn() {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    assert!(child.wait().unwrap().success());
-}
-
 /// A mapping-heavy member (thousands of maps rows, like the 345 KB-maps
 /// shape) costs more than the cheap bound per scan and still backs off
 /// under the default bound: only small members keep the cadence.

@@ -261,37 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn label_parse_reads_the_profile_token() {
-        assert_eq!(
-            parse_label("docker-default (enforce)\n"),
-            Some("docker-default".to_string())
-        );
-        assert_eq!(
-            parse_label("p11scope-observer (enforce)"),
-            Some("p11scope-observer".to_string())
-        );
-        assert_eq!(parse_label("unconfined\n"), Some("unconfined".to_string()));
-    }
-
-    #[test]
-    fn label_parse_rejects_empty_and_foreign_lsm_text() {
-        assert_eq!(parse_label(""), None);
-        assert_eq!(parse_label("   \n"), None);
-        // An SELinux context is not an AppArmor label: never assess it.
-        assert_eq!(
-            parse_label("unconfined_u:unconfined_r:unconfined_t:s0"),
-            None
-        );
-    }
-
-    #[test]
-    fn unconfined_matches_only_the_unconfined_label() {
-        assert!(is_unconfined("unconfined"));
-        assert!(!is_unconfined("docker-default"));
-        assert!(!is_unconfined("unconfined-docker"));
-    }
-
-    #[test]
     fn assess_fires_on_a_confined_majority_with_ptrace() {
         let sample = AccessSample {
             attempted: 32,

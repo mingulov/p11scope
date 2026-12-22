@@ -365,7 +365,7 @@ fn discovery_kind_fields_and_bounds_are_structurally_exact() {
 /// Mutation caught: pause can be enabled for system scope or without
 /// the scope filter that supplies the exact nonzero generation token.
 /// (A cgroup scope supplies it through the owned child's PID_FILTER
-/// row; see `pause_accepts_cgroup_beside_pid_while_system_stays_refused`.)
+/// row: PAUSE rides beside CGROUP_FILTER with that row as the token.)
 #[test]
 fn pause_config_is_pid_or_cgroup_only() {
     assert!(valid_config(

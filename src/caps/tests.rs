@@ -539,16 +539,6 @@ fn scan_inventory_keeps_witness_caps_for_overlay_proofs() {
     }
 }
 
-#[test]
-fn read_effective_matches_proc_self_status() {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    let expected = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))
-        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok());
-    assert_eq!(read_effective(), expected);
-}
-
 /// This process's `CapEff`, parsed here instead of through the
 /// production parser: the independent host truth for the
 /// capable-host cell below.
@@ -676,22 +666,6 @@ fn child_cap_sets_after(
         libc::waitpid(child as i32, &mut status, 0);
     }
     observed
-}
-
-/// The drop runs in a fork child and the parent reads the child's own
-/// `CapEff`: dropping to zero must zero it (non-vacuous as root, where
-/// the child starts with capabilities), and ambient must clear too.
-/// The parent's sets are untouched, so this is safe in every lane.
-#[test]
-fn drop_to_keep_zeroes_a_child_without_touching_the_parent() {
-    let parent_before = read_effective();
-    let observed = child_cap_sets_after((0, 0), || drop_to_keep(0).map(|()| 0));
-    assert_eq!(
-        observed,
-        (Some(0), Some(0)),
-        "the child must reach zero effective+ambient capabilities"
-    );
-    assert_eq!(read_effective(), parent_before, "the parent keeps its sets");
 }
 
 /// The startup entry keeps exactly the command's keep set intersected

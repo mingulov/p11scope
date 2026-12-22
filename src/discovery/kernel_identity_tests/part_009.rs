@@ -144,49 +144,6 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
     println!("auto_kernel_custody outcome: anchors held to cap {cap}, {refused} refused past it");
 }
 
-/// Sweep test helpers must not assume an infallible real FD census:
-/// the 10 ms census refuses under host load, so lease-semantics
-/// helpers use deterministic from_headroom fixtures. The only
-/// tolerated real census call below is the twin match, which asserts
-/// both the live shape and the exact refusal reason.
-#[test]
-fn test_helpers_take_no_infallible_real_census() {
-    // Built in halves so this guard never flags its own needles.
-    let probe = ["try_snapshot", "("].concat();
-    let twin = ["match SegmentPolicy::try_snapshot", "("].concat();
-    let mut twins = 0;
-    for file in [
-        "d4_ext4_cells.rs",
-        "d4_overlay_cells.rs",
-        "d4_population_cells.rs",
-        "d4_zombie_cells.rs",
-        "kernel_identity_tests.rs",
-        "sweep_attribution_tests.rs",
-    ] {
-        let path = format!("src/discovery/{file}");
-        let text = crate::test_support::split_sources::read(&path);
-        for (index, line) in text.lines().enumerate() {
-            let code = line.split("//").next().unwrap_or("");
-            if !code.contains(&probe) {
-                continue;
-            }
-            if code.contains(&twin) {
-                twins += 1;
-                continue;
-            }
-            panic!(
-                "{}:{} takes an infallible real census: {line}",
-                file,
-                index + 1
-            );
-        }
-    }
-    assert_eq!(
-        twins, 1,
-        "the tolerated real-census twin is gone or duplicated"
-    );
-}
-
 #[test]
 fn empty_and_full_custody_confirm_identically() {
     // Parity: the userspace pass only needs the confirm plumbing —

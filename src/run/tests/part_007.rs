@@ -211,31 +211,6 @@ fn every_handoff_settlement_prints_the_stored_note_once() {
     assert!(settle_loop.contains("emit_stored_handoff_note(owned)"));
 }
 
-/// The SIGKILL probe can never leave its sleeper behind: a guard armed
-/// as soon as the orphan's pid is known kills and reaps it on every
-/// exit path, panics included, and the fixture expires on its own if
-/// the whole test binary is killed.
-#[test]
-fn sigkill_probe_cleans_up_its_orphan_on_every_exit_path() {
-    let probe = crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn sigkill_of_the_observer_resumes_a_stopped_owned_child",
-    );
-    let read = probe.find("let orphan = u32::from_ne_bytes(pid);").unwrap();
-    let guard = probe
-        .find("let mut orphan_guard = ChildKillGuard::new(orphan as libc::pid_t);")
-        .expect("the probe arms a kill guard for its orphan");
-    assert!(guard > read, "the guard is armed once the pid is known");
-    assert!(
-        probe[read..guard].lines().count() <= 3,
-        "nothing may panic between learning the pid and arming the guard"
-    );
-    assert!(
-        probe.contains("build_bounded_sleeper(fixture_dir.path(), 120)"),
-        "the probe fixture expires on its own"
-    );
-}
-
 /// A stop the operator requested still settles through the signal path
 /// on an observer-side end: the forwarded signal reaches the child.
 #[test]

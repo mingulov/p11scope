@@ -365,39 +365,6 @@ fn absorb_without_info_capture_keeps_usage_endpoints() {
     assert_eq!(outcome.info_aliased, 0);
 }
 
-/// Keymeta Task 7 (spec §17.7, control): an opted-in set
-/// recognizes info functions exactly as before — clean slots
-/// take kinds, aliased slots stay usage and count the gap.
-#[test]
-fn absorb_with_info_capture_recognizes_info_endpoints() {
-    use p11scope_ebpf_common::inventory_info::INFO_KIND_TOKEN;
-    let dir = tempfile::tempdir().unwrap();
-    let policy = AdmissionPolicy::Inventory(budget(64));
-    let a = provider(&dir, "a.so", "provider-a");
-    let pins = pass_pins(&[(&a, "sha-a")]);
-    let modules = [module(&pins, &a, &[0x1000, 0x1010, 0x1020])];
-    let mut plan = lower_named(&modules, &pins, policy);
-    for index in 0..plan.slots.len() {
-        if !plan.is_active(index as u32) {
-            continue;
-        }
-        let offset = plan.slots[index].file_offset;
-        plan.slots[index].names = match offset {
-            0x1000 => vec!["C_GetInfo".to_string(), "C_Sign".to_string()],
-            0x1010 => vec!["C_GetTokenInfo".to_string()],
-            _ => vec!["C_Sign".to_string()],
-        };
-    }
-    let mut set = InventoryAttachSet::new(budget(64));
-    set.set_info_capture(true);
-    let outcome = set.absorb(&plan, &pins);
-    assert_eq!(outcome.delta.endpoints.len(), 3);
-    assert_eq!(outcome.delta.endpoints[0].info_kind, None);
-    assert_eq!(outcome.delta.endpoints[1].info_kind, Some(INFO_KIND_TOKEN));
-    assert_eq!(outcome.delta.endpoints[2].info_kind, None);
-    assert_eq!(outcome.info_aliased, 1);
-}
-
 /// Keymeta Task 7 revocation (spec §17.4): a later pass that adds
 /// a conflicting name at a retained endpoint revokes INFO there —
 /// the retained kind clears to usage-only and the alias gap

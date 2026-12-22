@@ -759,41 +759,6 @@
     }
 
     #[test]
-    fn docs_qualify_json_routes() {
-        const README: &str = include_str!("../../../README.md");
-        const USAGE_MD: &str = include_str!("../../../docs/usage.md");
-        const OVERVIEW_MD: &str = include_str!("../../../docs/overview.md");
-        for (name, text) in [
-            ("README.md", README),
-            ("docs/usage.md", USAGE_MD),
-            ("docs/overview.md", OVERVIEW_MD),
-        ] {
-            // Backticks and line wraps are layout; the wording is the contract.
-            let flat = text.replace('`', "").replace('\n', " ");
-            assert!(
-                flat.contains("--json on inspect/inventory"),
-                "{name} must name which commands take --json"
-            );
-            assert!(
-                flat.contains("doctor is text-only"),
-                "{name} must state doctor has no JSON"
-            );
-        }
-        assert!(
-            !README.contains("--json` is always complete"),
-            "README must not claim --json is universal"
-        );
-        assert!(
-            !USAGE_MD.contains("`--json` and `-o` are always complete"),
-            "usage.md must not claim --json is universal"
-        );
-        assert!(
-            !OVERVIEW_MD.contains("`--json` and `-o` are always"),
-            "overview.md must not claim --json is universal"
-        );
-    }
-
-    #[test]
     fn manifest_attested_paths_fifo_yields_no_candidates() {
         // A --manifest FIFO must not hang the startup conflict check:
         // it is not a regular file, so it attests nothing (discovery

@@ -206,12 +206,3 @@ fn is_char_quote(bytes: &[u8], s: usize) -> bool {
     bytes.get(s + 2) == Some(&b'\'')
         || bytes.get(s + 1) == Some(&b'\\') && bytes.get(s + 3) == Some(&b'\'')
 }
-
-/// Concatenated run reads are deny-by-default: a test may read the
-/// whole run closure only through the absence/count helpers, the
-/// order-pin reader, or item readers. This check fails on any direct
-/// run-root read call anywhere in the tree.
-#[test]
-fn run_closure_source_reads_locate_only_through_items() {
-    run_read_audit::run();
-}

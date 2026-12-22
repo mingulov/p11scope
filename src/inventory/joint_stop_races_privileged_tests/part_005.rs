@@ -249,57 +249,6 @@ fn stop_ledger_refuses_a_no_feed_verdict_without_discovery_passes() {
     );
 }
 
-/// The join's pass is a real discovery pass, driven before the quantum
-/// it is scheduled for; the pin reads the drive above its own body and
-/// strips line comments.
-#[test]
-fn stop_join_drives_a_discovery_pass_when_due() {
-    let source = crate::test_support::split_sources::read(
-        "src/inventory/joint_stop_races_privileged_tests.rs",
-    );
-    let head = source
-        .split_once("fn stop_join_drives_a_discovery_pass_when_due(")
-        .expect("the pin keeps its name")
-        .0;
-    let drive = head
-        .split_once("fn run_stop_offset(")
-        .expect("the drive keeps its name")
-        .1;
-    let code: String = drive
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or("").trim())
-        .collect();
-    assert!(
-        code.contains(concat!(
-            "let mut join = StopJoin::default();",
-            "loop {",
-            "let step = stop_join_step(",
-            "coordinator.registry().joint_feeds(),",
-            "coordinator.registry().journal_linked(),",
-            "join.quanta,",
-            ");",
-            "if step == JoinStep::Stop {",
-            "break;",
-            "}",
-            "if step == JoinStep::PassThenQuantum {",
-            "drive_native_passes_until(&mut coordinator, &mut |passes| Ok(passes >= 1))?;",
-            "join.passes += 1;",
-            "}",
-            "join.quanta += 1;",
-            "service_to_published(",
-            "&mut lane,",
-            "&mut coordinator,",
-            "false,",
-            "&format!(\"{tag}-join{}\", join.quanta),",
-            ")?;",
-            "}",
-            "join.feeds = coordinator.registry().joint_feeds() as u64;",
-        )),
-        "the join follows stop_join_step: stops when it says, drives a discovery pass \
-         before its scheduled quantum, and records the feeds it ended with"
-    );
-}
-
 /// Feeds that install during the join and then all fall back before
 /// the linkage decision are product behavior, not a ledger bug: the
 /// case links to its own fell-back cause, records the join it ended

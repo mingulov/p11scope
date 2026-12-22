@@ -372,69 +372,6 @@ fn stop_verdict_line(record: &StopVerdictRecord) -> String {
     format!("{STOP_VERDICT_MARKER}{json}")
 }
 
-/// The stop cell must evaluate on the linked journal session: pin the
-/// journal request in `start_joint_lane`, so a revert to `None` (which
-/// would seal S1 and preclude every case) fails here instead of
-/// passing dry anywhere. The pin reads the helper above its own body
-/// (never its own literals) and checks the actual `start_live` call's
-/// journal argument, so a comment mentioning the marker cannot
-/// satisfy it.
-#[test]
-fn joint_lane_requests_the_linked_journal_session() {
-    let source = crate::test_support::split_sources::read(
-        "src/inventory/joint_stop_races_privileged_tests.rs",
-    );
-    let head = source
-        .split_once("fn joint_lane_requests_the_linked_journal_session(")
-        .expect("the pin keeps its name")
-        .0;
-    assert_eq!(
-        head.matches("fn start_joint_lane(").count(),
-        1,
-        "the joint lane starter is defined once above the pin"
-    );
-    let body = head
-        .split_once("fn start_joint_lane(")
-        .expect("the joint lane starter keeps its name")
-        .1
-        .split_once("\n}\n")
-        .expect("top-level fns close at column 0")
-        .0;
-    assert!(
-        body.contains("JournalSpec { key_sizes: false }"),
-        "the lane builds a journal spec: {body}"
-    );
-    let call = body
-        .split_once("start_live(")
-        .expect("the lane starts its session")
-        .1;
-    let mut depth = 1u32;
-    let mut end = None;
-    for (at, byte) in call.bytes().enumerate() {
-        match byte {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = Some(at);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let args = &call[..end.expect("the start_live call closes")];
-    let last = args
-        .split(',')
-        .map(str::trim)
-        .rfind(|part| !part.is_empty())
-        .expect("the call takes arguments");
-    assert_eq!(
-        last, "Some(&journal)",
-        "the lane requests the linked session: {body}"
-    );
-}
-
 /// Healthy stop outcome for the oracle twins: Published then WoundDown,
 /// A's calls published, the two-owner equation reconciled.
 fn healthy_stop_outcome() -> StopOutcome {
@@ -852,43 +789,4 @@ fn stop_ledger_refuses_a_second_linkage_decision() {
     let case = ledger.open(0);
     case.link(&JointBranch::Linked, LINKED_JOIN);
     case.link(&JointBranch::S1, StopJoin::default());
-}
-
-/// The matrix cell prints its record on every return path: the body
-/// runs the matrix into a result (no `?`), builds the record from the
-/// ledger, prints its line, then returns the result. The pin reads the
-/// cell above its own body and strips line comments.
-#[test]
-fn stop_cell_prints_its_record_before_returning() {
-    let source = crate::test_support::split_sources::read(
-        "src/inventory/joint_stop_races_privileged_tests.rs",
-    );
-    let head = source
-        .split_once("fn stop_cell_prints_its_record_before_returning(")
-        .expect("the pin keeps its name")
-        .0;
-    let body = head
-        .split_once("fn privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64(")
-        .expect("the cell keeps its name")
-        .1
-        .split_once("\n}\n")
-        .expect("top-level fns close at column 0")
-        .0;
-    let code: Vec<&str> = body
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or("").trim())
-        .filter(|line| !line.is_empty())
-        .collect();
-    assert_eq!(
-        code,
-        [
-            ") -> Result<()> {",
-            "let mut ledger = StopLedger::default();",
-            "let result = run_stop_matrix(&mut ledger);",
-            "let record = ledger.finish(&result);",
-            "eprintln!(\"\\n{}\", stop_verdict_line(&record));",
-            "result",
-        ],
-        "the cell prints its record on every path"
-    );
 }

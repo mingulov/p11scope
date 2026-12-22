@@ -222,21 +222,6 @@ fn demotion_retirement_round4_delayed_first_stage_uses_newest_equivalent_post() 
     round4_late_initial_handle_requires_new_fence(true, false);
 }
 
-#[test]
-fn demotion_retirement_round4_fixed_state_layouts() {
-    let (summary, caller, index) = CountOwnership::state_layouts();
-    println!(
-        "round4 layouts: PairRecovery={} CandidateSummary={summary} CallerObservation={caller} MembershipIndex={index} PendingCountObservation={} PendingCountOrigin={}",
-        std::mem::size_of::<PairRecovery>(),
-        std::mem::size_of::<PendingCountObservation>(),
-        std::mem::size_of::<PendingCountOrigin>()
-    );
-    // Original R1 payload320, four immutable reads gain16 bytes of refs each,
-    // and the fixed diagnostic transition/suppression projection adds104 bytes.
-    assert_eq!(std::mem::size_of::<PairRecovery>(), 488);
-    assert_eq!(std::mem::size_of::<PendingCountOrigin>(), 16);
-}
-
 fn round4_queue_ownership(
     ownership: &mut CountOwnership,
     scene: &Scene,

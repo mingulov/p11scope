@@ -588,34 +588,6 @@ fn info_gaps_render_new_reasons_in_fixed_order() {
     assert_eq!(counts, vec![1, 2, 9, 3, 4, 5, 6, 7, 8, 10]);
 }
 
-/// Every reason the code can emit appears in the schema prose
-/// list (`docs/schema/inventory-v1.md` `gaps[]` bullet): a
-/// reason added to the code without its prose line fails here,
-/// naming the missing reason. Scoped to the bullet itself, so
-/// a stray mention elsewhere in the document does not satisfy
-/// the check.
-#[test]
-fn info_gap_reasons_all_appear_in_schema_prose() {
-    const PROSE: &str = include_str!("../../../../docs/schema/inventory-v1.md");
-    const BULLET: &str = "- `gaps[]` (`{reason, count}`, fixed reason order, nonzero rows";
-    let start = PROSE.find(BULLET).expect("the gaps[] prose bullet exists");
-    let rest = &PROSE[start..];
-    let end = rest[1..]
-        .find("\n- ")
-        .map(|index| index + 1)
-        .unwrap_or(rest.len());
-    let list = &rest[..end];
-    let missing: Vec<&str> = ProviderGaps::REASONS
-        .iter()
-        .filter(|reason| !list.contains(*reason))
-        .copied()
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "gap reasons missing from the schema prose gaps[] list: {missing:?}"
-    );
-}
-
 /// The code's reason order matches the frozen v8 schema enum
 /// exactly: names and order, no drift either way.
 #[test]

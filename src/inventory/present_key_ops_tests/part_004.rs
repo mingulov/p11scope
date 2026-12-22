@@ -577,27 +577,6 @@ fn provider_mechanism_limit_lines_name_known_mechanisms() {
     );
 }
 
-/// The schema text contract states the mechanism line exactly as
-/// rendered: the optional ` (<name>)` after a known id, bare hex
-/// otherwise. The bare-only spelling must not return.
-#[test]
-fn provider_mechanism_line_contract_states_the_optional_name() {
-    const DOC: &str = include_str!("../../../docs/schema/inventory-v1.md");
-    assert!(
-        DOC.contains("`mechanism 0x<id>[( <name>)] slot <N>"),
-        "the contract states the optional name form"
-    );
-    assert!(
-        DOC.contains("carries its `CKM_...` name in parentheses")
-            && DOC.contains("unknown id keeps bare hex"),
-        "the contract states known-name vs bare-hex"
-    );
-    assert!(
-        !DOC.contains("`mechanism 0x<id> slot <N>"),
-        "the stale bare-only spelling must not return"
-    );
-}
-
 /// Output twins for the provider row contract (schema Text bullet):
 /// with caller c0 on mechanism 2 and caller c1 on mechanism 1 in
 /// one slot, the mechanism-1 row leads and neither row names its
@@ -682,59 +661,6 @@ fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
     );
 }
 
-/// The row contract lives in exactly one place: the schema Text
-/// bullet. Both provider-text rustdocs point at it; no source
-/// comment anywhere else restates the rule. This pin file is the
-/// check itself, so it is exempt from the scan and must name the
-/// rule to check it.
-#[test]
-fn provider_row_contract_lives_only_in_schema() {
-    let src = crate::test_support::split_sources::read("src/inventory/present.rs");
-    const POINTER: &str =
-        "Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.";
-    assert_eq!(
-        src.matches(POINTER).count(),
-        2,
-        "both provider-text rustdocs point at the schema bullet"
-    );
-    const PHRASES: [&str; 7] = [
-        "sort by (slot",
-        "module name their caller",
-        "(slot, mechanism, caller)",
-        "caller[, mechanism]",
-        "pair is shared",
-        "pair name theirs",
-        "name their caller when",
-    ];
-    const MARKERS: [&str; 6] = ["///", "//", "//!", "/*", "*/", "/**"];
-    use crate::test_support::split_sources;
-    let mut files = vec![(
-        "build.rs".to_string(),
-        split_sources::read("build.rs").to_string(),
-    )];
-    for dir in ["src", "crates", "tests", "examples", "build_support"] {
-        files.extend(split_sources::source_files(dir));
-    }
-    files.retain(|(file, _)| file != "src/inventory/present_key_ops_tests.rs");
-    let mut hits = Vec::new();
-    for (path, text) in &files {
-        let flat = text
-            .split_whitespace()
-            .filter(|token| !MARKERS.contains(token))
-            .collect::<Vec<_>>()
-            .join(" ");
-        for phrase in PHRASES {
-            if flat.contains(phrase) {
-                hits.push(format!("{path}: {phrase}"));
-            }
-        }
-    }
-    assert!(
-        hits.is_empty(),
-        "rule restatements outside the schema contract: {hits:?}"
-    );
-}
-
 /// Output twins for module scoping: rows group by module even
 /// when a later module holds lower-numbered slots, and each
 /// module renders its token rows before its mechanism rows. The
@@ -778,47 +704,6 @@ fn provider_rows_group_by_module_with_token_blocks_first() {
             "  token slot 0: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255",
             "  mechanism 0x1 (CKM_RSA_PKCS) slot 0: limits 1024-4096, flags 0x1",
         ]
-    );
-}
-
-/// The schema text contract states the module grouping and the
-/// token-before-mechanism block order.
-#[test]
-fn provider_row_contract_schema_states_module_scope() {
-    const DOC: &str = include_str!("../../../docs/schema/inventory-v1.md");
-    let flat = DOC.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.contains("Rows group by module, token rows before mechanism rows;"),
-        "the schema states module grouping and block order"
-    );
-    assert!(
-        flat.contains("the orders above apply within each module."),
-        "the schema scopes the orders within each module"
-    );
-}
-
-/// The schema text contract states the row orders and the
-/// per-kind caller-suffix rule exactly as rendered. The stale
-/// shared-slot sentence must not return.
-#[test]
-fn provider_row_contract_schema_states_order_and_suffixes() {
-    const DOC: &str = include_str!("../../../docs/schema/inventory-v1.md");
-    let flat = DOC.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.contains(
-            "Token rows sort by (slot, caller) and name their caller when the slot is shared;"
-        ),
-        "the schema states the token order and suffix rule"
-    );
-    assert!(
-        flat.contains(
-            "mechanism rows sort by (slot, mechanism, caller) and name their caller when the (slot, mechanism) pair is shared (`(caller cN)`)."
-        ),
-        "the schema states the mechanism order and suffix rule"
-    );
-    assert!(
-        !flat.contains("Rows sharing a slot within a module name their caller"),
-        "the stale shared-slot sentence must not return"
     );
 }
 

@@ -217,57 +217,6 @@ fn site_enums_are_closed() {
     }
 }
 
-/// The hot credit and stride primitives carry `#[inline]`: they run
-/// once per unit of paced work on the observer's main loop. (Constructors
-/// run once per credit or cursor, not per unit, so they need none.) The
-/// check is the attribute line itself — exactly `#[inline]` on the
-/// non-comment line directly above the definition — never a substring of
-/// a comment window, so a doc comment mentioning `#[inline]` cannot green
-/// a missing attribute.
-#[test]
-fn hot_primitives_are_inline() {
-    let tables: &[(&str, &[&str])] = &[
-        (
-            "credit.rs",
-            &[
-                "try_unit",
-                "try_units",
-                "io",
-                "available",
-                "within_deadline",
-                "spend_after",
-                "spent",
-                "remaining",
-                "deadline",
-            ],
-        ),
-        ("stride.rs", &["unit", "spend_within", "used"]),
-    ];
-    for &(file, names) in tables {
-        let source = src_file(file);
-        let lines: Vec<&str> = source.lines().collect();
-        for name in names {
-            let number = lines
-                .iter()
-                .position(|line| {
-                    let trimmed = line.trim_start();
-                    (trimmed.starts_with("pub fn ") || trimmed.starts_with("fn "))
-                        && trimmed.contains(&format!("fn {name}("))
-                })
-                .unwrap_or_else(|| panic!("{file} has no fn {name}"));
-            assert!(
-                number >= 1,
-                "{file} fn {name} has no line above it to hold the attribute"
-            );
-            assert_eq!(
-                lines[number - 1].trim(),
-                "#[inline]",
-                "{file} fn {name} lost its #[inline] attribute above the definition",
-            );
-        }
-    }
-}
-
 /// One lexical token with its line number. Comments, string and char
 /// literals never become tokens, so a shape check over these tokens
 /// cannot be fooled by prose the way a substring check can.

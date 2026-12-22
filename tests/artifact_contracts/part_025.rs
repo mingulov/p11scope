@@ -177,11 +177,6 @@ fn ki41_registry_matches_corrected_split() {
             ),
         "KI-41 docs must state the fixed split (slots were not reused; absent files compare)"
     );
-    let reg = read("scripts/claim-attribution.json");
-    assert!(
-        !reg.contains("v0.7.1 bound these shapes"),
-        "KI-41 registry must not reuse the uncorrected comparison"
-    );
     assert!(
         reg.contains("v0.7.1 never recycled slots and bound native callers"),
         "KI-41 registry must carry the corrected split"

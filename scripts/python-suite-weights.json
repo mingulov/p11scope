@@ -19,7 +19,6 @@
     "test_check_bpf_load_journal.py": 221,
     "test_ci_stop_races.py": 5,
     "test_ci_test_partition.py": 21,
-    "test_claim_attribution.py": 295,
     "test_counter_timing_object.py": 5,
     "test_docker_runtime_workflow.py": 14,
     "test_e16_oracle.py": 27,

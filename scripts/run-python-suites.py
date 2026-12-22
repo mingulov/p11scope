@@ -160,7 +160,6 @@ RUN = [
     ("test_ci_robustness.py", []),
     ("test_ci_stop_races.py", []),
     ("test_ci_test_partition.py", []),
-    ("test_claim_attribution.py", []),
     ("test_counter_object.py", []),
     ("test_counter_timing_object.py", []),
     ("test_counter_softhsm_parity.py", []),

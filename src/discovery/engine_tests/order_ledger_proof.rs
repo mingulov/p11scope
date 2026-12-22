@@ -144,12 +144,11 @@ fn order_ledger_overdelivered_take_refuses_the_proof() {
 }
 
 /// Retirement runs only inside a proven frame: direct taps with no
-/// frame (hence no ring proof) can never retire, so a bound-free feed
-/// files the honest overflow exactly once, earlier proofs keep
-/// answering, and repeat overflows move no publication input. Red
-/// while taps retire at overflow.
+/// frame (hence no ring proof) can never retire, so past the bound exits
+/// drop, earlier proofs keep answering, and no dropped exit moves a
+/// publication input. Red while taps retire at overflow.
 #[test]
-fn order_ledger_unproven_feed_files_one_honest_overflow() {
+fn order_ledger_unproven_feed_keeps_the_earlier_proofs() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let base = FAKE_PID_FLOOR + 100_000;
@@ -157,28 +156,17 @@ fn order_ledger_unproven_feed_files_one_honest_overflow() {
         engine.record_all_leader_exit(base + offset, 1_000 + u64::from(offset));
     }
     assert_eq!(engine.leader_exit.order.exits.len(), MAX_SCAN_PIDS);
+    let revision = engine.publish.facts_revision;
     engine.record_all_leader_exit(base + MAX_SCAN_PIDS as u32, 9_000);
-    let overflows: Vec<_> = engine
-        .publish
-        .counters
-        .object_skips
-        .iter()
-        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
-        .collect();
-    assert_eq!(
-        overflows.len(),
-        1,
-        "one honest overflow, never a silent drop"
-    );
+    assert_eq!(engine.leader_exit.order.dropped_until, 9_000);
     assert!(
         engine.leader_exit.order.exits.contains(&(base, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
-    let revision = engine.publish.facts_revision;
     engine.record_all_leader_exit(base + MAX_SCAN_PIDS as u32 + 1, 9_001);
     assert_eq!(
         engine.publish.facts_revision, revision,
-        "the repeat overflow moves no publication input"
+        "a dropped exit moves no publication input"
     );
 }
 
@@ -671,8 +659,8 @@ fn order_ledger_proven_frames_never_file_false_partial() {
         "proven frames file no overflow: {overflows:?}"
     );
     assert!(
-        !engine.leader_exit.order.overflow,
-        "the overflow latch never trips"
+        engine.leader_exit.order.dropped_until == 0,
+        "no exit is dropped"
     );
     // Eleven frames mint (the first runs below the floor); the exact
     // count kills the off-by-one floor mutant, and the peak kills a
@@ -805,8 +793,8 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
         "proven quanta file no overflow: {overflows:?}"
     );
     assert!(
-        !engine.leader_exit.order.overflow,
-        "the overflow latch never trips"
+        engine.leader_exit.order.dropped_until == 0,
+        "no exit is dropped"
     );
     assert_eq!(
         ring_proofs(&engine, |found| matches!(found, ExitOrderRingProof::Proven)),
@@ -821,4 +809,32 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
         peak <= 510,
         "the ledger never exceeds two batches: peak {peak}"
     );
+}
+
+/// One batch may hold more exits than the ledger. They are dispatched after
+/// the scope walk of their own pass, which settles each of them, so all are
+/// counted and none is dropped. Exits that a mark of the next walk can still
+/// claim must stay: then the ledger is really full and says so.
+#[test]
+fn one_batch_of_counted_exits_may_exceed_the_ledger() {
+    const EXITS: u32 = 3 * MAX_SCAN_PIDS as u32;
+    for walked_after in [true, false] {
+        let mut engine = Engine::empty();
+        engine.inputs.scope = Scope::System;
+        let walk = if walked_after { 2_000_000 } else { 1_000 };
+        let listed = FAKE_PID_FLOOR - 1;
+        engine.note_scope_walk(&BTreeSet::from([listed]), Some(walk), Some(walk + 1));
+        for offset in 0..EXITS {
+            engine.dispatch_lifecycle_record(
+                &mut ScriptedSession::default(),
+                &exit_record_for(FAKE_PID_FLOOR + offset, 1_000_000 + u64::from(offset)),
+                &mut PendingViewRetirements::new(),
+            );
+        }
+        assert_eq!(engine.leader_exit.cgroup_ingress_overflow, !walked_after);
+        assert!(engine.leader_exit.unmatched_leader_exit_events.len() <= MAX_SCAN_PIDS);
+        if walked_after {
+            assert_eq!(engine.pid_descendant_gaps(), u64::from(EXITS));
+        }
+    }
 }

@@ -336,7 +336,10 @@ fn module_only_ledger_never_fed_past_scan_bound() {
         engine.leader_exit.order.exits.is_empty(),
         "no module-only feed reaches the scan-only ledger"
     );
-    assert!(!engine.leader_exit.order.overflow, "no overflow filing");
+    assert_eq!(
+        engine.leader_exit.order.dropped_until, 0,
+        "nothing is dropped"
+    );
     assert!(
         engine
             .publish

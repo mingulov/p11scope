@@ -80,17 +80,18 @@ fn drive_waiter_refusal(engine: &mut Engine, pid: u32, hook_ts_ns: u64) {
     );
 }
 
-/// Past the bound with every entry still in hand, further exits drop
-/// with one honest PARTIAL; earlier entries keep proving order. All
-/// 1024 exits arrive in one batch, so each is an undecided in-hand
-/// record: retirement can free nothing, and the two triggers file the
-/// overflow row exactly once. Bare liveness pins nothing: only an
+/// Past the bound with every entry still in hand, further exits drop;
+/// earlier entries keep proving order. All 1024 exits arrive in one
+/// batch, so each is an undecided in-hand record: retirement can free
+/// nothing. No record asks about a dropped exit, so nothing is missing
+/// and no gap is filed; the first question one could have answered files
+/// it, once. Bare liveness pins nothing: only an
 /// undecided record naming the pid keeps an entry (see the eviction
 /// twin below). Red before the causal fence (v1 retirement frees the
-/// unviewed dead batch pids, so no PARTIAL files), green after.
+/// unviewed dead batch pids), green after.
 #[test]
-fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
-    let (mut engine, _proc_root) = hg2_full_queue_engine();
+fn order_ledger_overflow_files_at_the_first_open_question() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
     engine.frame.frame_work_budget_ns = u64::MAX;
     let base = FAKE_PID_FLOOR + 100_000;
     let mut records = Vec::new();
@@ -104,18 +105,44 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         .apply_discovery_batch(&mut session, records, 0)
         .expect("the pinned batch applies");
     assert_eq!(engine.leader_exit.order.exits.len(), MAX_SCAN_PIDS);
-    let overflows: Vec<_> = engine
-        .publish
-        .counters
-        .object_skips
-        .iter()
-        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
-        .collect();
-    assert_eq!(overflows.len(), 1, "overflow files exactly once");
+    let overflows = |engine: &Engine| {
+        engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| {
+                // It files under the subsystem that asked.
+                skip.subject == "live discovery refresh"
+                    && skip.reason == EXIT_ORDER_LEDGER_OVERFLOW_REASON
+            })
+            .count()
+    };
+    let ask = |engine: &mut Engine, pid, at| {
+        engine.waiter_proof(pid, None, Some(at));
+        engine.file_undecided_reuse();
+        overflows(engine)
+    };
+    assert_eq!(overflows(&engine), 0, "a dropped exit alone is no gap");
+    let live = std::process::id();
+    assert_eq!(ask(&mut engine, base, 1_000), 0, "a kept exit answers");
     assert_eq!(
-        overflows[0].subject, "live discovery refresh",
-        "the overflow files under its consuming subsystem, leaving ingress counts stable"
+        ask(&mut engine, FAKE_PID_FLOOR + 200_000, 9_000),
+        0,
+        "a process that is gone needs no order"
     );
+    std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    assert_eq!(
+        ask(&mut engine, live, 9_002),
+        0,
+        "later than every dropped exit"
+    );
+    assert_eq!(
+        ask(&mut engine, live, 9_001),
+        1,
+        "a dropped exit could be it"
+    );
+    assert_eq!(ask(&mut engine, live, 5_000), 1, "one row for the capture");
     assert!(
         engine.leader_exit.order.exits.contains(&(base, 1_000)),
         "earlier entries keep proving order past the overflow"
@@ -285,7 +312,7 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
 /// its target exit, 1023 filler exits and one trigger: preseed-time
 /// retirement at the cap must not erase the proof the late exec's
 /// refresh refusal still needs. The fully pinned ledger cannot free
-/// room, so the honest overflow files during preseed and the late
+/// room, so the trigger's exit is dropped during preseed and the late
 /// exec's generation then provably ended. The late pid reads live in
 /// the hermetic root (a recycled successor stands there): without the
 /// proof the verdict defers as unfinished, so only the surviving proof
@@ -320,11 +347,7 @@ fn order_ledger_pins_proof_for_undispatched_record_in_batch() {
             dropped: 0,
             dropped_unknown: 1,
             max_dropped_age_ms: None,
-            refresh_rows: vec![
-                "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable"
-                    .to_string(),
-                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
-            ],
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string(),],
         }
     );
 }
@@ -833,8 +856,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
             &mut PauseClosure::new(true),
         )
         .expect("terminal dispatch runs");
-    // The later record's dropped-work loss beside the retain-time
-    // overflow PARTIAL. Without the terminal-dispatch pin the exit
+    // The later record's dropped-work loss. Without the terminal-dispatch pin the exit
     // tap evicts the later proof, relief admits the LivePid waiter,
     // and this unit vanishes (0/0).
     assert_eq!(
@@ -845,11 +867,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
             dropped: 0,
             dropped_unknown: 1,
             max_dropped_age_ms: None,
-            refresh_rows: vec![
-                "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable"
-                    .to_string(),
-                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
-            ],
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string(),],
         }
     );
     assert!(
@@ -863,51 +881,5 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
             .exits
             .contains(&(FAKE_PID_FLOOR + 200_000, 9_000)),
         "the dropped batch exit stays dropped: retirement freed nothing pinned"
-    );
-    assert_eq!(
-        engine
-            .publish
-            .counters
-            .object_skips
-            .iter()
-            .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
-            .count(),
-        1,
-        "the overflow files once across retain and dispatch: {:?}",
-        engine.publish.counters.object_skips,
-    );
-}
-
-/// F4: a repeat overflow files nothing new. The once-guard stops the
-/// second dropped exit from dirtying publication inputs again: the
-/// deduped row hides this (`object_skips_upsert` keeps one row either
-/// way), but each `mark_partial` bumps `facts_revision` and re-drives
-/// the batch-tail publication gate. M5 (dropping the once-guard) is
-/// killed here, not equivalent.
-#[test]
-fn order_ledger_repeat_overflow_does_not_dirty_publication_inputs() {
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    // Pin all 1024 entries with pending records so nothing retires and
-    // both triggers drop past the bound.
-    for offset in 0..MAX_SCAN_PIDS as u32 {
-        let pid = FAKE_PID_FLOOR + offset;
-        engine
-            .intake
-            .pending_discovery_records
-            .push(QueuedDiscoveryRecord {
-                record: exec_record_for(pid),
-                terminal_owner: None,
-                terminal_exports: Vec::new(),
-            });
-        engine.record_all_leader_exit(pid, 1_000 + u64::from(offset));
-    }
-    assert_eq!(engine.leader_exit.order.exits.len(), MAX_SCAN_PIDS);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
-    let revision = engine.publish.facts_revision;
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
-    assert_eq!(
-        engine.publish.facts_revision, revision,
-        "the once-guard stops the repeat overflow from dirtying publication inputs"
     );
 }

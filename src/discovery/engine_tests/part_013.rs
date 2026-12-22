@@ -649,8 +649,9 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
 fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
     let pid = std::process::id();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
+    // Later than the tick's walk: a mark of the next one can claim them.
     engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
-        .map(|index| (index as u32 + 1, index as u64 + 1))
+        .map(|index| (index as u32 + 1, u64::MAX - index as u64))
         .collect();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;

@@ -6,9 +6,10 @@ use super::*;
 use order_ledger::ExitOrderLedger;
 
 mod order_ledger;
-pub(crate) use order_ledger::EXIT_ORDER_LEDGER_OVERFLOW_REASON;
 #[cfg(test)]
-pub(crate) use order_ledger::{EXIT_ORDER_RETIRE_FLOOR, ExitOrderRingProof};
+pub(crate) use order_ledger::{
+    EXIT_ORDER_LEDGER_OVERFLOW_REASON, EXIT_ORDER_RETIRE_FLOOR, ExitOrderRingProof,
+};
 
 owned_state! {
     pub(in crate::discovery::engine) struct LeaderExitState {
@@ -48,6 +49,9 @@ owned_state! {
         /// with a ledger entry), so it shares that ledger's bound.
         consumed_leader_exit_events: BTreeSet<(u32, u64)>,
         cgroup_ingress_overflow: bool,
+        /// Start of the walk after which the ledger was full and nothing in
+        /// it could be forgotten.
+        full_at_walk: Option<u64>,
         /// Every leader exit once, for the order proof behind a reused pid.
         order: ExitOrderLedger,
         /// 6.14 Option A exit-time mapping split: capture-local
@@ -170,6 +174,7 @@ impl LeaderExitState {
             unmatched_leader_exit_events: BTreeSet::new(),
             consumed_leader_exit_events: BTreeSet::new(),
             cgroup_ingress_overflow: false,
+            full_at_walk: None,
             order: ExitOrderLedger::empty(),
             exit_map: ExitMappingState::default(),
             task_uprobe_link_losses: 0,
@@ -230,9 +235,9 @@ impl Engine {
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
     /// A hook-unknown exit proves no ordering and is skipped. Past the
-    /// bound further exits drop with one honest PARTIAL: reuse proofs
-    /// past the bound are unavailable, so affected refusals defer
-    /// instead of filing loss.
+    /// bound further exits drop: a refusal that asks about one defers
+    /// instead of filing loss, and only then a gap is filed
+    /// ([`Self::file_undecided_reuse`]).
     pub(super) fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
         // Scan-only machinery: the ledger's sole consumer is the
         // refresh pid-reuse order proof, and no scan runs in
@@ -247,12 +252,7 @@ impl Engine {
         if hook_ts_ns == 0 {
             return;
         }
-        if self.leader_exit.order.record(pid, hook_ts_ns) {
-            // Filed under the consuming subsystem (not ingress
-            // tracking): the degradation is unavailable reuse
-            // proofs at refresh refusal, beside the R2 rows.
-            self.mark_partial("live discovery refresh", EXIT_ORDER_LEDGER_OVERFLOW_REASON);
-        }
+        self.leader_exit.order.record(pid, hook_ts_ns);
     }
 
     /// hg#2: seed the exit-order ledger from every leader exit in hand
@@ -263,8 +263,7 @@ impl Engine {
     /// dead work as unfinished with no reconciliation. The batch's own
     /// exits are order facts whether or not they have dispatched yet,
     /// so refusals (and relief) see them through the same function the
-    /// tap calls; dispatch re-records idempotently (overflow files the
-    /// same deduped row, only earlier in the batch).
+    /// tap calls; dispatch re-records idempotently.
     pub(super) fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
         for queued in queued.iter() {
             self.note_exit_order_record(&queued.record);
@@ -310,7 +309,7 @@ impl Engine {
             self.leader_exit.exit_map.drop_exec_for_pid(pid);
             return;
         }
-        if self.leader_exit.unmatched_leader_exit_events.len() >= MAX_SCAN_PIDS {
+        if !self.has_room_for_unmatched_exit() {
             if !self.leader_exit.cgroup_ingress_overflow {
                 self.leader_exit.cgroup_ingress_overflow = true;
                 self.cgroup.note_descendant_gap();
@@ -369,7 +368,7 @@ impl Engine {
                         })
                 });
             if coalesced {
-                if self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS {
+                if self.has_room_for_unmatched_exit() {
                     self.leader_exit.unmatched_leader_exit_events
                         .insert((pid, record.hook_ts_ns));
                     self.leader_exit.consumed_leader_exit_events
@@ -410,6 +409,7 @@ impl Engine {
         // Every terminal outcome names what is still owed, also a drain that
         // stopped at capacity and never settled frame deferrals.
         self.name_unpaid_skip_debt_at_capture_end();
+        self.file_undecided_reuse();
         self.note_graph_inputs_mutated();
         self.loader.clear_arm_scans();
         self.settle_all_pending_loader_scans(

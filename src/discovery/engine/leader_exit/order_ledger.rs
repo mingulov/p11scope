@@ -11,7 +11,8 @@
 //! nothing: it was read empty, nothing was read since, nothing is staged and
 //! the engine received every item taken off it ([`DiscoveryRingProof`]).
 //! Without that proof the ledger keeps everything, and past its bound it
-//! says so once.
+//! drops further exits. That loses nothing by itself: a gap exists only when a
+//! record asks about a time that a dropped exit could have answered for.
 
 use super::*;
 use crate::attach::DiscoveryRingState;
@@ -57,8 +58,13 @@ owned_state! {
         /// `(pid, exit hook time)`. Attributing an exit to a generation does
         /// not remove it: a later reuse check still needs the order.
         exits: BTreeSet<(u32, u64)>,
-        /// The bound was hit once and is disclosed.
-        overflow: bool,
+        /// Latest hook time of an exit that no longer fitted, or 0. A
+        /// question about a later time is answered as if nothing was dropped.
+        dropped_until: u64,
+        /// A question that a dropped exit could have answered was asked.
+        undecided: std::cell::Cell<bool>,
+        /// Such a question is disclosed.
+        disclosed: bool,
         /// Items the engine took from the discovery ring, malformed ones and
         /// ones it dropped included.
         received: u64,
@@ -71,32 +77,37 @@ impl ExitOrderLedger {
     pub(super) fn empty() -> Self {
         Self {
             exits: BTreeSet::new(),
-            overflow: false,
+            dropped_until: 0,
+            undecided: std::cell::Cell::new(false),
+            disclosed: false,
             received: 0,
             #[cfg(test)]
             ring_proofs: Vec::new(),
         }
     }
 
-    /// Records one exit; a repeated one is the same entry. `true` when this
-    /// exit is the first that no longer fits.
-    pub(super) fn record(&mut self, pid: u32, hook_ts_ns: u64) -> bool {
-        if self.exits.contains(&(pid, hook_ts_ns)) {
-            return false;
+    /// Records one exit; a repeated one is the same entry. Past the bound it
+    /// is dropped.
+    pub(super) fn record(&mut self, pid: u32, hook_ts_ns: u64) {
+        if self.exits.len() < MAX_SCAN_PIDS {
+            self.exits.insert((pid, hook_ts_ns));
+        } else if !self.exits.contains(&(pid, hook_ts_ns)) {
+            self.dropped_until = self.dropped_until.max(hook_ts_ns);
         }
-        if self.exits.len() >= MAX_SCAN_PIDS {
-            return !std::mem::replace(&mut self.overflow, true);
-        }
-        self.exits.insert((pid, hook_ts_ns));
-        false
     }
 
-    /// An exit of `pid` at or after `at` is on record.
+    /// An exit of `pid` at or after `at` is on record. When none is, but a
+    /// dropped one could have been it, the question stays undecided.
     pub(super) fn has_exit_at_or_after(&self, pid: u32, at: u64) -> bool {
-        self.exits
+        let found = self
+            .exits
             .range((pid, at)..=(pid, u64::MAX))
             .next()
-            .is_some()
+            .is_some();
+        if !found && self.dropped_until != 0 && at <= self.dropped_until {
+            self.undecided.set(true);
+        }
+        found
     }
 
     fn ring_proof(
@@ -137,6 +148,15 @@ impl ExitOrderLedger {
 }
 
 impl Engine {
+    /// Files the gap of a reuse question that a dropped exit left undecided,
+    /// once per capture. It belongs to the subsystem that asked.
+    pub(in crate::discovery::engine) fn file_undecided_reuse(&mut self) {
+        let ledger = &mut self.leader_exit.order;
+        if ledger.undecided.get() && !std::mem::replace(&mut ledger.disclosed, true) {
+            self.mark_partial("live discovery refresh", EXIT_ORDER_LEDGER_OVERFLOW_REASON);
+        }
+    }
+
     /// Items left the discovery ring for the engine, applied or dropped.
     pub(in crate::discovery::engine) fn note_discovery_received(&mut self, items: u64) {
         let ledger = &mut self.leader_exit.order;
@@ -176,15 +196,42 @@ impl Engine {
             waiting.extend(batch.records.iter().map(|queued| pid(&queued.record)));
         }
         self.leader_exit.order.retire(&proof, &waiting);
-        self.retire_unmatched_exits(&proof, waiting);
+        self.retire_unmatched_exits(waiting);
     }
 
-    /// Forgets the counted exits no later step can ask about: no waiting
-    /// record names the pid (a repeated delivery), no view holds it, and the
+    /// Makes room for one more counted exit in a full ledger. One batch can
+    /// hold more exits than the ledger: they are dispatched after the scope
+    /// walk of their own pass, so most of them are settled already. A record
+    /// leaves the ring once, so only one that was put back can come again. A
+    /// sweep that frees nothing is not repeated before the next walk.
+    pub(super) fn has_room_for_unmatched_exit(&mut self) -> bool {
+        if self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS {
+            return true;
+        }
+        let walk = self.newcomer.last_walk_start();
+        if walk.is_none() || self.leader_exit.full_at_walk == walk {
+            return false;
+        }
+        let parked = self.intake.pending().iter();
+        let batch = self.terminal.batch();
+        let held = parked
+            .chain(batch.iter().flat_map(|batch| batch.records.iter()))
+            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+            .collect();
+        self.retire_unmatched_exits(held);
+        let room = self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS;
+        if !room {
+            self.leader_exit.full_at_walk = walk;
+        }
+        room
+    }
+
+    /// Forgets the counted exits no later step can ask about: no record in
+    /// `held` names the pid (a repeated delivery), no view holds it, and the
     /// exit lies before every generation a mark can still name. A process
     /// first listed by the next walk starts at the last walk at the earliest
     /// ([`Self::newcomer_generation_bound`]).
-    fn retire_unmatched_exits(&mut self, _proof: &DiscoveryRingProof, mut held: BTreeSet<u32>) {
+    fn retire_unmatched_exits(&mut self, mut held: BTreeSet<u32>) {
         let Some(last_walk) = self.newcomer.last_walk_start() else {
             return;
         };

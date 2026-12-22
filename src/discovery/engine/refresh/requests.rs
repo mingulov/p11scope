@@ -226,8 +226,10 @@ impl Engine {
         record_hook_ts_ns: Option<u64>,
     ) -> crate::discovery::refresh_queue::WaiterProof {
         use crate::discovery::refresh_queue::WaiterProof;
+        // Asked only where the answer decides: a question that a dropped
+        // exit leaves open is a gap.
         let exit_proven =
-            record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
+            || record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
         if let Some(id) = owner {
             match self
                 .view_table
@@ -236,12 +238,12 @@ impl Engine {
                 .find(|view| view.id() == id && view.pid() == pid)
             {
                 Some(view) if view.still_the_same() => {
-                    if exit_proven && !view.retained_pin().has_pidfd() {
+                    if !view.retained_pin().has_pidfd() && exit_proven() {
                         return WaiterProof::EndedGeneration;
                     }
                     return WaiterProof::LiveView;
                 }
-                Some(_) if exit_proven => return WaiterProof::EndedGeneration,
+                Some(_) if exit_proven() => return WaiterProof::EndedGeneration,
                 Some(_) => return WaiterProof::DeadView,
                 None => {}
             }
@@ -251,7 +253,7 @@ impl Engine {
         {
             return WaiterProof::Gone;
         }
-        if exit_proven {
+        if exit_proven() {
             return WaiterProof::EndedGeneration;
         }
         if self

@@ -350,6 +350,7 @@ impl Engine {
         // Every batch owner ends here, outside any tick: the loader-record
         // scan's closed skips are requested now (`getter/skipped_exports.rs`).
         self.request_batch_tail_skips();
+        self.file_undecided_reuse();
         if !self.publish.is_current() || self.publish.is_staged() {
             match self.publish_current_capture_facts() {
                 Ok(()) => {

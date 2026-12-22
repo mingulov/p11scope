@@ -56,7 +56,7 @@ fn catalogue_id_set_is_exact() {
         ids.iter().filter(|id| id.starts_with("refusal.")).count(),
         10
     );
-    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 54);
+    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 55);
     assert_eq!(ids.iter().filter(|id| id.starts_with("scan.")).count(), 22);
     assert_eq!(
         ids.iter().filter(|id| id.starts_with("deferral.")).count(),

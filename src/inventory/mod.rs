@@ -71,6 +71,7 @@ use std::time::{Duration, Instant};
 
 mod dashboard_run;
 mod driver;
+pub(crate) mod offline;
 mod pass;
 mod seal;
 mod setup;

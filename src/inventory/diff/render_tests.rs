@@ -887,18 +887,18 @@ fn diff_out_write_failure_saves_the_report_to_recovery() {
     let (dir, args) = args();
     let before = super::input::read_snapshot(&args.before).unwrap();
     let after = super::input::read_snapshot(&args.after).unwrap();
-    let input_paths = [
-        super::normalized_path(&args.before).unwrap(),
-        super::normalized_path(&args.after).unwrap(),
-    ];
-    let sources = [&before.source, &after.source];
+    let held = crate::inventory::offline::HeldInputs::new(
+        super::WORDING,
+        &[(&args.before, &before.source), (&args.after, &after.source)],
+    )
+    .unwrap();
     let report = super::compare::compare(&before.snapshot, &after.snapshot);
     let out = dir.path().join("report.json");
     let recovered_base = dir.path().join("p11scope-recovered");
     let mut sink = crate::output::AtomicFile::create(&out).unwrap();
     sink.set_fail_write_with(libc::ENOSPC);
     let _override = crate::output::hold_recovered_override(&recovered_base);
-    let error = super::write_report(&out, &input_paths, sources, &report, sink, || {}).unwrap_err();
+    let error = held.write_output(&out, &report, sink, || {}).unwrap_err();
     let message = format!("{error:#}");
     assert!(
         message.contains("capture saved to"),

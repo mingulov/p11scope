@@ -690,13 +690,16 @@ fn cbom_out_write_failure_saves_the_document_to_recovery() {
     let out = dir.path().join("out.cdx.json");
     let recovered_base = dir.path().join("p11scope-recovered");
     let loaded = super::input::read_input(&input).unwrap();
-    let input_path = super::normalized_path(&input).unwrap();
+    let held = crate::inventory::offline::HeldInputs::new(
+        super::WORDING,
+        &[(&input, &loaded.source)],
+    )
+    .unwrap();
     let document = super::render::render_json(&loaded.projection);
     let mut sink = crate::output::AtomicFile::create(&out).unwrap();
     sink.set_fail_write_with(libc::ENOSPC);
     let _override = crate::output::hold_recovered_override(&recovered_base);
-    let error =
-        super::write_sink(&out, &input_path, &loaded.source, &document, sink, || {}).unwrap_err();
+    let error = held.write_output(&out, &document, sink, || {}).unwrap_err();
     let message = format!("{error:#}");
     assert!(
         message.contains("capture saved to"),

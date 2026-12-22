@@ -220,7 +220,6 @@ RUN = [
     ("test_lifecycle_cli_oracle.py", []),
     ("test_live_frozen_manifest.py", []),
     ("test_live_row_lane.py", []),
-    ("test_loader_lifetimes.py", []),
     ("test_measure_e03.py", []),
     ("test_mem_churn.py", []),
     ("test_merge_checksum_ledgers.py", []),

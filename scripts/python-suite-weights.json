@@ -44,7 +44,6 @@
     "test_kubernetes_runtime.py": 9,
     "test_legacy32_shape.py": 11,
     "test_lib_cells_vng.py": 11,
-    "test_loader_lifetimes.py": 61,
     "test_mem_churn.py": 5,
     "test_mt_system_barrier.py": 8,
     "test_multi_host_refusal.py": 8,

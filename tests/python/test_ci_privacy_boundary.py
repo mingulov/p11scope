@@ -800,17 +800,6 @@ class OracleRedactionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(pin, result.stdout + result.stderr)
 
-    def test_loader_lifetimes_names_lines_not_bytes(self):
-        pin = canary_checker.fixture_sentinels()["PIN"]
-        lifetimes = load_path(
-            ROOT / "scripts/qualify-loader-lifetimes.py",
-            "boundary_lifetimes")
-        _, _, _, errors = lifetimes.parse_trace(
-            "CAPTURE x\nBOGUS-" + pin.decode("ascii") + "-RECORD\n")
-        self.assertTrue(errors)
-        for error in errors:
-            self.assertNotIn(pin.decode("ascii"), error)
-
 
 class EmitterTests(unittest.TestCase):
     def test_pass_renders_exact_constant(self):

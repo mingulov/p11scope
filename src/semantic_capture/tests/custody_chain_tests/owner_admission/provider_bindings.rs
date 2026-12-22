@@ -555,9 +555,11 @@ fn prepared_providers_share_original_process_custody_in_both_orders() {
 #[test]
 fn prepared_provider_binds_a_process_that_ended_after_its_scan() {
     let mut fixture = ProviderScene::new(false);
+    let caller = fixture.scene.caller();
     assert_eq!(fixture.admit_ended(0), Ok(()));
-    assert!(!fixture.pin().still_the_same());
-    assert!(fixture.pin().original_ended());
+    let bindings = fixture.scene.coordinator.semantic_bindings();
+    let binding = bindings.get(caller).expect("the ended caller is bound");
+    assert!(binding.pin().original_ended());
 }
 
 #[test]

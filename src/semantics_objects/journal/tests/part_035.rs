@@ -91,6 +91,50 @@ fn object_journal_exec_marker_cut_backdate_boundaries() {
 }
 
 #[test]
+fn object_journal_dropped_calls_keep_the_late_cut() {
+    // Fork, calls dropped before the process bound, then a late bind: the
+    // history must start above the dropped calls, not at the fork.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let image = (COOKIE + 33, EXEC);
+    let mut fork = ordinary_for(&begin_bytes(1, 1, create, 0), 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = ImageIdentity {
+        task_cookie: image.0,
+        exec_id: EXEC + 9,
+    };
+    scene.ingest_ordinary(fork);
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, image));
+    assert!(scene.adapter.refuse_other_caller_image(image));
+    scene.adapter.untaint_shed_image(image);
+    assert!(scene.adapter.shed_taint_lifted(image));
+    let mut fixture = AttestationFixture::new(ImageIdentity {
+        task_cookie: image.0,
+        exec_id: image.1,
+    });
+    let proof = scene
+        .adapter
+        .attest_key(&fixture.admit())
+        .expect("the bound key attests");
+    let grant = |birth| {
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(proof, birth, 10, scene.closure_generation()),
+        )
+    };
+    assert_eq!(
+        grant(BirthKind::ExecMarker),
+        Err(BirthRefusal::NoveltyBroken),
+        "the whole history is not known"
+    );
+    assert!(
+        grant(BirthKind::AttachObserved).is_ok(),
+        "the history above the dropped calls is"
+    );
+}
+
+#[test]
 fn object_journal_exec_marker_cut_backdate_floors_at_fence() {
     // The backdate never drops below the key fence: pre-fence
     // history keeps its NoveltyBroken (void-reseed) path instead of

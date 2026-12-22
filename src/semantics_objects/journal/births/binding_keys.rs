@@ -29,10 +29,13 @@ impl JournalAdapter {
         cut: u64,
         fenced_through: u64,
     ) -> u64 {
-        if birth != BirthKind::ExecMarker {
+        let image = (proof.key.cookie, proof.key.exec);
+        // Calls of a lifted image are known to be dropped, and all of them
+        // lie below the cut its birth claims: a history that started at
+        // the fork would claim to cover them.
+        if birth != BirthKind::ExecMarker || self.shed_taint_lifted(image) {
             return cut;
         }
-        let image = (proof.key.cookie, proof.key.exec);
         let own_first = self
             .sightings
             .get(&image)

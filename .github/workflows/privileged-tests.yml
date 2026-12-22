@@ -1230,8 +1230,10 @@ jobs:
             # guest leg below).
             # Template proof: the host leg runs through run-cell-script.sh,
             # which validates with check-cell-results.py (smoke allow-listed).
+            # The system cell runs with -v: a refused-file gap row is only
+            # diagnosable from the line that names it (system.stderr).
             qual_rc=0
-            sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 scripts/ci/run-cell-script.sh public-cli-host "$in/p11scope" "$out/cells" \
+            sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 P11SCOPE_QUALIFY_VERBOSE=1 scripts/ci/run-cell-script.sh public-cli-host "$in/p11scope" "$out/cells" \
               --allow-nonqualifying trace-pid --allow-nonqualifying mt-trace \
               --expected-failure profile-cgroup --expected-failure trace-cgroup \
               --expected-failure profile-pid-ia32 --expected-failure run-ia32 \

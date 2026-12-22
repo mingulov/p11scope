@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fanotify learn-drain tests (drain).
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// The drain defers re-mark spawns until a full period elapses: with
 /// an hour-long period nothing spawns and nothing is sent during a
@@ -17,7 +18,7 @@ fn learn_drain_loop_defers_remark_until_period() {
     let counter = Arc::clone(&calls);
     let spawner: Box<super::RemarkSpawner> = Box::new(
         move |_: &Arc<Mutex<Option<std::os::unix::io::OwnedFd>>>,
-              _: &std::collections::BTreeSet<super::MountIdentity>,
+              _: &std::collections::BTreeSet<MountIdDev>,
               _: &mut Option<std::sync::mpsc::Receiver<super::MarkPassOutcome>>,
               _: super::BoxedRemarkJob|
               -> bool {
@@ -83,7 +84,7 @@ fn learn_drain_loop_files_gap_when_spawn_refused() {
     let counter = Arc::clone(&calls);
     let spawner: Box<super::RemarkSpawner> = Box::new(
         move |_: &Arc<Mutex<Option<std::os::unix::io::OwnedFd>>>,
-              _: &std::collections::BTreeSet<super::MountIdentity>,
+              _: &std::collections::BTreeSet<MountIdDev>,
               _: &mut Option<std::sync::mpsc::Receiver<super::MarkPassOutcome>>,
               _: super::BoxedRemarkJob|
               -> bool {

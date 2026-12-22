@@ -5,6 +5,7 @@
 //! The scan I/O seam and its procfs implementation.
 
 use super::*;
+use scopekit_procfs::mountinfo::lower_candidates_from_mountinfo;
 
 pub(crate) trait ScanIo {
     type Memory: ScanMemory;

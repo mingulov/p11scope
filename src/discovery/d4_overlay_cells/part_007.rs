@@ -385,7 +385,7 @@ fn lower_candidates_refuses_escapes_and_missing_lowerdir() {
 
 #[test]
 fn upper_candidate_serves_the_upper_remainder() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     let table = "31 23 0:27 / /mnt/r rw,relatime - overlay overlay rw,lowerdir=/l1:/l2,upperdir=/u,workdir=/w\n";
     assert_eq!(
         upper_candidate_from_mountinfo(table, std::path::Path::new("/mnt/r/a.so")),
@@ -404,7 +404,7 @@ fn upper_candidate_serves_the_upper_remainder() {
 
 #[test]
 fn upper_candidate_prefers_the_longest_covering_prefix() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     let table = concat!(
         "31 23 0:27 / /mnt/r rw,relatime - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n",
         "32 23 0:28 / /mnt/r/sub rw,relatime - overlay overlay rw,lowerdir=/l2,upperdir=/u2,workdir=/w2\n",
@@ -421,7 +421,7 @@ fn upper_candidate_prefers_the_longest_covering_prefix() {
 
 #[test]
 fn upper_candidate_decodes_mountinfo_escapes() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     let table = "31 23 0:27 / /var/tmp/my\\040x/merged1 rw,relatime - overlay overlay rw,lowerdir=/l,upperdir=/var/tmp/my\\040x/upper,workdir=/w\n";
     assert_eq!(
         upper_candidate_from_mountinfo(table, std::path::Path::new("/var/tmp/my x/merged1/lib.so"),),
@@ -431,7 +431,7 @@ fn upper_candidate_decodes_mountinfo_escapes() {
 
 #[test]
 fn upper_candidate_refuses_missing_upperdir_escapes_and_siblings() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     let no_upper = "31 23 0:27 / /mnt/r rw,relatime - overlay overlay rw,lowerdir=/l,workdir=/w\n";
     assert_eq!(
         upper_candidate_from_mountinfo(no_upper, std::path::Path::new("/mnt/r/a.so")),
@@ -462,7 +462,7 @@ fn upper_candidate_refuses_missing_upperdir_escapes_and_siblings() {
 
 #[test]
 fn upper_candidate_ignores_outer_upperdir_under_nested_lower_only_mount() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     // A lower-only overlay nested inside an overlay that has an
     // upperdir: the covering row is the inner one, which names no
     // upperdir — the outer upper must not leak into the answer.
@@ -482,7 +482,7 @@ fn upper_candidate_ignores_outer_upperdir_under_nested_lower_only_mount() {
 
 #[test]
 fn lower_candidates_ignore_outer_lowerdir_under_nested_upper_only_mount() {
-    use crate::discovery::scan::upper_candidate_from_mountinfo;
+    use scopekit_procfs::mountinfo::upper_candidate_from_mountinfo;
     // The mirror: an upper-only overlay nested inside an overlay with
     // a lower stack. The covering row is the inner one: no lowers,
     // and the upper comes from the inner row.

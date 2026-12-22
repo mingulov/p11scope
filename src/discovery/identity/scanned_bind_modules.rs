@@ -746,7 +746,7 @@ pub(super) fn pin_scanned_object_inner(
             }
         };
         let candidates =
-            crate::discovery::scan::lower_candidates_from_mountinfo(text, Path::new(&raw.path));
+            scopekit_procfs::mountinfo::lower_candidates_from_mountinfo(text, Path::new(&raw.path));
         match candidates.get(index as usize) {
             Some(candidate) => Some(candidate.clone()),
             None => {

@@ -1,6 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 use std::os::unix::io::{AsFd, AsRawFd};
 
 /// One synthetic 32-byte open record with no fds (fd negative, no
@@ -27,8 +28,8 @@ fn test_pidfd(pid: u32) -> std::os::fd::OwnedFd {
     unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) }
 }
 
-fn mnt(mount_id: u64, dev_major: u32, dev_minor: u32) -> super::MountIdentity {
-    super::MountIdentity {
+fn mnt(mount_id: u64, dev_major: u32, dev_minor: u32) -> MountIdDev {
+    MountIdDev {
         mount_id,
         dev_major,
         dev_minor,

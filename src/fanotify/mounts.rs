@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use scopekit_procfs::mountinfo::{MountIdDev, mount_identity_pair, unescape_octal};
 
 /// Pseudo filesystems that never hold providers and are never marked.
 /// Anything else is attempted; per-mount failures (overlayfs/9p
@@ -34,18 +35,6 @@ pub(super) const PSEUDO_FS: &[&str] = &[
     "autofs",
 ];
 
-/// One mount's kernel identity: its mount id plus its filesystem
-/// device (`major:minor` from mountinfo). Mark coverage keys on
-/// this, never on the mount-point path: a filesystem mounted at a
-/// path an earlier mount occupied is a different identity, and the
-/// earlier mount's mark died with its unmounted superblock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct MountIdentity {
-    pub(super) mount_id: u64,
-    pub(super) dev_major: u32,
-    pub(super) dev_minor: u32,
-}
-
 /// One visible mount a mark pass must cover: the point is only the
 /// locator handed to `fanotify_mark`; the identity decides coverage.
 /// `None` when the mountinfo identity fields do not parse — such a
@@ -54,7 +43,7 @@ pub(crate) struct MountIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MountToMark {
     pub(super) point: std::path::PathBuf,
-    pub(super) identity: Option<MountIdentity>,
+    pub(super) identity: Option<MountIdDev>,
 }
 
 /// One mark attempt: the mount the held open resolved to, and the
@@ -64,8 +53,8 @@ pub(crate) struct MountToMark {
 /// shadow after the capability shed) instead of filing a false gap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MarkOutcome {
-    pub(super) resolved: Option<MountIdentity>,
-    pub(super) marked: Option<MountIdentity>,
+    pub(super) resolved: Option<MountIdDev>,
+    pub(super) marked: Option<MountIdDev>,
 }
 
 /// Mounts to mark, parsed from `/proc/self/mountinfo` text: field 1
@@ -101,7 +90,7 @@ pub(crate) fn mounts_for_marks(mountinfo: &str) -> Vec<MountToMark> {
         if fields.len() < 5 || fields.len() <= sep + 1 {
             continue;
         }
-        let point = unescape_mountinfo(fields[4]);
+        let point = unescape_octal(fields[4]);
         if point.as_os_str().is_empty() {
             continue;
         }
@@ -123,7 +112,7 @@ pub(crate) fn mounts_for_marks(mountinfo: &str) -> Vec<MountToMark> {
             }
             continue;
         }
-        let identity = parse_mount_identity(fields[0], fields[2]);
+        let identity = mount_identity_pair(fields[0], fields[2]);
         if let Some(&at) = index.get(&point) {
             mounts[at].identity = identity;
             continue;
@@ -132,42 +121,6 @@ pub(crate) fn mounts_for_marks(mountinfo: &str) -> Vec<MountToMark> {
         mounts.push(MountToMark { point, identity });
     }
     mounts
-}
-
-/// Parses one mountinfo identity pair (`mount id`, `major:minor`).
-pub(super) fn parse_mount_identity(mount_id: &str, dev: &str) -> Option<MountIdentity> {
-    let (major, minor) = dev.split_once(':')?;
-    Some(MountIdentity {
-        mount_id: mount_id.parse().ok()?,
-        dev_major: major.parse().ok()?,
-        dev_minor: minor.parse().ok()?,
-    })
-}
-
-/// Decodes mountinfo octal escapes in a mount-point field, byte-exact.
-pub(super) fn unescape_mountinfo(field: &str) -> std::path::PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    let mut out = Vec::with_capacity(field.len());
-    let bytes = field.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\\'
-            && index + 3 < bytes.len()
-            && bytes[index + 1].is_ascii_digit()
-            && bytes[index + 2].is_ascii_digit()
-            && bytes[index + 3].is_ascii_digit()
-        {
-            let value = (bytes[index + 1] - b'0') * 64
-                + (bytes[index + 2] - b'0') * 8
-                + (bytes[index + 3] - b'0');
-            out.push(value);
-            index += 4;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    std::path::PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
 /// Bound on the retained covered-filesystem set: the mount table it
@@ -211,7 +164,7 @@ pub(super) const MARK_COVERAGE_CAP: usize = 8192;
 /// head. Returns the typed [`MarkPassOutcome`]; a nonzero uncovered
 /// count owes the finite unavailable-learning gap.
 pub(crate) fn evaluate_mark_coverage(
-    previously_covered: &BTreeSet<MountIdentity>,
+    previously_covered: &BTreeSet<MountIdDev>,
     visible: &[MountToMark],
     mut mark: impl FnMut(&std::path::Path) -> MarkOutcome,
     admit: &mut dyn FnMut() -> bool,
@@ -346,7 +299,7 @@ pub(crate) struct MountTableRead {
 /// whether the mount table itself owed the gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MarkPassOutcome {
-    pub covered: BTreeSet<MountIdentity>,
+    pub covered: BTreeSet<MountIdDev>,
     pub uncovered: usize,
     pub attempted: usize,
     pub spent: bool,
@@ -474,7 +427,7 @@ pub(super) fn finish_mount_prefix(kept: Vec<u8>) -> MountTableRead {
 /// back to the fd's own device: the mark went somewhere real, and
 /// the fallback credits that mount instead of silence. `None` only
 /// when the mount id cannot be read at all.
-pub(super) fn mount_identity_of_fd(fd: &OwnedFd, mounts: &[MountToMark]) -> Option<MountIdentity> {
+pub(super) fn mount_identity_of_fd(fd: &OwnedFd, mounts: &[MountToMark]) -> Option<MountIdDev> {
     let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).ok()?;
     let mount_id = scopekit_procfs::fdinfo::fdinfo_mnt_id_first_trimmed(&text)?;
     if let Some(identity) = mounts
@@ -489,7 +442,7 @@ pub(super) fn mount_identity_of_fd(fd: &OwnedFd, mounts: &[MountToMark]) -> Opti
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut stat) } != 0 {
         return None;
     }
-    Some(MountIdentity {
+    Some(MountIdDev {
         mount_id,
         dev_major: libc::major(stat.st_dev),
         dev_minor: libc::minor(stat.st_dev),
@@ -749,7 +702,7 @@ pub(super) fn try_mark_filesystem_with(
 /// than waiting for it.
 pub(super) fn mark_visible_filesystems(
     mountinfo: &std::path::Path,
-    previously_covered: &BTreeSet<MountIdentity>,
+    previously_covered: &BTreeSet<MountIdDev>,
     resume_after: Option<&std::path::Path>,
     admit: &mut dyn FnMut() -> bool,
     mut mark: impl FnMut(&std::path::Path, &[MountToMark]) -> MarkOutcome,
@@ -792,7 +745,7 @@ pub(super) fn pass_budget() -> impl FnMut() -> bool {
 /// `learn_production_mark_slice_is_finite_and_exact`.
 pub(super) fn production_mark_slice(
     mountinfo: &std::path::Path,
-    previously_covered: &BTreeSet<MountIdentity>,
+    previously_covered: &BTreeSet<MountIdDev>,
     resume_after: Option<&std::path::Path>,
     mark: impl FnMut(&std::path::Path, &[MountToMark]) -> MarkOutcome,
 ) -> MarkPassOutcome {

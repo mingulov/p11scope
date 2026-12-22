@@ -21,7 +21,7 @@
 //! mode; a contradiction fails the cell.
 
 use super::*;
-use crate::discovery::scan::lower_candidates_from_mountinfo;
+use scopekit_procfs::mountinfo::lower_candidates_from_mountinfo;
 use std::time::{Duration, Instant};
 include!("d4_overlay_cells/part_001.rs");
 include!("d4_overlay_cells/part_002.rs");

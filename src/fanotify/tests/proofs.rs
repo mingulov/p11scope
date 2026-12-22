@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fanotify learn-drain tests (proofs).
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// A positive proved from bytes the file no longer holds sends
 /// and caches nothing: the hook rewrites the provider between its
@@ -468,7 +469,7 @@ fn learn_mark_fd_is_a_readable_directory_handle() {
 /// filesystems file no gap.
 #[test]
 fn learn_retained_mark_failure_is_not_a_coverage_gap() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
+    let covered: std::collections::BTreeSet<MountIdDev> =
         [mnt(51, 8, 1), mnt(52, 8, 2)].into_iter().collect();
     let visible = vec![
         visible_mount("/", 51, 8, 1),
@@ -486,8 +487,7 @@ fn learn_retained_mark_failure_is_not_a_coverage_gap() {
 /// id, new device, same path) is uncovered and owes the gap.
 #[test]
 fn learn_replacement_filesystem_at_covered_path_is_uncovered() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![visible_mount("/mnt/provider", 68, 8, 2)];
     let outcome =
         super::evaluate_mark_coverage(&covered, &visible, |_| failed(68, 8, 2), &mut || true, None);
@@ -505,8 +505,7 @@ fn learn_replacement_filesystem_at_covered_path_is_uncovered() {
 /// must not inherit coverage either.
 #[test]
 fn learn_remount_of_same_device_is_uncovered() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![visible_mount("/mnt/provider", 68, 8, 1)];
     let outcome =
         super::evaluate_mark_coverage(&covered, &visible, |_| failed(68, 8, 1), &mut || true, None);
@@ -518,8 +517,7 @@ fn learn_remount_of_same_device_is_uncovered() {
 /// path spelling, is what coverage keys on.
 #[test]
 fn learn_same_mount_at_new_path_stays_covered() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![visible_mount("/moved/provider", 51, 8, 1)];
     let outcome =
         super::evaluate_mark_coverage(&covered, &visible, |_| unresolved(), &mut || true, None);
@@ -534,8 +532,7 @@ fn learn_same_mount_at_new_path_stays_covered() {
 /// the retained-mark set, never from traffic elsewhere.
 #[test]
 fn learn_failed_new_filesystem_mark_is_uncovered() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![
         visible_mount("/", 51, 8, 1),
         visible_mount("/mnt/new", 68, 8, 2),
@@ -552,8 +549,7 @@ fn learn_failed_new_filesystem_mark_is_uncovered() {
 /// covered set with no gap.
 #[test]
 fn learn_successful_new_filesystem_mark_covers_it() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![
         visible_mount("/", 51, 8, 1),
         visible_mount("/mnt/new", 68, 8, 2),

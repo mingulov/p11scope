@@ -314,7 +314,7 @@ pub fn lower_rooted_candidates_from_mountinfo(
 /// `None` when no overlay row covers the path, the row names no
 /// upperdir, or the remainder escapes (fail closed). Test-only:
 /// production reads through [`upper_rooted_candidate_from_mountinfo`].
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hook"))]
 pub fn upper_candidate_from_mountinfo(mountinfo: &str, merged: &Path) -> Option<PathBuf> {
     upper_rooted_candidate_from_mountinfo(mountinfo, merged).map(|(_, candidate)| candidate)
 }

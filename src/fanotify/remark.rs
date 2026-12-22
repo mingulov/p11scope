@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// This kernel's measured `FIONREAD` bytes per event (which the
 /// drain's tail and shed divide their snapshots by), and whether that
@@ -22,7 +23,7 @@ pub(super) struct FionreadUnit {
 /// `learn_remark_state_*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RemarkState {
-    pub(super) covered: BTreeSet<MountIdentity>,
+    pub(super) covered: BTreeSet<MountIdDev>,
     pub(super) cursor: Option<std::path::PathBuf>,
     pub(super) gap_owed: bool,
 }
@@ -69,7 +70,7 @@ impl RemarkState {
     pub(super) fn run_slice_for_prev(
         &self,
         mountinfo: &std::path::Path,
-        prev: &BTreeSet<MountIdentity>,
+        prev: &BTreeSet<MountIdDev>,
         mark: impl FnMut(&std::path::Path, &[MountToMark]) -> MarkOutcome,
     ) -> MarkPassOutcome {
         production_mark_slice(mountinfo, prev, self.resume_for_next(), mark)
@@ -102,7 +103,7 @@ pub(super) fn drain_args_from_pending(
 /// injectable: production runs it on a detached helper, the drain
 /// twins run or script it synchronously.
 pub(super) type BoxedRemarkJob =
-    Box<dyn FnOnce(Arc<Mutex<Option<OwnedFd>>>, BTreeSet<MountIdentity>) -> MarkPassOutcome + Send>;
+    Box<dyn FnOnce(Arc<Mutex<Option<OwnedFd>>>, BTreeSet<MountIdDev>) -> MarkPassOutcome + Send>;
 
 /// Starts one re-mark job unless a pass is already pending (then it
 /// starts nothing and reports false, which files the gap). Production
@@ -110,7 +111,7 @@ pub(super) type BoxedRemarkJob =
 /// spawners that run the real job and feed scripted outcomes.
 pub(super) type RemarkSpawner = dyn Fn(
         &Arc<Mutex<Option<OwnedFd>>>,
-        &BTreeSet<MountIdentity>,
+        &BTreeSet<MountIdDev>,
         &mut Option<Receiver<MarkPassOutcome>>,
         BoxedRemarkJob,
     ) -> bool
@@ -120,7 +121,7 @@ pub(super) type RemarkSpawner = dyn Fn(
 /// injected-spawner seam.
 pub(super) fn production_remark_spawner(
     shared: &Arc<Mutex<Option<OwnedFd>>>,
-    previous: &BTreeSet<MountIdentity>,
+    previous: &BTreeSet<MountIdDev>,
     pending: &mut Option<Receiver<MarkPassOutcome>>,
     job: BoxedRemarkJob,
 ) -> bool {
@@ -165,9 +166,9 @@ pub(super) fn production_drain_deps() -> DrainDeps {
 /// skip.
 pub(super) fn spawn_remark_pass(
     shared: &Arc<Mutex<Option<OwnedFd>>>,
-    previous: &BTreeSet<MountIdentity>,
+    previous: &BTreeSet<MountIdDev>,
     pending: &mut Option<Receiver<MarkPassOutcome>>,
-    mark: impl FnOnce(Arc<Mutex<Option<OwnedFd>>>, BTreeSet<MountIdentity>) -> MarkPassOutcome
+    mark: impl FnOnce(Arc<Mutex<Option<OwnedFd>>>, BTreeSet<MountIdDev>) -> MarkPassOutcome
     + Send
     + 'static,
 ) -> bool {
@@ -201,7 +202,7 @@ pub(super) fn spawn_remark_pass(
 /// every drain tick so a result lands promptly; only spawning waits
 /// for the 30 s period.
 pub(super) fn adopt_remark_result(
-    previous: &BTreeSet<MountIdentity>,
+    previous: &BTreeSet<MountIdDev>,
     pending: &mut Option<Receiver<MarkPassOutcome>>,
 ) -> Option<MarkPassOutcome> {
     let rx = pending.as_ref()?;

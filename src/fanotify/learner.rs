@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// The drain thread with its exit signal: the handle joins only after
 /// the done channel fires (or breaks on panic), so the end join can
@@ -38,7 +39,7 @@ pub(crate) struct FileLearner {
 pub(super) struct PendingArming {
     pub(super) group: OwnedFd,
     pub(super) tx: SyncSender<LearnMsg>,
-    pub(super) covered: BTreeSet<MountIdentity>,
+    pub(super) covered: BTreeSet<MountIdDev>,
     pub(super) initial_gap_owed: bool,
     pub(super) remark_cursor: Option<std::path::PathBuf>,
     pub(super) fionread_unit: usize,

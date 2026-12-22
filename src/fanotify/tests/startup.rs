@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fanotify learn-drain tests (startup).
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// The startup arming composition drives a dense fixture through
 /// the real production path — open, measure, bounded multi-slice
@@ -188,8 +189,7 @@ fn learn_drain_handoff_preserves_cursor() {
     let dummy = std::fs::File::open("/dev/null").unwrap();
     let group = std::os::fd::OwnedFd::from(dummy);
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let pending = super::PendingArming {
         group,
         tx,
@@ -232,8 +232,7 @@ fn learn_begin_drain_handoff_reaches_drain() {
     let dummy = std::fs::File::open("/dev/null").unwrap();
     let group = std::os::fd::OwnedFd::from(dummy);
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let mut learner = super::FileLearner {
         state: std::sync::Arc::new(super::LearnShutdownState::default()),
         thread: None,
@@ -333,8 +332,7 @@ fn learn_begin_drain_handoff_reaches_drain() {
 /// (Unprivileged: constructed outcomes.)
 #[test]
 fn learn_remark_state_adopts_cursor_and_gap() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     let mut state = super::RemarkState {
         covered: covered.clone(),
         cursor: Some(std::path::PathBuf::from("/mnt/m4136")),
@@ -346,7 +344,7 @@ fn learn_remark_state_adopts_cursor_and_gap() {
         "the next pass resumes after the cursor"
     );
     // A landed pass with a gap adopts every field.
-    let next: std::collections::BTreeSet<super::MountIdentity> =
+    let next: std::collections::BTreeSet<MountIdDev> =
         [mnt(51, 8, 1), mnt(52, 8, 1)].into_iter().collect();
     state.adopt(super::MarkPassOutcome {
         covered: next.clone(),
@@ -572,9 +570,9 @@ fn learn_drain_loop_adopts_and_threads_periodic() {
     // Scripted outcomes evolve the adopted state with fixture
     // identities: S1 covers the head and stops at the tail cursor
     // with a gap; S2 completes cleanly; steady after.
-    let head: std::collections::BTreeSet<super::MountIdentity> =
+    let head: std::collections::BTreeSet<MountIdDev> =
         (51..4137u64).map(|id| mnt(id, 8, 1)).collect();
-    let full: std::collections::BTreeSet<super::MountIdentity> =
+    let full: std::collections::BTreeSet<MountIdDev> =
         (51..4151u64).map(|id| mnt(id, 8, 1)).collect();
     let scripted_one = super::MarkPassOutcome {
         covered: head,
@@ -596,7 +594,7 @@ fn learn_drain_loop_adopts_and_threads_periodic() {
     let spawner_script = Arc::clone(&script);
     let spawner: Box<super::RemarkSpawner> = Box::new(
         move |shared: &Arc<Mutex<Option<std::os::unix::io::OwnedFd>>>,
-              prev: &std::collections::BTreeSet<super::MountIdentity>,
+              prev: &std::collections::BTreeSet<MountIdDev>,
               pending: &mut Option<std::sync::mpsc::Receiver<super::MarkPassOutcome>>,
               job: super::BoxedRemarkJob|
               -> bool {
@@ -746,7 +744,7 @@ fn learn_drain_loop_adopts_before_spawn() {
     let recorder = Arc::clone(&recorded);
     let spawner: Box<super::RemarkSpawner> = Box::new(
         move |shared: &Arc<Mutex<Option<std::os::unix::io::OwnedFd>>>,
-              prev: &std::collections::BTreeSet<super::MountIdentity>,
+              prev: &std::collections::BTreeSet<MountIdDev>,
               pending: &mut Option<std::sync::mpsc::Receiver<super::MarkPassOutcome>>,
               job: super::BoxedRemarkJob|
               -> bool {

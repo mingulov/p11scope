@@ -427,3 +427,39 @@ fn drain_folds_paid_charges_when_its_strides_stop() {
     assert_eq!(progress.line_meters(), (70, 64, 6, 0, 0));
     assert_eq!(progress.scan_position(), (2, 2, 8000));
 }
+
+#[test]
+fn one_call_read_polls_the_budget_deadline() {
+    struct Expired(UnboundedMountTableBudget);
+    impl MountTableBudget for Expired {
+        fn spend(&mut self, units: u64) -> Result<(), &'static str> {
+            self.0.spend(units)
+        }
+        fn stopped_reason(&self) -> Option<&'static str> {
+            None
+        }
+        fn record_io(&mut self, bytes: usize) {
+            self.0.record_io(bytes);
+        }
+        fn remaining_window_io(&self) -> u64 {
+            u64::MAX
+        }
+        fn per_object_bytes(&self) -> u64 {
+            MAX_MOUNTINFO_BYTES
+        }
+        fn note_io_stop(&mut self) {}
+        fn check_deadline(&mut self) -> Option<&'static str> {
+            Some(MOUNTINFO_DEADLINE_STOP)
+        }
+    }
+
+    let mut budget = Expired(UnboundedMountTableBudget::default());
+    let error = read_mountinfo(&b"1 0 8:1 / / rw\n"[..], &mut budget).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            MountReadError::Stopped(MountStopReason(MOUNTINFO_DEADLINE_STOP))
+        ),
+        "{error}"
+    );
+}

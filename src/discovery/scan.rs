@@ -415,24 +415,6 @@ fn read_mapping(
     read_mapping_from(mem, entry, 0, budget, operation_bytes)
 }
 
-/// Upper-layer candidate for a merged path, read back from a mount
-/// table: the overlay mount with the longest mountpoint prefix of the
-/// path contributes its `upperdir` joined with the path's remainder.
-/// `None` when no overlay row covers the path, the row names no
-/// upperdir, or the remainder escapes (fail closed). Shares the row
-/// scan with [`lower_candidates_from_mountinfo`], so the same caller
-/// rules apply: the same normalized merged path and mount table on
-/// both sides of a comparison. Test-only: production reads through
-/// [`upper_rooted_candidate_from_mountinfo`], and this wrapper's
-/// suite pins the shared parse.
-#[cfg(test)]
-pub(crate) fn upper_candidate_from_mountinfo(
-    mountinfo: &str,
-    merged: &std::path::Path,
-) -> Option<std::path::PathBuf> {
-    upper_rooted_candidate_from_mountinfo(mountinfo, merged).map(|(_, candidate)| candidate)
-}
-
 /// Prove one witness-requiring provider file with the original-file
 /// witness: `None` joins, `Some` refuses with the gap reason. Runs once
 /// per file at the provider branch; every range of the group shares the

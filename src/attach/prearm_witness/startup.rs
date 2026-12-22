@@ -230,7 +230,7 @@ pub(super) fn calibration_backing_accepted_with(
             Err(())
         }
     }
-    let upper = crate::discovery::scan::upper_rooted_candidate_from_mountinfo(table, &merged);
+    let upper = scopekit_procfs::mountinfo::upper_rooted_candidate_from_mountinfo(table, &merged);
     let upper_ino = match upper
         .as_ref()
         .map(|(root, candidate)| layer_entry(root, candidate))
@@ -241,7 +241,7 @@ pub(super) fn calibration_backing_accepted_with(
     };
     let mut lower_ino = None;
     for (root, candidate) in
-        crate::discovery::scan::lower_rooted_candidates_from_mountinfo(table, &merged)
+        scopekit_procfs::mountinfo::lower_rooted_candidates_from_mountinfo(table, &merged)
     {
         match layer_entry(&root, &candidate) {
             Ok(None) => continue,

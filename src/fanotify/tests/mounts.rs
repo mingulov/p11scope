@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fanotify learn-drain tests (mounts).
 use super::*;
+use scopekit_procfs::mountinfo::MountIdDev;
 
 /// The table reader's outcomes are exact: a whole table parses
 /// complete, a cap that lands mid-line keeps only complete lines
@@ -124,7 +125,7 @@ fn learn_mark_pass_charges_and_resumes() {
     let visible: Vec<super::MountToMark> = (0..10)
         .map(|n| visible_mount(&format!("/mnt/m{n}"), 51 + n as u64, 8, 1))
         .collect();
-    let run = |previously: &std::collections::BTreeSet<super::MountIdentity>,
+    let run = |previously: &std::collections::BTreeSet<MountIdDev>,
                resume: Option<&std::path::Path>| {
         let mut offered = Vec::new();
         let mut calls = 0;
@@ -156,8 +157,7 @@ fn learn_mark_pass_charges_and_resumes() {
         (outcome, calls, offered)
     };
     let point = |n: usize| std::path::PathBuf::from(format!("/mnt/m{n}"));
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        std::collections::BTreeSet::new();
+    let covered: std::collections::BTreeSet<MountIdDev> = std::collections::BTreeSet::new();
     let (first, calls, offered) = run(&covered, None);
     assert_eq!(calls, 5, "four grants plus the stop refusal");
     assert_eq!(
@@ -218,7 +218,7 @@ fn learn_mark_pass_charges_and_resumes() {
 /// admission call. (Unprivileged: constructed mounts.)
 #[test]
 fn learn_mark_pass_retained_skips_spend_nothing() {
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
+    let covered: std::collections::BTreeSet<MountIdDev> =
         [mnt(51, 8, 1), mnt(52, 8, 2)].into_iter().collect();
     let visible = vec![
         visible_mount("/", 51, 8, 1),
@@ -314,7 +314,7 @@ fn learn_mark_pass_resumes_after_a_failed_cursor() {
             marked(52, 8, 1)
         }
     }
-    let run = |previously: &std::collections::BTreeSet<super::MountIdentity>,
+    let run = |previously: &std::collections::BTreeSet<MountIdDev>,
                resume: Option<&std::path::Path>| {
         let mut remaining = 1;
         super::evaluate_mark_coverage(
@@ -863,8 +863,7 @@ fn learn_startup_adoption_preserves_cursor_and_gap() {
     let dummy = std::fs::File::open("/dev/null").unwrap();
     let group = std::os::fd::OwnedFd::from(dummy);
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-    let covered: std::collections::BTreeSet<super::MountIdentity> =
-        [mnt(51, 8, 1)].into_iter().collect();
+    let covered: std::collections::BTreeSet<MountIdDev> = [mnt(51, 8, 1)].into_iter().collect();
     // A spent drive with a cursor and a gap.
     let drive = super::StartupDriveOutcome {
         outcome: super::MarkPassOutcome {

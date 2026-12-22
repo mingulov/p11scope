@@ -328,6 +328,9 @@ impl Engine {
                 // evidence; an owned run member also owes a bounded prompt
                 // rescan (`owe_incomplete_owned_rescan`).
                 Ok((modules, pins, complete)) => {
+                    if complete {
+                        view.note_scanned_whole();
+                    }
                     // Fix6 A3: handle exhaustion waits,
                     // never skips. A scan with waited pins defers whole
                     // with its request retained — the view drops and the

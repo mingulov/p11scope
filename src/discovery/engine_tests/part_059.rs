@@ -406,15 +406,24 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
     );
 }
 
-/// A process that ends between its scan and the first preflight is a gap only
-/// while a provider it holds still waits for a hook. The same end after the
-/// provider file was hooked, from another process, loses no call.
+/// A process that ends between its scan and either preflight of the tick is a
+/// gap while a provider it holds still waits for a hook, and when its scan did
+/// not run to its end. The same end after the provider file was hooked, from
+/// another process, loses no call that the scan could have shown.
 #[test]
 fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
     let dir = tempfile::tempdir().expect("a fixture directory");
     let provider = system_scope_build_fixture(dir.path(), "ended-newcomer");
     let driver = system_scope_build_driver(dir.path());
-    for hooked in [false, true] {
+    for (hooked, whole, second) in [
+        (false, true, false),
+        (true, true, false),
+        (true, false, false),
+        (false, true, true),
+        (true, true, true),
+        (true, false, true),
+    ] {
+        let what = format!("hooked={hooked} whole={whole} second={second}");
         let holder = system_scope_spawn_loaded(&driver, &provider);
         let mut brief = system_scope_spawn_loaded(&driver, &provider);
         let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
@@ -424,21 +433,31 @@ fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
             let (active, _) = u07_provider_slots(&engine, "ended-newcomer.so");
             assert!(!active.is_empty(), "the holder's provider is hooked");
         }
-        u07_name_members(scope.path(), &[brief.pid()]);
-        session.lose_generations_at_preflight([Some(brief.pid())]);
+        // The holder stays, so its hooks do too.
+        u07_name_members(scope.path(), &[holder.pid(), brief.pid()]);
+        let ends = Some(brief.pid());
+        session.lose_generations_at_preflight(if second { [None, ends] } else { [ends, None] });
+        INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
+        if !whole {
+            inject_mapping_changed_scan();
+        }
         u07_tick(&mut engine, &mut session, &mut true);
+        INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
         // SAFETY: signal 0 only probes whether the pid still exists.
         brief.live = unsafe { libc::kill(brief.pid() as libc::pid_t, 0) } == 0;
         assert!(!brief.live, "the scripted preflight ended the process");
-        let gap = engine
+        let gaps: Vec<_> = engine
             .publish
             .counters
             .object_skips
             .iter()
-            .any(|skip| skip.subject == "live inventory generation");
+            .filter(|skip| skip.subject == "live inventory generation")
+            .map(|skip| skip.reason.contains("post-retirement preflight"))
+            .collect();
+        let expected = if hooked && whole { vec![] } else { vec![second] };
         assert_eq!(
-            gap, !hooked,
-            "hooked={hooked}: {:?}",
+            gaps, expected,
+            "{what}: {:?}",
             engine.publish.counters.object_skips
         );
     }

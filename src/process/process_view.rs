@@ -66,6 +66,8 @@ pub struct ProcessView {
     pub(super) pin: Arc<PidPin>,
     pub(super) admitted_ns: u64,
     pub(super) cold_filesystem_observed: std::sync::atomic::AtomicBool,
+    /// A scan of this process ran to its end once and left nothing out.
+    pub(super) scanned_whole: std::sync::atomic::AtomicBool,
     /// This view's mount-table read parked at a pass's per-object leg, if
     /// any: the next pass's cached read resumes it (one slot per view).
     pub(super) parked_mount_table: std::sync::Mutex<Option<ParkedMountTable>>,
@@ -178,10 +180,24 @@ impl ProcessView {
             pin: Arc::new(pin),
             admitted_ns,
             cold_filesystem_observed: std::sync::atomic::AtomicBool::new(cold_filesystem),
+            scanned_whole: std::sync::atomic::AtomicBool::new(false),
             parked_mount_table: std::sync::Mutex::new(None),
             mount_table_parking: std::sync::OnceLock::new(),
             sampled_exe: std::sync::Mutex::new(None),
         })
+    }
+
+    /// A scan of this process ran to its end and left nothing out.
+    pub(crate) fn note_scanned_whole(&self) {
+        self.scanned_whole
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether [`Self::note_scanned_whole`] was ever called: what the scan
+    /// listed is all this process held at that time.
+    pub(crate) fn was_scanned_whole(&self) -> bool {
+        self.scanned_whole
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Samples the executable path of this live view: one readlink plus

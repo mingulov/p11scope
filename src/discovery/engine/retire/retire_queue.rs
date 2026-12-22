@@ -106,11 +106,19 @@ impl Engine {
             })
     }
 
-    /// Whether this newcomer has ended and no call of it went uncounted: its
-    /// scan finished, and no function it decoded still waits for a hook.
-    /// Hooks are per file, so the ones in place saw this process too.
+    /// Whether this newcomer has ended and every provider its scan could see
+    /// was hooked: the scan ran to its end, and no function it decoded still
+    /// waits for a hook. Hooks are per file, so the ones in place saw this
+    /// process too.
+    ///
+    /// It says nothing about a provider loaded after the scan. No record can:
+    /// the exit record names only files that are watched already, and most
+    /// captures get none. Such an end is the same loss as that of a process
+    /// nobody ever scanned, and `pid_descendant_gaps` counts both, so the
+    /// capture stays partial.
     fn newcomer_ended_unmissed(view: &ProcessView, candidate: &LiveCandidate) -> bool {
-        process::scan_failure_gone(view.original_exited() == Ok(true), view.pid())
+        view.was_scanned_whole()
+            && process::scan_failure_gone(view.original_exited() == Ok(true), view.pid())
             && stale_views_own_no_delta_target(&BTreeSet::from([view.id()]), candidate)
     }
 

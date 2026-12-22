@@ -444,110 +444,179 @@ fn track_self_for_departed_exe(coordinator: &mut InventoryCoordinator<OsProcessS
     coordinator.apply_reconcile_events(&events, now);
 }
 
-/// S3a: a departed caller whose stashed EXEC pair still maps in
-/// a tracked caller is named by dev:ino plus the learned path,
-/// and the path re-probes to the stashed pair.
+/// One record of the capture's exec and exit stream.
+fn lifecycle_record(
+    kind: u8,
+    pid: u32,
+    at_ns: u64,
+    file: (u64, u64),
+) -> p11scope_ebpf_common::DiscoveryRecord {
+    // SAFETY: a plain integer record; all zeros is a valid value.
+    let mut record: p11scope_ebpf_common::DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = kind;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = at_ns;
+    record.pointers[0] = file.0;
+    record.pointers[1] = file.1;
+    record
+}
+
+/// Read `records` in one complete drain that started at `through_ns`. The
+/// domain is the capture's own, never the calling session's.
+fn read_lifecycle(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    domain: NativeDomainId,
+    records: Vec<p11scope_ebpf_common::DiscoveryRecord>,
+    through_ns: u64,
+) {
+    let batch = crate::attach::capture::DiscoveryBatch::scripted(domain, records, through_ns);
+    coordinator.programs.note_batch(&batch);
+}
+
+fn far_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
+fn exited_row(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    entry: &DemandEntry,
+) -> (Option<DepartedExe>, String) {
+    let exe = coordinator.note_demand_exited(entry, far_deadline());
+    coordinator.registry_mut().publish();
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(gaps.len(), 1);
+    (exe, gaps[0].reason.clone())
+}
+
+const EXEC: u8 = p11scope_ebpf_common::DISCOVERY_KIND_EXEC;
+const LEADER_EXIT: u8 = p11scope_ebpf_common::DISCOVERY_KIND_LEADER_EXIT;
+
+/// An ended caller is named by the file its exec record names, and by the
+/// path when a tracked caller proves one for that file.
 #[test]
-fn demand_s3a_departed_exe_named() {
+fn demand_exited_caller_is_named_by_its_program() {
     let mut coordinator = coordinator_for_demand();
-    let lane = lane_for_demand();
     track_self_for_departed_exe(&mut coordinator);
     let exe_path = std::env::current_exe().expect("a test binary path");
     let path = exe_path.to_str().expect("a utf-8 test path");
     let (dev, ino) = real_maps_identity(path).expect("the test binary probes");
-    let cookie = 11u64;
     let dead = u32::MAX;
-    coordinator.exec_stash.exec_exe.insert(
-        DomainCookie::new(lane.domain(), cookie),
-        StashedExec {
-            dev,
-            ino,
-            hook_ts_ns: 50,
-            pid_host: dead,
-            gone_since: None,
-        },
+    read_lifecycle(
+        &mut coordinator,
+        NativeDomainId::mint(),
+        vec![
+            lifecycle_record(EXEC, dead, 50, (dev, ino)),
+            lifecycle_record(LEADER_EXIT, dead, 150, (0, 0)),
+        ],
+        200,
     );
-    let entry = entry_for(dead, cookie, 1, NOW);
-    let exe = coordinator.note_demand_exited(lane.domain(), &entry);
-    let named = exe.expect("the stashed pair still maps in a tracked caller");
+    let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 11, 1, NOW));
+    let named = exe.expect("the program is proven");
     assert_eq!((named.dev, named.ino), (dev, ino));
-    let shown = named.path.expect("the learned path names the file");
+    let shown = named.path.expect("the path names the file");
     assert_eq!(real_maps_identity(&shown), Some((dev, ino)));
-    coordinator.registry_mut().publish();
-    let gaps = coordinator.registry().gaps();
-    assert_eq!(gaps.len(), 1);
     assert_eq!(
-        gaps[0].reason,
+        reason,
         format!(
             "pid {dead} exited before demand admission; 2 calls unattributed; exe {dev}:{ino} ({shown})"
         )
     );
 }
 
-/// S3b: a stashed pair no tracked caller maps still names the
-/// file by dev:ino, with no path suffix. The pair comes from a
-/// plain file, which no exe path ever probes to.
+/// A file no path is proven for keeps its identity, with no path.
 #[test]
-fn demand_s3b_departed_exe_devino_only() {
-    use std::os::unix::fs::MetadataExt as _;
+fn demand_exited_caller_without_a_path_keeps_the_file() {
     let mut coordinator = coordinator_for_demand();
-    let lane = lane_for_demand();
+    coordinator.set_exe_index_dirs(Vec::new());
     track_self_for_departed_exe(&mut coordinator);
-    let tmp = std::env::temp_dir().join(format!("p11-s3b-{}", std::process::id()));
-    std::fs::write(&tmp, b"stage 3 devino-only").expect("a temp file writes");
-    let meta = std::fs::metadata(&tmp).expect("a temp file stats");
-    let (dev, ino) = (meta.dev(), meta.ino());
-    let cookie = 13u64;
     let dead = u32::MAX - 1;
-    coordinator.exec_stash.exec_exe.insert(
-        DomainCookie::new(lane.domain(), cookie),
-        StashedExec {
-            dev,
-            ino,
-            hook_ts_ns: 50,
-            pid_host: dead,
-            gone_since: None,
-        },
+    read_lifecycle(
+        &mut coordinator,
+        NativeDomainId::mint(),
+        vec![lifecycle_record(EXEC, dead, 50, (8, 99))],
+        200,
     );
-    let entry = entry_for(dead, cookie, 1, NOW);
-    let exe = coordinator.note_demand_exited(lane.domain(), &entry);
+    let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 13, 1, NOW));
     assert_eq!(
         exe,
         Some(DepartedExe {
-            dev,
-            ino,
+            dev: 8,
+            ino: 99,
             path: None
         })
     );
-    coordinator.registry_mut().publish();
-    let gaps = coordinator.registry().gaps();
-    assert_eq!(gaps.len(), 1);
     assert_eq!(
-        gaps[0].reason,
-        format!(
-            "pid {dead} exited before demand admission; 2 calls unattributed; exe {dev}:{ino}"
-        )
+        reason,
+        format!("pid {dead} exited before demand admission; 2 calls unattributed; exe 8:99")
     );
-    std::fs::remove_file(&tmp).expect("the temp file removes");
 }
 
-/// S3c: no stash key leaves the name unknown and the reason
-/// byte-identical to the pre-stage-3 text.
+/// Whatever leaves the calling program unproven leaves it unnamed. The first
+/// case is the plain one: program A calls, runs B by exec, and B ends.
 #[test]
-fn demand_s3c_departed_exe_unknown_stays_bare() {
-    let mut coordinator = coordinator_for_demand();
-    let lane = lane_for_demand();
+fn demand_exited_caller_never_gets_another_programs_name() {
     let dead = u32::MAX - 2;
-    let entry = entry_for(dead, 17, 1, NOW);
-    let exe = coordinator.note_demand_exited(lane.domain(), &entry);
-    assert_eq!(exe, None);
-    coordinator.registry_mut().publish();
-    let gaps = coordinator.registry().gaps();
-    assert_eq!(gaps.len(), 1);
-    assert_eq!(
-        gaps[0].reason,
-        format!("pid {dead} exited before demand admission; 2 calls unattributed")
+    let exec = |at, file| lifecycle_record(EXEC, dead, at, file);
+    let exit = |at| lifecycle_record(LEADER_EXIT, dead, at, (0, 0));
+    // The calls started at 100.
+    for (case, records, through_ns) in [
+        (
+            "the calling program ran another one",
+            vec![exec(50, (8, 1)), exec(120, (8, 2)), exit(150)],
+            200,
+        ),
+        ("only the later program is known", vec![exec(120, (8, 2))], 200),
+        (
+            "the pid's earlier process ended first",
+            vec![exec(50, (8, 1)), exit(80)],
+            200,
+        ),
+        (
+            "records before the call are still unread",
+            vec![exec(50, (8, 1))],
+            90,
+        ),
+        ("the kernel could not read the file", vec![exec(50, (0, 0))], 200),
+        ("no exec was seen", vec![], 200),
+    ] {
+        let mut coordinator = coordinator_for_demand();
+        read_lifecycle(
+            &mut coordinator,
+            NativeDomainId::mint(),
+            records,
+            through_ns,
+        );
+        let (exe, reason) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
+        assert_eq!(exe, None, "{case}");
+        assert_eq!(
+            reason,
+            format!("pid {dead} exited before demand admission; 2 calls unattributed"),
+            "{case}"
+        );
+    }
+    // A lost record may have been the exec in between.
+    let mut coordinator = coordinator_for_demand();
+    let domain = NativeDomainId::mint();
+    read_lifecycle(&mut coordinator, domain, vec![exec(50, (8, 1))], 200);
+    coordinator.exec_stash.exec_loss_domains.insert(domain);
+    let (exe, _) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
+    assert_eq!(exe, None, "a record was lost");
+}
+
+/// Past the deadline the file is still named, and nothing is probed.
+#[test]
+fn demand_exited_caller_past_the_deadline_is_not_probed() {
+    let mut coordinator = coordinator_for_demand();
+    let dead = u32::MAX - 3;
+    read_lifecycle(
+        &mut coordinator,
+        NativeDomainId::mint(),
+        vec![lifecycle_record(EXEC, dead, 50, (8, 99))],
+        200,
     );
+    let exe = coordinator.note_demand_exited(&entry_for(dead, 19, 1, NOW), Instant::now());
+    assert_eq!(exe.map(|exe| (exe.ino, exe.path)), Some((99, None)));
+    assert_eq!(coordinator.exe_index_builds(), 0);
 }
 
 /// T11: Finish never intakes. Whatever is still queued is

@@ -552,21 +552,16 @@ fn demand_t9_exec_hook_order_decides_moved() {
         let pid = std::process::id();
         let first_call = crate::attach::monotonic_ns().expect("a test clock reads");
         preedge_caller_for_demand(&mut coordinator, &lane, pid, object, first_call);
-        let mut record: p11scope_ebpf_common::DiscoveryRecord = unsafe { std::mem::zeroed() };
-        record.kind = p11scope_ebpf_common::DISCOVERY_KIND_EXEC;
-        record.binding_id = 11;
-        record.hook_ts_ns = first_call.saturating_add_signed(offset_ns);
-        record.pid_tgid = u64::from(pid) << 32;
-        let batch = crate::attach::capture::DiscoveryBatch::scripted(
-            lane.domain(),
-            vec![record],
+        read_lifecycle(
+            &mut coordinator,
+            NativeDomainId::mint(),
+            vec![lifecycle_record(
+                EXEC,
+                pid,
+                first_call.saturating_add_signed(offset_ns),
+                (8, 99),
+            )],
             first_call,
-        );
-        coordinator.stash_exec_exes(&batch);
-        assert_eq!(
-            coordinator.exec_exe_len_for_test(),
-            1,
-            "the exec hook stashes"
         );
         let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
             pid, 11, 1, SLOT, first_call,

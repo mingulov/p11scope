@@ -134,6 +134,8 @@ mod native_witness;
 mod newcomers;
 #[path = "inventory_coordinator/prearm_watch.rs"]
 mod prearm_watch;
+#[path = "inventory_coordinator/programs.rs"]
+mod programs;
 #[path = "inventory_coordinator/publication.rs"]
 mod publication;
 #[path = "inventory_coordinator/scan_mint.rs"]
@@ -165,6 +167,7 @@ pub(crate) use self::native_owner::*;
 pub(crate) use self::native_witness::*;
 pub(crate) use self::newcomers::*;
 pub(crate) use self::prearm_watch::*;
+use self::programs::DepartedExe;
 pub(crate) use self::publication::*;
 pub(crate) use self::scan_pass::*;
 #[cfg(test)]
@@ -227,6 +230,8 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     joint_domain: semantics::JointDomains,
     semantic_tail: semantics::SemanticTail,
     exec_stash: exec_stash::ExecStash,
+    /// The program each process ran, for calls it made before it ended.
+    programs: programs::Programs,
     pruned_pairs: counts::PrunedPairs,
     folded_pairs: counts::FoldedPairs,
     placement: counts::CountPlacement,

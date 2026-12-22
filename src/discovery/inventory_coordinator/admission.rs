@@ -44,7 +44,8 @@ mod demand_tests;
 #[path = "admission/owner_tests.rs"]
 mod owner_tests;
 
-pub(crate) use demand_notes::*;
+#[cfg(test)]
+pub(crate) use demand_notes::{DEMAND_SHED_RESIDUE_SUBJECT, UNATTRIBUTED_CALLS_SUBJECT};
 #[cfg(test)]
 pub(crate) use terminal::*;
 

@@ -453,6 +453,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // never the pid) and latch any lifecycle loss first,
                 // so rows staged below resolve against it.
                 self.stash_exec_exes(&batch);
+                self.programs.note_batch(&batch);
                 self.note_exec_loss_from_binder(batch.domain);
                 // Exec hooks for callers the binder never held mint through
                 // the hook path (the lost race); held callers stay the
@@ -635,6 +636,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             Self::scan_exe_candidates_cached(
                                 &self.adapter,
                                 self.exec_stash.probe_cache_mut(),
+                                |_| true,
                                 crate::discovery::unbound_exe::real_maps_identity,
                             )
                         });

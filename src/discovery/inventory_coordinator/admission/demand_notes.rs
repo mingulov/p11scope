@@ -6,18 +6,6 @@
 
 use super::*;
 use crate::discovery::caller_registry::NoteKind;
-use crate::discovery::unbound_exe::real_maps_identity;
-
-/// A departed caller's executable, best effort. The
-/// stashed EXEC identity names the file; the learned path names it
-/// readably when any tracked caller maps the same file. Neither is
-/// guessed: unknown stays unknown.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DepartedExe {
-    pub dev: u64,
-    pub ino: u64,
-    pub path: Option<String>,
-}
 
 /// Subject of the row that counts the calls without a row of their own.
 pub(crate) const UNATTRIBUTED_CALLS_SUBJECT: &str = "calls not attributed to a process";
@@ -28,28 +16,6 @@ pub(crate) const UNATTRIBUTED_CALLS_SUBJECT: &str = "calls not attributed to a p
 pub(crate) const DEMAND_SHED_RESIDUE_SUBJECT: &str = "calls expired before demand admission";
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Name a departed caller from the stashed EXEC
-    /// identity plus the learned path for that file. Neither the
-    /// stash nor the learners may invent: no stash key, or no live
-    /// maps proof for the path, leaves the name unknown.
-    pub(super) fn departed_exe_for(
-        &mut self,
-        domain: NativeDomainId,
-        cookie: u64,
-    ) -> Option<DepartedExe> {
-        let key = DomainCookie::new(domain, cookie);
-        let stashed = self.exec_stash.exec_of(&key)?;
-        let (dev, ino) = (stashed.dev, stashed.ino);
-        // The path resolves from a fresh walk over what tracked
-        // callers still prove: no cache hit may name a file the
-        // filesystem has since replaced under the path.
-        let mut scan_cache = HashMap::new();
-        let (learned, _) =
-            Self::scan_exe_candidates_cached(&self.adapter, &mut scan_cache, real_maps_identity);
-        let path = learned.get(&(dev, ino)).cloned();
-        Some(DepartedExe { dev, ino, path })
-    }
-
     /// The process ended before it could be admitted. Its calls keep their
     /// provider and their count, and get no caller row or key details.
     /// What is missing is evidence only a live process gives: a pin (pidfd
@@ -61,10 +27,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// called, not that nothing was remapped between two calls.
     pub(super) fn note_demand_exited(
         &mut self,
-        domain: NativeDomainId,
         entry: &DemandEntry,
+        deadline: Instant,
     ) -> Option<DepartedExe> {
-        let exe = self.departed_exe_for(domain, entry.image.task_cookie);
+        let exe = self.program_at(entry.pid, entry.first_call_ns, deadline);
         let mut reason = format!(
             "pid {} exited before demand admission; {} calls unattributed",
             entry.pid, entry.calls,

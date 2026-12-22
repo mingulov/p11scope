@@ -152,37 +152,24 @@ fn demand_incarnation_rule_directions() {
     );
 }
 
-/// The exec rule follows hook order: a post-call exec moves, a
-/// pre-call (stale) exec and a missing stash entry do not.
+/// The exec rule follows hook order on the pid, across the two captures'
+/// separate ticket domains: an exec after the call moves the image, one
+/// before it and an unknown pid do not.
 #[test]
 fn demand_exec_rule_follows_hook_order() {
     let mut coordinator = coordinator_for_demand();
-    let lane = lane_for_demand();
-    let domain = lane.domain();
     let entry = entry_for(50, 11, 0, 1);
-    assert!(!coordinator.exec_moved_after_call(domain, &entry));
-    coordinator.exec_stash.exec_exe.insert(
-        DomainCookie::new(domain, 11),
-        super::super::StashedExec {
-            dev: 8,
-            ino: 99,
-            hook_ts_ns: 50,
-            pid_host: 50,
-            gone_since: None,
-        },
-    );
-    assert!(!coordinator.exec_moved_after_call(domain, &entry));
-    coordinator.exec_stash.exec_exe.insert(
-        DomainCookie::new(domain, 11),
-        super::super::StashedExec {
-            dev: 8,
-            ino: 99,
-            hook_ts_ns: 150,
-            pid_host: 50,
-            gone_since: None,
-        },
-    );
-    assert!(coordinator.exec_moved_after_call(domain, &entry));
+    let domain = NativeDomainId::mint();
+    assert!(!coordinator.exec_moved_after_call(&entry));
+    for (at, moved) in [(50, false), (150, true)] {
+        read_lifecycle(
+            &mut coordinator,
+            domain,
+            vec![lifecycle_record(EXEC, 50, at, (8, 99))],
+            200,
+        );
+        assert_eq!(coordinator.exec_moved_after_call(&entry), moved);
+    }
 }
 
 /// The demand step's mint instant is the installed scripted

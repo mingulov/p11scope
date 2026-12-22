@@ -35,6 +35,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Attempt one queued source: reconcile (shared admit code),
     /// prove the staged calls still belong to the pinned incarnation,
     /// confirm the required object in fresh maps, edge, shield.
+    #[allow(clippy::too_many_arguments)] // One seam; each argument is a separate allowance or proof.
     pub(super) fn attempt_demand_source(
         &mut self,
         lane: &AttestedSemanticLane,
@@ -43,6 +44,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         detected: &mut dyn FnMut() -> Option<u64>,
         budget: &mut CaptureWorkBudget,
         probe: &mut dyn MemberProbe,
+        deadline: Instant,
     ) -> DemandAttempt {
         let live = self.adapter.live_id(entry.pid);
         let events = self.adapter.reconcile_one(
@@ -82,7 +84,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let Some(caller) = current else {
             if dead || self.adapter.source().gone(entry.pid) {
-                let exe = self.note_demand_exited(lane.domain(), &entry);
+                let exe = self.note_demand_exited(&entry, deadline);
                 return DemandAttempt::Outcome(DemandOutcome::Exited {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),
@@ -97,7 +99,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 calls: entry.calls,
             });
         };
-        if self.exec_moved_after_call(lane.domain(), &entry) {
+        if self.exec_moved_after_call(&entry) {
             self.note_demand_moved(&entry);
             return DemandAttempt::Outcome(DemandOutcome::ImageMoved {
                 pid: entry.pid,
@@ -121,7 +123,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         }
         if !Self::edge_proves_object(&self.registry, lane.subset(), caller, entry.object) {
-            match self.probe_and_edge(lane, caller, &entry, now_ns, budget, probe) {
+            match self.probe_and_edge(lane, caller, &entry, now_ns, budget, probe, deadline) {
                 EdgeOutcome::Edged => {}
                 EdgeOutcome::Outcome(outcome) => return DemandAttempt::Outcome(outcome),
                 EdgeOutcome::Requeue => {
@@ -147,6 +149,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pass reads; pins nothing anew (the lane's retained subset pin
     /// anchors the per-range proof). The exe read around the
     /// confirmation voids it on a mid-confirm incarnation change.
+    #[allow(clippy::too_many_arguments)] // As above.
     fn probe_and_edge(
         &mut self,
         lane: &AttestedSemanticLane,
@@ -155,6 +158,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
         budget: &mut CaptureWorkBudget,
         probe: &mut dyn MemberProbe,
+        deadline: Instant,
     ) -> EdgeOutcome {
         let pins = lane.subset().pins();
         let Some(summary) = pins.summary(entry.object) else {
@@ -182,7 +186,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .find_map(|(pid, entries)| (*pid == entry.pid).then_some(entries));
         let Some(phase_one) = phase_one else {
             if unavailable.contains(&entry.pid) && self.adapter.source().gone(entry.pid) {
-                let exe = self.note_demand_exited(lane.domain(), entry);
+                let exe = self.note_demand_exited(entry, deadline);
                 return EdgeOutcome::Outcome(DemandOutcome::Exited {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),
@@ -242,7 +246,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         }
         if attribution.exited.contains(&entry.pid) {
-            let exe = self.note_demand_exited(lane.domain(), entry);
+            let exe = self.note_demand_exited(entry, deadline);
             return EdgeOutcome::Outcome(DemandOutcome::Exited {
                 pid: entry.pid,
                 image: (entry.image.task_cookie, entry.image.exec_id),
@@ -407,19 +411,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         })
     }
 
-    /// Whether an exec landed after the staged call: the stash keeps
-    /// the latest hook instant per (domain, ticket), on the same BPF
-    /// clock as the call. Any post-call exec orphans the staged
-    /// image (even a same-binary re-exec mints a new exec id).
-    pub(super) fn exec_moved_after_call(
-        &self,
-        domain: NativeDomainId,
-        entry: &DemandEntry,
-    ) -> bool {
-        let cookie = DomainCookie::new(domain, entry.image.task_cookie);
-        self.exec_stash
-            .exec_of(&cookie)
-            .is_some_and(|exec| exec.hook_ts_ns > entry.first_call_ns)
+    /// Whether an exec of this pid landed after the staged call, on the
+    /// call's own clock: the live process then runs another image (even a
+    /// same-binary re-exec mints a new exec id). An exec whose record is
+    /// still unread shows when the bound image is compared.
+    pub(super) fn exec_moved_after_call(&self, entry: &DemandEntry) -> bool {
+        self.programs.exec_after(entry.pid, entry.first_call_ns)
     }
 
     /// Whether the staged call provably predates the pinned

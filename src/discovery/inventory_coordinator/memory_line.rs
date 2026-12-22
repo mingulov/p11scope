@@ -99,6 +99,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let binder = self.binder.retention_rows();
         let [exec_exe, exec_pruned, exec_loss_domains, exe_probe_cache] =
             self.exec_stash.retention();
+        let programs = self.programs.retention();
         let [pair_targets, pair_counts] = self.pairs.retention();
         let [pair_tombstones, pair_totals] = self.pruned_pairs.retention();
         let [
@@ -109,7 +110,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         ] = self.folded_pairs.retention();
         let [pending_ids, placement_generations] = self.placement.retention();
         crate::memory_counters::NativeRetentionLens {
-            exec_exe,
+            // One row for both views of the exec records: the line has to
+            // stay one atomic write.
+            exec_exe: crate::memory_counters::CounterRow {
+                len: exec_exe.len.saturating_add(programs.len),
+                bytes: exec_exe.bytes.saturating_add(programs.bytes),
+            },
             exec_pruned,
             exec_loss_domains,
             pair_targets,

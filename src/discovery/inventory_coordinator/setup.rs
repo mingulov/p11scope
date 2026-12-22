@@ -103,6 +103,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             joint_domain: semantics::JointDomains::new(),
             semantic_tail: semantics::SemanticTail::new(),
             exec_stash: exec_stash::ExecStash::new(),
+            programs: Default::default(),
             pruned_pairs: counts::PrunedPairs::new(),
             folded_pairs: counts::FoldedPairs::new(),
             placement: counts::CountPlacement::new(),

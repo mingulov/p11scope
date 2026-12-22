@@ -203,6 +203,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.exec_stash.exe_resolver.set_index_dirs(dirs);
     }
 
+    /// Test-only: walks of the system binary index so far.
+    #[cfg(test)]
+    pub(crate) fn exe_index_builds(&self) -> u64 {
+        self.exec_stash.exe_resolver.index_builds()
+    }
+
     /// Test-only EXEC-stash entry cap.
     #[cfg(test)]
     pub(crate) fn set_exec_stash_cap(&mut self, cap: usize) {
@@ -274,6 +280,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let (learned, all_learned) = Self::scan_exe_candidates_cached(
             &self.adapter,
             &mut self.exec_stash.exe_probe_cache,
+            |_| true,
             crate::discovery::unbound_exe::real_maps_identity,
         );
         let exe = self.resolve_unbound_exe(exec, &learned, &all_learned);
@@ -350,17 +357,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         cache: &mut HashMap<String, Option<(u64, u64)>>,
         probe: impl Fn(&str) -> Option<(u64, u64)>,
     ) -> HashMap<(u64, u64), String> {
-        Self::scan_exe_candidates_cached(adapter, cache, probe).0
+        Self::scan_exe_candidates_cached(adapter, cache, |_| true, probe).0
     }
 
     /// The primary learned map plus every teacher spelling per
     /// pair (sorted, deduped), built in one walk: when two or more
     /// distinct paths probe to one pair (snapshot clones across
     /// subvolumes), resolution keeps a shown path and discloses
-    /// the collision instead of first-wins silence.
+    /// the collision instead of first-wins silence. Only the
+    /// executables `wanted` asks for are probed.
     pub(super) fn scan_exe_candidates_cached(
         adapter: &CallerAdapter<Source>,
         cache: &mut HashMap<String, Option<(u64, u64)>>,
+        wanted: impl Fn(&crate::discovery::caller_registry::ExeIdentity) -> bool,
         probe: impl Fn(&str) -> Option<(u64, u64)>,
     ) -> LearnedExeMaps {
         let mut learned = HashMap::new();
@@ -372,6 +381,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let Some(path) = exe.path.as_ref() else {
                 continue;
             };
+            if !wanted(exe) {
+                continue;
+            }
             let cached = match cache.get(path) {
                 Some(cached) => *cached,
                 None => {

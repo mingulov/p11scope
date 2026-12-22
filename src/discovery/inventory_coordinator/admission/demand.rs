@@ -289,8 +289,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             allowance.attempts_left -= 1;
             let (pid, image, shed) = (entry.pid, entry.image, entry.shed);
-            match self.attempt_demand_source(lane, entry, now_ns, detected, &mut budget, &mut probe)
-            {
+            match self.attempt_demand_source(
+                lane,
+                entry,
+                now_ns,
+                detected,
+                &mut budget,
+                &mut probe,
+                allowance.deadline,
+            ) {
                 DemandAttempt::Admitted(admitted) => attempted.push(admitted),
                 DemandAttempt::Outcome(outcome) => {
                     // A handoff keeps no demand record: its already

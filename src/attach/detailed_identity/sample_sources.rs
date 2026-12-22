@@ -50,13 +50,8 @@ pub(super) fn drain_birth(
         }
     }
     let text = std::str::from_utf8(&buf[..len]).map_err(|_| TraceProofUnknown::Unreadable)?;
-    let end = text.rfind(')').ok_or(TraceProofUnknown::Unreadable)?;
-    // Field 3 follows the command; field 22 is its zero-based index 19.
-    text[end + 1..]
-        .split_whitespace()
-        .nth(19)
-        .and_then(|n| n.parse().ok())
-        .ok_or(TraceProofUnknown::Unreadable.into())
+    scopekit_procfs::stat::start_time_from_stat(text)
+        .map_err(|_| TraceProofUnknown::Unreadable.into())
 }
 pub(super) struct OsSample<'a> {
     pub(super) view: &'a crate::process::ProcessView,

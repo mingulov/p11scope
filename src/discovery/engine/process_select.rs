@@ -49,10 +49,12 @@ pub(crate) fn user_process_pids(pids: &[u32], proc_root: &Path) -> Vec<u32> {
 /// lazily and stop once its rotation room fills, instead of reading every
 /// unseen pid's stat to admit zero when full.
 pub(crate) fn pid_is_user_process(proc_root: &Path, pid: u32) -> bool {
-    !std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).is_ok_and(|text| {
-        scopekit_procfs::stat::stat_flags_from_stat_text(&text)
-            .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
-    })
+    !scopekit_procfs::stat::read_stat_path(proc_root.join(pid.to_string()).join("stat")).is_ok_and(
+        |text| {
+            scopekit_procfs::stat::stat_flags_from_stat_text(&text)
+                .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
+        },
+    )
 }
 
 /// True when `pid` may arrive as a newcomer this tick: its task is provably
@@ -84,17 +86,15 @@ pub(crate) fn newcomer_arrival_possible(
     pid: u32,
     admitted_pid_counts: &BTreeMap<u32, usize>,
 ) -> bool {
-    let Ok(stat) = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")) else {
+    let Ok(stat) =
+        scopekit_procfs::stat::read_stat_path(proc_root.join(pid.to_string()).join("stat"))
+    else {
         return !admitted_pid_counts.contains_key(&pid);
     };
-    let Some(end) = stat.rfind(')') else {
+    let Ok(fields) = scopekit_procfs::stat::parse_stat(stat.as_bytes()) else {
         return !admitted_pid_counts.contains_key(&pid);
     };
-    let mut fields = stat[end + 1..].split_whitespace();
-    if !fields
-        .next()
-        .is_some_and(scopekit_procfs::stat::stat_state_is_dead)
-    {
+    if !fields.state_is_dead() {
         return true;
     }
     // A zombie/dying state word alone does not prove the generation ended:
@@ -102,6 +102,5 @@ pub(crate) fn newcomer_arrival_possible(
     // its whole life. Dead only when the same line's field 20
     // (`num_threads`) reads 1 or less; a missing or malformed field
     // arrives (fail-closed: the exit record still judges the gap).
-    let threads = fields.nth(16).and_then(|field| field.parse::<u64>().ok());
-    !matches!(threads, Some(count) if count <= 1)
+    !matches!(fields.num_threads, Some(count) if count <= 1)
 }

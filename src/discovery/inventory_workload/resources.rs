@@ -61,12 +61,7 @@ pub fn count_owned_pidfds(pids: &BTreeSet<u32>) -> usize {
         let Ok(fdinfo) = std::fs::read_to_string(format!("/proc/self/fdinfo/{name}")) else {
             continue;
         };
-        let pid = fdinfo.lines().find_map(|line| {
-            line.strip_prefix("Pid:")
-                .and_then(|rest| rest.split_whitespace().next())
-                .and_then(|pid| pid.parse::<u32>().ok())
-        });
-        if pid.is_some_and(|pid| pids.contains(&pid)) {
+        if scopekit_procfs::fdinfo::fdinfo_pid(&fdinfo).is_ok_and(|pid| pids.contains(&pid)) {
             owned += 1;
         }
     }

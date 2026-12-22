@@ -196,7 +196,7 @@ impl<'a> ViewFilesystem<'a> {
             |directory: BorrowedFd<'_>, work: &mut CaptureWorkBudget| -> Result<(), String> {
                 let stat = task_at(directory, c"stat", work, cold.deadline)?;
                 let status = text_at(directory, c"status", STATUS_LIMIT, work, cold.deadline)?;
-                let tgid = tgid_from_status(&status);
+                let tgid = status_tgid(&status).ok();
                 if stat.birth != member.birth || !stat.live() || tgid != Some(self.pin.pid()) {
                     return Err(
                         "TID proc directory does not prove the retained live group member".into(),

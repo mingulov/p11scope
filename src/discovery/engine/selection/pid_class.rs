@@ -76,7 +76,7 @@ impl Engine {
             // the cached class would pin a stale verdict for the new
             // generation's lifetime.
             dir.push("stat");
-            match std::fs::read_to_string(&dir) {
+            match scopekit_procfs::stat::read_stat_path(&dir) {
                 Ok(text) => {
                     let flags = scopekit_procfs::stat::stat_flags_from_stat_text(&text);
                     let is_user =

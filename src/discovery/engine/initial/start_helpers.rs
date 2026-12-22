@@ -39,7 +39,7 @@ pub(crate) fn kernel_thread_exclusions(
     proc_root: &Path,
 ) -> BTreeSet<u32> {
     kernel_thread_exclusions_with(sweep, unavailable, &mut |pid| {
-        std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat"))
+        scopekit_procfs::stat::read_stat_path(proc_root.join(pid.to_string()).join("stat"))
     })
 }
 

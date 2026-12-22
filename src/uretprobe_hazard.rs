@@ -153,11 +153,9 @@ impl AssessmentContext {
                 .ok()
                 .and_then(|path| scopekit_procfs::ns::parse_user_ns_link(&path.to_string_lossy())),
             seccomp: status.as_deref().and_then(parse_seccomp_mode),
-            filters: status.as_deref().and_then(|status| {
-                status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Seccomp_filters:")?.trim().parse().ok())
-            }),
+            filters: status
+                .as_deref()
+                .and_then(scopekit_procfs::status::status_seccomp_filters),
         }
     }
 
@@ -444,18 +442,14 @@ pub(crate) fn decide(
 /// process is gone — never an invented `Disabled`, because "unknown" and
 /// "unconfined" lead to different decisions above.
 pub(crate) fn target_seccomp_mode(pid: u32) -> Option<SeccompMode> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let status = scopekit_procfs::status::read_status_path(format!("/proc/{pid}/status")).ok()?;
     parse_seccomp_mode(&status)
 }
 
 /// `Seccomp:` has been in `/proc/<pid>/status` since 3.5, but only when
 /// `CONFIG_SECCOMP` is set, so its absence is `None` rather than `Disabled`.
 fn parse_seccomp_mode(status: &str) -> Option<SeccompMode> {
-    let value = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Seccomp:"))?
-        .trim();
-    match value {
+    match scopekit_procfs::status::status_seccomp_value(status)? {
         "0" => Some(SeccompMode::Disabled),
         "1" => Some(SeccompMode::Strict),
         "2" => Some(SeccompMode::Filter),

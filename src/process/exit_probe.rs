@@ -4,7 +4,7 @@
 
 use super::*;
 use scopekit_heldfile::{TRANSIENT_PROBE_RETRIES, is_transient_probe_error};
-use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text, stat_state_is_dead};
+use scopekit_procfs::stat::{PF_EXITING, parse_stat};
 
 pub(crate) fn raise_nofile() -> io::Result<usize> {
     scopekit_hostenv::fd::raise_nofile()
@@ -14,7 +14,7 @@ pub(crate) fn raise_nofile() -> io::Result<usize> {
 /// thread-group leader. `None` when unreadable or malformed — callers
 /// fail closed.
 pub(super) fn tgid_of(pid: u32) -> Option<u32> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let status = scopekit_procfs::status::read_status_path(format!("/proc/{pid}/status")).ok()?;
     scopekit_procfs::status::status_tgid(&status).ok()
 }
 
@@ -227,19 +227,12 @@ pub(crate) fn leader_exiting_not_zombie(view: &ProcessView) -> bool {
     let Ok(stat) = read_proc_stat(view.pid()) else {
         return false;
     };
-    let Ok(birth) = start_time_from_stat(&stat) else {
+    let Ok(fields) = parse_stat(stat.as_bytes()) else {
         return false;
     };
-    if birth != retained {
-        return false;
-    };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    let mut fields = stat[end + 1..].split_whitespace();
-    let state = fields.next().unwrap_or("");
-    if stat_state_is_dead(state) {
-        return false;
-    }
-    stat_flags_from_stat_text(&stat).is_some_and(|flags| flags & leader_exit::PF_EXITING != 0)
+    fields.start_time == Some(retained)
+        && !fields.state_is_dead()
+        && fields
+            .flags_u32()
+            .is_some_and(|flags| flags & PF_EXITING != 0)
 }

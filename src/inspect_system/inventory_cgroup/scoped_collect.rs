@@ -171,7 +171,7 @@ pub(crate) fn collect_with(
             &sweep_unavailable,
             cap,
             &mut budget,
-            &mut |pid| std::fs::read_to_string(format!("/proc/{pid}/stat")),
+            &mut |pid| scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")),
             &mut || work.charge(1),
         );
     }

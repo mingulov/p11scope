@@ -176,11 +176,9 @@ pub fn fd_mount_id(file: &std::fs::File) -> Result<String, String> {
 
     let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
         .map_err(|error| format!("reading fd mount identity failed: {error}"))?;
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("mnt_id:\t"))
+    scopekit_procfs::fdinfo::fdinfo_mnt_id_text(&fdinfo)
         .map(str::to_string)
-        .ok_or_else(|| "fd mount identity is missing".to_string())
+        .map_err(|_| "fd mount identity is missing".to_string())
 }
 
 /// Resolves an opened fd's mount ID in the mount table of the process view

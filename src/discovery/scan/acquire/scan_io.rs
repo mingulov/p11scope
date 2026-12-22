@@ -75,7 +75,7 @@ pub(crate) trait ScanIo {
     /// (kernel-thread detection). The caller reads it under the view's
     /// generation pin; the default reads the live proc file.
     fn stat_text(&mut self, view: &ProcessView) -> std::io::Result<String> {
-        std::fs::read_to_string(format!("/proc/{}/stat", view.pid()))
+        scopekit_procfs::stat::read_stat_path(format!("/proc/{}/stat", view.pid()))
     }
     /// Target of `/proc/<pid>/exe` for empty-maps classification
     /// (zombie/exiting detection: `NotFound` means the executable is gone).

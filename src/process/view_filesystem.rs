@@ -7,17 +7,17 @@ use scopekit_heldfile::{
     NamespaceId, RootedOpenError, fallback_allowed, open_host_regular, pin_rooted_regular,
     reopen_pinned_regular,
 };
-use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text};
+use scopekit_procfs::stat::{PF_EXITING, parse_stat};
+use scopekit_procfs::status::status_tgid;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAX_MEMBERS: usize = 128;
-const STAT_LIMIT: usize = 4096;
-const STATUS_LIMIT: usize = 8192;
+const STAT_LIMIT: usize = scopekit_procfs::stat::STAT_LIMIT as usize;
+const STATUS_LIMIT: usize = scopekit_procfs::status::STATUS_LIMIT as usize;
 const PROOF_GRACE: Duration = Duration::from_secs(1);
-const PF_EXITING: u32 = 4;
 
 #[cfg(test)]
 thread_local! {
@@ -72,14 +72,9 @@ pub(crate) fn snapshot_leader_is_zombie(
     let file = std::fs::File::open(format!("/proc/{pid}/stat"))
         .map_err(|error| format!("maps snapshot leader metadata unavailable: {error}"))?;
     let stat = read_bounded(file, STAT_LIMIT, work, deadline)?;
-    let end = stat
-        .rfind(')')
-        .ok_or("maps snapshot leader stat is malformed")?;
-    let state = stat[end + 1..]
-        .split_whitespace()
-        .next()
-        .ok_or("maps snapshot leader state is unavailable")?;
-    Ok(state == "Z")
+    let fields =
+        parse_stat(stat.as_bytes()).map_err(|_| "maps snapshot leader stat is malformed")?;
+    Ok(fields.state == b"Z")
 }
 
 /// Advisory snapshots may hold fresh process custody, but return no view,
@@ -214,18 +209,13 @@ fn task_at(
 
 /// One task's birth, state and flags from its whole stat record.
 fn task_from_stat(stat: &str) -> Result<Task, String> {
-    let end = stat
-        .rfind(')')
-        .ok_or("cold process task stat is malformed")?;
+    let fields = parse_stat(stat.as_bytes()).map_err(|_| "cold process task stat is malformed")?;
     Ok(Task {
-        birth: start_time_from_stat(stat).map_err(|error| error.to_string())?,
-        state: stat[end + 1..]
-            .split_whitespace()
-            .next()
-            .and_then(|word| word.as_bytes().first())
-            .copied()
-            .ok_or("cold process task state is unavailable")?,
-        flags: stat_flags_from_stat_text(stat).ok_or("cold process task flags are unavailable")?,
+        birth: fields.start_time.ok_or("stat starttime")?,
+        state: fields.state_byte(),
+        flags: fields
+            .flags_u32()
+            .ok_or("cold process task flags are unavailable")?,
     })
 }
 
@@ -602,10 +592,7 @@ impl ColdFilesystem<'_> {
                 work,
                 deadline,
             )?;
-            let tgid = status
-                .lines()
-                .find_map(|line| line.strip_prefix("Tgid:"))
-                .and_then(|value| value.trim().parse::<u32>().ok());
+            let tgid = status_tgid(&status).ok();
             if tgid != Some(self.original.pin.pid()) {
                 return Err(
                     "cold process member no longer proves original group membership".into(),
@@ -637,13 +624,5 @@ impl ColdFilesystem<'_> {
 
 #[cfg(test)]
 mod tests;
-
-/// First-`Tgid` parse for retained-member proofs, shared with
-/// `scopekit_procfs`; acquisition stays with the callers. It sits after the
-/// test module so no cited line number in the caller inventories moves.
-#[allow(clippy::items_after_test_module)]
-fn tgid_from_status(status: &str) -> Option<u32> {
-    scopekit_procfs::status::status_tgid(status).ok()
-}
 
 mod view;

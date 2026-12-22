@@ -675,7 +675,7 @@
             .unwrap()
             .expect("the zombie leader's task directory opens");
         let read_held = || {
-            parse_exiting_task(&read_relative_io(held.as_fd(), c"stat", STAT_BYTES).unwrap())
+            parse_exiting_task(&read_relative_io(held.as_fd(), c"stat", STAT_LIMIT).unwrap())
                 .unwrap()
         };
         let old = read_held();

@@ -130,7 +130,9 @@ pub(super) fn filesystem_without_unique_inodes_metered(
     // mount and read its super-options. Any failure fails closed in the
     // callers, which refuse the join (or the cache entry) on `Err`.
     let mount_id = match metered_find_line(&format!("/proc/self/fdinfo/{fd}"), admit, |line| {
-        line.strip_prefix("mnt_id:\t").map(str::to_owned)
+        scopekit_procfs::fdinfo::fdinfo_mnt_id_text(line)
+            .ok()
+            .map(str::to_owned)
     })? {
         Ok(Some(mount_id)) => mount_id,
         Ok(None) => return Some(Err("fd mount identity is missing".to_string())),

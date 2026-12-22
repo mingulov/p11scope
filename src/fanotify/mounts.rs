@@ -476,10 +476,7 @@ pub(super) fn finish_mount_prefix(kept: Vec<u8>) -> MountTableRead {
 /// when the mount id cannot be read at all.
 pub(super) fn mount_identity_of_fd(fd: &OwnedFd, mounts: &[MountToMark]) -> Option<MountIdentity> {
     let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).ok()?;
-    let mount_id = text.lines().find_map(|line| {
-        line.strip_prefix("mnt_id:")
-            .and_then(|value| value.trim().parse().ok())
-    })?;
+    let mount_id = scopekit_procfs::fdinfo::fdinfo_mnt_id_first_trimmed(&text)?;
     if let Some(identity) = mounts
         .iter()
         .filter_map(|mount| mount.identity)

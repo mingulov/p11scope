@@ -35,27 +35,13 @@ pub(super) struct LeaderStat {
 }
 
 pub(super) fn read_leader_stat(pid: u32) -> std::io::Result<LeaderStat> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))?;
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "stat fields");
-    let end = stat.rfind(')').ok_or_else(invalid)?;
-    let mut fields = stat[end + 1..].split_whitespace();
-    let state = fields
-        .next()
-        .and_then(|state| state.chars().next())
-        .ok_or_else(invalid)?;
-    // After the state: ppid pgrp session tty_nr tpgid, then flags.
-    let flags = fields
-        .nth(5)
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(invalid)?;
-    let start_time = fields
-        .nth(12)
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(invalid)?;
+    let fields = scopekit_procfs::stat::parse_stat(stat.as_bytes()).map_err(|_| invalid())?;
     Ok(LeaderStat {
-        state,
-        flags,
-        start_time,
+        state: char::from(fields.state_byte()),
+        flags: fields.flags.ok_or_else(invalid)?,
+        start_time: fields.start_time.ok_or_else(invalid)?,
     })
 }
 
@@ -81,10 +67,12 @@ pub(super) fn poll_custody_with(
         Err(error) => CustodyPoll::Unproven(format!(
             "the PID target's leader thread state is unreadable: {error}"
         )),
-        Ok(stat) if stat.flags & PF_EXITING != 0 => CustodyPoll::Unproven(format!(
-            "the PID target's thread-group leader is exiting (flags {:#x}): its OneProcess entries are going away",
-            stat.flags
-        )),
+        Ok(stat) if stat.flags & u64::from(scopekit_procfs::stat::PF_EXITING) != 0 => {
+            CustodyPoll::Unproven(format!(
+                "the PID target's thread-group leader is exiting (flags {:#x}): its OneProcess entries are going away",
+                stat.flags
+            ))
+        }
         Ok(stat) if matches!(stat.state, 'Z' | 'X' | 'x') => CustodyPoll::Unproven(format!(
             "the PID target's thread-group leader exited (state {}) while other threads run: its OneProcess entries no longer fire",
             stat.state
@@ -113,9 +101,6 @@ pub(super) fn poll_into(
     let poll = poll();
     book.absorb_poll(poll, now_ns);
 }
-
-/// `PF_EXITING`: the task is already in `do_exit`.
-pub(super) const PF_EXITING: u64 = 0x4;
 
 pub(super) fn poll_custody(pin: Option<&PidPin>) -> CustodyPoll {
     let Some(pin) = pin else {

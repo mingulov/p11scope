@@ -4,19 +4,14 @@
 
 use super::*;
 use scopekit_procfs::stat::{
-    PF_KTHREAD, read_stat_bytes, start_time_from_stat, stat_flags_from_stat_text,
-    stat_pair_from_stat, stat_state_is_dead, stat_state_live_word,
+    PF_KTHREAD, parse_stat, read_stat_path, start_time_from_stat, stat_flags_from_stat_text,
+    stat_pair_from_stat, stat_state_live_word,
 };
 
-/// The whole `/proc/<pid>/stat` in (almost always) one `read`:
-/// `read_to_string` grows from 32 bytes, so it issues ~5 tiny reads per
-/// stat (~13 us vs ~10 us measured, exp-pass-profile). Same bytes on
-/// success — a stat bigger than the buffer falls back to `read_to_end` —
-/// and the same `InvalidData` on non-UTF-8 and `NotFound` for a reaped
-/// pid (exit detection in `gone_from`).
+/// The whole `/proc/<pid>/stat`: `NotFound` for a reaped pid (exit
+/// detection in `gone_from`).
 pub(super) fn read_proc_stat(pid: u32) -> io::Result<String> {
-    let file = std::fs::File::open(format!("/proc/{pid}/stat"))?;
-    read_stat_bytes(file)
+    read_stat_path(format!("/proc/{pid}/stat"))
 }
 
 /// True when `pid` names a zombie: the generation exited but its parent
@@ -30,13 +25,7 @@ pub(crate) fn process_is_zombie(pid: u32) -> bool {
     let Ok(stat) = read_proc_stat(pid) else {
         return false;
     };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    stat[end + 1..]
-        .split_whitespace()
-        .next()
-        .is_some_and(|state| state == "Z")
+    parse_stat(stat.as_bytes()).is_ok_and(|fields| fields.state == b"Z")
 }
 
 /// True when `pid` is a kernel thread (`PF_KTHREAD` in its stat
@@ -74,15 +63,13 @@ pub(crate) fn pid_generation_ended(pid: u32, start_time: u64) -> bool {
         Ok(stat) => stat,
         Err(error) => return error.kind() == io::ErrorKind::NotFound,
     };
-    match start_time_from_stat(&stat) {
-        Ok(birth) if birth != start_time => true,
-        Ok(_) => {
-            let zombie = stat
-                .rfind(')')
-                .is_some_and(|end| stat[end + 1..].split_whitespace().next() == Some("Z"));
-            zombie && leader_is_sole_task(pid)
-        }
-        Err(_) => false,
+    let Ok(fields) = parse_stat(stat.as_bytes()) else {
+        return false;
+    };
+    match fields.start_time {
+        Some(birth) if birth != start_time => true,
+        Some(_) => fields.state == b"Z" && leader_is_sole_task(pid),
+        None => false,
     }
 }
 
@@ -117,13 +104,7 @@ pub(crate) fn generation_dead(pid: u32) -> bool {
         Ok(stat) => stat,
         Err(error) => return error.kind() == io::ErrorKind::NotFound,
     };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    stat[end + 1..]
-        .split_whitespace()
-        .next()
-        .is_some_and(stat_state_is_dead)
+    parse_stat(stat.as_bytes()).is_ok_and(|fields| fields.state_is_dead())
 }
 
 /// Whether a member whose scan failed is gone for skip purposes. The pin's

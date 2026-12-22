@@ -586,41 +586,30 @@ fn read_link_relative(dir: BorrowedFd<'_>, name: &CStr) -> Option<String> {
     Some(String::from_utf8_lossy(&buf[..len as usize]).into_owned())
 }
 
-/// A stat body as (start-time ticks, state char), parsed like
-/// `process_start_time` (state first past the comm, start-time 19 after).
-fn parse_stat(text: &str) -> Option<(u64, char)> {
-    let end = text.rfind(')')?;
-    let mut fields = text[end + 1..].split_whitespace();
-    let state = fields.next()?.chars().next()?;
-    let birth = fields.nth(18)?.parse::<u64>().ok()?;
-    Some((birth, state))
+/// A stat record's (start-time ticks, state char).
+fn birth_and_state(text: &str) -> Option<(u64, char)> {
+    let fields = scopekit_procfs::stat::parse_stat(text.as_bytes()).ok()?;
+    Some((fields.start_time?, char::from(fields.state_byte())))
 }
 
 fn read_task_stat(tgid: u32, tid: u32) -> Result<(u64, char), String> {
-    let text = std::fs::read_to_string(member_stat_path(tgid, tid))
+    let text = scopekit_procfs::stat::read_stat_path(member_stat_path(tgid, tid))
         .map_err(|error| format!("reading member stat: {error}"))?;
-    parse_stat(&text).ok_or_else(|| "parsing member stat".to_string())
+    birth_and_state(&text).ok_or_else(|| "parsing member stat".to_string())
 }
 
 fn read_relative_stat(member_dir: BorrowedFd<'_>) -> Result<(u64, char), String> {
-    use std::io::Read as _;
-    let mut file = open_relative(member_dir, c"stat", false).map(std::fs::File::from)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)
+    let file = open_relative(member_dir, c"stat", false).map(std::fs::File::from)?;
+    let text = scopekit_procfs::stat::read_stat_bytes(file)
         .map_err(|error| format!("reading member stat: {error}"))?;
-    parse_stat(&text).ok_or_else(|| "parsing member stat".to_string())
+    birth_and_state(&text).ok_or_else(|| "parsing member stat".to_string())
 }
 
 fn read_relative_tgid(member_dir: BorrowedFd<'_>) -> Result<u32, String> {
-    use std::io::Read as _;
-    let mut file = open_relative(member_dir, c"status", false).map(std::fs::File::from)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)
+    let file = open_relative(member_dir, c"status", false).map(std::fs::File::from)?;
+    let text = scopekit_procfs::status::read_status_text(file)
         .map_err(|error| format!("reading member status: {error}"))?;
-    text.lines()
-        .find_map(|line| line.strip_prefix("Tgid:"))
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .ok_or_else(|| "parsing member status".to_string())
+    scopekit_procfs::status::status_tgid(&text).map_err(|_| "parsing member status".to_string())
 }
 
 #[cfg(test)]

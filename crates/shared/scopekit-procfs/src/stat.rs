@@ -63,6 +63,11 @@ pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
 }
 
+/// The stat record at `path`, read by [`read_stat_bytes`].
+pub fn read_stat_path(path: impl AsRef<std::path::Path>) -> io::Result<String> {
+    read_stat_bytes(std::fs::File::open(path)?)
+}
+
 /// True when a `/proc/<pid>/stat` state word proves the generation dead:
 /// zombie (`Z`) or dead (`X`, `x`).
 pub fn stat_state_is_dead(state: &str) -> bool {

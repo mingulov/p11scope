@@ -3,13 +3,10 @@
 //! Cold, bounded adjudication of a leader-exit hook under original custody.
 
 use super::*;
-use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text};
+use scopekit_procfs::stat::{PF_EXITING, STAT_LIMIT, parse_stat};
+use scopekit_procfs::status::{STATUS_LIMIT, status_tgid};
 use std::io::Read;
 use std::time::{Duration, Instant};
-
-pub(crate) const PF_EXITING: u32 = 0x0000_0004;
-const STAT_BYTES: u64 = 4096;
-const STATUS_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LeaderExitObservation {
@@ -192,19 +189,22 @@ fn read_relative(
     String::from_utf8(bytes).map_err(|_| ())
 }
 
+/// The task fields of one stat record, with its thread count.
+fn task_fields(stat: &str) -> Result<(TaskStat, Option<u32>), ()> {
+    let fields = parse_stat(stat.as_bytes()).map_err(|_| ())?;
+    let task = TaskStat {
+        birth: fields.start_time.ok_or(())?,
+        state: fields.state_byte(),
+        flags: fields.flags_u32().ok_or(())?,
+    };
+    let threads = fields
+        .num_threads
+        .and_then(|threads| u32::try_from(threads).ok());
+    Ok((task, threads))
+}
+
 fn stat_at(directory: BorrowedFd<'_>, path: &std::ffi::CStr) -> Result<TaskStat, ()> {
-    let text = read_relative(directory, path, STAT_BYTES)?;
-    let end = text.rfind(')').ok_or(())?;
-    Ok(TaskStat {
-        birth: start_time_from_stat(&text).map_err(|_| ())?,
-        state: text[end + 1..]
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.as_bytes().first())
-            .copied()
-            .ok_or(())?,
-        flags: stat_flags_from_stat_text(&text).ok_or(())?,
-    })
+    Ok(task_fields(&read_relative(directory, path, STAT_LIMIT)?)?.0)
 }
 
 struct OsExitIo<'a> {
@@ -252,13 +252,8 @@ impl ExitIo for OsExitIo<'_> {
         stat_at(member.as_fd(), c"stat")
     }
     fn member_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
-        let text = read_relative(member.as_fd(), c"status", STATUS_BYTES)?;
-        text.lines()
-            .find_map(|line| line.strip_prefix("Tgid:"))
-            .ok_or(())?
-            .trim()
-            .parse()
-            .map_err(|_| ())
+        let text = read_relative(member.as_fd(), c"status", STATUS_LIMIT)?;
+        status_tgid(&text).map_err(|_| ())
     }
 }
 
@@ -564,23 +559,8 @@ fn open_task_dir(directory: BorrowedFd<'_>, tid: u32) -> Result<Option<OwnedFd>,
 }
 
 fn parse_exiting_task(stat: &str) -> Result<ExitingTask, ()> {
-    let end = stat.rfind(')').ok_or(())?;
-    Ok(ExitingTask {
-        stat: TaskStat {
-            birth: start_time_from_stat(stat).map_err(|_| ())?,
-            state: stat[end + 1..]
-                .split_whitespace()
-                .next()
-                .and_then(|v| v.as_bytes().first())
-                .copied()
-                .ok_or(())?,
-            flags: stat_flags_from_stat_text(stat).ok_or(())?,
-        },
-        threads: stat[end + 1..]
-            .split_whitespace()
-            .nth(17)
-            .and_then(|v| v.parse().ok()),
-    })
+    let (stat, threads) = task_fields(stat)?;
+    Ok(ExitingTask { stat, threads })
 }
 
 impl FinalExitIo for OsExitIo<'_> {
@@ -593,7 +573,7 @@ impl FinalExitIo for OsExitIo<'_> {
     }
     fn leader(&mut self) -> Result<ExitingTask, ()> {
         let directory = self.directory.directory.as_fd();
-        let stat = read_relative_io(directory, c"stat", STAT_BYTES).map_err(|_| ())?;
+        let stat = read_relative_io(directory, c"stat", STAT_LIMIT).map_err(|_| ())?;
         parse_exiting_task(&stat)
     }
     fn tasks(&mut self) -> Result<Self::Tasks, ()> {
@@ -603,17 +583,12 @@ impl FinalExitIo for OsExitIo<'_> {
         open_task_dir(self.directory.directory.as_fd(), tid)
     }
     fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
-        let stat = read_relative_io(member.as_fd(), c"stat", STAT_BYTES).map_err(|_| ())?;
+        let stat = read_relative_io(member.as_fd(), c"stat", STAT_LIMIT).map_err(|_| ())?;
         parse_exiting_task(&stat)
     }
     fn task_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
-        let text = read_relative_io(member.as_fd(), c"status", STATUS_BYTES).map_err(|_| ())?;
-        text.lines()
-            .find_map(|line| line.strip_prefix("Tgid:"))
-            .ok_or(())?
-            .trim()
-            .parse()
-            .map_err(|_| ())
+        let text = read_relative_io(member.as_fd(), c"status", STATUS_LIMIT).map_err(|_| ())?;
+        status_tgid(&text).map_err(|_| ())
     }
 }
 

@@ -525,7 +525,7 @@ impl ProcessSource for OsProcessSource {
     }
 
     fn status_nspid(&self, pid: u32) -> Option<Vec<u32>> {
-        std::fs::read_to_string(format!("/proc/{pid}/status"))
+        scopekit_procfs::status::read_status_path(format!("/proc/{pid}/status"))
             .ok()
             .and_then(|status| scopekit_procfs::status::parse_nspid(&status))
     }

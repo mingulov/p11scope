@@ -11,11 +11,33 @@
 //! function serves them.
 
 use crate::error::ParseError;
+use std::io::{self, Read};
 
 /// The unanimous in-tree bound for one status read: 8192 bytes
 /// (`STATUS_LIMIT` in `view_filesystem.rs`, `STATUS_BYTES` in
 /// `leader_exit.rs`).
 pub const STATUS_LIMIT: u64 = 8192;
+
+/// The largest status text read: `Groups:` alone can reach ~720 KiB.
+pub const STATUS_TEXT_LIMIT: u64 = 1 << 20;
+
+/// One whole status text, at most [`STATUS_TEXT_LIMIT`] bytes.
+pub fn read_status_text<R: Read>(reader: R) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    reader.take(STATUS_TEXT_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > STATUS_TEXT_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "status exceeds its bound",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "status utf8"))
+}
+
+/// The status text at `path`, read by [`read_status_text`].
+pub fn read_status_path(path: impl AsRef<std::path::Path>) -> io::Result<String> {
+    read_status_text(std::fs::File::open(path)?)
+}
 
 /// The `Tgid:` field of a `/proc/<pid>/status` text: the first line with
 /// the prefix, trimmed and parsed as `u32`. Refuses when the line is

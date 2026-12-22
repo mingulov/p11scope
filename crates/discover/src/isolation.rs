@@ -871,11 +871,8 @@ fn read_fence_context() -> Result<FenceContext, String> {
     let euid = unsafe { libc::geteuid() };
     let status = std::fs::read_to_string("/proc/self/status")
         .map_err(|error| format!("isolated profile: cannot read /proc/self/status: {error}"))?;
-    let threads = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Threads:"))
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .ok_or_else(|| "isolated profile: cannot count process threads".to_string())?;
+    let threads = scopekit_procfs::status::status_threads(&status)
+        .map_err(|_| "isolated profile: cannot count process threads".to_string())?;
     Ok(FenceContext {
         no_new_privs,
         euid,

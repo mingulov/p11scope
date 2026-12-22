@@ -12,6 +12,7 @@
 use crate::attach::bpf_sys::{
     BPF_MAP_CREATE, BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_ARRAY_OF_MAPS, BPF_MAP_UPDATE_ELEM,
 };
+use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
 use std::fs::File;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -68,10 +69,10 @@ impl RunTree {
     /// Whether `/proc/<pid>/cgroup` places `pid` in the run cgroup or
     /// below it.
     pub(crate) fn contains(&self, pid: u32) -> Result<bool, String> {
-        let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        let text = read_cgroup_path(format!("/proc/{pid}/cgroup"))
             .map_err(|error| format!("reading the cgroup of {pid}: {error}"))?;
-        let relative = crate::scope::parse_cgroup_v2_relative(&text)
-            .ok_or_else(|| format!("no cgroup v2 line for {pid}"))?;
+        let relative =
+            cgroup_v2_relative(&text).ok_or_else(|| format!("no cgroup v2 line for {pid}"))?;
         Ok(self
             .cgroup_root
             .join(relative)

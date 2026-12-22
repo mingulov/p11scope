@@ -812,7 +812,7 @@
         let cmdline = read_cmdline_prefix(pid).expect("own cmdline is readable");
         assert!(cmdline.contains(&0));
         assert!(cmdline.len() <= CMDLINE_PREFIX_BYTES);
-        let cgroup = read_cgroup_text(pid).expect("own cgroup is readable");
+        let cgroup = read_cgroup_path(format!("/proc/{pid}/cgroup")).expect("own cgroup is readable");
         assert!(cgroup.contains("0::"));
     }
 

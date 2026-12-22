@@ -12,6 +12,7 @@ use p11scope_ebpf_common::{
     CFG_FLAGS, FLAG_CGROUP_FILTER, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER, FLAG_POLICY_INVENTORY,
     FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config, valid_inventory_config,
 };
+use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
@@ -121,9 +122,9 @@ impl RunCgroup {
     pub fn place(&self, pid: u32) -> Result<()> {
         std::fs::write(self.path.join("cgroup.procs"), format!("{pid}\n"))
             .with_context(|| format!("moving {pid} to run cgroup {}", self.path.display()))?;
-        let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        let text = read_cgroup_path(format!("/proc/{pid}/cgroup"))
             .with_context(|| format!("reading the cgroup of {pid}"))?;
-        let relative = parse_cgroup_v2_relative(&text)
+        let relative = cgroup_v2_relative(&text)
             .with_context(|| format!("no cgroup v2 entry for process {pid}: {text:?}"))?;
         let placed = self.cgroup_root.join(relative);
         anyhow::ensure!(
@@ -228,15 +229,6 @@ pub fn run_cgroup_name() -> Result<String> {
     Ok(format!("p11scope-run-{:016x}", u64::from_ne_bytes(word)))
 }
 
-/// The cgroup v2 path of a `/proc/<pid>/cgroup` text, relative to the v2
-/// mount: the `0::` line with its leading slash stripped (`0::/` is the
-/// mount itself, `Some("")`). `None` when no v2 line exists.
-pub fn parse_cgroup_v2_relative(text: &str) -> Option<&str> {
-    text.lines()
-        .find_map(|line| line.strip_prefix("0::"))
-        .map(|path| path.strip_prefix('/').unwrap_or(path))
-}
-
 /// The observer's own cgroup directory under `cgroup_root`
 /// (production: `/sys/fs/cgroup`), from a `/proc/self/cgroup` text:
 /// the v2 relative path joined to the root. The kernel never emits
@@ -247,7 +239,7 @@ pub fn observer_run_cgroup_base_from_text(
     cgroup_root: &Path,
     proc_self_cgroup_text: &str,
 ) -> Result<PathBuf> {
-    let relative = parse_cgroup_v2_relative(proc_self_cgroup_text)
+    let relative = cgroup_v2_relative(proc_self_cgroup_text)
         .with_context(|| "the observer has no cgroup v2 membership".to_string())?;
     if relative.split('/').any(|component| component == "..") {
         bail!("the observer cgroup path escapes its root");
@@ -258,8 +250,8 @@ pub fn observer_run_cgroup_base_from_text(
 /// The observer's own cgroup directory: [`observer_run_cgroup_base_from_text`]
 /// over the live `/proc/self/cgroup`.
 pub fn observer_run_cgroup_base(cgroup_root: &Path) -> Result<PathBuf> {
-    let text = std::fs::read_to_string("/proc/self/cgroup")
-        .context("reading the observer cgroup membership")?;
+    let text =
+        read_cgroup_path("/proc/self/cgroup").context("reading the observer cgroup membership")?;
     observer_run_cgroup_base_from_text(cgroup_root, &text)
 }
 

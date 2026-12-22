@@ -3,6 +3,7 @@
 //! split-from: src/doctor.rs
 
 use super::*;
+use scopekit_procfs::cgroup::{cgroup_v2_path, read_cgroup_path};
 use scopekit_procfs::maps_read::{MapsReadError, read_maps_file};
 
 pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
@@ -179,8 +180,8 @@ pub(super) fn proc_mem_check(pid: u32) -> Check {
 /// loudly here instead of surfacing a raw attach error later.
 pub(super) fn unified_hierarchy(controllers: &Path, self_cgroup: &Path) -> bool {
     let controllers_present = std::fs::metadata(controllers).is_ok_and(|meta| meta.is_file());
-    let self_unified = std::fs::read_to_string(self_cgroup)
-        .is_ok_and(|content| content.lines().any(|line| line.starts_with("0::/")));
+    let self_unified = read_cgroup_path(self_cgroup)
+        .is_ok_and(|text| cgroup_v2_path(&text).is_some_and(|path| path.starts_with('/')));
     controllers_present && self_unified
 }
 

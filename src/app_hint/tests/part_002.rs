@@ -493,7 +493,7 @@
             "a changed identity drops the hint"
         );
         let exe = read_exe_identity(pid).expect("own exe identity");
-        let cgroup = read_cgroup_text(pid);
+        let cgroup = read_cgroup_path(format!("/proc/{pid}/cgroup")).ok();
         assert_eq!(
             sample_for_pid(pid, Some(&exe), admitted, &pin),
             app_hint_for(exe.path.as_deref(), None, None, cgroup.as_deref()),

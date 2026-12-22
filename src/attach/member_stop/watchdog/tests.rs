@@ -104,7 +104,7 @@ fn the_entry_takes_only_its_hidden_argument() {
 /// sees nothing else of the test executable's cgroup.
 fn listed_tree(pids: &[u32]) -> (tempfile::TempDir, RunTree) {
     let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
-    let relative = crate::scope::parse_cgroup_v2_relative(&own)
+    let relative = scopekit_procfs::cgroup::cgroup_v2_relative(&own)
         .expect("a cgroup v2 line for the test process")
         .to_string();
     let root = tempfile::tempdir().unwrap();
@@ -325,7 +325,7 @@ fn stopped_state_reads_from_stat() {
 #[test]
 fn only_a_stopped_member_of_the_run_tree_resumes() {
     let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
-    let Some(relative) = crate::scope::parse_cgroup_v2_relative(&own) else {
+    let Some(relative) = scopekit_procfs::cgroup::cgroup_v2_relative(&own) else {
         panic!("no cgroup v2 line for the test process: {own:?}");
     };
     let root = Path::new("/sys/fs/cgroup");

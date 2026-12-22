@@ -263,11 +263,6 @@ pub(super) fn launcher_read_gap<Source: ProcessSource>(source: &Source, pid: u32
     }
 }
 
-/// Raw `/proc/<pid>/cgroup` text, or `None` when unreadable.
-pub(crate) fn read_cgroup_text(pid: u32) -> Option<String> {
-    std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()
-}
-
 /// Collapse runs of adjacent identical launcher wrappers (same exe and
 /// label, with at least one name present) for `-v`/JSON: each run keeps
 /// its nearest link with the count of additional folded ancestors (`0`
@@ -521,7 +516,7 @@ impl ProcessSource for OsProcessSource {
     }
 
     fn cgroup_text(&self, pid: u32) -> Option<String> {
-        read_cgroup_text(pid)
+        scopekit_procfs::cgroup::read_cgroup_path(format!("/proc/{pid}/cgroup")).ok()
     }
 
     fn status_nspid(&self, pid: u32) -> Option<Vec<u32>> {

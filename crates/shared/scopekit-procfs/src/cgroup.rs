@@ -26,6 +26,11 @@ pub fn read_cgroup_text<R: Read>(reader: R) -> std::io::Result<String> {
     Ok(text)
 }
 
+/// [`read_cgroup_text`] of the cgroup file at `path`.
+pub fn read_cgroup_path(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    read_cgroup_text(std::fs::File::open(path)?)
+}
+
 /// The cgroup v2 path of a cgroup file text: the first `0::` line's
 /// remainder, verbatim. `None` when no v2 line is present.
 pub fn cgroup_v2_path(cgroup: &str) -> Option<&str> {

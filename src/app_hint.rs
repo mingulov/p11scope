@@ -8,6 +8,8 @@
 //! only — never identity, admission, or join keys. See the allowlist-v3
 //! "App identity hints" rows and the Phase A design spec.
 
+use scopekit_procfs::cgroup::{cgroup_v2_path, read_cgroup_path};
+
 /// Where an app hint came from. Rendered in `-v`/JSON, never in concise text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AppHintSource {
@@ -571,7 +573,7 @@ fn is_user_manager_service(component: &str) -> bool {
 /// name for services, the opaque leaf for `app-*.scope`. Generic
 /// sessions, slices, and container shapes yield nothing.
 fn cgroup_hint(cgroup: &str) -> Option<AppHint> {
-    let line = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let line = cgroup_v2_path(cgroup)?;
     if line
         .split('/')
         .any(|component| cgroup_container_shaped(component.trim_end()))
@@ -757,16 +759,6 @@ pub(crate) fn read_cmdline_prefix(pid: u32) -> Option<Vec<u8>> {
     stable_cmdline_sample(read_cmdline_once(pid), read_cmdline_once(pid))
 }
 
-/// `/proc/<pid>/cgroup` text, defensively bounded (the file is a few
-/// lines; anything larger is not parsed).
-pub(crate) fn read_cgroup_text(pid: u32) -> Option<String> {
-    use std::io::Read as _;
-    let file = std::fs::File::open(format!("/proc/{pid}/cgroup")).ok()?;
-    let mut text = String::new();
-    file.take(65536).read_to_string(&mut text).ok()?;
-    Some(text)
-}
-
 /// Whether the sampled process generation is intact: the start time
 /// read before the comm/cmdline/cgroup reads must equal the one read
 /// after. Both must be present — an unreadable generation is dropped,
@@ -859,7 +851,10 @@ fn sample_for_pid_with_proc_hook(
         _ => None,
     };
     let (cmdline, cgroup) = match interpreter {
-        Some(_) => (read_cmdline_prefix(proc_pid), read_cgroup_text(proc_pid)),
+        Some(_) => (
+            read_cmdline_prefix(proc_pid),
+            read_cgroup_path(format!("/proc/{proc_pid}/cgroup")).ok(),
+        ),
         None => (None, None),
     };
     let hint = app_hint_for(

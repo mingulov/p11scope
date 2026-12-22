@@ -761,22 +761,6 @@ fn run_cgroup_place_reports_a_failed_landing() {
 }
 
 #[test]
-fn run_cgroup_placement_parser_reads_the_v2_line() {
-    for (text, expected) in [
-        (
-            "12:memory:/user.slice\n0::/user.slice/user-1000.slice\n",
-            Some("user.slice/user-1000.slice"),
-        ),
-        ("0::/\n", Some("")),
-        ("0::/p11scope-run-abc\n", Some("p11scope-run-abc")),
-        ("12:memory:/user.slice\n", None),
-        ("", None),
-    ] {
-        assert_eq!(parse_cgroup_v2_relative(text), expected, "{text:?}");
-    }
-}
-
-#[test]
 fn observer_run_cgroup_base_stays_under_the_observer_cgroup() {
     // The run cgroup must be created under the observer's own cgroup;
     // that is the root only when the observer itself runs in the root

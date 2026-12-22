@@ -104,11 +104,6 @@ impl ExecStash {
         self.exec_pruned.contains_key(cookie)
     }
 
-    /// Learned executable identities by path.
-    pub(crate) fn probe_cache_mut(&mut self) -> &mut HashMap<String, Option<(u64, u64)>> {
-        &mut self.exe_probe_cache
-    }
-
     /// Let go of the records whose process is gone past the grace, and
     /// name them.
     pub(crate) fn take_departed(
@@ -236,6 +231,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         )
     }
 
+    /// The executable identities of every tracked caller, probing each
+    /// path once per capture through the stash's cache.
+    pub(super) fn learned_exe_candidates(&mut self) -> LearnedExeMaps {
+        Self::scan_exe_candidates_cached(
+            &self.adapter,
+            &mut self.exec_stash.exe_probe_cache,
+            |_| true,
+            crate::discovery::unbound_exe::real_maps_identity,
+        )
+    }
+
     /// Stash every ticketed EXEC's exe identity, keyed by the exact
     /// typed domain/ticket pair (never a bare PID). A re-exec keeps
     /// its ticket, so the latest EXEC wins; new keys past the cap
@@ -277,12 +283,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !self.registry.unbound_backfill_admits(cookie) {
             return;
         }
-        let (learned, all_learned) = Self::scan_exe_candidates_cached(
-            &self.adapter,
-            &mut self.exec_stash.exe_probe_cache,
-            |_| true,
-            crate::discovery::unbound_exe::real_maps_identity,
-        );
+        let (learned, all_learned) = self.learned_exe_candidates();
         let exe = self.resolve_unbound_exe(exec, &learned, &all_learned);
         self.registry
             .attach_unbound_exe(cookie, exec.hook_ts_ns, exe);

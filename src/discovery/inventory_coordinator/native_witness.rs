@@ -634,14 +634,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // A re-exec keeps the ticket: an exec after the first
                     // call names a program that did not make it.
                     Some(stashed) if stashed.hook_ts_ns <= row.recorded_at_ns => {
-                        let (learned, all_learned) = learned.get_or_insert_with(|| {
-                            Self::scan_exe_candidates_cached(
-                                &self.adapter,
-                                self.exec_stash.probe_cache_mut(),
-                                |_| true,
-                                crate::discovery::unbound_exe::real_maps_identity,
-                            )
-                        });
+                        let (learned, all_learned) =
+                            learned.get_or_insert_with(|| self.learned_exe_candidates());
                         self.resolve_unbound_exe(stashed, learned, all_learned)
                     }
                     _ if self.exec_stash.exec_was_pruned(&cookie)

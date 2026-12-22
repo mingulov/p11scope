@@ -4,8 +4,11 @@
 
 use super::*;
 
+mod candidate_reuse;
 mod inventory_refresh;
 mod requests;
+mod tick_arming;
+mod tick_stages;
 
 /// Consecutive drops that keep serviced requests queued for retry
 /// before a further drop completes them: two retries cover transient
@@ -130,5 +133,93 @@ pub(super) fn inventory_retirement_cause(
         Some((RetirementCause::ExecRefresh, false))
     } else {
         None
+    }
+}
+
+impl Engine {
+    /// One inventory tick. Every process view the tick opens waits in
+    /// `new_views` until an accepted candidate moves it into `self.views`,
+    /// and the tick has many earlier ways out: preflight refusals, stale
+    /// generations, queued retirements, a refused apply, and every `?`.
+    /// Whatever is still waiting when the tick returns was never admitted;
+    /// it is settled here, once, whichever exit was taken (U-11).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::discovery::engine) fn refresh_inventory(
+        &mut self,
+        session: &mut dyn EngineSession,
+        additions_allowed: &mut bool,
+        records: &mut Vec<QueuedDiscoveryRecord>,
+        pending_views: &mut PendingViewRetirements,
+        collect: &mut DiscoveryCollector<'_>,
+        closure: &mut PauseClosure,
+        tick_now: &mut TickClock<'_>,
+    ) -> Result<bool> {
+        if self.module_only_active() {
+            // Module-only runs no scope walk and admits no newcomers by
+            // enumeration; discovery records are drained and dropped by
+            // the batch gate, and this tick is their second line.
+            return Ok(false);
+        }
+        #[cfg(feature = "h6-reexec-diagnostic")]
+        let diagnostic_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
+            d.begin(
+                DiagnosticPhase::Refresh,
+                [
+                    Some(self.refresh_queue.len() as u64),
+                    Some(self.exec_rearm_views.len() as u64),
+                    None,
+                    None,
+                ],
+            )
+        });
+        let mut new_views = Vec::new();
+        self.newcomer.begin_pass();
+        // One shared teardown-deferral budget for this tick: at most 1 s of
+        // teardown waiting in total across every scan the tick runs.
+        self.begin_teardown_pass();
+        // Fix7: the handle baseline for the end-of-tick
+        // release observation — only while a handles-deferred retry
+        // pends, so idle ticks pay one `is_empty` for the whole round.
+        let handle_baseline = if !self.handles.has_deferred() {
+            None
+        } else {
+            self.handles.table_mut().prune(usize::MAX);
+            Some((self.handles.table().len(), self.views.len()))
+        };
+        self.tick.begin();
+        let mut export_incomplete = BTreeSet::new();
+        let mut tail_settled = false;
+        let result = self.refresh_inventory_inner(
+            session,
+            additions_allowed,
+            records,
+            pending_views,
+            collect,
+            closure,
+            &mut new_views,
+            tick_now,
+            &mut export_incomplete,
+            &mut tail_settled,
+        );
+        // The sole stride export retry, once per exit the tail did not settle.
+        if !tail_settled {
+            self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+        }
+        self.tick.end();
+        self.release_unadmitted_views(new_views);
+        // Fix7: a release observed while a retry pends owes
+        // the next round immediately — after the unadmitted drops, so
+        // their freed pins count as the release they are.
+        if let Some((held_before, views_before)) = handle_baseline {
+            self.note_tick_handle_release(held_before, views_before);
+        }
+        #[cfg(feature = "h6-reexec-diagnostic")]
+        if let Some(span) = diagnostic_span {
+            span.finish_result(&result);
+        }
+        // The learned-staging latch clears only where a candidate was
+        // accepted (`apply_candidate`), never on an early `Ok` (pending
+        // global retirement, idle or dropped tick).
+        result
     }
 }

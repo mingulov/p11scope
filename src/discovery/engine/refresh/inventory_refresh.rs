@@ -2,95 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine/refresh.rs
 
+use super::candidate_reuse::CandidateInputState;
+use super::tick_stages::TickRetirements;
 use super::*;
 
 impl Engine {
-    /// One inventory tick. Every process view the tick opens waits in
-    /// `new_views` until an accepted candidate moves it into `self.views`,
-    /// and the tick has many earlier ways out: preflight refusals, stale
-    /// generations, queued retirements, a refused apply, and every `?`.
-    /// Whatever is still waiting when the tick returns was never admitted;
-    /// it is settled here, once, whichever exit was taken (U-11).
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::discovery::engine) fn refresh_inventory(
-        &mut self,
-        session: &mut dyn EngineSession,
-        additions_allowed: &mut bool,
-        records: &mut Vec<QueuedDiscoveryRecord>,
-        pending_views: &mut PendingViewRetirements,
-        collect: &mut DiscoveryCollector<'_>,
-        closure: &mut PauseClosure,
-        tick_now: &mut TickClock<'_>,
-    ) -> Result<bool> {
-        if self.module_only_active() {
-            // Module-only runs no scope walk and admits no newcomers by
-            // enumeration; discovery records are drained and dropped by
-            // the batch gate, and this tick is their second line.
-            return Ok(false);
-        }
-        #[cfg(feature = "h6-reexec-diagnostic")]
-        let diagnostic_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
-            d.begin(
-                DiagnosticPhase::Refresh,
-                [
-                    Some(self.refresh_queue.len() as u64),
-                    Some(self.exec_rearm_views.len() as u64),
-                    None,
-                    None,
-                ],
-            )
-        });
-        let mut new_views = Vec::new();
-        self.newcomer.begin_pass();
-        // One shared teardown-deferral budget for this tick: at most 1 s of
-        // teardown waiting in total across every scan the tick runs.
-        self.begin_teardown_pass();
-        // Fix7: the handle baseline for the end-of-tick
-        // release observation — only while a handles-deferred retry
-        // pends, so idle ticks pay one `is_empty` for the whole round.
-        let handle_baseline = if !self.handles.has_deferred() {
-            None
-        } else {
-            self.handles.table_mut().prune(usize::MAX);
-            Some((self.handles.table().len(), self.views.len()))
-        };
-        self.tick.begin();
-        let mut export_incomplete = BTreeSet::new();
-        let mut tail_settled = false;
-        let result = self.refresh_inventory_inner(
-            session,
-            additions_allowed,
-            records,
-            pending_views,
-            collect,
-            closure,
-            &mut new_views,
-            tick_now,
-            &mut export_incomplete,
-            &mut tail_settled,
-        );
-        // The sole stride export retry, once per exit the tail did not settle.
-        if !tail_settled {
-            self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
-        }
-        self.tick.end();
-        self.release_unadmitted_views(new_views);
-        // Fix7: a release observed while a retry pends owes
-        // the next round immediately — after the unadmitted drops, so
-        // their freed pins count as the release they are.
-        if let Some((held_before, views_before)) = handle_baseline {
-            self.note_tick_handle_release(held_before, views_before);
-        }
-        #[cfg(feature = "h6-reexec-diagnostic")]
-        if let Some(span) = diagnostic_span {
-            span.finish_result(&result);
-        }
-        // The learned-staging latch clears only where a candidate was
-        // accepted (`apply_candidate`), never on an early `Ok` (pending
-        // global retirement, idle or dropped tick).
-        result
-    }
-
     /// The tick itself. `refresh_inventory` owns `new_views` across its exits.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn refresh_inventory_inner(
@@ -149,96 +65,15 @@ impl Engine {
                 )?;
             }
         }
-        if matches!(self.scope, Scope::Pid(_)) {
-            let mut stale: BTreeSet<_> = self
-                .views
-                .iter()
-                .filter(|view| !view.still_the_same())
-                .map(ProcessView::id)
-                .collect();
-            // `still_the_same()` is false for a generation that was lost and
-            // for one that merely ended. An already-recorded `ExpectedRemoval`
-            // intent settles it, but the `LEADER_EXIT` record that records one
-            // is still in the ring while the retained pin is already readable —
-            // so ask the pin too, the same stronger authority `queue_retirement`
-            // uses. Loss stays loss whenever exit cannot be proven.
-            let expected: Vec<_> = stale
-                .iter()
-                .copied()
-                .filter(|view| {
-                    self.retire.intent(*view) == Some(RetirementCause::ExpectedRemoval)
-                        || self.original_exited(*view)
-                })
-                .collect();
-            for view in expected {
-                stale.remove(&view);
-                self.queue_retirement(view, RetirementCause::ExpectedRemoval, pending_views);
-            }
-            if !pending_views.is_empty() {
-                let _ = self.process_discovery_records(
-                    session,
-                    records,
-                    pending_views,
-                    additions_allowed,
-                    collect,
-                    closure,
-                )?;
-            }
-            // A settled expected removal whose follow-up bookkeeping
-            // (ended-pid proof, loader ids, parked records) is still
-            // draining: the arm proves the named exit, so the empty view
-            // set is the expected end, not a vanished generation. Record
-            // processing already ran this batch and runs every batch, so
-            // drainage — and the latch — proceed; refresh itself has no
-            // views to refresh. Without this, the first pass after the
-            // settling batch bails "no longer retained", and a
-            // short-lived `run` child exits 1 after writing its report.
-            if self.views.is_empty() && self.expected_exit.latched_or_waiting() {
-                return Ok(stride_changed);
-            }
-            if !stale.is_empty() {
-                self.queue_stale_views(&stale, pending_views);
-                // Queueing declines contradicted/unprovable reports
-                // (deferred with a partial mark, never lost); only an
-                // actually recorded loss fails the named capture. An exit
-                // that won the race after the initial check above queues
-                // an accepted expected removal here, and an empty-ring
-                // batch never reaches the record tail below — so settle
-                // whatever queueing accepted before returning, or a
-                // terminal drain finishes with the retirement queued.
-                let loss_recorded = stale
-                    .iter()
-                    .any(|view| self.retire.intent(*view) == Some(RetirementCause::GenerationLost));
-                if !pending_views.is_empty() {
-                    let _ = self.process_discovery_records(
-                        session,
-                        records,
-                        pending_views,
-                        additions_allowed,
-                        collect,
-                        closure,
-                    )?;
-                }
-                if loss_recorded {
-                    bail!("the named process generation changed during capture");
-                }
-                if self.views.is_empty() {
-                    // Settling an accepted removal retired the last view:
-                    // when the exit finalized this is the ordinary end of
-                    // the capture, otherwise the next pass re-checks (a
-                    // parked record may still finalize it). Either way this
-                    // pass made its progress; the "no longer retained" bail
-                    // below stays reserved for views that vanished without
-                    // any retirement settling here.
-                    return Ok(stride_changed);
-                }
-            }
-            if self.views.is_empty() {
-                bail!("the named process generation is no longer retained");
-            }
-            if self.refresh_queue.is_empty() {
-                return Ok(stride_changed);
-            }
+        if !self.settle_named_generation(
+            session,
+            additions_allowed,
+            records,
+            pending_views,
+            collect,
+            closure,
+        )? {
+            return Ok(stride_changed);
         }
         let enumerate_start = crate::attach::monotonic_ns();
         let (pids, mut skipped) = scope_pids(&self.scope);
@@ -282,47 +117,7 @@ impl Engine {
         // map never outgrows the live scope.
         self.handles.prune_deferred(&live);
         self.note_scope_walk(&live, enumerate_start, enumerate_end);
-        // Ordinary ticks never sweep maps: over the cap the scheduler serves
-        // queued event-driven work plus a fairness-rotation window, and only
-        // the slower reconciliation pass re-reads one bounded slice (Task
-        // 3.1b). Under the cap selection is the identity, so no sweep runs
-        // there; over the cap membership is not authoritative, so narrowing
-        // `desired` only narrows which new pids get deep-scanned. A zero cap
-        // short-circuits to empty: selection could only ever take nothing,
-        // so the sweep reads are skipped outright.
-        let (desired, reconcile_evicted): (BTreeSet<_>, bool) =
-            if let Some(selected) = self.pressure.selected() {
-                // Selected transaction: serve only the selected pid. No polling
-                // round, no over-cap reconcile turn, no sweep: the pass neither
-                // reads maps beyond this enumeration nor advances any scheduler
-                // cursor of its own (H1 accounting is checkpointed around it).
-                // At view capacity the selected pid still makes its own room —
-                // one guarded exploratory eviction, else a probationary probe —
-                // both scoped to the selection inside newcomer admission. The
-                // selection must survive the user-process filter: a listed
-                // kernel thread stays unserved, like a selection never listed.
-                if desired_pids.contains(&selected.pid) {
-                    (BTreeSet::from([selected.pid]), false)
-                } else {
-                    (BTreeSet::new(), false)
-                }
-            } else if max_scan_pids == 0 {
-                (BTreeSet::new(), false)
-            } else if desired_pids.len() > max_scan_pids {
-                self.select_over_cap_desired(&desired_pids)
-            } else {
-                // Under-cap polling round, every fourth under-cap tick: retained
-                // exploratory views carry no loader context, so without this a
-                // process that gains a provider while the capture sits under the
-                // cap would never re-scan. Queued here so the requests flow into
-                // `refreshed` below and are served same-tick. The zero cap
-                // short-circuits above and never polls. `scope_pids` guarantees
-                // pid order for the poll cursor, and the filter preserves it.
-                if self.scheduler.begin_under_cap_tick() {
-                    self.queue_polling_rescans(&desired_pids);
-                }
-                (desired_pids.iter().copied().collect(), false)
-            };
+        let (desired, reconcile_evicted) = self.desired_tick_pids(&desired_pids, max_scan_pids);
         // The absence proof's selection arm: any enumerated member left
         // outside the desired set is unscanned with no arrival mark and no
         // queued work (cooling members are the isolated shape — admitted
@@ -473,22 +268,7 @@ impl Engine {
             && !self.carried_rows_would_drop()
             && export_incomplete.is_empty()
         {
-            self.complete_refresh_requests(&serviced_requests, &failed_refresh_pids);
-            // A tick that completed without dropping breaks the
-            // consecutive-drop chain.
-            self.newcomer.note_pass_kept();
-            crate::attach::reexec_diagnostic::observe!(session, |diag| {
-                diag.note(
-                    DiagnosticPhase::SettleRequest,
-                    DiagnosticOutcome::Ok,
-                    [
-                        Some(serviced_requests.len() as u64),
-                        Some(failed_refresh_pids.len() as u64),
-                        Some(self.refresh_queue.len() as u64),
-                        Some(self.exec_rearm_views.len() as u64),
-                    ],
-                );
-            });
+            self.finish_tick_requests(session, &serviced_requests, &failed_refresh_pids);
             // No tick queued anything (a queued poll would have made a
             // retirement cause), so any pending poll is stale: forget it
             // with the requests rather than leaking it into a later tick.
@@ -523,90 +303,8 @@ impl Engine {
         // rotation waits; eviction-freed slots still reach pending waiters
         // first instead of refilling with never-touched long runners
         // ahead of them.
-        let max_new_views = self.scheduler.max_new_views_per_tick();
-        let scarce = self.views.len() >= self.turnover.scan_limit() || reconcile_evicted;
-        let (admitted, deferred, ledger) = if scarce {
-            let pending: BTreeSet<u32> = serviced_requests.keys().copied().collect();
-            // Scarce newcomer classification reads the refresh request's
-            // first-seen mark against the previous tick's start: a pid
-            // first requested after the previous admission window opened
-            // could not have been served then, so it is a newcomer now.
-            // Unmarked requests — or none newer than a known previous
-            // tick — stay backlog, exactly today's pending order.
-            let prev_tick = self.scheduler.prev_tick_start_ns();
-            let mut fresh = Vec::new();
-            let mut backlog_pids = Vec::new();
-            let mut rotation = Vec::new();
-            for pid in new_pids.iter().copied() {
-                if !pending.contains(&pid) {
-                    rotation.push(pid);
-                } else if self.refresh_queue.get(&pid).is_some_and(|request| {
-                    (request.deferred_fresh && !request.fresh_carry_spent)
-                        || request
-                            .first_seen_ns
-                            .is_some_and(|seen| prev_tick.is_some_and(|prev| seen > prev))
-                }) {
-                    fresh.push(pid);
-                } else {
-                    backlog_pids.push(pid);
-                }
-            }
-            let (admitted, deferred) = self.scheduler.scarce_window_pending_newcomers_first(
-                &fresh,
-                &backlog_pids,
-                &rotation,
-                max_new_views,
-                MAX_NEWCOMER_ADMISSIONS_PER_TICK,
-            );
-            // Kept-fresh priority is consumed by this classification:
-            // every fresh member's carry-over is spent now, so a pid
-            // still unattempted after its extra tick demotes to backlog
-            // instead of bloating the fresh class. Marking below and in
-            // the admission loop re-earns the flag only for requests
-            // whose carry-over was not already spent (genuinely new
-            // arrivals), never for this tick's carry-over spenders.
-            for pid in fresh.iter() {
-                if let Some(request) = self.refresh_queue.get_mut(pid)
-                    && request.deferred_fresh
-                {
-                    request.deferred_fresh = false;
-                    request.fresh_carry_spent = true;
-                }
-            }
-            // A fresh pid the window itself deferred was never attempted:
-            // it keeps fresh priority next tick instead of demoting by age.
-            let fresh_set: BTreeSet<u32> = fresh.iter().copied().collect();
-            for pid in deferred.iter().filter(|pid| fresh_set.contains(pid)) {
-                if let Some(request) = self.refresh_queue.get_mut(pid)
-                    && !request.fresh_carry_spent
-                {
-                    request.deferred_fresh = true;
-                }
-            }
-            let backlog: BTreeSet<u32> = backlog_pids.into_iter().collect();
-            let rotation_set: BTreeSet<u32> = rotation.into_iter().collect();
-            (
-                admitted,
-                deferred,
-                AdmissionLedger::Scarce {
-                    backlog,
-                    rotation: rotation_set,
-                },
-            )
-        } else {
-            let backlog: BTreeSet<u32> = new_pids
-                .iter()
-                .copied()
-                .filter(|pid| !newcomers.contains(pid))
-                .collect();
-            let (admitted, deferred) = self.scheduler.new_view_window_newcomers_first(
-                &new_pids,
-                &newcomers,
-                max_new_views,
-                MAX_NEWCOMER_ADMISSIONS_PER_TICK,
-            );
-            (admitted, deferred, AdmissionLedger::Free { backlog })
-        };
+        let (admitted, deferred, ledger) =
+            self.admission_window(&new_pids, &newcomers, &serviced_requests, reconcile_evicted);
         // Arrival marks in processing order (first diff wins; the admitted
         // window marks first so cap pressure lands on the deferred tail).
         let arrival_now = crate::attach::monotonic_ns();
@@ -789,34 +487,14 @@ impl Engine {
         self.retire
             .note_rejected(admission.newly_rejected_keys.iter().copied());
         if !admission.stale_views.is_empty() {
-            let retained_ids: BTreeSet<_> = self.views.iter().map(ProcessView::id).collect();
-            let retained_stale: BTreeSet<_> = admission
-                .stale_views
-                .intersection(&retained_ids)
-                .copied()
-                .collect();
-            let generation_lost =
-                self.inventory_preflight_lost_generation(&retained_stale, &admission.stale_views);
-            self.queue_stale_views(&retained_stale, pending_views);
-            for (view, _, _) in new_views.iter() {
-                if admission.stale_views.contains(&view.id()) {
-                    self.request_refresh(view.pid(), crate::attach::monotonic_ns());
-                    failed_refresh_pids.insert(view.pid());
-                }
-            }
-            if generation_lost {
-                self.mark_live_loss(
-                    "live inventory generation",
-                    "an exact retained or newly opened process generation changed during inventory preflight",
-                );
-            } else {
-                self.invalidate_causal_timing();
-            }
-            changed |= self.process_discovery_records(
+            changed |= self.settle_stale_admission(
+                &admission.stale_views,
+                new_views,
+                &mut failed_refresh_pids,
                 session,
+                additions_allowed,
                 records,
                 pending_views,
-                additions_allowed,
                 collect,
                 closure,
             )?;
@@ -838,37 +516,7 @@ impl Engine {
             return Ok(changed);
         }
 
-        // State fences for First-candidate reuse, captured after the
-        // First admission and its latch: the committed plan fence, the
-        // candidate-input facts state, and the counter rows the
-        // candidate tail cloned from. The candidate itself is held
-        // back for reuse only
-        // when it came from the direct build and the latch moved
-        // nothing; every early return above drops it unused, exactly as
-        // the trial candidate is dropped today.
-        let first_plan_fence = plan::PlanFence::snapshot(&self.plan).ok();
-        // The candidate tail reads the stable module-id registry and the
-        // scan-gap tombstones, and branches on staged facts — fence
-        // those exactly. The facts *revision* is a publication fence
-        // (every scan bumps it), not a candidate-input fence.
-        let first_facts_fence = (
-            self.capture_facts.next_module_id,
-            self.capture_facts.module_ids.len(),
-            self.capture_facts
-                .visible_history()
-                .scan_gap_tombstones
-                .len(),
-            self.capture_facts.staged.is_none(),
-        );
-        // The fence compares the skip rows themselves, not their
-        // count: an upsert can replace a row's reason (newest count)
-        // without changing the length, and a reused candidate built
-        // from the older text must not survive that.
-        let first_counter_fence = (
-            self.counters.object_skips.clone(),
-            self.counters.corroboration.len(),
-            self.counters.manifest_fallbacks.len(),
-        );
+        let first_state = CandidateInputState::of(self);
         let mut reusable_first =
             (reuse_enabled && first_direct && !first_latch_changed).then_some(candidate);
         for context_id in &admission.missing_contexts {
@@ -889,10 +537,6 @@ impl Engine {
             }
         }
 
-        let mut mutation_started = false;
-        let mut failed_retirements = BTreeSet::new();
-        let mut context_retirements = BTreeSet::new();
-        let mut no_terminal_selection_handoffs = TerminalSelectionHandoffs::new();
         let mut retirement_views: BTreeSet<_> = removed.union(&refreshed_ok).copied().collect();
         self.queue_inventory_retirements(&retirement_views, &stale, &departed, pending_views);
         // Accepted decisions govern the removal sets: a stale view with no
@@ -908,89 +552,24 @@ impl Engine {
         if !declined.is_empty() {
             removed.retain(|view| !declined.contains(view));
             retirement_views.retain(|view| !declined.contains(view));
-            // The declined pids were excluded from `known_pids` above, so a
-            // newcomer may already wait for one: cull it (its ID returns to
-            // the pool) instead of shadowing the retained view with a
-            // duplicate. The serviced request still completes below.
-            let declined_pids: BTreeSet<u32> = declined
-                .iter()
-                .filter_map(|view| {
-                    self.views
-                        .iter()
-                        .find(|candidate| candidate.id() == *view)
-                        .map(ProcessView::pid)
-                })
-                .collect();
-            let mut culled = Vec::new();
-            new_views.retain(|(view, _, _)| {
-                let shadowed = declined_pids.contains(&view.pid());
-                if shadowed {
-                    culled.push(view.id());
-                }
-                !shadowed
-            });
-            for id in culled {
-                self.release_view_id(id);
-            }
-            // The culled newcomers never existed: forget their pids, or
-            // the tick below would defer their records and fail their
-            // serviced requests as if real admissions had stalled.
-            new_view_pids.retain(|pid| !declined_pids.contains(pid));
+            self.cull_shadowed_newcomers(&declined, new_views, &mut new_view_pids);
         }
-        for view in &retirement_views {
-            // H5 pressure: a view the parked records name is never retired
-            // by the direct path either; its request is retained for retry
-            // after the parked prefix is dispatched.
-            if let Some(pid) = self
-                .views
-                .iter()
-                .find(|candidate| candidate.id() == *view)
-                .map(ProcessView::pid)
-                .filter(|pid| self.pressure_view_shielded(*pid))
-            {
-                failed_retirements.insert(*view);
-                failed_refresh_pids.insert(pid);
-                self.request_refresh(pid, crate::attach::monotonic_ns());
-                continue;
-            }
-            if !self.loader_registry.ids_for_view(*view).is_empty() {
-                mutation_started = true;
-                context_retirements.insert(*view);
-            }
-            #[cfg(feature = "h6-reexec-diagnostic")]
-            let retirement_span = session
-                .reexec_diagnostic()
-                .filter(|d| d.active())
-                .map(|d| d.begin(DiagnosticPhase::ContextRetire, [Some(1), None, None, None]));
-            let retirement_result = self.retire_loader_contexts(
-                *view,
-                &mut no_terminal_selection_handoffs,
-                session,
-                additions_allowed,
-                pending_views,
-                collect,
-                closure,
-            );
-            #[cfg(feature = "h6-reexec-diagnostic")]
-            if let Some(span) = retirement_span {
-                span.finish_result(&retirement_result);
-            }
-            let (retirement_changed, complete) = retirement_result?;
-            changed |= retirement_changed;
-            mutation_started |= retirement_changed;
-            if !complete {
-                failed_retirements.insert(*view);
-                if let Some(pid) = self
-                    .views
-                    .iter()
-                    .find(|candidate| candidate.id() == *view)
-                    .map(ProcessView::pid)
-                {
-                    failed_refresh_pids.insert(pid);
-                    self.request_refresh(pid, crate::attach::monotonic_ns());
-                }
-            }
-        }
+        let retirements = self.retire_tick_contexts(
+            &retirement_views,
+            &mut failed_refresh_pids,
+            session,
+            additions_allowed,
+            pending_views,
+            collect,
+            closure,
+        )?;
+        let TickRetirements {
+            failed: failed_retirements,
+            contexts: context_retirements,
+            started: mutation_started,
+            changed: retirement_changed,
+        } = retirements;
+        changed |= retirement_changed;
         removed.retain(|view| !failed_retirements.contains(view));
         refreshed_ok.retain(|view| !failed_retirements.contains(view));
         // Only a view that is actually leaving queues the conservative
@@ -1151,21 +730,7 @@ impl Engine {
                 .eq(first_new_view_ids.iter().copied())
             && (self.pinned.revision(), self.pinned.copy_version()) == first_pinned_fence
             && self.pinned.changed_flags_snapshot() == first_pinned_changed
-            && first_plan_fence.is_some_and(|fence| fence.check(&self.plan).is_ok())
-            && (
-                self.capture_facts.next_module_id,
-                self.capture_facts.module_ids.len(),
-                self.capture_facts
-                    .visible_history()
-                    .scan_gap_tombstones
-                    .len(),
-                self.capture_facts.staged.is_none(),
-            ) == first_facts_fence
-            && (
-                self.counters.object_skips.clone(),
-                self.counters.corroboration.len(),
-                self.counters.manifest_fallbacks.len(),
-            ) == first_counter_fence
+            && first_state.is_unchanged(self)
             && self.selection.claims().is_empty()
             && self.selection.tables().is_empty()
             && refreshed_scans_equal(&first_refreshed_scans, &refreshed_scans);
@@ -1264,64 +829,19 @@ impl Engine {
             .note_rejected(admission.newly_rejected_keys.iter().copied());
         let conservative_only = admission.requires_conservative_apply(mutation_started);
         if !admission.stale_views.is_empty() || !admission.missing_contexts.is_empty() {
-            let retained_ids: BTreeSet<_> = self.views.iter().map(ProcessView::id).collect();
-            let retained_stale: BTreeSet<_> = admission
-                .stale_views
-                .intersection(&retained_ids)
-                .copied()
-                .collect();
-            let generation_lost =
-                self.inventory_preflight_lost_generation(&retained_stale, &admission.stale_views);
-            let retained_lost = self.retained_generation_lost(&retained_stale);
-            for (view, _, _) in new_views.iter() {
-                if admission.stale_views.contains(&view.id()) {
-                    self.request_refresh(view.pid(), crate::attach::monotonic_ns());
-                    failed_refresh_pids.insert(view.pid());
-                }
-            }
-            if generation_lost {
-                self.mark_live_loss(
-                    "live inventory generation",
-                    "an exact retained or newly opened process generation changed during post-retirement preflight",
-                );
-            } else if !admission.stale_views.is_empty() {
-                self.invalidate_causal_timing();
-            }
-            let outcome = ApplyOutcome {
-                stale_views: retained_stale,
-                missing_contexts: admission.missing_contexts,
-                ..ApplyOutcome::default()
-            };
-            self.queue_apply_outcome(&outcome, pending_views);
-            changed |= self.process_discovery_records(
+            changed |= self.settle_lost_preflight(
+                admission,
+                new_views,
+                &removed,
+                &refreshed_ok,
+                conservative_only,
                 session,
+                additions_allowed,
                 records,
                 pending_views,
-                additions_allowed,
                 collect,
                 closure,
             )?;
-            if conservative_only {
-                *additions_allowed = false;
-            }
-            self.close_cgroup_admissions_at_removal(&removed);
-            self.settle_leader_exits_at_removal(removed.iter().copied());
-            let released: Vec<_> = self
-                .views
-                .iter()
-                .map(ProcessView::id)
-                .filter(|id| removed.contains(id))
-                .collect();
-            self.views.retain(|view| !removed.contains(&view.id()));
-            for id in released {
-                self.release_view_id(id);
-            }
-            for view in removed.iter().chain(&refreshed_ok) {
-                self.scan_inputs.remove(view);
-            }
-            if matches!(self.scope, Scope::Pid(_)) && retained_lost {
-                bail!("the named process generation changed during inventory preflight");
-            }
             return Ok(changed);
         }
         if !admission.targets_ok {
@@ -1420,28 +940,7 @@ impl Engine {
             }
         }
         if outcome.accepted() && !conservative_only {
-            let (admitted, unpublished): (Vec<_>, Vec<_>) = std::mem::take(new_views)
-                .into_iter()
-                .partition(|(view, _, _)| new_view_ids.contains(&view.id()));
-            *new_views = unpublished;
-            // First-observed-ready: the accepted newcomers join the retained
-            // set here, so their queue ages sample now, just before the
-            // tick's event drain.
-            let admission_now = crate::attach::monotonic_ns();
-            let admitted_any = !admitted.is_empty();
-            for (view, _, _) in admitted {
-                self.sample_newcomer_admission(view.pid(), admission_now);
-                self.views.push(view);
-            }
-            // Same-tick newcomers join `self.views` only here, after the
-            // apply committed their scans: promote parked retires they
-            // map (a short-lived mapper that exits before the next tick
-            // still discloses) and close what re-attached.
-            if admitted_any && self.promote_remapped_coverage_retires() {
-                self.close_revived_coverage_windows();
-            }
-            self.record_cgroup_view_admissions(new_view_ids.iter().copied());
-            self.coalesce_pre_admission_exits(records, &new_view_ids);
+            self.retain_admitted_newcomers(new_views, &new_view_ids, records);
         }
         self.queue_apply_outcome(&outcome, pending_views);
         closure.observe_apply(&outcome);
@@ -1458,26 +957,7 @@ impl Engine {
             return Ok(changed);
         }
         if matches!(self.scope, Scope::Pid(_)) && self.physical_gap.open {
-            let failed_views: BTreeSet<_> = self
-                .modules
-                .iter()
-                .filter_map(|module| {
-                    self.pinned
-                        .owned_timing_key(module.object)
-                        .filter(|key| outcome.static_failures.contains(key))
-                        .map(|_| module.scanned.view)
-                })
-                .collect();
-            let retry_pids: Vec<_> = self
-                .views
-                .iter()
-                .filter(|view| failed_views.contains(&view.id()) && view.still_the_same())
-                .map(ProcessView::pid)
-                .collect();
-            for pid in retry_pids {
-                failed_refresh_pids.insert(pid);
-                self.request_refresh(pid, crate::attach::monotonic_ns());
-            }
+            self.retry_failed_static_views(&outcome, &mut failed_refresh_pids);
         }
         if conservative_only || !*additions_allowed {
             failed_refresh_pids.extend(retirement_views.iter().filter_map(|view| {
@@ -1488,249 +968,21 @@ impl Engine {
             }));
             failed_refresh_pids.extend(new_view_pids);
         }
-        self.close_cgroup_admissions_at_removal(&removed);
-        self.settle_leader_exits_at_removal(removed.iter().copied());
-        let released: Vec<_> = self
-            .views
-            .iter()
-            .map(ProcessView::id)
-            .filter(|id| removed.contains(id))
-            .collect();
-        self.views.retain(|view| !removed.contains(&view.id()));
-        for id in released {
-            self.release_view_id(id);
-        }
-        for view in removed.iter().chain(&refreshed_ok) {
-            self.scan_inputs.remove(view);
-        }
-        #[cfg(feature = "h6-reexec-diagnostic")]
-        let setup_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
-            d.begin(
-                DiagnosticPhase::Setup,
-                [
-                    Some(refreshed_ok.len() as u64),
-                    Some(new_view_ids.len() as u64),
-                    None,
-                    None,
-                ],
-            )
-        });
-        // Priority lane (scan-1k guard): this tick's arming order serves
-        // late arrivals before the refreshed backlog, so a view admitted
-        // for a brand-new provider file does not wait behind the initial
-        // backlog. Membership is the unchanged refreshed-or-new set; the
-        // snapshot also feeds the export loop below (ids, stable across
-        // retirements during arming).
-        let tick_view_ids: Vec<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
-        let mut tick_arm_order =
-            order_tick_arms_newcomers_first(&tick_view_ids, &refreshed_ok, &new_view_ids);
-        // Owned runs arm the direct child first: its re-arm after exec
-        // must not starve behind provider-free descendants' arming
-        // lift. When the child is scheduled this tick it moves to the
-        // front, and provider-free descendants defer — requested, so
-        // the next tick rescans and arms them, exactly like an H-1
-        // deferral but without booking frame exhaustion. Descendants
-        // spared last tick still arm, so a repeatedly-rescheduled
-        // child cannot starve them.
-        let child_priority = self.owned_child_arm_priority(&tick_view_ids, &mut tick_arm_order);
-        let mut child_priority_deferred = BTreeSet::new();
-        #[cfg(test)]
-        let skip_arm = self.tick.skip_tick_arm_for_test;
-        #[cfg(not(test))]
-        let skip_arm = false;
-        let arms_ran = *additions_allowed && !skip_arm;
-        let arm_result = if arms_ran {
-            arm_refreshed_views_with(&tick_arm_order, |position| {
-                // H-1: a spent live frame arms no more views; each one left
-                // records a resume intent, so the next pass arms it
-                // without forcing a rescan (validated at serve time).
-                if self.frame_work_exhausted() {
-                    self.note_frame_deferral();
-                    self.record_resume_arm(tick_view_ids[position]);
-                    return Ok(false);
-                }
-                if let Some(child) = child_priority
-                    && tick_view_ids[position] != child
-                    && !self.tick.was_spared(tick_view_ids[position])
-                    && !self.view_owns_provider(tick_view_ids[position])
-                {
-                    child_priority_deferred.insert(tick_view_ids[position]);
-                    let pid = self.views[position].pid();
-                    failed_refresh_pids.insert(pid);
-                    self.request_refresh(pid, crate::attach::monotonic_ns());
-                    return Ok(false);
-                }
-                // Presented to the arm phase, whatever the outcome,
-                // including nested startup-service ticks: the final
-                // startup attach must treat this view as attempted.
-                // Post-startup ticks also record; the set is only read
-                // by initial export attach, and release prunes it.
-                if let Some(view_id) = tick_view_ids.get(position).copied() {
-                    self.getter.note_arm_presented(view_id);
-                }
-                self.arm_loader_or_partial(position, session, additions_allowed, pending_views)
-            })
-        } else {
-            Ok(false)
-        };
-        // A tick that closed additions skipped every loader arm — that is
-        // the typed never-attempted set for this pass — but the export
-        // loop below still runs: without the typed mark its attach would
-        // file a permanent no-context gap for an arm that never ran, a
-        // stale PARTIAL skip beside exact counts (the re-arm lands on the
-        // next open tick and attaches). Stamp the deferred re-arm each
-        // skipped arm owes, so the attach retries on the existing typed
-        // path; the U-07 sweep below re-requests these views and the next
-        // arm attempt consumes the mark. Stride-exhausted candidates defer
-        // past the export loop with their refresh already queued.
-        let skipped: Vec<(ProcessViewId, u32, bool)> = if arms_ran {
-            Vec::new()
-        } else {
-            tick_arm_order
-                .iter()
-                .filter_map(|position| {
-                    self.views
-                        .get(*position)
-                        .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
-                })
-                .collect()
-        };
-        #[cfg(test)]
-        let stamp_stride = self.getter.stamp_stride_for_test.unwrap_or(GRAPH_STRIDE);
-        #[cfg(not(test))]
-        let stamp_stride = GRAPH_STRIDE;
-        let stamp_deferred = self.stamp_skipped_arm_marks(&skipped, stamp_stride);
-        self.tick.note_spared(child_priority_deferred);
-        let fatal = match arm_result {
-            Ok(arm_changed) => {
-                changed |= arm_changed;
-                // The same priority lane for the export attach: newcomers
-                // first, by id (a view retired during arming simply has no
-                // modules left to attach).
-                let export_order: Vec<ProcessViewId> = tick_arm_order
-                    .iter()
-                    .map(|position| tick_view_ids[*position])
-                    .collect();
-                // Released getter owners detach every tick, not only when a
-                // refreshed view runs a getter pass.
-                if !self.detach_orphaned_getter_contexts(session, additions_allowed) {
-                    closure.fail();
-                }
-                for view in export_order {
-                    // H-1: export attach left for the next frame is requested
-                    // the way skipped export work already is.
-                    if self.frame_work_exhausted() {
-                        self.note_frame_deferral();
-                        export_incomplete.insert(view);
-                        continue;
-                    }
-                    // Stride deferral mirrors H-1: the stamp pass spent its
-                    // per-pass budget before this never-armed view, whose
-                    // refresh is already queued; skipping its attach leaves
-                    // no gap for an arm that never ran, and the next pass
-                    // re-evaluates it.
-                    if stamp_deferred.contains(&view) {
-                        export_incomplete.insert(view);
-                        continue;
-                    }
-                    let outcome = self.attach_refreshed_exports(view, session, additions_allowed);
-                    self.getter.note_pass_done(view);
-                    self.book_export_attach(
-                        view,
-                        outcome,
-                        *additions_allowed,
-                        pending_views,
-                        closure,
-                        export_incomplete,
-                    );
-                }
-                self.run_owed_getter_passes(
-                    session,
-                    additions_allowed,
-                    pending_views,
-                    closure,
-                    export_incomplete,
-                );
-                None
-            }
-            Err(error) => Some(error),
-        };
-        // A closed tick skips arming: the whole phase when the closure came
-        // after the apply, and every view after the one that raised it inside
-        // the phase. Keep a serviced request until that setup finishes, and
-        // request any newly admitted owner the closed tick left unarmed.
-        // Without that intent its loader would never be armed and its
-        // dynamic exports never attached (U-07): once it owns modules polling
-        // never rescans it. The next open tick rescans and arms it.
-        *tail_settled = true;
-        if !*additions_allowed {
-            let unarmed: Vec<_> = self
-                .views
-                .iter()
-                .filter(|view| {
-                    (new_view_ids.contains(&view.id()) || refreshed_ok.contains(&view.id()))
-                        && view.still_the_same()
-                        && self.loader_registry.ids_for_view(view.id()).is_empty()
-                        && !self.loader_arming_gated(view.id())
-                })
-                .map(ProcessView::pid)
-                .collect();
-            for pid in unarmed {
-                failed_refresh_pids.insert(pid);
-                self.request_refresh(pid, crate::attach::monotonic_ns());
-            }
-            // The unarmed filter cannot see an armed view whose export work
-            // the closed tick skipped: request it too (helper shared with startup).
-            self.request_skipped_export_views(SkipOrigin::TailClosed, export_incomplete);
-        }
-        if *additions_allowed && self.frame.is_deferred() {
-            // Intent-covered views ride the stride's arm+export retry, not
-            // the refresh flow: their queued intent re-runs the attach on a
-            // later stride, which books a skip through the same helper, so
-            // excluding them keeps their serviced requests completed.
-            let export_retry: BTreeSet<ProcessViewId> = export_incomplete
-                .iter()
-                .filter(|view| !self.resume_arm.is_queued(**view))
-                .copied()
-                .collect();
-            self.request_skipped_export_views(SkipOrigin::TailFrameDeferred, &export_retry);
-        }
-        failed_refresh_pids.extend(self.views.iter().filter_map(|view| {
-            (export_incomplete.contains(&view.id()) && !self.resume_arm.is_queued(view.id()))
-                .then_some(view.pid())
-        }));
-        let cleanup = self.process_discovery_records(
+        self.release_removed_views(&removed, &refreshed_ok);
+        changed |= self.arm_tick_views(
+            &refreshed_ok,
+            &new_view_ids,
+            &mut failed_refresh_pids,
+            export_incomplete,
+            tail_settled,
             session,
+            additions_allowed,
             records,
             pending_views,
-            additions_allowed,
             collect,
             closure,
-        );
-        if let Some(error) = fatal {
-            return Err(error);
-        }
-        changed |= cleanup?;
-        #[cfg(feature = "h6-reexec-diagnostic")]
-        if let Some(span) = setup_span {
-            span.finish(DiagnosticOutcome::Ok);
-        }
-        self.complete_refresh_requests(&serviced_requests, &failed_refresh_pids);
-        // A tick that completed without dropping breaks the
-        // consecutive-drop chain.
-        self.newcomer.note_pass_kept();
-        crate::attach::reexec_diagnostic::observe!(session, |diag| {
-            diag.note(
-                DiagnosticPhase::SettleRequest,
-                DiagnosticOutcome::Ok,
-                [
-                    Some(serviced_requests.len() as u64),
-                    Some(failed_refresh_pids.len() as u64),
-                    Some(self.refresh_queue.len() as u64),
-                    Some(self.exec_rearm_views.len() as u64),
-                ],
-            );
-        });
+        )?;
+        self.finish_tick_requests(session, &serviced_requests, &failed_refresh_pids);
         Ok(changed)
     }
 }

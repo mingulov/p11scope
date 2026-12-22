@@ -514,18 +514,11 @@ pub(super) fn check_fd_headroom_with(
 }
 
 pub(super) fn read_fd_snapshot() -> Result<FdSnapshot, BankRefusal> {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: getrlimit writes one initialized writable rlimit; no limit changes.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
-        return Err(BankRefusal::Native);
-    }
-    let soft_limit = if limit.rlim_cur == libc::RLIM_INFINITY {
+    let (soft, _) = scopekit_hostenv::fd::read_nofile_limits().map_err(|_| BankRefusal::Native)?;
+    let soft_limit = if soft == libc::RLIM_INFINITY {
         FdLimit::Unlimited
     } else {
-        FdLimit::Finite(limit.rlim_cur)
+        FdLimit::Finite(soft)
     };
     let entries = std::fs::read_dir("/proc/self/fd").map_err(|_| BankRefusal::Native)?;
     let mut observed_open = 0u64;

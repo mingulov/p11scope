@@ -4,6 +4,8 @@
 //!
 //! Descriptor census and segment policy.
 
+use scopekit_hostenv::fd::read_nofile_limits;
+
 /// Conservative FD allowance for one collection's attribution stage. The
 /// boundaries depend on this policy, never on actual executor concurrency.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +16,9 @@ pub(crate) struct SegmentPolicy {
     pub max_ranges: usize,
 }
 
-pub(super) const FD_RESERVE: usize = 64;
+/// Descriptors the identity-confirmation census leaves free under the soft
+/// limit: they are not spent on confirmation pins and workers.
+pub(super) const CONFIRM_CENSUS_FD_RESERVE: usize = 64;
 
 pub(super) const IMMEDIATE_FDS: usize = 3;
 
@@ -102,7 +106,9 @@ pub(super) fn census_allowance_typed<E>(
                 let open = count
                     .checked_sub(1)
                     .ok_or_else(|| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
-                return Ok(soft.saturating_sub(open).saturating_sub(FD_RESERVE));
+                return Ok(soft
+                    .saturating_sub(open)
+                    .saturating_sub(CONFIRM_CENSUS_FD_RESERVE));
             }
             Some(Err(_)) => return Err(CensusError::Unavailable(FD_CENSUS_REASON.into())),
             Some(Ok(())) => count += 1,
@@ -138,14 +144,10 @@ impl SegmentPolicy {
         #[cfg(test)]
         record_census_for_test();
         let started = std::time::Instant::now();
-        let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-        // SAFETY: getrlimit initializes the writable limit on success.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
-            return Err(CensusError::Unavailable(FD_CENSUS_REASON.into()));
-        }
-        // SAFETY: the successful getrlimit initialized limit.
-        let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur)
-            .map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
+        let (soft, _) =
+            read_nofile_limits().map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
+        let soft =
+            usize::try_from(soft).map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
         let census = std::fs::read_dir("/proc/self/fd")
             .map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
         let headroom = census_allowance_typed(
@@ -204,13 +206,7 @@ impl SegmentPolicy {
         #[cfg(test)]
         record_census_for_test();
         fn allowance() -> Option<usize> {
-            let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-            // SAFETY: getrlimit initializes the writable limit on success.
-            if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
-                return None;
-            }
-            // SAFETY: the successful getrlimit above initialized limit.
-            let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur).ok()?;
+            let soft = usize::try_from(read_nofile_limits().ok()?.0).ok()?;
             let mut census = std::fs::read_dir("/proc/self/fd").ok()?;
             let mut count = 0usize;
             for entry in census.by_ref() {
@@ -221,7 +217,7 @@ impl SegmentPolicy {
             let open = count.checked_sub(1)?;
             Some(
                 soft.checked_sub(open)
-                    .and_then(|left| left.checked_sub(FD_RESERVE))
+                    .and_then(|left| left.checked_sub(CONFIRM_CENSUS_FD_RESERVE))
                     .unwrap_or(0),
             )
         }

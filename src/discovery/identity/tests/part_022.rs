@@ -448,7 +448,7 @@
         // Blockers hold the table to exactly HEADROOM projected pin-opens
         // above the reserve; real room stays ample (~136 free), so only
         // the projection can stop this scan — never a real `EMFILE`.
-        let target_open = SOFT - crate::fd_budget::FD_RESERVE - HEADROOM as u64;
+        let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE - HEADROOM as u64;
         let mut blockers = Vec::new();
         loop {
             let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))
@@ -572,7 +572,7 @@
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(SOFT);
         // The exact boundary: one projected pin-open of headroom fits,
         // but the park headroom on top breaches.
-        let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1;
+        let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE - 1;
         let mut blockers = Vec::new();
         loop {
             let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))
@@ -653,7 +653,7 @@
             "the box must allow a 256 hard fd limit for the park-control child"
         );
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(SOFT);
-        let target_open = SOFT - crate::fd_budget::FD_RESERVE - 2;
+        let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE - 2;
         let mut blockers = Vec::new();
         loop {
             let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))

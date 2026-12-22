@@ -32,7 +32,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
     // still admits, the view pin consumes one more, and the first pin
     // would breach — so the pin wait fires deterministically. Real
     // room stays ample, so only the projection can stop this scan.
-    let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1;
+    let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE - 1;
     let mut blockers = Vec::new();
     loop {
         let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))
@@ -213,7 +213,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
     let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(SOFT);
     // Blockers hold the table past the reserve before the pass starts,
     // so the loop-top gate defers before any scan opens.
-    let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1;
+    let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE + 1;
     let mut blockers = Vec::new();
     loop {
         let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))

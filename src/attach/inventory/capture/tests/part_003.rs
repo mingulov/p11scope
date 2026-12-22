@@ -262,7 +262,7 @@ fn the_fd_preflight_refuses_a_named_fds_capacity() {
     // N + 2 roots + DISCOVERY + reserve must fit the free soft
     // limit; the optional INFO ring is never preflighted (its
     // open is the soft probe).
-    let need = 128 + 3 + FD_RESERVE;
+    let need = 128 + 3 + ATTACH_PREFLIGHT_FD_RESERVE;
     assert!(fd_preflight(AttachBackend::Singles, 128, need + 10, 10).is_ok());
     let refused = fd_preflight(AttachBackend::Singles, 128, need + 10, 11).unwrap_err();
     assert_eq!(refused.resource, FD_RESOURCE);

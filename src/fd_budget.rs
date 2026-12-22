@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 /// 166 links across every module), and transient opens (the `/proc/self/fd`
 /// enumeration itself plus short-lived maps/stat reads). The startup rlimit
 /// raise makes this bind only where the hard limit is tiny too.
-pub(crate) const FD_RESERVE: u64 = 128;
+pub(crate) const VIEW_ADMISSION_FD_RESERVE: u64 = 128;
 
 /// Concurrent library handles a capture may hold at once (view-collapse
 /// fix6 A2, owner 20:20): scan pins, manifest pins and pre-arm pins hold
@@ -159,7 +159,7 @@ impl FdReserveTick {
     /// this tick's own opens: the next views must wait for the next tick.
     /// Saturating: absurd counts breach, never wrap into admission.
     pub(crate) fn breached(&self) -> bool {
-        self.0.breached(FD_RESERVE)
+        self.0.breached(VIEW_ADMISSION_FD_RESERVE)
     }
 
     /// Count one view opened since the snapshot (conservative within the
@@ -225,7 +225,7 @@ pub(crate) fn reserve_defers_next_open(sample: Option<&FdReserveTick>, scan_open
     scopekit_hostenv::fd::reserve_defers_next_open(
         sample.map(|tick| &tick.0),
         scan_opens,
-        FD_RESERVE,
+        VIEW_ADMISSION_FD_RESERVE,
     )
 }
 
@@ -317,17 +317,25 @@ mod tests {
     /// Healthy: ample headroom above the reserve admits the next views.
     #[test]
     fn fd_reserve_admits_when_headroom_covers_it() {
-        assert!(!fd_reserve_breached(500, 524288, FD_RESERVE));
-        assert!(!fd_reserve_breached(0, 1024, FD_RESERVE));
+        assert!(!fd_reserve_breached(500, 524288, VIEW_ADMISSION_FD_RESERVE));
+        assert!(!fd_reserve_breached(0, 1024, VIEW_ADMISSION_FD_RESERVE));
     }
 
     /// Failure pair: at or past the reserve the next views must wait for
     /// the next tick instead of failing on `EMFILE`.
     #[test]
     fn fd_reserve_breaches_before_emfile() {
-        assert!(fd_reserve_breached(1024, 1024, FD_RESERVE));
-        assert!(fd_reserve_breached(1024 - FD_RESERVE + 1, 1024, FD_RESERVE));
-        assert!(!fd_reserve_breached(1024 - FD_RESERVE, 1024, FD_RESERVE));
+        assert!(fd_reserve_breached(1024, 1024, VIEW_ADMISSION_FD_RESERVE));
+        assert!(fd_reserve_breached(
+            1024 - VIEW_ADMISSION_FD_RESERVE + 1,
+            1024,
+            VIEW_ADMISSION_FD_RESERVE
+        ));
+        assert!(!fd_reserve_breached(
+            1024 - VIEW_ADMISSION_FD_RESERVE,
+            1024,
+            VIEW_ADMISSION_FD_RESERVE
+        ));
     }
 
     /// Healthy: counting lists exactly the directory entries.
@@ -364,9 +372,9 @@ mod tests {
     #[test]
     fn reserve_defers_when_headroom_below_reserve() {
         let soft = 1024u64;
-        let breached = FdReserveTick::from_counts(soft - FD_RESERVE + 1, soft);
+        let breached = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE + 1, soft);
         assert!(reserve_defers(Some(&breached)));
-        let admitted = FdReserveTick::from_counts(soft - FD_RESERVE, soft);
+        let admitted = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE, soft);
         assert!(!reserve_defers(Some(&admitted)));
     }
 
@@ -412,7 +420,7 @@ mod tests {
         assert_eq!(tick.open_for_test(), 3);
         assert_eq!(
             tick.breached(),
-            fd_reserve_breached(3, tick.soft_for_test(), FD_RESERVE)
+            fd_reserve_breached(3, tick.soft_for_test(), VIEW_ADMISSION_FD_RESERVE)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -437,7 +445,7 @@ mod tests {
     #[test]
     fn tick_counter_trips_reserve_as_views_open() {
         let soft = 1024u64;
-        let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft);
+        let mut tick = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE, soft);
         assert!(!tick.breached());
         tick.note_opened();
         assert_eq!(tick.opened_for_test(), 1);
@@ -460,7 +468,7 @@ mod tests {
     #[test]
     fn tick_counter_debits_view_plus_retained_pins() {
         let soft = 1024u64;
-        let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft);
+        let mut tick = FdReserveTick::from_counts(soft - VIEW_ADMISSION_FD_RESERVE, soft);
         assert!(!tick.breached());
         tick.note_opened();
         tick.note_opened_n(2);
@@ -544,8 +552,8 @@ mod tests {
         let open = open_fd_count_in(std::path::Path::new("/proc/self/fd"))
             .expect("a readable count after the loop");
         assert!(
-            open as u64 + FD_RESERVE <= 512 + 4,
-            "held {open} fds against soft 512 with reserve {FD_RESERVE}: the estimate undercounted"
+            open as u64 + VIEW_ADMISSION_FD_RESERVE <= 512 + 4,
+            "held {open} fds against soft 512 with reserve {VIEW_ADMISSION_FD_RESERVE}: the estimate undercounted"
         );
     }
 
@@ -586,8 +594,8 @@ mod tests {
         let open = open_fd_count_in(std::path::Path::new("/proc/self/fd"))
             .expect("a readable count after the loop");
         assert!(
-            open as u64 + FD_RESERVE <= 512 + 4,
-            "held {open} fds against soft 512 with reserve {FD_RESERVE}"
+            open as u64 + VIEW_ADMISSION_FD_RESERVE <= 512 + 4,
+            "held {open} fds against soft 512 with reserve {VIEW_ADMISSION_FD_RESERVE}"
         );
     }
 

@@ -50,10 +50,10 @@ fn hidepid_proc_mounts_are_detected() {
 
 #[test]
 fn the_watchdog_keeps_ptrace_only_under_hidepid() {
-    assert_eq!(watchdog_keep_set(false), 1u64 << CAP_KILL);
+    assert_eq!(watchdog_keep_set(false), 1u64 << CAP_KILL_BIT);
     assert_eq!(
         watchdog_keep_set(true),
-        (1u64 << CAP_KILL) | (1u64 << CAP_SYS_PTRACE)
+        (1u64 << CAP_KILL_BIT) | (1u64 << CAP_SYS_PTRACE_BIT)
     );
 }
 
@@ -202,7 +202,7 @@ fn a_stopped_process_with_an_exited_leader_reads_stopped() {
     assert!(stopped, "a stopped thread group reads stopped");
 }
 
-/// The watchdog needs only `CAP_KILL` (a `--user` member runs under
+/// The watchdog needs only `CAP_KILL_BIT` (a `--user` member runs under
 /// another uid) and never gains privilege: no new privileges.
 #[test]
 fn the_watchdog_runs_without_new_privileges() {
@@ -236,9 +236,9 @@ fn the_watchdog_runs_without_new_privileges() {
     for status in guarded {
         let effective = u64::from_str_radix(&field(status, "CapEff:"), 16).unwrap();
         assert_eq!(
-            effective & !(1u64 << CAP_KILL),
+            effective & !(1u64 << CAP_KILL_BIT),
             0,
-            "CapEff {effective:x} beyond CAP_KILL"
+            "CapEff {effective:x} beyond CAP_KILL_BIT"
         );
     }
 }

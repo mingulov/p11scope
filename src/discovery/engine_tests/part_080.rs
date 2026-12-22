@@ -32,7 +32,7 @@ fn intra_scan_reserve_stop_defers_whole_view_for_retry() {
     // stop fires deterministically on the first pin. Real room stays
     // ample, so only the projection can stop this scan — never a real
     // `EMFILE`.
-    let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1;
+    let target_open = SOFT - crate::fd_budget::VIEW_ADMISSION_FD_RESERVE - 1;
     let mut blockers = Vec::new();
     loop {
         let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd"))

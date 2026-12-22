@@ -13,7 +13,7 @@ pub(crate) const PIN_RECHECK_PER_READ: usize = 64;
 
 /// Descriptors kept free beyond the link bound + 3 (pidfds, the caller's
 /// own files).
-pub(crate) const FD_RESERVE: u64 = 64;
+pub(crate) const ATTACH_PREFLIGHT_FD_RESERVE: u64 = 64;
 
 /// Multi's link bound for the descriptor preflight. Each (object, entry
 /// program) group of one extend attaches in links of
@@ -129,7 +129,7 @@ pub(crate) fn entry_link_bound(backend: AttachBackend, endpoint_limit: u64) -> u
 }
 
 /// The descriptor preflight: the backend's entry-link bound + 2 roots +
-/// the DISCOVERY ring + `FD_RESERVE` must fit what the soft limit
+/// the DISCOVERY ring + `ATTACH_PREFLIGHT_FD_RESERVE` must fit what the soft limit
 /// leaves free. The usage shape alone is hard-preflighted; the
 /// optional INFO ring is never part of it (even with
 /// `--provider-info`): opening the ring at activation is the soft
@@ -145,15 +145,17 @@ pub(super) fn fd_preflight(
     in_use: u64,
 ) -> std::result::Result<(), CaptureCapacityLimited> {
     let links = entry_link_bound(backend, endpoint_limit);
-    let needed = links.saturating_add(3).saturating_add(FD_RESERVE);
+    let needed = links
+        .saturating_add(3)
+        .saturating_add(ATTACH_PREFLIGHT_FD_RESERVE);
     let free = soft_limit.saturating_sub(in_use);
     if needed > free {
         let what = match backend {
             AttachBackend::Singles => format!(
-                "N={endpoint_limit} entries need {needed} descriptors (N + 3 + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries need {needed} descriptors (N + 3 + {ATTACH_PREFLIGHT_FD_RESERVE} reserve)"
             ),
             AttachBackend::Multi => format!(
-                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + 3 + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + 3 + {ATTACH_PREFLIGHT_FD_RESERVE} reserve)"
             ),
         };
         return Err(CaptureCapacityLimited {

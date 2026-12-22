@@ -71,6 +71,3 @@ pub(super) fn bounded_verifier_diagnostic_with_budget(
         &escaped[tail_start..]
     )
 }
-
-pub(super) const CAP_SYS_PTRACE_BIT: u32 = 19;
-pub(super) const CAP_SYS_ADMIN_BIT: u32 = 21;

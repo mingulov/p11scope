@@ -35,8 +35,8 @@ fn the_multi_fd_preflight_needs_the_group_bound_not_n() {
     // the optional INFO ring and the info returns stay excluded
     // (their opens/attaches are soft probes).
     for n in [4096, 8192] {
-        let singles = n + 3 + FD_RESERVE;
-        let multi = MULTI_LINK_BOUND + 3 + FD_RESERVE;
+        let singles = n + 3 + ATTACH_PREFLIGHT_FD_RESERVE;
+        let multi = MULTI_LINK_BOUND + 3 + ATTACH_PREFLIGHT_FD_RESERVE;
         assert!(fd_preflight(AttachBackend::Singles, n, singles, 0).is_ok());
         assert!(fd_preflight(AttachBackend::Singles, n, singles - 1, 0).is_err());
         assert!(fd_preflight(AttachBackend::Multi, n, singles - 1, 0).is_ok());
@@ -57,7 +57,7 @@ fn the_multi_fd_preflight_needs_the_group_bound_not_n() {
         if n == 8192 {
             assert_eq!(
                 (singles, multi),
-                (8192 + 3 + FD_RESERVE, MULTI_LINK_BOUND + 3 + FD_RESERVE)
+                (8192 + 3 + ATTACH_PREFLIGHT_FD_RESERVE, MULTI_LINK_BOUND + 3 + ATTACH_PREFLIGHT_FD_RESERVE)
             );
         }
     }

@@ -278,7 +278,7 @@ fn a_refresh_value_naming_an_unpublished_or_rebound_endpoint_is_integrity() {
 fn fd_preflight_counts_two_roots_plus_discovery_ring() {
     for backend in [AttachBackend::Singles, AttachBackend::Multi] {
         let links = entry_link_bound(backend, 4096);
-        let need = links + 3 + FD_RESERVE;
+        let need = links + 3 + ATTACH_PREFLIGHT_FD_RESERVE;
         assert!(
             fd_preflight(backend, 4096, need + 100, 100).is_ok(),
             "{backend:?}: 4096 entries fit in {need} free descriptors"

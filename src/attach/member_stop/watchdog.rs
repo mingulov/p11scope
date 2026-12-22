@@ -21,6 +21,7 @@
 //! nothing is reported. A handle the observer drops without an explicit
 //! end (an error return) ends it in order, like [`Watchdog::finish`].
 
+use crate::caps::{CAP_KILL_BIT, CAP_SYS_PTRACE_BIT};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -41,11 +42,6 @@ pub(crate) const DONE: u8 = b'D';
 /// resumed (measured: every member ran again 0.2-0.5 s after a `SIGKILL`
 /// under load).
 pub(crate) const SWEEP_DELAYS_MS: [u64; 8] = [0, 20, 50, 100, 200, 400, 800, 1600];
-/// The capability the watchdog keeps (`linux/capability.h`).
-const CAP_KILL: u32 = 5;
-/// Kept too when `/proc` hides other users' processes (`hidepid`):
-/// `/proc/<pid>` visibility then goes through the ptrace access check.
-const CAP_SYS_PTRACE: u32 = 19;
 /// The prefix of a line the watchdog prints before its ready line: a
 /// setup step that failed (the observer prints it under `-v`).
 const NOTE: &str = "p11scope-member-stop-watchdog-note: ";
@@ -385,14 +381,16 @@ fn proc_hides_pids(mountinfo: &str) -> bool {
     })
 }
 
-/// The capability set the watchdog keeps.
+/// The capability set the watchdog keeps: `CAP_KILL`, and `CAP_SYS_PTRACE`
+/// when `/proc` hides other users' processes (`hidepid`), because
+/// `/proc/<pid>` visibility then goes through the ptrace access check.
 fn watchdog_keep_set(proc_hides_pids: bool) -> u64 {
     let ptrace = if proc_hides_pids {
-        1u64 << CAP_SYS_PTRACE
+        1u64 << CAP_SYS_PTRACE_BIT
     } else {
         0
     };
-    (1u64 << CAP_KILL) | ptrace
+    (1u64 << CAP_KILL_BIT) | ptrace
 }
 
 /// The setup notes printed before the ready line.

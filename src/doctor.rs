@@ -27,6 +27,10 @@ mod next_step;
 mod report_text;
 mod summary;
 mod target_checks;
+use crate::caps::{
+    CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_DAC_READ_SEARCH_BIT, CAP_PERFMON_BIT,
+    CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT,
+};
 use bpf_checks::{
     INVENTORY_PREFLIGHT_ROW, JOURNAL_PAIR_ROW, JOURNAL_UNAVAILABLE_IN_BUILD,
     UPROBE_ATTACH_SELF_ROW, UPROBE_MULTI_ROW, attach_preflight_checks, bpf_checks,
@@ -51,7 +55,7 @@ use counter_footer::counter_modes_for_host;
 pub(crate) use counter_footer::{counter_modes_footer, counter_modes_footer_with_preflight};
 #[cfg(test)]
 use eperm::bounded_verifier_diagnostic;
-use eperm::{CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT, bounded_verifier_diagnostic_with_budget};
+use eperm::bounded_verifier_diagnostic_with_budget;
 pub use eperm::{EpermEvidence, EpermOrigin, classify_eperm_origin};
 use error_text::{decode_caps, format_preflight_error, read_cap_eff};
 #[cfg(test)]
@@ -163,12 +167,12 @@ fn classify_capability_tier(input: CapabilityTierInput) -> CapabilityTierResult 
 
 /// Named diagnostic bits decoded from `CapEff` in `/proc/self/status`.
 const CAP_BITS: [(u32, &str); 6] = [
-    (2, "CAP_DAC_READ_SEARCH"),
+    (CAP_DAC_READ_SEARCH_BIT, "CAP_DAC_READ_SEARCH"),
     (CAP_SYS_PTRACE_BIT, "CAP_SYS_PTRACE"),
     (CAP_SYS_ADMIN_BIT, "CAP_SYS_ADMIN"),
-    (38, "CAP_PERFMON"),
-    (39, "CAP_BPF"),
-    (40, "CAP_CHECKPOINT_RESTORE"),
+    (CAP_PERFMON_BIT, "CAP_PERFMON"),
+    (CAP_BPF_BIT, "CAP_BPF"),
+    (CAP_CHECKPOINT_RESTORE_BIT, "CAP_CHECKPOINT_RESTORE"),
 ];
 
 /// Every probe this slice's lanes need. Pure formatting is separate (`render`,

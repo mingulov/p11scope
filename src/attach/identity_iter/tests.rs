@@ -8,6 +8,9 @@ use crate::attach::bpf_sys::{
     BPF_MAP_LOOKUP_BATCH, BPF_MAP_LOOKUP_ELEM, BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_HASH,
     BPF_MAP_UPDATE_ELEM, BPF_OBJ_GET_INFO_BY_FD, BPF_TRACE_ITER,
 };
+use crate::attach::host_btf::decode::{
+    BTF_KIND_ENUM, BTF_KIND_FUNC, BTF_KIND_STRUCT, BTF_KIND_UNION, BtfScanError,
+};
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");
 include!("tests/part_003.rs");

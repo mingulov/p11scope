@@ -3,6 +3,9 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
+use crate::attach::host_btf::decode::{
+    BTF_KIND_FUNC_PROTO, BTF_KIND_INT, BTF_KIND_PTR, Types, kind, word,
+};
 
 /// Verify the actual BTF prototype rather than accepting the function name
 /// alone. This is separate from the no-LTO cross-file call coverage premise.
@@ -38,80 +41,16 @@ pub(super) fn validate_copy_vma_proto(
 }
 
 pub(in crate::attach) fn exec_release_proto_is_exact(raw: &[u8]) -> bool {
-    let word = |bytes: &[u8], at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(
-            bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-        ))
-    };
     let checked = || -> Option<bool> {
-        if raw.get(..4)? != [0x9f, 0xeb, 1, 0] {
+        let types = Types::parse(raw)?;
+        let proto = types.function_proto(b"exec_mm_release")?;
+        if word(proto, 4)? != (BTF_KIND_FUNC_PROTO << 24 | 2) || word(proto, 8)? != 0 {
             return Some(false);
         }
-        let header = word(raw, 4)? as usize;
-        if header < 24 {
-            return Some(false);
-        }
-        let type_start = header.checked_add(word(raw, 8)? as usize)?;
-        let type_end = type_start.checked_add(word(raw, 12)? as usize)?;
-        let string_start = header.checked_add(word(raw, 16)? as usize)?;
-        let string_end = string_start.checked_add(word(raw, 20)? as usize)?;
-        let types = raw.get(type_start..type_end)?;
-        let strings = raw.get(string_start..string_end)?;
-        let name = |offset: u32| -> Option<&[u8]> {
-            let tail = strings.get(offset as usize..)?;
-            Some(&tail[..tail.iter().position(|byte| *byte == 0)?])
-        };
-        let mut nodes = vec![&[][..]];
-        let mut cursor = 0usize;
-        while cursor < types.len() {
-            let record = types.get(cursor..)?;
-            let info = word(record, 4)?;
-            let kind = (info >> 24) & 31;
-            let count = (info & 65535) as usize;
-            let extra = match kind {
-                0 | 2 | 7 | 8 | 9 | 10 | 11 | 12 | 16 | 18 => 0,
-                1 | 14 | 17 => 4,
-                3 => 12,
-                4 | 5 | 15 | 19 => count.checked_mul(12)?,
-                6 | 13 => count.checked_mul(8)?,
-                _ => return Some(false),
-            };
-            let length = 12usize.checked_add(extra)?;
-            nodes.push(record.get(..length)?);
-            cursor = cursor.checked_add(length)?;
-        }
-        let resolve = |mut id: u32| -> Option<&[u8]> {
-            for _ in 0..32 {
-                let node = *nodes.get(id as usize)?;
-                let kind = (word(node, 4)? >> 24) & 31;
-                if !matches!(kind, 8 | 9 | 10 | 11 | 18) {
-                    return Some(node);
-                }
-                id = word(node, 8)?;
-            }
-            None
-        };
-        let pointee = |id: u32, wanted: &[u8]| -> Option<bool> {
-            let pointer = resolve(id)?;
-            if (word(pointer, 4)? >> 24) & 31 != 2 {
-                return Some(false);
-            }
-            let target = resolve(word(pointer, 8)?)?;
-            Some((word(target, 4)? >> 24) & 31 == 4 && name(word(target, 0)?)? == wanted)
-        };
-        let mut functions = nodes.iter().skip(1).filter(|node| {
-            word(node, 4).is_some_and(|info| (info >> 24) & 31 == 12)
-                && word(node, 0).and_then(name) == Some(b"exec_mm_release".as_slice())
-        });
-        let function = functions.next()?;
-        if functions.next().is_some() {
-            return Some(false);
-        }
-        let proto = resolve(word(function, 8)?)?;
-        if word(proto, 4)? != (13 << 24 | 2) || word(proto, 8)? != 0 {
-            return Some(false);
-        }
-        Some(pointee(word(proto, 16)?, b"task_struct")? && pointee(word(proto, 24)?, b"mm_struct")?)
+        Some(
+            types.is_struct_pointer(word(proto, 16)?, b"task_struct")
+                && types.is_struct_pointer(word(proto, 24)?, b"mm_struct"),
+        )
     };
     checked().unwrap_or(false)
 }
@@ -119,84 +58,16 @@ pub(in crate::attach) fn exec_release_proto_is_exact(raw: &[u8]) -> bool {
 /// Whether the host BTF carries exactly one `exec_mmap` with the exact
 /// int(linux_binprm *) prototype the 7.3+ hook needs: one argument, so the
 /// fexit return slot is ctx[1], and an integer return, so zero means the new
-/// mm installed. Mirrors [`exec_release_proto_is_exact`]; the legacy parser
-/// is untouched so its pinned behavior cannot drift.
+/// mm installed. Mirrors [`exec_release_proto_is_exact`].
 pub(super) fn exec_mmap_proto_is_exact(raw: &[u8]) -> bool {
-    let word = |bytes: &[u8], at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(
-            bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-        ))
-    };
     let checked = || -> Option<bool> {
-        if raw.get(..4)? != [0x9f, 0xeb, 1, 0] {
+        let types = Types::parse(raw)?;
+        let proto = types.function_proto(b"exec_mmap")?;
+        if word(proto, 4)? != (BTF_KIND_FUNC_PROTO << 24 | 1) {
             return Some(false);
         }
-        let header = word(raw, 4)? as usize;
-        if header < 24 {
-            return Some(false);
-        }
-        let type_start = header.checked_add(word(raw, 8)? as usize)?;
-        let type_end = type_start.checked_add(word(raw, 12)? as usize)?;
-        let string_start = header.checked_add(word(raw, 16)? as usize)?;
-        let string_end = string_start.checked_add(word(raw, 20)? as usize)?;
-        let types = raw.get(type_start..type_end)?;
-        let strings = raw.get(string_start..string_end)?;
-        let name = |offset: u32| -> Option<&[u8]> {
-            let tail = strings.get(offset as usize..)?;
-            Some(&tail[..tail.iter().position(|byte| *byte == 0)?])
-        };
-        let mut nodes = vec![&[][..]];
-        let mut cursor = 0usize;
-        while cursor < types.len() {
-            let record = types.get(cursor..)?;
-            let info = word(record, 4)?;
-            let kind = (info >> 24) & 31;
-            let count = (info & 65535) as usize;
-            let extra = match kind {
-                0 | 2 | 7 | 8 | 9 | 10 | 11 | 12 | 16 | 18 => 0,
-                1 | 14 | 17 => 4,
-                3 => 12,
-                4 | 5 | 15 | 19 => count.checked_mul(12)?,
-                6 | 13 => count.checked_mul(8)?,
-                _ => return Some(false),
-            };
-            let length = 12usize.checked_add(extra)?;
-            nodes.push(record.get(..length)?);
-            cursor = cursor.checked_add(length)?;
-        }
-        let resolve = |mut id: u32| -> Option<&[u8]> {
-            for _ in 0..32 {
-                let node = *nodes.get(id as usize)?;
-                let kind = (word(node, 4)? >> 24) & 31;
-                if !matches!(kind, 8 | 9 | 10 | 11 | 18) {
-                    return Some(node);
-                }
-                id = word(node, 8)?;
-            }
-            None
-        };
-        let pointee = |id: u32, wanted: &[u8]| -> Option<bool> {
-            let pointer = resolve(id)?;
-            if (word(pointer, 4)? >> 24) & 31 != 2 {
-                return Some(false);
-            }
-            let target = resolve(word(pointer, 8)?)?;
-            Some((word(target, 4)? >> 24) & 31 == 4 && name(word(target, 0)?)? == wanted)
-        };
-        let mut functions = nodes.iter().skip(1).filter(|node| {
-            word(node, 4).is_some_and(|info| (info >> 24) & 31 == 12)
-                && word(node, 0).and_then(name) == Some(b"exec_mmap".as_slice())
-        });
-        let function = functions.next()?;
-        if functions.next().is_some() {
-            return Some(false);
-        }
-        let proto = resolve(word(function, 8)?)?;
-        if word(proto, 4)? != (13 << 24 | 1) {
-            return Some(false);
-        }
-        let ret = resolve(word(proto, 8)?)?;
-        if (word(ret, 4)? >> 24) & 31 != 1 {
+        let ret = types.resolve(word(proto, 8)?)?;
+        if kind(ret)? != BTF_KIND_INT {
             return Some(false);
         }
         // exec_mmap returns int: a 4-byte signed INT, so the hook's
@@ -204,7 +75,7 @@ pub(super) fn exec_mmap_proto_is_exact(raw: &[u8]) -> bool {
         if word(ret, 8)? != 4 || word(ret, 12)? != 0x0100_0020 {
             return Some(false);
         }
-        pointee(word(proto, 16)?, b"linux_binprm")
+        Some(types.is_struct_pointer(word(proto, 16)?, b"linux_binprm"))
     };
     checked().unwrap_or(false)
 }
@@ -216,111 +87,50 @@ pub(super) fn exec_mmap_proto_is_exact(raw: &[u8]) -> bool {
 /// reads it through `bpf_get_func_ret`). All three spell the return as
 /// `struct vm_area_struct *`, `vmap` as a double pointer to it, the
 /// offsets as 8-byte unsigned (`pgoff_t`), `need_rmap_locks` as `bool *`
-/// and `keep_source` as `bool`. Mirrors [`exec_mmap_proto_is_exact`];
-/// the exec parsers are untouched so their pinned behavior cannot drift.
+/// and `keep_source` as `bool`.
 pub(super) fn copy_vma_proto_kind(raw: &[u8]) -> Option<CopyVmaTarget> {
-    let word = |bytes: &[u8], at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(
-            bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-        ))
-    };
     let checked = || -> Option<Option<CopyVmaTarget>> {
-        if raw.get(..4)? != [0x9f, 0xeb, 1, 0] {
-            return Some(None);
-        }
-        let header = word(raw, 4)? as usize;
-        if header < 24 {
-            return Some(None);
-        }
-        let type_start = header.checked_add(word(raw, 8)? as usize)?;
-        let type_end = type_start.checked_add(word(raw, 12)? as usize)?;
-        let string_start = header.checked_add(word(raw, 16)? as usize)?;
-        let string_end = string_start.checked_add(word(raw, 20)? as usize)?;
-        let types = raw.get(type_start..type_end)?;
-        let strings = raw.get(string_start..string_end)?;
-        let name = |offset: u32| -> Option<&[u8]> {
-            let tail = strings.get(offset as usize..)?;
-            Some(&tail[..tail.iter().position(|byte| *byte == 0)?])
-        };
-        let mut nodes = vec![&[][..]];
-        let mut cursor = 0usize;
-        while cursor < types.len() {
-            let record = types.get(cursor..)?;
-            let info = word(record, 4)?;
-            let kind = (info >> 24) & 31;
-            let count = (info & 65535) as usize;
-            let extra = match kind {
-                0 | 2 | 7 | 8 | 9 | 10 | 11 | 12 | 16 | 18 => 0,
-                1 | 14 | 17 => 4,
-                3 => 12,
-                4 | 5 | 15 | 19 => count.checked_mul(12)?,
-                6 | 13 => count.checked_mul(8)?,
-                _ => return Some(None),
-            };
-            let length = 12usize.checked_add(extra)?;
-            nodes.push(record.get(..length)?);
-            cursor = cursor.checked_add(length)?;
-        }
-        let resolve = |mut id: u32| -> Option<&[u8]> {
-            for _ in 0..32 {
-                let node = *nodes.get(id as usize)?;
-                let kind = (word(node, 4)? >> 24) & 31;
-                if !matches!(kind, 8 | 9 | 10 | 11 | 18) {
-                    return Some(node);
-                }
-                id = word(node, 8)?;
-            }
-            None
-        };
-        let kind_of = |node: &[u8]| -> Option<u32> { Some((word(node, 4)? >> 24) & 31) };
+        let types = Types::parse(raw)?;
         // An 8-byte unsigned offset (`pgoff_t`): INT, no encoding, 64 bits.
         let ulong = |id: u32| -> Option<bool> {
-            let node = resolve(id)?;
-            Some(kind_of(node)? == 1 && word(node, 8)? == 8 && word(node, 12)? == 0x0000_0040)
+            let node = types.resolve(id)?;
+            Some(
+                kind(node)? == BTF_KIND_INT
+                    && word(node, 8)? == 8
+                    && word(node, 12)? == 0x0000_0040,
+            )
         };
         // A kernel `bool` (through the `bool` typedef or spelled `_Bool`
         // directly): 1-byte BOOL-encoded INT, never a plain char.
         let boolean = |id: u32| -> Option<bool> {
-            let node = resolve(id)?;
-            Some(kind_of(node)? == 1 && word(node, 8)? == 1 && word(node, 12)? == 0x0400_0008)
-        };
-        let vma_pointee = |id: u32| -> Option<bool> {
-            let pointer = resolve(id)?;
-            if kind_of(pointer)? != 2 {
-                return Some(false);
-            }
-            let target = resolve(word(pointer, 8)?)?;
-            Some(kind_of(target)? == 4 && name(word(target, 0)?)? == b"vm_area_struct")
+            let node = types.resolve(id)?;
+            Some(
+                kind(node)? == BTF_KIND_INT
+                    && word(node, 8)? == 1
+                    && word(node, 12)? == 0x0400_0008,
+            )
         };
         let vma_double_pointee = |id: u32| -> Option<bool> {
-            let outer = resolve(id)?;
-            if kind_of(outer)? != 2 {
+            let outer = types.resolve(id)?;
+            if kind(outer)? != BTF_KIND_PTR {
                 return Some(false);
             }
-            vma_pointee(word(outer, 8)?)
+            Some(types.is_struct_pointer(word(outer, 8)?, b"vm_area_struct"))
         };
         let bool_pointee = |id: u32| -> Option<bool> {
-            let pointer = resolve(id)?;
-            if kind_of(pointer)? != 2 {
+            let pointer = types.resolve(id)?;
+            if kind(pointer)? != BTF_KIND_PTR {
                 return Some(false);
             }
             boolean(word(pointer, 8)?)
         };
-        let mut functions = nodes.iter().skip(1).filter(|node| {
-            word(node, 4).is_some_and(|info| (info >> 24) & 31 == 12)
-                && word(node, 0).and_then(name) == Some(b"copy_vma".as_slice())
-        });
-        let function = functions.next()?;
-        if functions.next().is_some() {
-            return Some(None);
-        }
-        let proto = resolve(word(function, 8)?)?;
+        let proto = types.function_proto(b"copy_vma")?;
         let arity = word(proto, 4)?;
         let count = (arity & 65535) as usize;
-        if (arity >> 24) & 31 != 13 || !matches!(count, 5..=7) {
+        if kind(proto)? != BTF_KIND_FUNC_PROTO || !matches!(count, 5..=7) {
             return Some(None);
         }
-        if !vma_pointee(word(proto, 8)?)? {
+        if !types.is_struct_pointer(word(proto, 8)?, b"vm_area_struct") {
             return Some(None);
         }
         let arg = |index: usize| -> Option<u32> { word(proto, 16 + index.checked_mul(8)?) };

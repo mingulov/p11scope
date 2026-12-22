@@ -7,9 +7,9 @@ use super::{
     IdentityShared, IdentitySummary, IdentityUnavailable, LiveIdentityChecks, PassAttempt,
     decide_pass_attempt,
 };
+use crate::attach::host_btf::decode::{BTF_KIND_ENUM, BTF_KIND_FUNC};
 use crate::attach::identity_iter::{
-    self, BTF_KIND_ENUM, BTF_KIND_FUNC, TASK_ITER_ATTACH_FUNC, TASK_ITER_TYPE_ENUM,
-    TASK_VMA_INFO_MM_MEMBER, TASK_VMA_INFO_STRUCT,
+    self, TASK_ITER_ATTACH_FUNC, TASK_ITER_TYPE_ENUM, TASK_VMA_INFO_MM_MEMBER, TASK_VMA_INFO_STRUCT,
 };
 use crate::cli::IdentityBackendSelection;
 use std::os::fd::AsFd as _;

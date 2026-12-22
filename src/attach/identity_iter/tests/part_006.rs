@@ -818,6 +818,20 @@ fn btf_kind_consts_match_aya() {
         aya_obj::btf::BtfKind::Func as u32,
         "func kind pins uapi"
     );
+    use crate::attach::host_btf::decode as raw;
+    use aya_obj::btf::BtfKind;
+    for (ours, theirs) in [
+        (raw::BTF_KIND_INT, BtfKind::Int),
+        (raw::BTF_KIND_PTR, BtfKind::Ptr),
+        (raw::BTF_KIND_TYPEDEF, BtfKind::Typedef),
+        (raw::BTF_KIND_VOLATILE, BtfKind::Volatile),
+        (raw::BTF_KIND_CONST, BtfKind::Const),
+        (raw::BTF_KIND_RESTRICT, BtfKind::Restrict),
+        (raw::BTF_KIND_FUNC_PROTO, BtfKind::FuncProto),
+        (raw::BTF_KIND_TYPE_TAG, BtfKind::TypeTag),
+    ] {
+        assert_eq!(ours, theirs as u32);
+    }
 }
 
 #[test]

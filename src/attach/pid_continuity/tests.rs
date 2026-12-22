@@ -407,6 +407,13 @@ fn clock_origins_incomparable_reason_names_each_cause() {
             Some("the monotonic timens offset is unreadable"),
         ),
         (
+            "non-canonical nanoseconds",
+            Present(&same),
+            Present(&same),
+            Present("monotonic 0 1000000000\n"),
+            Some("the monotonic timens offset is unreadable"),
+        ),
+        (
             "missing monotonic line",
             Present(&same),
             Present(&same),

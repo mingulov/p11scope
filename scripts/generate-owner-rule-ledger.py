@@ -293,11 +293,19 @@ def occurrences(path, text):
             yield (seg_line, trigs, sent, digest)
 
 
+def surface_owners(files, recorded):
+    """{owner: [files]}: a file split out of a recorded surface file is
+    read as part of it, so a split moves no ledger entry."""
+    owners = {}
+    for path in files:
+        owner = splitsources.named_owner(path, recorded) if path.endswith(".rs") else path
+        owners.setdefault(owner, []).append(path)
+    return owners
+
+
 def read_surface_file(path):
     # src/cli.rs is a fixed singleton: read it through the helper so
-    # file splits cannot move its sentences. Every other surface file
-    # is discovery output (walked, read whole per file), which stays
-    # correct as new files appear.
+    # file splits cannot move its sentences.
     if path == "src/cli.rs":
         return splitsources.read("src/cli.rs")
     with open(path, encoding="utf-8") as fh:
@@ -306,14 +314,16 @@ def read_surface_file(path):
 
 def scan_surface():
     os.chdir(ROOT)
-    files = surface_files()
+    owners = surface_owners(surface_files(),
+                            set((load_ledger() or {}).get("surface", [])))
     occs = []
-    for path in files:
-        text = read_surface_file(path)
-        for ln, trigs, sent, digest in occurrences(path, text):
-            occs.append({"file": path, "line": ln, "triggers": trigs,
-                         "sentence": sent, "sha256": digest})
-    return files, occs
+    for owner in sorted(owners):
+        for path in owners[owner]:
+            text = read_surface_file(path)
+            for ln, trigs, sent, digest in occurrences(path, text):
+                occs.append({"file": owner, "line": ln, "triggers": trigs,
+                             "sentence": sent, "sha256": digest})
+    return sorted(owners), occs
 
 
 def load_ledger():

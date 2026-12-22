@@ -74,8 +74,7 @@ fn pin_continuity_gate_precedes_fills() {
     }
     // Executed order: inside the shared fill, the continuity gate runs
     // before any slot read.
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     let shared_fill = source_between(
         &flow,
         "pub fn adapter_fill_return(",
@@ -260,8 +259,7 @@ fn object_return_refused_continuity_keeps_ordinary_base() {
     // the third refused arm — the helper's returned values guard
     // exactly one corresponding bump each, ring loss stays
     // OutputFailed-only.
-    let roots =
-        std::fs::read_to_string("crates/ebpf/src/journal_roots.rs").expect("read journal roots");
+    let roots = split_sources::read("crates/ebpf/src/journal_roots.rs").to_owned();
     let journal = source_between(
         &roots,
         "let joined = unsafe { continuity_joins",

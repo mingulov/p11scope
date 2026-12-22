@@ -1,9 +1,18 @@
 
 #[test]
 fn owner_ledger_mentions_are_all_classified() {
-    let files = owner_ledger_surface();
-    assert!(!files.is_empty(), "ledger surface must not be empty");
     let (ledger_surface, entries) = owner_ledger_load();
+    let recorded: Vec<&str> = ledger_surface.iter().map(String::as_str).collect();
+    // As in the ledger generator: a file split out of a recorded surface
+    // file is read as part of it.
+    let read_files: Vec<(String, String)> = owner_ledger_surface()
+        .into_iter()
+        .map(|path| (split_sources::named_owner(&path, &recorded), path))
+        .collect();
+    let mut files: Vec<String> = read_files.iter().map(|(owner, _)| owner.clone()).collect();
+    files.sort();
+    files.dedup();
+    assert!(!files.is_empty(), "ledger surface must not be empty");
     assert_eq!(
         ledger_surface, files,
         "ledger surface drifted; regenerate with scripts/generate-owner-rule-ledger.py write"
@@ -12,7 +21,7 @@ fn owner_ledger_mentions_are_all_classified() {
         std::collections::BTreeMap::new();
     let mut found_sent: std::collections::HashMap<(String, String), String> =
         std::collections::HashMap::new();
-    for path in &files {
+    for (owner, path) in &read_files {
         // `src/cli.rs` reads through the split-aware helper, exactly
         // like the ledger generator: split children (test modules
         // included) keep their sentences under the facade file.
@@ -32,7 +41,7 @@ fn owner_ledger_mentions_are_all_classified() {
                     continue;
                 }
                 let sha = owner_ledger_sha256(&sent);
-                let key = (path.clone(), sha);
+                let key = (owner.clone(), sha);
                 *found.entry(key.clone()).or_insert(0) += 1;
                 found_sent.entry(key).or_insert(sent);
             }

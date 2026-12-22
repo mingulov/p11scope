@@ -437,7 +437,7 @@ fn semantic_capture_private_test_children_are_isolated_in(
     }
     let production = holder_lines[..decl_at - 1].join("\n");
     let tail = holder_lines[decl_at + 1..].join("\n");
-    if !production.trim_end().ends_with('}') || !tail.trim().is_empty() {
+    if !production.trim_end().ends_with(['}', ';']) || !tail.trim().is_empty() {
         return false;
     }
     let Some((_, custody)) = tests.split_once("\nmod custody_chain_tests {\n") else {

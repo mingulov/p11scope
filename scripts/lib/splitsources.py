@@ -219,6 +219,21 @@ def descendants_of(path: str, pairs: list) -> tuple:
     return files, parent_of
 
 
+def named_owner(path: str, named) -> str:
+    """The nearest of the `named` files `path` was split out of (itself
+    included), by header chain; `path` when there is none."""
+    parents = dict(scan_cached("src"))
+    current, seen = path, set()
+    while current not in named:
+        if current in seen:
+            raise AssertionError(f"splitsources: {path}: split-from headers form a cycle")
+        seen.add(current)
+        if current not in parents:
+            return path
+        current = parents[current]
+    return current
+
+
 _PART_RE = re.compile(
     r'^[ \t]*include!\("([^"\n]+/part_[0-9]+\.rs)"\);[ \t]*(?:\n|\Z)', re.M)
 _PATHED_VIS_RE = re.compile(r"pub\(in crate::[A-Za-z0-9_:]*\)")

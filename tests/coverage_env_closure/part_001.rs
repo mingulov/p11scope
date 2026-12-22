@@ -29,13 +29,13 @@ const PINS: &[Pin] = &[
         reason: "re-exec of the instrumented lib test binary (lifecycle helper)",
     },
     Pin {
-        file: "src/discovery/inventory_coordinator.rs",
+        file: "src/discovery/inventory_coordinator/tests.rs",
         func: "new",
         disposition: Disposition::Retain,
         reason: "re-exec (CountManifestFixture setup runs the lifecycle helper)",
     },
     Pin {
-        file: "src/discovery/inventory_coordinator.rs",
+        file: "src/discovery/inventory_coordinator/tests.rs",
         func: "count_manifest_full_and_tail_share_the_scan_inspection_cache",
         disposition: Disposition::Retain,
         reason: "two re-execs (manifest helper plus the count proof)",
@@ -53,7 +53,7 @@ const PINS: &[Pin] = &[
         reason: "re-exec (d4 thread-mapping helper)",
     },
     Pin {
-        file: "src/process.rs",
+        file: "src/process/tests.rs",
         func: "spawn",
         disposition: Disposition::Retain,
         reason: "re-exec (pidfd-denial helper)",

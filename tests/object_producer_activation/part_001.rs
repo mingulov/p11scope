@@ -11,7 +11,7 @@ fn source_between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 }
 
 fn bpf_source() -> String {
-    std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF return root")
+    split_sources::read("crates/ebpf/src/main.rs").to_owned()
 }
 
 fn embedded_object(directory: &Path) -> PathBuf {
@@ -816,8 +816,7 @@ fn counter_artifact_mutations_are_causally_rejected() {
 fn object_producer_emission_recomputes_pair_from_retained_pointers() {
     // The executed shared return fill reads the second retained result
     // pointer (pair second slot) instead of trusting slot-0 alone.
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     let fill = source_between(
         &flow,
         "pub fn adapter_fill_return(",
@@ -856,8 +855,7 @@ fn object_producer_find_emits_result_cell_not_array_base() {
         returned.contains("find_handles") || source.contains("fn object_emit_find"),
         "return emission must populate the Find section"
     );
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     assert!(
         flow.contains("PROTOCOL_UNAVAILABLE"),
         "Find result cell must use the constant unavailable status"
@@ -881,15 +879,13 @@ fn object_producer_find_emits_result_cell_not_array_base() {
 #[test]
 fn object_producer_uninspected_lists_carry_marker() {
     // The wire validator accepts the honest uninspected marker.
-    let wire = std::fs::read_to_string("crates/ebpf-common/src/object_wire.rs")
-        .expect("read object wire validator");
+    let wire = split_sources::read("crates/ebpf-common/src/object_wire.rs").to_owned();
     assert!(
         wire.contains("UNINSPECTED"),
         "the tail validator must name the uninspected list marker"
     );
     // BPF emission marks request lists it never inspected.
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     assert!(
         flow.contains("UNINSPECTED"),
         "BPF emission must mark uninspected attribute lists"

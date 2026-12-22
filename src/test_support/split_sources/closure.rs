@@ -176,17 +176,6 @@ pub(crate) fn module_closure_files_at(
         .collect())
 }
 
-/// One cached [`Chunk`] per listed file, in list order.
-pub(crate) fn module_chunks(files: &[&str]) -> Vec<Chunk> {
-    files
-        .iter()
-        .map(|file| Chunk {
-            file: (*file).to_string(),
-            text: file_text(file).to_string(),
-        })
-        .collect()
-}
-
 /// Full text of a split module's recursive closure under the
 /// ambient source root: the declaration-enumerated files in
 /// pre-order declaration order with the `read` join rule. The

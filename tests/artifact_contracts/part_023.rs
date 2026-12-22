@@ -579,7 +579,7 @@ fn keyops_assert_no_forbidden_080(base: &str, stream: &str, file: &str) {
 
 fn keyops_check_quotes() {
     for row in KEYOPS_QUOTES {
-        let text = read(row.producer.file);
+        let text = split_sources::production(row.producer.file);
         let lines: Vec<&str> = text.lines().collect();
         let mut emitted = keyops_extract_literal(
             &lines,
@@ -605,7 +605,7 @@ fn keyops_check_quotes() {
 
 fn keyops_check_producers() {
     for row in KEYOPS_PRODUCERS {
-        let text = read(row.producer.file);
+        let text = split_sources::production(row.producer.file);
         let lines: Vec<&str> = text.lines().collect();
         let emitted = keyops_extract_literal(
             &lines,
@@ -628,38 +628,8 @@ fn keyops_check_producers() {
 
 fn keyops_check_lines() {
     for row in KEYOPS_LINES {
-        let text = read(row.file);
-        let lines: Vec<&str> = text.lines().collect();
-        let mut base = 0;
-        if let Some(mark) = row.after_trimmed {
-            base = lines
-                .iter()
-                .position(|line| line.trim() == mark)
-                .unwrap_or_else(|| {
-                    keyops_fail(
-                        Some(row.id),
-                        Some("anchor"),
-                        format!("row={}: after anchor missing: {mark:?}", row.id),
-                    )
-                })
-                + 1;
-        }
-        let mut top = lines.len();
-        if let Some(mark) = row.end_trimmed {
-            top = lines[base..]
-                .iter()
-                .position(|line| line.trim() == mark)
-                .unwrap_or_else(|| {
-                    keyops_fail(
-                        Some(row.id),
-                        Some("anchor"),
-                        format!("row={}: end anchor missing: {mark:?}", row.id),
-                    )
-                })
-                + base;
-        }
-        let hits = lines[base..top]
-            .iter()
+        let hits = split_sources::item_body(row.file, row.function)
+            .lines()
             .filter(|line| line.trim() == row.line_trimmed)
             .count();
         if hits != 1 {
@@ -667,7 +637,7 @@ fn keyops_check_lines() {
                 Some(row.id),
                 Some("line"),
                 format!(
-                    "row={} ({}): want the exact line once in its region, found {hits}; evidence: {}",
+                    "row={} ({}): want the exact line once in its function, found {hits}; evidence: {}",
                     row.id, row.file, row.evidence
                 ),
             );

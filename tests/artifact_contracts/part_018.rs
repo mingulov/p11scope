@@ -770,8 +770,7 @@ const KEYOPS_PRODUCERS: &[KeyopsProducerRow] = &[
 struct KeyopsLineRow {
     id: &'static str,
     file: &'static str,
-    after_trimmed: Option<&'static str>,
-    end_trimmed: Option<&'static str>,
+    function: &'static str,
     line_trimmed: &'static str,
     evidence: &'static str,
 }
@@ -779,30 +778,21 @@ const KEYOPS_LINES: &[KeyopsLineRow] = &[
     KeyopsLineRow {
         id: "L-hook-common",
         file: "src/cli.rs",
-        after_trimmed: Some("fn capture_option("),
-        end_trimmed: None,
+        function: "fn capture_option",
         line_trimmed: "\"--hook-symbol\" => add_hook(&mut common.hooks, args)?,",
         evidence: "profile/trace/run share capture_option",
     },
     KeyopsLineRow {
         id: "L-hook-inspect",
         file: "src/cli.rs",
-        after_trimmed: Some(
-            "fn parse_inspect(mut args: impl Iterator<Item = OsString>) -> Result<InspectArgs, CliError> {",
-        ),
-        end_trimmed: Some("fn parse_inventory_diff("),
+        function: "fn parse_inspect",
         line_trimmed: "\"--hook-symbol\" => add_hook(&mut hooks, &mut args)?,",
         evidence: "inspect parses its own",
     },
     KeyopsLineRow {
         id: "L-hook-inventory",
         file: "src/cli.rs",
-        after_trimmed: Some(
-            "fn parse_inventory(mut args: impl Iterator<Item = OsString>) -> Result<InventoryArgs, CliError> {",
-        ),
-        end_trimmed: Some(
-            "fn parse_doctor(mut args: impl Iterator<Item = OsString>) -> Result<DoctorArgs, CliError> {",
-        ),
+        function: "fn parse_inventory",
         line_trimmed: "\"--hook-symbol\" => add_hook(&mut hooks, &mut args)?,",
         evidence: "inventory parses its own",
     },

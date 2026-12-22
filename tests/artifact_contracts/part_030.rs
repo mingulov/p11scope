@@ -642,10 +642,24 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
         "src/metrics/counter_projection.rs",
         "CaptureCollection::terminal",
     );
-    let acquire = split_sources::item_inner(
+    // One module deeper than the text the check pins: one `super::` more,
+    // and calls the formatter breaks before `.map_err`.
+    let mut acquire = String::new();
+    for line in split_sources::item_inner(
         "src/metrics/counter_projection.rs",
         "CaptureCollection::acquire",
-    );
+    )
+    .replace("super::super::", "super::")
+    .split_inclusive('\n')
+    {
+        if line.trim_start().starts_with(".map_err(") {
+            acquire.truncate(acquire.trim_end().len());
+            acquire.push_str(line.trim_start());
+        } else {
+            acquire.push_str(line);
+        }
+    }
+    let acquire = acquire.as_str();
     let fresh_with = split_sources::item_inner(
         "src/metrics/counter_projection.rs",
         "CaptureCollection::fresh_with",

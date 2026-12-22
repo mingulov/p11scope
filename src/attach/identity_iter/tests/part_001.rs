@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-// split-from: src/attach/identity_iter.rs
-
 #[test]
 fn d3b_scope_replacement_clears_shrinking_and_disjoint_sets() {
     let mut state = ScopeBitmap::default();

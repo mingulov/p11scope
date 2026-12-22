@@ -25,8 +25,7 @@ fn object_producer_derive_return_requires_s1_match() {
     );
     // The shared Derive gate wires the full S1 match; a bare
     // entry-nonzero check no longer authorizes the result read.
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     let fill = source_between(
         &flow,
         "pub fn adapter_fill_return(",
@@ -539,8 +538,7 @@ fn object_producer_tail_builds_no_model() {
 /// Debug/Serialize anywhere on the H7 transport path.
 #[test]
 fn object_producer_tail_has_no_raw_debug_or_serialize() {
-    let wire =
-        std::fs::read_to_string("crates/ebpf-common/src/object_wire.rs").expect("read object wire");
+    let wire = split_sources::read("crates/ebpf-common/src/object_wire.rs").to_owned();
     let validated = source_between(
         &wire,
         "pub struct ValidatedObjectCall {",
@@ -570,7 +568,7 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
     for (path, body, redacted) in [
         (
             "src/events.rs",
-            std::fs::read_to_string("src/events.rs").expect("read events"),
+            split_sources::read("src/events.rs").to_owned(),
             "pub(crate) struct DecodedEventRecord {",
         ),
         (

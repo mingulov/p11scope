@@ -3,7 +3,7 @@
     fn corroboration_must_be_unique_direct_code_in_the_top_level_function() {
         let mut total = 0;
         for file in module_files() {
-            let count = source(&file).matches(CORROBORATION).count();
+            let count = file_source(&file).matches(CORROBORATION).count();
             let expected = usize::from(file == CORROBORATION_HOME);
             assert_eq!(count, expected, "{file} holds the guard shape");
             total += count;
@@ -369,7 +369,7 @@
         let leak = "fn leak() { render(record.entry_ip); }";
         for file in module_files() {
             let file = file.as_str();
-            let baseline = redact_private_tokens(&source(file));
+            let baseline = redact_private_tokens(&file_source(file));
             assert!(
                 !uses_private_record_fields(file, &baseline, &facade),
                 "{file} redacted baseline reads clean"
@@ -418,7 +418,7 @@
         let mut originals = Vec::new();
         let canonical = module_files();
         for file in &canonical {
-            let text = source(file);
+            let text = file_source(file);
             let dest = root.join(file);
             std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
             std::fs::write(&dest, &text).expect("write");
@@ -430,12 +430,17 @@
             .expect("fake declarations resolve");
         assert_eq!(enumerated, canonical);
         let needle = ["SemanticCallerBinding", "scripted"].join("::");
-        for (file, text) in &originals {
-            let dest = root.join(file);
-            std::fs::write(&dest, format!("{text}\n// {needle}\n")).expect("plant");
-            let seen = split_sources::read_enumerated_at(root, JOURNAL);
-            assert!(seen.contains(&needle), "{file} plant is visible");
-            std::fs::write(&dest, text).expect("restore");
+        for (index, (file, text)) in originals.iter().enumerate() {
+            std::fs::write(root.join(file), format!("{text}\n// {needle} {index}.\n"))
+                .expect("plant");
+        }
+        let seen = split_sources::read_enumerated_at(root, JOURNAL);
+        for (index, (file, text)) in originals.iter().enumerate() {
+            assert!(
+                seen.contains(&format!("{needle} {index}.")),
+                "{file} plant is visible"
+            );
+            std::fs::write(root.join(file), text).expect("restore");
         }
         // Declaration leg: a new declared child is not the canonical set.
         let facade_path = root.join(JOURNAL);

@@ -67,15 +67,12 @@ fn semantic_capture_private_test_child_references_are_canonical(path: &str, sour
 
 #[test]
 fn successor_replay_record_consumer_requires_exact_test_ancestry() {
-    let capture = split_sources::read_chunks("src/semantic_capture.rs");
-    let tests = split_sources::read("src/semantic_capture/tests.rs").to_owned();
-    let validation = split_sources::read(
-        "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
-    )
-    .to_owned();
+    let capture = semantic_capture_chunks();
+    let tests = test_child_text("src/semantic_capture/tests.rs");
+    let validation =
+        test_child_text("src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs");
     let owner =
-        split_sources::read("src/semantic_capture/tests/custody_chain_tests/owner_admission.rs")
-            .to_owned();
+        test_child_text("src/semantic_capture/tests/custody_chain_tests/owner_admission.rs");
     assert!(successor_replay_test_child_is_isolated_in(
         &capture,
         &tests,
@@ -141,12 +138,10 @@ fn successor_replay_record_consumer_requires_exact_test_ancestry() {
 
 #[test]
 fn semantic_capture_private_record_test_children_remain_test_only() {
-    let capture = split_sources::read_chunks("src/semantic_capture.rs");
-    let tests = split_sources::read("src/semantic_capture/tests.rs").to_owned();
-    let validation = split_sources::read(
-        "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
-    )
-    .to_owned();
+    let capture = semantic_capture_chunks();
+    let tests = test_child_text("src/semantic_capture/tests.rs");
+    let validation =
+        test_child_text("src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs");
     let owner_admission_present = std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file();
     assert!(
         semantic_capture_private_test_children_are_isolated_in(
@@ -447,13 +442,13 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         read("src/lib.rs").contains("#[cfg(test)]\nmod s1_tests;"),
         "the public projection privacy sentinel must remain test-only"
     );
-    let capture = split_sources::read_chunks("src/semantic_capture.rs");
+    let capture = semantic_capture_chunks();
     assert!(
         semantic_capture_private_test_children_are_isolated_in(
             &capture,
-            split_sources::read("src/semantic_capture/tests.rs"),
-            split_sources::read(
-                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+            &test_child_text("src/semantic_capture/tests.rs"),
+            &test_child_text(
+                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs"
             ),
             std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file(),
         ),
@@ -462,13 +457,11 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
         successor_replay_test_child_is_isolated_in(
             &capture,
-            split_sources::read("src/semantic_capture/tests.rs"),
-            split_sources::read(
-                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+            &test_child_text("src/semantic_capture/tests.rs"),
+            &test_child_text(
+                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs"
             ),
-            split_sources::read(
-                "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
-            ),
+            &test_child_text("src/semantic_capture/tests/custody_chain_tests/owner_admission.rs"),
         ),
         "the exact replay consumer requires its whole cfg(test) ancestry",
     );
@@ -482,11 +475,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     let mut users = Vec::new();
     for (path, source) in split_sources::source_files("src") {
-        // The header naming a file's parent is no inclusion of it.
-        let source: String = source
-            .split_inclusive('\n')
-            .filter(|line| !line.starts_with("//! split-from: "))
-            .collect();
+        let source = without_split_header(&source);
         assert!(
             semantic_capture_private_test_child_references_are_canonical(&path, &source,),
             "{} references a private semantic fixture outside its canonical test inclusion",

@@ -352,6 +352,27 @@ fn check_handoff_seal(seal: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `text` without the header naming the file's parent, which mentions a
+/// file but includes none.
+fn without_split_header(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| !line.starts_with("//! split-from: "))
+        .collect()
+}
+
+/// One test file with its generated parts, without its child modules.
+fn test_child_text(path: &str) -> String {
+    without_split_header(split_sources::file_text(path))
+}
+
+fn semantic_capture_chunks() -> Vec<split_sources::Chunk> {
+    let mut chunks = split_sources::read_chunks("src/semantic_capture.rs");
+    for chunk in &mut chunks {
+        chunk.text = without_split_header(&chunk.text);
+    }
+    chunks
+}
+
 fn check_canonical_per_chunk(chunks: &[split_sources::Chunk]) -> bool {
     // Quote-split per chunk: an unmatched quote in one chunk must not
     // swallow the next chunk's text the way a joined split would.

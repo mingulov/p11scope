@@ -21,7 +21,7 @@
     const NON_USERSPACE_MEMBERS: [&str; 1] = ["crates/ebpf/src/journal_roots.rs"];
 
     /// One file of the tree, its generated parts in place.
-    fn source(path: &str) -> String {
+    fn file_source(path: &str) -> String {
         split_sources::load_joined(std::path::Path::new("."), path)
             .unwrap_or_else(|error| panic!("read {path}: {error}"))
     }
@@ -36,15 +36,15 @@
     }
 
     fn journal() -> String {
-        source(JOURNAL)
+        file_source(JOURNAL)
     }
 
     fn ingest() -> String {
-        source(CORROBORATION_HOME)
+        file_source(CORROBORATION_HOME)
     }
 
     fn fixture_child() -> String {
-        source(FIXTURE_HOME)
+        file_source(FIXTURE_HOME)
     }
 
     fn input() -> String {
@@ -105,7 +105,7 @@
         assert!(root_proof_test_child_references_are_canonical(
             JOURNAL, &source
         ));
-        let child = source(ROOT_PROOF_TEST_CHILD);
+        let child = file_source(ROOT_PROOF_TEST_CHILD);
         assert!(root_proof_test_child_references_are_canonical(
             ROOT_PROOF_TEST_CHILD,
             &child
@@ -183,7 +183,7 @@
             JOURNAL,
             &journal()
         ));
-        let child = source(NATIVE_PRODUCER_TEST_CHILD);
+        let child = file_source(NATIVE_PRODUCER_TEST_CHILD);
         assert!(uses_private_record_fields(
             NATIVE_PRODUCER_TEST_CHILD,
             &child,
@@ -201,13 +201,13 @@
             JOINT_D4_BIRTHS_REACH_TEST_CHILD,
             "src/inventory/semantics/joint/d4_births_reach_tests.rs"
         );
-        let parent = source(JOINT_D4_BIRTHS_REACH_PARENT);
+        let parent = file_source(JOINT_D4_BIRTHS_REACH_PARENT);
         assert!(joint_d4_births_reach_test_child_is_isolated(&parent));
         assert!(joint_d4_births_reach_test_child_references_are_canonical(
             JOINT_D4_BIRTHS_REACH_PARENT,
             &parent
         ));
-        let child = source(JOINT_D4_BIRTHS_REACH_TEST_CHILD);
+        let child = file_source(JOINT_D4_BIRTHS_REACH_TEST_CHILD);
         assert!(uses_private_record_fields(
             JOINT_D4_BIRTHS_REACH_TEST_CHILD,
             &child,
@@ -402,7 +402,7 @@
     fn fixture_initializers_are_unique_to_the_canonical_fixture_home() {
         let mut total = 0;
         for file in module_files() {
-            let count = source(&file).matches(FIXTURE_INITIALIZERS).count();
+            let count = file_source(&file).matches(FIXTURE_INITIALIZERS).count();
             let expected = usize::from(file == FIXTURE_HOME);
             assert_eq!(count, expected, "{file} holds the fixture shape");
             total += count;
@@ -676,7 +676,7 @@
             if NON_USERSPACE_MEMBERS.contains(&file.as_str()) {
                 continue;
             }
-            let uses = uses_private_record_fields(&file, &source(&file), &facade);
+            let uses = uses_private_record_fields(&file, &file_source(&file), &facade);
             let expected = file == NATIVE_PRODUCER_TEST_CHILD || file == ROOT_PROOF_TEST_CHILD;
             assert_eq!(uses, expected, "{file}");
         }

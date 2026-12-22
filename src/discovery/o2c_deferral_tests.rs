@@ -267,8 +267,8 @@ fn deferred_arm_attribution_names_each_site() {
 #[test]
 fn deferred_arms_count_on_the_attribution_ledger() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    engine.scope = Scope::System;
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.inputs.scope = Scope::System;
+    engine.publish.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     engine.loader.inject_loader_pin_skip_for_test = Some(Skipped {
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(

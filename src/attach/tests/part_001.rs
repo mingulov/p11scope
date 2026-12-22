@@ -647,10 +647,7 @@ fn template_pair_continuation_cannot_split_across_a_flip() {
     // Runtime read, not `include_str!`: depcheck forbids
     // data-includes of Rust-shaped files a hidden module could
     // launder through (round 7); the bytes are identical.
-    let bpf_text = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
-    )
-    .expect("read eBPF main source");
+    let bpf_text = crate::test_support::split_sources::read("crates/ebpf/src/main.rs");
     assert!(
         contract(attach, &bpf_text),
         "the template continuation resolves the stored bit with no re-read"

@@ -844,15 +844,8 @@ fn harness_gate_compiles_keep_their_own_define() {
     // The three harness -D sites stay exactly as they are; the
     // production wiring adds a new define, never moves theirs.
     // Runtime reads, not `include_str!` (round-7 depcheck rule).
-    let standalone = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/loader_gate_standalone.rs"),
-    )
-    .expect("read standalone harness source");
-    let retirement = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/task_owner_contracts.rs"),
-    )
-    .expect("read retirement fixture source");
+    let standalone = crate::test_support::split_sources::read("tests/loader_gate_standalone.rs");
+    let retirement = crate::test_support::split_sources::read("tests/task_owner_contracts.rs");
     assert_eq!(
         standalone.matches("-DP11SCOPE_LOADER_GATE").count(),
         2,

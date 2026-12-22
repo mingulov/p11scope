@@ -379,10 +379,7 @@ fn async32_fixture_ledger_runs_the_full_flow() -> Result<()> {
 fn join_entry_marks_value_unreadable_when_id_read_fails() {
     // Runtime read, not `include_str!` (round-7 depcheck rule:
     // data-includes of Rust-shaped files refuse as ambiguous).
-    let bpf_main = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
-    )
-    .expect("read eBPF main source");
+    let bpf_main = crate::test_support::split_sources::read("crates/ebpf/src/main.rs");
     let join_anchor = "lifecycle::ASYNC_JOIN => {";
     let getid_anchor = "lifecycle::ASYNC_GET_ID => {";
     let join_start = bpf_main

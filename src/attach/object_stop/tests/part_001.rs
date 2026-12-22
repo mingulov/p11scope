@@ -695,10 +695,7 @@ static NATIVE_C_SOURCES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|
 fn capture_objects_programs_are_scanned() -> Result<()> {
     // Runtime read, not `include_str!` (round-7 depcheck rule:
     // data-includes of Rust-shaped files refuse as ambiguous).
-    let main = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
-    )
-    .expect("read eBPF main source");
+    let main = crate::test_support::split_sources::read("crates/ebpf/src/main.rs");
     let programs = scan_rust_programs(&main);
     let scanned: std::collections::BTreeSet<String> = programs
         .iter()
@@ -799,10 +796,7 @@ fn capture_objects_programs_are_scanned() -> Result<()> {
 fn capture_source_programs_enter_stop_gate_or_carry_admission() {
     const CARRIED: &[&str] = &["interface_list_worker", "p11_entry_template_second"];
     // Runtime read, not `include_str!` (round-7 depcheck rule).
-    let main = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
-    )
-    .expect("read eBPF main source");
+    let main = crate::test_support::split_sources::read("crates/ebpf/src/main.rs");
     let programs = scan_rust_programs(&main);
     let names: Vec<&str> = programs
         .iter()

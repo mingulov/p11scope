@@ -58,10 +58,7 @@ fn capture_native_programs_match_classified_gate() {
     // The 2 inventory.rs rows: exactly the usage pair, ungated, owned
     // by the inventory-only module line in main.rs.
     // Runtime read, not `include_str!` (round-7 depcheck rule).
-    let inventory = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/inventory.rs"),
-    )
-    .expect("read eBPF inventory source");
+    let inventory = crate::test_support::split_sources::read("crates/ebpf/src/inventory.rs");
     let usage = scan_rust_programs(&inventory);
     let mut usage_names: Vec<(&str, RustProgramAttr)> = usage
         .iter()
@@ -84,10 +81,7 @@ fn capture_native_programs_match_classified_gate() {
         );
     }
     assert!(
-        std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
-        )
-        .expect("read eBPF main source")
+        crate::test_support::split_sources::read("crates/ebpf/src/main.rs")
         .contains("#[cfg(feature = \"inventory-only\")]\nmod inventory;"),
         "the usage rows are owned by the inventory-only module line"
     );
@@ -96,11 +90,7 @@ fn capture_native_programs_match_classified_gate() {
     // attributes. Private bank-proof build only, so this source
     // check is their only guard; each passes the gate rule.
     // Runtime read, not `include_str!` (round-7 depcheck rule).
-    let proof = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("crates/ebpf/src/counter_bank_proof.rs"),
-    )
-    .expect("read counter-bank proof source");
+    let proof = crate::test_support::split_sources::read("crates/ebpf/src/counter_bank_proof.rs");
     let banks = scan_rust_programs(&proof);
     let bank_names: Vec<(&str, RustProgramAttr)> = banks
         .iter()

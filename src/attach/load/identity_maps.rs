@@ -3,6 +3,7 @@
 //! split-from: src/attach/load.rs
 
 use super::*;
+use p11scope_ebpf_common::{LOADER_GATE_SLOTS, loader_gate::LOADER_GATE_ROW_FORMAT};
 
 pub(in crate::attach) const IDENTITY_MAPS: [(&str, ExactMapMetadata); 6] = [
     (

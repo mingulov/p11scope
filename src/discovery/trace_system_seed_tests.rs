@@ -378,14 +378,14 @@ impl Capture {
                     command.spawn().unwrap()
                 } else {
                     Command::new("/bin/sleep")
-                        .arg("30")
+                        .arg("600")
                         .die_with_parent()
                         .spawn()
                         .unwrap()
                 }
             } else {
                 Command::new("/bin/sleep")
-                    .arg("30")
+                    .arg("600")
                     .die_with_parent()
                     .spawn()
                     .unwrap()

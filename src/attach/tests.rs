@@ -3,6 +3,7 @@
 //! split-from: src/attach.rs
 
 use super::publish_and_freeze_object_descriptors_with;
+use crate::attach::bpf_sys::{BPF_F_MMAPABLE, BPF_F_RDONLY_PROG, BPF_NOEXIST};
 use crate::attach::capture::NativeDomainId;
 use crate::fixture_guard::DieWithParent as _;
 use crate::inventory_semantics::SemanticRefusal;

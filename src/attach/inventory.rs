@@ -2,10 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Preparation-only capability for the dedicated compact Inventory object.
 use super::{
-    AttachBackend, BPF_F_RDONLY_PROG, ExactMapMetadata, Scope, compare_map_metadata, freeze_map,
-    freeze_map_data, map_metadata, publish_and_freeze_tail_calls, read_map_metadata,
-    require_empty_stack_guard,
+    AttachBackend, ExactMapMetadata, Scope, compare_map_metadata, freeze_map, freeze_map_data,
+    map_metadata, publish_and_freeze_tail_calls, read_map_metadata, require_empty_stack_guard,
 };
+use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 use crate::capacity::{CallerBudget, InventoryBudget};
 use crate::events::DiscoveryDomain;
 use crate::process::PidPin;

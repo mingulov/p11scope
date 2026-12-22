@@ -9,6 +9,9 @@
 //! member. This module owns only the kernel object: load, publish, the
 //! pending table, the clearance table and the counters.
 
+use crate::attach::bpf_sys::{
+    BPF_MAP_CREATE, BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_ARRAY_OF_MAPS, BPF_MAP_UPDATE_ELEM,
+};
 use std::fs::File;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -144,11 +147,6 @@ impl MemberStopHooks {
     }
 }
 
-/// `bpf(2)` commands and map types (`linux/bpf.h`).
-const BPF_MAP_CREATE: u32 = 0;
-const BPF_MAP_UPDATE_ELEM: u32 = 2;
-const BPF_MAP_TYPE_ARRAY: u32 = 2;
-const BPF_MAP_TYPE_ARRAY_OF_MAPS: u32 = 12;
 /// `MEMBARRIER_CMD_GLOBAL` (`linux/membarrier.h`).
 const MEMBARRIER_CMD_GLOBAL: libc::c_long = 1;
 

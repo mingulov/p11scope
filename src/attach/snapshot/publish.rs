@@ -3,6 +3,7 @@
 //! split-from: src/attach/snapshot.rs
 
 use super::*;
+use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 
 /// An object table frozen against one attested receipt: the published rows,
 /// the consumed receipt and per-required-slot eligibility plus retained ABI.

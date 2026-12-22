@@ -5,6 +5,7 @@
 //! `INFO` ring, the `INFO_KIND` publication and the `INFO_EVIDENCE`
 //! cells. The P0 manifest keeps the pre-info set.
 
+use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 #[cfg(not(feature = "stub-object-attributes"))]
 use std::num::NonZeroU32;
 
@@ -12,7 +13,7 @@ use std::num::NonZeroU32;
 use aya::maps::MapType;
 
 #[cfg(not(feature = "stub-object-attributes"))]
-use super::super::{BPF_F_RDONLY_PROG, ExactMapMetadata, map_metadata};
+use super::super::{ExactMapMetadata, map_metadata};
 #[cfg(not(feature = "stub-object-attributes"))]
 use super::{EXPECTED_INVENTORY_INFO_BYTES, InventoryMapKind};
 

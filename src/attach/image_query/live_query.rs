@@ -3,6 +3,7 @@
 //! split-from: src/attach/image_query.rs
 
 use super::*;
+use crate::attach::bpf_sys::{BPF_LINK_CREATE, BPF_TRACE_ITER};
 
 /// One retained same-object query program. Requests are immutable while a
 /// run is open; the exclusive Session borrow serializes configuration/runs.
@@ -371,7 +372,7 @@ pub(in crate::attach) fn task_link(
     let attr = super::super::identity_iter::LinkCreateAttr {
         prog_fd: program.as_raw_fd() as u32,
         target_fd: 0,
-        attach_type: 28,
+        attach_type: BPF_TRACE_ITER,
         flags: 0,
         iter_info: if pidfd.is_some() {
             (&info as *const super::super::identity_iter::IterLinkInfo) as u64
@@ -386,7 +387,9 @@ pub(in crate::attach) fn task_link(
         reserved: 0,
     };
     // SAFETY: live program/pidfd selector and complete syscall layout.
-    let fd = unsafe { crate::attach::bpf_sys::bpf_raw(28, &raw const attr, size_of_val(&attr)) };
+    let fd = unsafe {
+        crate::attach::bpf_sys::bpf_raw(BPF_LINK_CREATE, &raw const attr, size_of_val(&attr))
+    };
     if fd < 0 {
         return Err(ImageQueryRefusal::Stream);
     }

@@ -3,6 +3,7 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
+use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
 
 /// `bpf_prog_info` prefix through `recursion_misses` (offset 208, Linux
 /// 5.12+); the kernel fills only the supplied length.
@@ -34,9 +35,13 @@ pub(super) fn prog_stats(fd: BorrowedFd<'_>) -> Result<HookStats> {
         info_len: size_of_val(&info) as u32,
         info: (&mut info as *mut ProgInfoPrefix) as u64,
     };
-    // SAFETY: BPF_OBJ_GET_INFO_BY_FD (15) with a live attr and buffer.
+    // SAFETY: BPF_OBJ_GET_INFO_BY_FD with a live attr and buffer.
     let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(15u32, &mut attr as *mut ObjInfoAttr, size_of_val(&attr))
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_OBJ_GET_INFO_BY_FD,
+            &mut attr as *mut ObjInfoAttr,
+            size_of_val(&attr),
+        )
     };
     if rc == -1 {
         return Err(std::io::Error::last_os_error()).context("BPF_OBJ_GET_INFO_BY_FD");

@@ -4,11 +4,13 @@
 //! parser, run reader, and raw iterator syscalls for the `vma_identity` BPF
 //! object (`crates/ebpf/native/vma_identity.c`).
 //!
-//! Standalone by construction: this file takes no `crate::` dependency.
 //! Wired into `attach.rs` (W3-2). Every ABI constant mirrors
 //! `vma_identity.h`; the inline tests pin the shared layout against that
 //! header.
 
+#[cfg(test)]
+use crate::attach::bpf_sys::{BPF_ANY, BPF_MAP_DELETE_ELEM, BPF_MAP_UPDATE_ELEM};
+use crate::attach::bpf_sys::{BPF_MAP_TYPE_ARRAY, BPF_MAP_TYPE_HASH};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};

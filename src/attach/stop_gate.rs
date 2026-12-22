@@ -3,7 +3,8 @@
 //! Userspace side of the Detailed STOP_GATE map: metadata validation plus
 //! the `Session`-owned mmap of its single cell.
 
-use super::{BPF_F_MMAPABLE, map_metadata, validate_map_metadata};
+use super::{map_metadata, validate_map_metadata};
+use crate::attach::bpf_sys::BPF_F_MMAPABLE;
 use anyhow::{Context as _, Result, bail};
 use aya::Ebpf;
 use aya::maps::{Map, MapData, MapType};

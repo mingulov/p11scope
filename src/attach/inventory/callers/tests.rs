@@ -4,6 +4,7 @@
 //! validators and the preparation transaction are the production seams.
 
 use super::*;
+use crate::attach::bpf_sys::BPF_MAP_LOOKUP_BATCH;
 use aya::maps::MapType;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

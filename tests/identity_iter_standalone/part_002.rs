@@ -198,44 +198,6 @@ fn none_btf_load_never_verifies_programs() {
 /// bindgen nests those in anonymous unions awkward for `offset_of!`.)
 #[test]
 fn identity_uapi_constants_match_aya_bindings() {
-    use aya_obj::generated::{
-        BPF_F_MMAPABLE as GEN_MMAPABLE, BPF_F_WRONLY as GEN_WRONLY, bpf_attach_type, bpf_cmd,
-        bpf_map_type,
-    };
-    assert_eq!(ii::BPF_LINK_CREATE, bpf_cmd::BPF_LINK_CREATE as u32);
-    assert_eq!(ii::BPF_ITER_CREATE, bpf_cmd::BPF_ITER_CREATE as u32);
-    assert_eq!(ii::BPF_MAP_CREATE, bpf_cmd::BPF_MAP_CREATE as u32);
-    assert_eq!(ii::BPF_MAP_UPDATE_ELEM, bpf_cmd::BPF_MAP_UPDATE_ELEM as u32);
-    assert_eq!(ii::BPF_MAP_DELETE_ELEM, bpf_cmd::BPF_MAP_DELETE_ELEM as u32);
-    // W3-2 EPERM read surface (I6/F3): the four read commands.
-    assert_eq!(ii::BPF_MAP_LOOKUP_ELEM, bpf_cmd::BPF_MAP_LOOKUP_ELEM as u32);
-    assert_eq!(
-        ii::BPF_MAP_GET_NEXT_KEY,
-        bpf_cmd::BPF_MAP_GET_NEXT_KEY as u32
-    );
-    assert_eq!(
-        ii::BPF_MAP_LOOKUP_AND_DELETE_ELEM,
-        bpf_cmd::BPF_MAP_LOOKUP_AND_DELETE_ELEM as u32
-    );
-    assert_eq!(
-        ii::BPF_MAP_LOOKUP_BATCH,
-        bpf_cmd::BPF_MAP_LOOKUP_BATCH as u32
-    );
-    assert_eq!(
-        ii::BPF_OBJ_GET_INFO_BY_FD,
-        bpf_cmd::BPF_OBJ_GET_INFO_BY_FD as u32
-    );
-    assert_eq!(ii::BPF_TRACE_ITER, bpf_attach_type::BPF_TRACE_ITER as u32);
-    assert_eq!(
-        ii::BPF_MAP_TYPE_HASH,
-        bpf_map_type::BPF_MAP_TYPE_HASH as u32
-    );
-    assert_eq!(
-        ii::BPF_MAP_TYPE_ARRAY,
-        bpf_map_type::BPF_MAP_TYPE_ARRAY as u32
-    );
-    assert_eq!(ii::BPF_F_WRONLY, GEN_WRONLY);
-    assert_eq!(ii::BPF_F_MMAPABLE, GEN_MMAPABLE);
     // Attr layouts bindgen exposes as plain structs.
     use aya_obj::generated::{
         bpf_attr__bindgen_ty_2 as gen_map_elem, bpf_attr__bindgen_ty_3 as gen_map_batch,

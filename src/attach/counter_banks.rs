@@ -144,7 +144,7 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
         ..Default::default()
     };
     match crate::attach::bpf_map_element_syscall(
-        crate::attach::BPF_MAP_LOOKUP_ELEM,
+        crate::attach::bpf_sys::BPF_MAP_LOOKUP_ELEM,
         &attr,
         size_of::<crate::attach::BpfMapElementAttr>(),
     ) {

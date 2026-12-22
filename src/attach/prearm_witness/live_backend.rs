@@ -3,6 +3,7 @@
 //! split-from: src/attach/prearm_witness.rs
 
 use super::*;
+use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
 
 /// Live kernel backend: real aya maps + held attach links.
 /// Presence-walk deadline (§4.5, §9.3): 10 s, fails closed. An
@@ -176,9 +177,13 @@ pub(super) fn witness_prog_misses(
         info_len: size_of_val(&info) as u32,
         info: (&mut info as *mut WitnessProgInfo) as u64,
     };
-    // SAFETY: BPF_OBJ_GET_INFO_BY_FD (15) with a live attr and buffer.
+    // SAFETY: BPF_OBJ_GET_INFO_BY_FD with a live attr and buffer.
     let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(15u32, &mut attr as *mut Attr, size_of_val(&attr))
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_OBJ_GET_INFO_BY_FD,
+            &mut attr as *mut Attr,
+            size_of_val(&attr),
+        )
     };
     if rc == -1 {
         return Err(format!("prog info: {}", std::io::Error::last_os_error()));

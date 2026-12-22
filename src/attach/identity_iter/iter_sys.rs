@@ -3,6 +3,7 @@
 //! split-from: src/attach/identity_iter.rs
 
 use super::*;
+use crate::attach::bpf_sys::*;
 
 // ---------------------------------------------------------------------------
 // Raw iterator syscalls (F6). aya's `Iter::attach` cannot pass `iter_info`,
@@ -10,40 +11,6 @@ use super::*;
 // Layouts verified against `include/uapi/linux/bpf.h` (6.1 and 7.2 caches)
 // and cross-checked against aya's generated bindings by the harness.
 // ---------------------------------------------------------------------------
-
-/// `BPF_LINK_CREATE` command number.
-pub const BPF_LINK_CREATE: u32 = 28;
-/// `BPF_ITER_CREATE` command number.
-pub const BPF_ITER_CREATE: u32 = 33;
-/// `BPF_MAP_CREATE` command number.
-pub const BPF_MAP_CREATE: u32 = 0;
-/// `BPF_MAP_UPDATE_ELEM` command number.
-pub const BPF_MAP_UPDATE_ELEM: u32 = 2;
-/// `BPF_MAP_DELETE_ELEM` command number.
-pub const BPF_MAP_DELETE_ELEM: u32 = 3;
-/// `BPF_MAP_LOOKUP_ELEM` command number (I6 read surface: tests only).
-pub const BPF_MAP_LOOKUP_ELEM: u32 = 1;
-/// `BPF_MAP_GET_NEXT_KEY` command number (I6 read surface: tests only).
-pub const BPF_MAP_GET_NEXT_KEY: u32 = 4;
-/// `BPF_MAP_LOOKUP_AND_DELETE_ELEM` command number (I6 read surface:
-/// tests only).
-pub const BPF_MAP_LOOKUP_AND_DELETE_ELEM: u32 = 21;
-/// `BPF_MAP_LOOKUP_BATCH` command number (I6 read surface: tests only).
-pub const BPF_MAP_LOOKUP_BATCH: u32 = 24;
-/// `BPF_OBJ_GET_INFO_BY_FD` command number.
-pub const BPF_OBJ_GET_INFO_BY_FD: u32 = 15;
-/// `BPF_MAP_TYPE_HASH` map type.
-pub const BPF_MAP_TYPE_HASH: u32 = 1;
-/// `BPF_MAP_TYPE_ARRAY` map type.
-pub const BPF_MAP_TYPE_ARRAY: u32 = 2;
-/// `BPF_TRACE_ITER` attach type for `iter/task_vma` links.
-pub const BPF_TRACE_ITER: u32 = 28;
-/// `BPF_F_WRONLY` map flag: the kernel-only anchor maps.
-pub const BPF_F_WRONLY: u32 = 16;
-/// `BPF_F_MMAPABLE` map flag: the scope bitmap.
-pub const BPF_F_MMAPABLE: u32 = 1024;
-/// `BPF_ANY`: create or update.
-pub const BPF_ANY: u64 = 0;
 
 /// `union bpf_iter_link_info` (16 bytes): the task member is
 /// `{tid@0, pid@4, pid_fd@8}` plus 4 bytes of union padding.

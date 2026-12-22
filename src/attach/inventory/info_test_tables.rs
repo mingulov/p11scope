@@ -4,9 +4,9 @@
 //! fixture rows and the manifest expectations read the same five
 //! rows so the two cannot drift apart.
 
+use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 use aya::maps::MapType;
 
-use super::super::BPF_F_RDONLY_PROG;
 use super::{EXPECTED_INVENTORY_INFO_BYTES, InventoryMapKind};
 
 /// The five INFO map names, fixture and manifest order.

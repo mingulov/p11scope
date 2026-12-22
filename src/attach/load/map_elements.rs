@@ -3,6 +3,7 @@
 //! split-from: src/attach/load.rs
 
 use super::*;
+use crate::attach::bpf_sys::{BPF_MAP_LOOKUP_ELEM, BPF_MAP_UPDATE_ELEM, BPF_NOEXIST};
 
 #[repr(C)]
 #[derive(Default)]
@@ -13,12 +14,6 @@ pub(in crate::attach) struct BpfMapElementAttr {
     pub(in crate::attach) value: u64,
     pub(in crate::attach) flags: u64,
 }
-
-pub(in crate::attach) const BPF_MAP_LOOKUP_ELEM: u32 = 1;
-
-pub(in crate::attach) const BPF_MAP_UPDATE_ELEM: u32 = 2;
-
-pub(in crate::attach) const BPF_NOEXIST: u64 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::attach) enum RootElementOperation {
@@ -133,7 +128,11 @@ pub(in crate::attach) fn program_array_id(name: &str, map: &Map, key: u32) -> Re
     // SAFETY: `key`, `value`, and `attr` stay live for BPF_MAP_LOOKUP_ELEM;
     // the map metadata has already pinned their exact u32 sizes.
     let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(1u32, &attr as *const BpfMapElementAttr, size_of_val(&attr))
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_MAP_LOOKUP_ELEM,
+            &attr as *const BpfMapElementAttr,
+            size_of_val(&attr),
+        )
     };
     let result = if rc == -1 {
         Err(std::io::Error::last_os_error())

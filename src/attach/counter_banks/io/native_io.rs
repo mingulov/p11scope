@@ -276,7 +276,7 @@ impl BankIo for NativeIo<'_> {
         let result = outer.insert(
             bank,
             map_data(&held.map, BankShapeCause::InsertInnerHeldVariant)?,
-            crate::attach::BPF_NOEXIST,
+            crate::attach::bpf_sys::BPF_NOEXIST,
         );
         match outer_id(&self.session.ebpf, self.geometry, bank)? {
             Some(id) if id == expected_id && result.is_ok() => Ok(()),
@@ -307,11 +307,15 @@ impl BankIo for NativeIo<'_> {
         let result = if self.geometry.is_legacy() {
             let mut map: HashMap<_, u32, BankMetadata> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertRouteMetaViewLegacy))?;
-            map.insert(slot, legacy_route(slot, route)?, crate::attach::BPF_NOEXIST)
+            map.insert(
+                slot,
+                legacy_route(slot, route)?,
+                crate::attach::bpf_sys::BPF_NOEXIST,
+            )
         } else {
             let mut map: HashMap<_, u32, CountsBankRoute> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertRouteMetaViewGrowth))?;
-            map.insert(slot, route, crate::attach::BPF_NOEXIST)
+            map.insert(slot, route, crate::attach::bpf_sys::BPF_NOEXIST)
         };
         match observe_route(&self.session.ebpf, self.geometry, slot, route) {
             Ok(Some(true)) if result.is_ok() => Ok(()),
@@ -467,13 +471,13 @@ impl BankIo for NativeIo<'_> {
             map.insert(
                 transaction,
                 legacy_commit(commit)?,
-                crate::attach::BPF_NOEXIST,
+                crate::attach::bpf_sys::BPF_NOEXIST,
             )
             .map_err(|_| BankRefusal::Commit)
         } else {
             let mut map: HashMap<_, u64, CountsBankCommit> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertCommitViewGrowth))?;
-            map.insert(transaction, commit, crate::attach::BPF_NOEXIST)
+            map.insert(transaction, commit, crate::attach::bpf_sys::BPF_NOEXIST)
                 .map_err(|_| BankRefusal::Commit)
         }
     }

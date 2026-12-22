@@ -3,10 +3,7 @@
 //! split-from: src/attach/load.rs
 
 use super::*;
-
-pub(in crate::attach) const BPF_F_RDONLY_PROG: u32 = 1 << 7;
-
-pub(in crate::attach) const BPF_F_MMAPABLE: u32 = 1024;
+use crate::attach::bpf_sys::{BPF_F_RDONLY_PROG, BPF_MAP_FREEZE};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::attach) struct ExactMapMetadata {
@@ -276,7 +273,11 @@ pub(in crate::attach) fn freeze_map_data(name: &str, data: &aya::maps::MapData) 
     // SAFETY: `attr` is the complete zero-reserved BPF_MAP_FREEZE command
     // payload and its borrowed storage remains live for the syscall.
     let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(22u32, &attr as *const BpfMapFreezeAttr, size_of_val(&attr))
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_MAP_FREEZE,
+            &attr as *const BpfMapFreezeAttr,
+            size_of_val(&attr),
+        )
     };
     if rc == -1 {
         return Err(std::io::Error::last_os_error()).with_context(|| format!("freezing {name}"));

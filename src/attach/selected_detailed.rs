@@ -26,8 +26,12 @@ unsafe impl aya::Pod for BootstrapControl {}
 pub(super) fn validate_maps(ebpf: &aya::Ebpf) -> anyhow::Result<()> {
     use anyhow::Context as _;
     for (name, size, flags) in [
-        ("SELECTED_DETAIL", 32, super::BPF_F_RDONLY_PROG),
-        ("SELECTED_DSTATE", 8, super::BPF_F_MMAPABLE),
+        (
+            "SELECTED_DETAIL",
+            32,
+            crate::attach::bpf_sys::BPF_F_RDONLY_PROG,
+        ),
+        ("SELECTED_DSTATE", 8, crate::attach::bpf_sys::BPF_F_MMAPABLE),
         ("SELECTED_BCTL", 48, 0),
     ] {
         let data =

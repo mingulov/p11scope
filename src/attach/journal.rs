@@ -22,9 +22,9 @@
 use super::instance::{COPY_VMA_RET_PROGRAM, EXEC_RELEASE_MMAP_PROGRAM, INSTANCE_PROGRAMS};
 use super::selected_detailed::PROGRAMS as SELECTED_DETAILED_PROGRAMS;
 use super::{
-    BPF_F_RDONLY_PROG, DEFAULT_PROGRAMS, EmbeddedFlavor, ExactMapMetadata, map_metadata,
-    validate_policy_map,
+    DEFAULT_PROGRAMS, EmbeddedFlavor, ExactMapMetadata, map_metadata, validate_policy_map,
 };
+use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 use crate::semantics_objects::journal::{EndpointClass, endpoint_class};
 use anyhow::{Context as _, Result, anyhow, bail};
 use aya::Ebpf;

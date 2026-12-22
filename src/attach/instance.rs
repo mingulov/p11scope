@@ -22,7 +22,8 @@
 //!   record through a pidfd, global/fault/sticky cells, image cookie) and the
 //!   hook programs' run/miss statistics.
 
-use super::{BPF_MAP_LOOKUP_ELEM, BpfMapElementAttr, StaticRoots, bpf_map_element_syscall};
+use super::{BpfMapElementAttr, StaticRoots, bpf_map_element_syscall};
+use crate::attach::bpf_sys::BPF_MAP_LOOKUP_ELEM;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::discovery::instances::MappedFileIdentity;
 use crate::plan::Slot;

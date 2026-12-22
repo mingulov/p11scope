@@ -9,6 +9,7 @@ use super::{
     inventory_map_data, inventory_maps, map_metadata, prepare_inventory_with_kind,
     read_map_metadata,
 };
+use crate::attach::bpf_sys::{BPF_MAP_GET_NEXT_KEY, BPF_MAP_LOOKUP_BATCH};
 use crate::capacity::CallerBudget;
 use crate::discovery::identity::PinnedObjectId;
 use anyhow::{Context as _, Result, bail};
@@ -429,9 +430,6 @@ impl CallerUseIo for &Ebpf {
         }
     }
 }
-
-const BPF_MAP_GET_NEXT_KEY: u32 = 4;
-const BPF_MAP_LOOKUP_BATCH: u32 = 24;
 
 /// `BPF_MAP_LOOKUP_BATCH` attr (`linux/bpf.h` `bpf_attr.batch`: the in/out
 /// cursors, the key/value outputs, the in/out count, then the map fd).

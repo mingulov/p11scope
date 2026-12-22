@@ -360,17 +360,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut outcomes = Vec::new();
         let mut fallback = 0u64;
         for AttemptedDemand { mut entry, caller } in attempted {
-            let verdict = verdicts
+            let mut verdict = verdicts
                 .iter()
                 .find_map(|(id, verdict)| (*id == caller).then_some(*verdict));
-            // The process was bound, but it runs another program by now:
-            // these calls belong to the one it ran before.
-            if verdict == Some(DemandBindVerdict::Bound)
+            let unbound = verdict == Some(DemandBindVerdict::Bound)
                 && self
                     .semantic_bindings
                     .find_by_image(domain, entry.image)
-                    .is_none()
-            {
+                    .is_none();
+            if unbound && self.semantic_bindings.get(caller).is_none() {
+                // Its binding is gone again: the process ended. That is not
+                // another program, and the pass still settles these calls.
+                verdict = None;
+            } else if unbound {
+                // The process was bound, but it runs another program by now:
+                // these calls belong to the one it ran before.
                 self.note_demand_moved(&entry, Instant::now() + DEMAND_DEADLINE);
                 outcomes.push(DemandOutcome::ImageMoved {
                     pid: entry.pid,

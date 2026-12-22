@@ -730,6 +730,29 @@ fn demand_bound_for_another_program_names_the_calls() {
     assert_eq!(rows[0].1, Some(50));
 }
 
+/// A process that was bound and ended before the verdict ran no other
+/// program. Nothing is claimed about its calls here: the pass settles them,
+/// or names them at the end of the Binding.
+#[test]
+fn demand_bound_and_ended_is_not_another_program() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_for_demand();
+    let outcomes = coordinator.note_demand_binder_verdicts(
+        lane.domain(),
+        vec![AttemptedDemand {
+            entry: entry_for(50, 11, 0, 1),
+            caller: CallerId(0),
+        }],
+        &[(CallerId(0), DemandBindVerdict::Bound)],
+    );
+    assert!(matches!(
+        outcomes[..],
+        [DemandOutcome::FallbackToPass { calls: 2, .. }]
+    ));
+    assert_eq!(coordinator.admission.leaving.len(), 1);
+    assert_eq!(demand_loss_rows(&mut coordinator), vec![]);
+}
+
 /// Under another `/proc` numbering the kernel's pid names a stranger: the
 /// source goes to the pass and no process is admitted.
 #[test]

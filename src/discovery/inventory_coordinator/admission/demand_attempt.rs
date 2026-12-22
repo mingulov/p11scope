@@ -244,6 +244,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // that called. Only a pid the confirmation itself found gone
         // (and still gone) reads as an exit instead.
         let exe_after = self.adapter.source().exe_identity(entry.pid);
+        // No program at all is a process that is ending, not another
+        // program. The pass may still bind its calls by what was proven
+        // while it lived, and names them if it does not.
+        if exe_before.is_some() && exe_after.is_none() && !attribution.exited.contains(&entry.pid) {
+            return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
+                pid: entry.pid,
+                slot: entry.slot,
+                calls: entry.calls,
+            });
+        }
         if exe_after != exe_before
             && !(attribution.exited.contains(&entry.pid) && exe_after.is_none())
         {

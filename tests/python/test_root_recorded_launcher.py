@@ -1015,7 +1015,7 @@ IFS=:
     def test_native_refuses_wrong_ack_identity_phase_attempt_and_expiry(self):
         for field, wrong in (("pid", 1), ("starttime", 1), ("phase", "root"), ("attempt", "0" * 48)):
             with self.subTest(field=field), tempfile.TemporaryDirectory(dir=self.work) as work:
-                result = self.native("prepare", Path(work) / "pid", 1)
+                result = self.native("prepare", Path(work) / "pid", DEFAULT_CASE_DEADLINE)
                 context = result.stdout.splitlines()[1].decode()
                 self.bind_context(context)
                 proc, _ = self.child(["python3", "-I", str(HELPER), "exec", context, "launcher", "-",
@@ -1026,13 +1026,16 @@ IFS=:
                 ack = Path(json.loads(context)["path"]) / "launcher.ack"
                 ack.write_text(json.dumps(record) + "\n")
                 ack.chmod(0o600)
-                self.assertNotEqual(proc.wait(timeout=3), 0)
+                # Refused for the wrong field, not because the launch ran out.
+                _, stderr = proc.communicate(timeout=slack(3))
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn(b"deadline expired", stderr)
                 self.assertFalse((self.work / "target.entered").exists())
 
     def test_native_rejects_partial_symlink_and_preexisting_sidecars(self):
         for kind in ("partial", "symlink", "temporary", "complete-stale"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory(dir=self.work) as work:
-                context = self.native("prepare", Path(work) / "pid", 1).stdout.splitlines()[1].decode()
+                context = self.native("prepare", Path(work) / "pid", DEFAULT_CASE_DEADLINE).stdout.splitlines()[1].decode()
                 self.bind_context(context)
                 control = Path(json.loads(context)["path"])
                 record = control / ("launcher.self.tmp" if kind == "temporary" else "launcher.self")
@@ -1043,7 +1046,9 @@ IFS=:
                     record.chmod(0o600)
                 proc, _ = self.child(["python3", "-I", str(HELPER), "exec", context, "launcher", "-",
                                       "sh", str(FIXTURES / "target.sh")], stderr=subprocess.PIPE)
-                self.assertNotEqual(proc.wait(timeout=3), 0)
+                _, stderr = proc.communicate(timeout=slack(3))
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn(b"deadline expired", stderr)
                 self.assertFalse((self.work / "target.entered").exists())
                 self.assertTrue(record.is_symlink() if kind == "symlink" else record.exists())
 

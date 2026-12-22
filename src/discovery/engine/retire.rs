@@ -77,6 +77,11 @@ owned_state! {
         /// replay. Only these can back a zero-mapper retire; an id leaves
         /// when its replay settles or the id is reallocated.
         exit_proven_views: BTreeSet<ProcessViewId>,
+        /// Retained views once reported stale while their pin could not
+        /// confirm it. Each keeps its hooks until a later pass answers.
+        doubted_views: BTreeSet<ProcessViewId>,
+        /// Such a report was never answered, or its view was lost.
+        doubt_stands: bool,
         /// Views a test declares to be in their final exit; the live answer
         /// needs a real dying thread group.
         #[cfg(test)]
@@ -243,6 +248,39 @@ impl RetireState {
         self.exit_proven_views.insert(view);
     }
 
+    /// A stale report of this view was not confirmed; `retained` tells whether
+    /// the view is there for a later pass to ask again. A view that left as
+    /// expected before the report came has answered it already.
+    pub(in crate::discovery::engine) fn doubt(&mut self, view: ProcessViewId, retained: bool) {
+        if retained {
+            self.doubted_views.insert(view);
+        } else if self.intent(view) != Some(RetirementCause::ExpectedRemoval)
+            && !self.exit_proven_views.contains(&view)
+        {
+            self.doubt_stands = true;
+        }
+    }
+
+    /// The retirement of this view was accepted, which answers its report.
+    pub(in crate::discovery::engine) fn answer_doubt(
+        &mut self,
+        view: ProcessViewId,
+        cause: RetirementCause,
+    ) {
+        if self.doubted_views.remove(&view) && cause == RetirementCause::GenerationLost {
+            self.doubt_stands = true;
+        }
+    }
+
+    /// Every unconfirmed report was answered: its view ended as expected, or
+    /// `current` says it is the same process still, with its hooks in place.
+    pub(in crate::discovery::engine) fn doubts_answered(
+        &self,
+        current: impl Fn(ProcessViewId) -> bool,
+    ) -> bool {
+        !self.doubt_stands && self.doubted_views.iter().all(|view| current(*view))
+    }
+
     /// The number names a new view: no earlier proof speaks for it.
     pub(in crate::discovery::engine) fn forget_exit_proof(&mut self, view: ProcessViewId) {
         self.exit_proven_views.remove(&view);
@@ -282,6 +320,8 @@ impl RetireState {
             ended_loader_origins: VecDeque::new(),
             coverage_retire: Default::default(),
             exit_proven_views: BTreeSet::new(),
+            doubted_views: BTreeSet::new(),
+            doubt_stands: false,
             #[cfg(test)]
             final_exit_views_for_test: BTreeSet::new(),
             #[cfg(test)]

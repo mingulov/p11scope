@@ -116,6 +116,18 @@ impl Engine {
             self.view_table.withdraw_scan_skip(&record);
             self.publish.withdraw_skip(&record);
         }
+        let views = self.view_table.views();
+        if self.retire.doubts_answered(|doubted| {
+            views
+                .iter()
+                .find(|view| view.id() == doubted)
+                .is_some_and(|view| view.still_the_same() || view.original_exited() == Ok(true))
+        }) {
+            let [subject, reason] = UNCONFIRMED_STALE.map(String::from);
+            let record = Skipped { subject, reason };
+            self.view_table.withdraw_scan_skip(&record);
+            self.publish.withdraw_skip(&record);
+        }
     }
     /// Whether a frame may skip the inventory sweep: no queued work, no
     /// refresh request or request-free arm/getter debt, no staged facts,

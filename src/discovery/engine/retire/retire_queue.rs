@@ -14,6 +14,13 @@ pub(in crate::discovery::engine) struct RetireEntry {
     pub(in crate::discovery::engine) endpoint: crate::discovery::coverage_retire::RetiredEndpoint,
 }
 
+/// The row of a stale report that the view's own pin did not confirm.
+/// Withdrawn at capture end when every such report was answered.
+pub(in crate::discovery::engine) const UNCONFIRMED_STALE: [&str; 2] = [
+    "live discovery generation",
+    "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred",
+];
+
 impl Engine {
     /// A retained generation changed under an operation that needed it. Loss —
     /// unless the retained original pin *proves* the process simply ended, the
@@ -208,11 +215,9 @@ impl Engine {
                 {
                     cause = RetirementCause::ExpectedRemoval;
                 }
-                Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None => {
-                    self.mark_partial(
-                        "live discovery generation",
-                        "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred",
-                    );
+                state @ (Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None) => {
+                    self.retire.doubt(view, state.is_some());
+                    self.mark_partial(UNCONFIRMED_STALE[0], UNCONFIRMED_STALE[1]);
                     return;
                 }
                 // The exit/reuse won the race after the stale report (or
@@ -232,6 +237,7 @@ impl Engine {
             cause
         };
         let cause = previous.map_or(cause, |current| current.merge(cause));
+        self.retire.answer_doubt(view, cause);
         if cause != RetirementCause::ExpectedRemoval
             && self
                 .retire

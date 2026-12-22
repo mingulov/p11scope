@@ -329,6 +329,8 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
         program.end();
     });
     println!("{WHAT}: {} deep scans", engine.turnover.deep_scans);
+    // The end of a capture withdraws what later passes settled.
+    engine.withdraw_completed_quantum_deferrals();
     let rows = mid_flight_rows(&engine);
     assert!(rows.is_empty(), "{WHAT}: {rows:?}");
     let overflowed: Vec<_> = engine

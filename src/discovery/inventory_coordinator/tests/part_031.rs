@@ -248,7 +248,7 @@ fn unvalidated_exit_clocks_record_without_filtering() {
             native.stamps.tick(),
         )));
         assert!(receipt.events.is_empty());
-        native.scene.coordinator.commit_batch(false).unwrap();
+        native.commit_exits();
     }
     let subjects = native.gap_subjects();
     assert_eq!(

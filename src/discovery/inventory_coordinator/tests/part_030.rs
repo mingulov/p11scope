@@ -31,7 +31,7 @@ fn automatic_exec_live_group_exit_then_exec_recovers() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty(), "{:?}", receipt.events);
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     let adapter = &native.scene.coordinator.adapter;
     assert_eq!(adapter.live_id(7), Some(leader), "custody kept");
     assert_eq!(adapter.live_pin(7).unwrap().1, &(7, 500));
@@ -55,7 +55,7 @@ fn automatic_exec_live_group_exit_then_exec_recovers() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     assert_eq!(
         native
             .gap_subjects()
@@ -126,7 +126,7 @@ fn automatic_exec_live_group_exit_then_exec_recovers() {
         vec![exit_record],
         later.stamps.tick(),
     )));
-    later.scene.coordinator.commit_batch(false).unwrap();
+    later.commit_exits();
     later.witness(vec![later.row(42, 1, 8, 1_550, 0)]);
     later.scene.source.exec(7, 200, "/bin/other");
     let events = later.witness(vec![later.row(41, 2, 7, 1_600, 1)]);
@@ -284,7 +284,7 @@ fn stale_leader_exits_never_cut_a_later_incarnation() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     assert_eq!(link_losses(&native), 0, "a pre-admission exit stays silent");
     // Control: a fresh exit for the live incarnation still records.
     let receipt = native.stage(NativeBatch::Lifecycle(DiscoveryBatch::scripted(
@@ -293,7 +293,7 @@ fn stale_leader_exits_never_cut_a_later_incarnation() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     assert_eq!(link_losses(&native), 1, "a fresh exit still records once");
 
     // Reused PID: pid 7 exits, the pid is reused by a fresh
@@ -338,7 +338,7 @@ fn stale_leader_exits_never_cut_a_later_incarnation() {
         reused.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    reused.scene.coordinator.commit_batch(false).unwrap();
+    reused.commit_exits();
     assert_eq!(
         link_losses(&reused),
         0,
@@ -351,7 +351,7 @@ fn stale_leader_exits_never_cut_a_later_incarnation() {
         reused.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    reused.scene.coordinator.commit_batch(false).unwrap();
+    reused.commit_exits();
     assert_eq!(link_losses(&reused), 1, "a fresh exit still records once");
 }
 
@@ -420,7 +420,7 @@ fn same_pass_reuse_admission_refuses_the_old_exit() {
         reused.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    reused.scene.coordinator.commit_batch(false).unwrap();
+    reused.commit_exits();
     assert_eq!(
         link_losses(&reused),
         0,
@@ -437,7 +437,7 @@ fn same_pass_reuse_admission_refuses_the_old_exit() {
         reused.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    reused.scene.coordinator.commit_batch(false).unwrap();
+    reused.commit_exits();
     assert_eq!(link_losses(&reused), 1, "a fresh exit still records once");
 }
 
@@ -532,7 +532,7 @@ fn turnover_during_reconciliation_stamps_each_admission_after_its_validation() {
         scene.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    scene.scene.coordinator.commit_batch(false).unwrap();
+    scene.commit_exits();
     assert_eq!(
         link_losses(&scene),
         0,
@@ -545,7 +545,7 @@ fn turnover_during_reconciliation_stamps_each_admission_after_its_validation() {
         scene.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    scene.scene.coordinator.commit_batch(false).unwrap();
+    scene.commit_exits();
     assert_eq!(link_losses(&scene), 1, "a fresh exit still records once");
 }
 
@@ -610,7 +610,7 @@ fn detection_clock_failure_takes_the_gap_fallback_explicitly() {
         scene.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    scene.scene.coordinator.commit_batch(false).unwrap();
+    scene.commit_exits();
     let subjects = scene.gap_subjects();
     assert_eq!(
         subjects
@@ -685,7 +685,7 @@ fn exec_successor_admission_refuses_the_pre_transition_exit() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     assert_eq!(
         link_losses(&native),
         0,
@@ -702,7 +702,7 @@ fn exec_successor_admission_refuses_the_pre_transition_exit() {
         native.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    native.scene.coordinator.commit_batch(false).unwrap();
+    native.commit_exits();
     assert_eq!(link_losses(&native), 1, "a fresh exit still records once");
 }
 
@@ -801,7 +801,7 @@ fn native_successor_admission_samples_detection_after_validation() {
         failed.stamps.tick(),
     )));
     assert!(receipt.events.is_empty());
-    failed.scene.coordinator.commit_batch(false).unwrap();
+    failed.commit_exits();
     let subjects = failed.gap_subjects();
     assert_eq!(
         subjects

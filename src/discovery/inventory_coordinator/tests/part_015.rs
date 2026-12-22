@@ -212,6 +212,26 @@ impl NativeScene {
         self.scene.coordinator.binder.take_transitions()
     }
 
+    /// Commit until no leader exit is pending. A commit reads the pending
+    /// exits within 2 ms of wall time and leaves the rest to the next one, so
+    /// a busy machine can need more than one. The bound only ends a test
+    /// whose exit can never be decided.
+    pub(super) fn commit_exits(&mut self) {
+        for _ in 0..1_000 {
+            self.scene.coordinator.commit_batch(false).unwrap();
+            if self
+                .scene
+                .coordinator
+                .leader_exit
+                .pending_leader_exits
+                .is_empty()
+            {
+                return;
+            }
+        }
+        panic!("a leader exit stayed pending");
+    }
+
     pub(super) fn module_unbound(&self) -> Option<UnboundUse> {
         self.scene
             .coordinator

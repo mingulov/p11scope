@@ -788,9 +788,11 @@ fn write_procs(dir: &tempfile::TempDir, pids: &[u32]) {
 fn settled_engine_over(kept: u32) -> (Engine, tempfile::TempDir, ScriptedSession) {
     let (mut engine, dir) = engine_over_cgroup_naming(&[kept]);
     let mut session = ScriptedSession::with_records([], 0);
+    // The scan quantum is wall time: a busy machine can use it up before the
+    // first process is scanned, which then waits for the next tick.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
     assert_eq!(engine.view_table.views.len(), 1);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     (engine, dir, session)
 }
 

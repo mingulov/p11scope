@@ -80,6 +80,8 @@ u64 controlled_add(u64 *cell, u64 delta);
  * unit so the fixture advances production state, not a model. */
 #define P11SCOPE_INSTANCE_HOST_TEST 1
 #include "instance_epoch.h"
+/* The kernel type here has every field that the unit asks for. */
+static int field_missing;
 #include "instance_epoch.c"
 #ifdef P11SCOPE_BANK_TIMING_SUITES
 /* Timing bank producer under test: the actual C helpers run with the

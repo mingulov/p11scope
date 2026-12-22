@@ -162,12 +162,9 @@ pub(super) fn pin_module_only(
             }
         }
     }
-    let trusted_reserved = count_trusted_reservation_rows(&a.manifests, &a.module_only)
-        .min(discovered.handles.table().cap());
-    discovered
+    let trusted_reserved = discovered
         .handles
-        .table_mut()
-        .reserve_rows(trusted_reserved);
+        .reserve_trusted(count_trusted_reservation_rows(&a.manifests, &a.module_only));
     let named_pid = match scope {
         Scope::Pid(pid) => Some(*pid),
         Scope::Cgroup { .. } | Scope::System => None,
@@ -179,7 +176,7 @@ pub(super) fn pin_module_only(
         0,
         0,
         &mut discovered.budget,
-        Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Trusted),
+        Filing::Acquire(discovered.handles.filer(), DeferredReason::Trusted),
     )
     .map_err(|error| {
         for problem in error.problems() {
@@ -213,10 +210,7 @@ pub(super) fn pin_module_only(
         pins: pinning.pins,
         inputs: pinning.inputs,
     });
-    discovered
-        .handles
-        .table_mut()
-        .release_rows(trusted_reserved);
+    discovered.handles.release_trusted(trusted_reserved);
     Ok(())
 }
 

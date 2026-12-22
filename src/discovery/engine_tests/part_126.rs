@@ -161,7 +161,7 @@ int main(int argc, char **argv) {
         &mut budget,
     )
     .expect("pre-arm proves or gaps per object");
-    let prearm = crate::discovery::identity::file_prearm_proved(proved, engine.handle_table_mut());
+    let prearm = crate::discovery::identity::file_prearm_proved(proved, engine.handle_table_mut().filer());
     trusted_gaps += prearm.skipped.len();
     assert!(
         engine.handles.handle_table.len() <= CAP,

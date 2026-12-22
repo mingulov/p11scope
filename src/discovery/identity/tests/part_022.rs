@@ -837,7 +837,7 @@
                 &modules,
                 &mut budget,
                 Some(&tick),
-                &mut table,
+                table.filer(),
                 DeferredReason::Live,
             )
             .unwrap();

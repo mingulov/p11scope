@@ -40,7 +40,7 @@ pub fn pin_scanned_view_objects(
         budget,
         &self_mapped_file,
         None,
-        Filing::Acquire(&mut table, DeferredReason::Live),
+        Filing::Acquire(table.filer(), DeferredReason::Live),
         &mut Vec::new(),
     )
 }
@@ -80,7 +80,7 @@ pub(crate) fn pin_scanned_view_objects_with_table(
     modules: &[ScannedModule],
     budget: &mut CaptureWorkBudget,
     reserve: Option<&crate::fd_budget::FdReserveTick>,
-    table: &mut HandleTable,
+    rows: RowFiler<'_>,
     reason: DeferredReason,
 ) -> Result<(PinnedObjects, Vec<Skipped>), String> {
     pin_scanned_view_objects_with(
@@ -89,7 +89,7 @@ pub(crate) fn pin_scanned_view_objects_with_table(
         budget,
         &self_mapped_file,
         reserve,
-        Filing::Acquire(table, reason),
+        Filing::Acquire(rows, reason),
         &mut Vec::new(),
     )
 }

@@ -95,7 +95,7 @@ impl Engine {
                 &mut self.teardown_deferral,
                 cancel,
                 None,
-                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+                Filing::Acquire(self.handles.filer(), DeferredReason::Live),
             );
             // 6.14 Option B: learn the refreshed generation's executable.
             elf_needed::learn_view_exe(&mut self.extensive, &self.view_table.views()[position]);

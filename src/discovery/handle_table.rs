@@ -186,7 +186,7 @@ pub(crate) struct TableStats {
 pub(crate) enum Filing<'a> {
     /// The single acquire step with the caller's refusal reason. The
     /// pin loops record the refusal as waits; no site drops a pin.
-    Acquire(&'a mut HandleTable, DeferredReason),
+    Acquire(RowFiler<'a>, DeferredReason),
     /// Test-only filing: no row, for fixture scans that predate the
     /// table. Gated so production cannot file outside a row: every
     /// production pin path passes `Acquire` or `Scratch`.
@@ -195,6 +195,27 @@ pub(crate) enum Filing<'a> {
     /// The probationary probe files no rows at all: proven pins stay
     /// as `ProvedEntry`s in a dropped-at-return scratch.
     Scratch,
+}
+
+/// What a pin path may do to a table: file rows into it. Reservations,
+/// pruning, release and the cap stay with whoever owns the table.
+pub(crate) struct RowFiler<'a>(&'a mut HandleTable);
+
+impl RowFiler<'_> {
+    /// [`HandleTable::acquire`].
+    pub(crate) fn acquire(
+        &mut self,
+        file: std::fs::File,
+        meta: &EntryMeta,
+        reason: DeferredReason,
+    ) -> AcquireOutcome {
+        self.0.acquire(file, meta, reason)
+    }
+
+    /// [`HandleTable::preopen_defers_pruned`].
+    pub(crate) fn preopen_defers_pruned(&mut self, maps: &ObjectKey) -> bool {
+        self.0.preopen_defers_pruned(maps)
+    }
 }
 
 /// The capture-owned handle table. Each acquisition opens a temporary
@@ -223,6 +244,11 @@ pub(crate) struct HandleTable {
 }
 
 impl HandleTable {
+    /// Lends the table to a pin path, to file rows only.
+    pub(crate) fn filer(&mut self) -> RowFiler<'_> {
+        RowFiler(self)
+    }
+
     pub(crate) fn new(cap: usize) -> Self {
         Self {
             rows: BTreeMap::new(),

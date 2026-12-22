@@ -183,7 +183,7 @@ impl Engine {
         let handle_baseline = if !self.handles.has_deferred() {
             None
         } else {
-            self.handles.table_mut().prune(usize::MAX);
+            self.handles.prune_closed();
             Some((self.handles.table().len(), self.view_table.views().len()))
         };
         self.tick.begin();

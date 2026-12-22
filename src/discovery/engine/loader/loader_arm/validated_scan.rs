@@ -60,7 +60,7 @@ impl Engine {
                 &mut self.teardown_deferral,
                 cancel,
                 None,
-                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+                Filing::Acquire(self.handles.filer(), DeferredReason::Live),
             ),
             LoaderScanMode::MetadataOnly => Self::scan_retained_view_without_memory(
                 &self.view_table.views()[position],
@@ -71,7 +71,7 @@ impl Engine {
                 &mut self.stage_timings,
                 &mut self.teardown_deferral,
                 cancel,
-                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+                Filing::Acquire(self.handles.filer(), DeferredReason::Live),
             ),
         };
         #[cfg(test)]
@@ -469,7 +469,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                self.handles.table_mut(),
+                self.handles.filer(),
                 DeferredReason::Live,
             );
             self.stage_timings.span(
@@ -590,7 +590,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                self.handles.table_mut(),
+                self.handles.filer(),
                 DeferredReason::Live,
             );
             self.stage_timings.span(

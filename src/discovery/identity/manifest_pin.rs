@@ -389,7 +389,7 @@ pub(crate) fn pin_manifest_objects_deferred_in_views_with_probe(
         false,
         prior_objects,
         prior_bytes,
-        Filing::Acquire(&mut table, DeferredReason::Trusted),
+        Filing::Acquire(table.filer(), DeferredReason::Trusted),
     )
 }
 

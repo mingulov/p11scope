@@ -756,7 +756,7 @@ fn run_with_view(
                 outcome.modules(),
                 &mut context.1,
                 None,
-                &mut handles,
+                handles.filer(),
                 DeferredReason::Inspect,
             )
         },

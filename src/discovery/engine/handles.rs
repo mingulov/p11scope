@@ -39,9 +39,33 @@ impl HandleState {
         &self.handle_table
     }
 
-    /// The library-handle table, to file, reserve, release or prune rows.
-    pub(in crate::discovery::engine) fn table_mut(&mut self) -> &mut HandleTable {
-        &mut self.handle_table
+    /// Lends the table to a pin path, to file rows only.
+    pub(in crate::discovery::engine) fn filer(&mut self) -> RowFiler<'_> {
+        self.handle_table.filer()
+    }
+
+    /// Drops the rows nothing borrows any more, so that counts are exact.
+    pub(in crate::discovery::engine) fn prune_closed(&mut self) {
+        self.handle_table.prune(usize::MAX);
+    }
+
+    /// Whether a learned library that waited for a handle under `maps`
+    /// must keep waiting.
+    pub(in crate::discovery::engine) fn learned_retry_waits(&mut self, maps: &ObjectKey) -> bool {
+        self.handle_table.learned_retry_waits(maps)
+    }
+
+    /// Holds rows aside for trusted inputs, at most the cap; returns the
+    /// share the caller releases when it has filed.
+    pub(in crate::discovery::engine) fn reserve_trusted(&mut self, wanted: usize) -> usize {
+        let share = wanted.min(self.handle_table.cap());
+        self.handle_table.reserve_rows(share);
+        share
+    }
+
+    /// Returns a reserved share to scan admission.
+    pub(in crate::discovery::engine) fn release_trusted(&mut self, share: usize) {
+        self.handle_table.release_rows(share);
     }
 
     /// `pid` ran out of handles: it is retried first in the next round.
@@ -191,9 +215,23 @@ impl Engine {
         std::mem::take(&mut self.handles.handles_freed_frame_owed)
     }
 
-    /// The capture-owned handle table, mutably: the coordinator lane
-    /// files its trusted pins through here. Same-module callers use
-    /// the field directly so their borrows can split.
+    /// [`HandleState::reserve_trusted`], for the coordinator.
+    pub(crate) fn reserve_trusted_rows(&mut self, wanted: usize) -> usize {
+        self.handles.reserve_trusted(wanted)
+    }
+
+    /// [`HandleState::release_trusted`], for the coordinator.
+    pub(crate) fn release_trusted_rows(&mut self, share: usize) {
+        self.handles.release_trusted(share);
+    }
+
+    /// [`HandleState::filer`], for the coordinator's trusted pins.
+    pub(crate) fn row_filer(&mut self) -> RowFiler<'_> {
+        self.handles.filer()
+    }
+
+    /// Test-only staging of the table. Never in release bytes.
+    #[cfg(test)]
     pub(crate) fn handle_table_mut(&mut self) -> &mut HandleTable {
         &mut self.handles.handle_table
     }

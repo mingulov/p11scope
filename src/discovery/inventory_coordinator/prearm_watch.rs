@@ -152,14 +152,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // good pins continue. Reserve this phase's share around the
         // filing (no scan interleaves, so the window is uniform rather
         // than load-bearing).
-        let share = proved
-            .proved
-            .len()
-            .min(self.engine.handle_table_mut().cap());
-        self.engine.handle_table_mut().reserve_rows(share);
+        let share = self.engine.reserve_trusted_rows(proved.proved.len());
         let pinning =
-            crate::discovery::identity::file_prearm_proved(proved, self.engine.handle_table_mut());
-        self.engine.handle_table_mut().release_rows(share);
+            crate::discovery::identity::file_prearm_proved(proved, self.engine.row_filer());
+        self.engine.release_trusted_rows(share);
         let usage = (
             pinning.pins.pinned().count(),
             pinning.pins.pinned_object_bytes(),

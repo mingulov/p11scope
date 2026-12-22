@@ -37,7 +37,9 @@ use scopekit_identity::file::probe::{
 };
 use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 
-use super::handle_table::{AcquireOutcome, DeferredReason, Filing, HandleTable, Held, TableHandle};
+use super::handle_table::{
+    AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
+};
 use super::refresh_queue::RetirementProof;
 
 mod file_proofs_identity;

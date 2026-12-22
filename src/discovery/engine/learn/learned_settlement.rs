@@ -161,7 +161,7 @@ impl Engine {
         // stagings always prove: the wait row comes from the prove
         // path, and a shareable file stages at once.
         if let Some(maps) = self.learn.learned_waited.get(&identity).copied()
-            && self.handles.table_mut().learned_retry_waits(&maps)
+            && self.handles.learned_retry_waits(&maps)
         {
             self.requeue_learned_candidate(candidate);
             return;
@@ -213,7 +213,7 @@ impl Engine {
             prior_objects,
             prior_bytes,
             budget,
-            Filing::Acquire(self.handles.table_mut(), DeferredReason::Learned),
+            Filing::Acquire(self.handles.filer(), DeferredReason::Learned),
         ) {
             Ok(pinning) => pinning,
             Err(error) => {

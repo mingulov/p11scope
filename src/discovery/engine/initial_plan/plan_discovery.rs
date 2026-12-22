@@ -210,19 +210,16 @@ pub(in crate::discovery::engine) fn discover_plan(
     // no opens) and hold that many rows aside, so scans admit into
     // `cap - R` and trusted pinning in today's position fits up to the
     // cap. Released after the C1/C2 loop below.
-    let trusted_reserved = count_trusted_reservation_rows(&a.manifests, &a.prearm_modules)
-        .min(discovered.handles.table().cap());
-    discovered
+    let trusted_reserved = discovered
         .handles
-        .table_mut()
-        .reserve_rows(trusted_reserved);
+        .reserve_trusted(count_trusted_reservation_rows(&a.manifests, &a.prearm_modules));
     // Library-handle cap, read live from the capture-owned table: at
     // most 1000 distinct library files held at once. One prune per pass
     // keeps the O(1) `len()` pre-check below honest; the in-loop
     // `acquire()` is exact, so a stale count only ever defers a pass
     // that the next pass admits.
     let library_cap = discovered.library_handle_cap();
-    discovered.handles.table_mut().prune(usize::MAX);
+    discovered.handles.prune_closed();
     // One shared teardown-deferral budget for this pass: at most 1 s of
     // teardown waiting in total, however many processes tear down at once.
     discovered.teardown_deferral = TeardownDeferralBudget::new();
@@ -377,7 +374,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             // Fix7 F1: the pass's reserve budgets the pin loop itself
             // and takes the scan's mount-table park debit.
             reserve_tick.as_mut(),
-            Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Initial),
+            Filing::Acquire(discovered.handles.filer(), DeferredReason::Initial),
         );
         // 6.14 Option B: the scan observed this generation alive; learn
         // its executable path whether or not the scan completed.
@@ -614,7 +611,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             &manifest,
             discovered.view_table.views(),
             &mut discovered.budget,
-            Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Trusted),
+            Filing::Acquire(discovered.handles.filer(), DeferredReason::Trusted),
         );
         discovered.stage_timings.span(
             crate::timing::StageKind::Pin,
@@ -668,7 +665,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             prior_objects,
             prior_bytes,
             &mut discovered.budget,
-            Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Trusted),
+            Filing::Acquire(discovered.handles.filer(), DeferredReason::Trusted),
         )
         .map_err(|error| {
             for problem in error.problems() {
@@ -696,10 +693,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             inputs: pinning.inputs,
         });
     }
-    discovered
-        .handles
-        .table_mut()
-        .release_rows(trusted_reserved);
+    discovered.handles.release_trusted(trusted_reserved);
 
     super::module_only::finish_discovered_plan(&mut discovered)?;
     Ok(discovered)

@@ -410,7 +410,7 @@ impl SemanticInputs {
             // The memoized load filed: return its reservation share to
             // scan admission.
             let reserved = std::mem::take(&mut self.reserved_rows);
-            engine.handle_table_mut().release_rows(reserved);
+            engine.release_trusted_rows(reserved);
         }
         self.retained.as_ref().expect("memoized just above")
     }

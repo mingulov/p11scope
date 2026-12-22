@@ -129,13 +129,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // A replaced input set returns its unfiled share first, so
         // repeated setters never strand reservation rows.
         let old = self.scan_mint.inputs_mut().take_reserved_rows();
-        self.engine.handle_table_mut().release_rows(old);
+        self.engine.release_trusted_rows(old);
         // Count the trusted reservation rows (manifests parsed without
         // views, no opens) and hold them aside for the memoized load,
         // which releases its share when it files.
-        let reserved = count_trusted_reservation_rows(&manifests, &[])
-            .min(self.engine.handle_table_mut().cap());
-        self.engine.handle_table_mut().reserve_rows(reserved);
+        let reserved = self
+            .engine
+            .reserve_trusted_rows(count_trusted_reservation_rows(&manifests, &[]));
         self.scan_mint.replace_inputs(manifests, reserved);
         // A fresh input set keeps the retained pre-arm charge whatever the
         // setter order is.

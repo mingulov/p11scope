@@ -21,7 +21,7 @@ impl Engine {
             budget,
             prior_objects,
             prior_bytes,
-            Filing::Acquire(self.handles.table_mut(), DeferredReason::Trusted),
+            Filing::Acquire(self.handles.filer(), DeferredReason::Trusted),
         )
     }
 
@@ -67,7 +67,7 @@ impl Engine {
         // in-loop `acquire()` is exact, so a stale count only ever
         // defers a pid that the next tick admits.
         let library_cap = self.library_handle_cap();
-        self.handles.table_mut().prune(usize::MAX);
+        self.handles.filer().prune(usize::MAX);
         while let Some(pid) = unprocessed.next() {
             // The tick quantum stops admissions before another scan: this
             // pid and the rest defer with their requests retained. This
@@ -302,7 +302,7 @@ impl Engine {
                 // Fix7 F1: the tick's reserve budgets the pin loop itself
                 // and takes the scan's mount-table park debit.
                 reserve_tick.as_mut(),
-                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+                Filing::Acquire(self.handles.filer(), DeferredReason::Live),
             );
             // 6.14 Option B: learn the newcomer's executable path.
             elf_needed::learn_view_exe(&mut self.extensive, &view);

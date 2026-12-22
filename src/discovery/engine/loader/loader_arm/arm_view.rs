@@ -49,7 +49,7 @@ impl Engine {
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
-            self.handles.table_mut(),
+            self.handles.filer(),
             DeferredReason::Live,
         );
         self.stage_timings.span(

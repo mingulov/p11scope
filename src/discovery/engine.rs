@@ -19,7 +19,7 @@ use crate::capacity::CounterBudget;
 use crate::cli::CaptureArgs;
 use crate::discovery::attribution;
 use crate::discovery::elf_needed;
-use crate::discovery::handle_table::{DeferredReason, Filing, HandleTable};
+use crate::discovery::handle_table::{DeferredReason, Filing, HandleTable, RowFiler};
 use crate::discovery::hooks::{HookAbi, HookRegistry};
 use crate::discovery::identity::{
     ClaimAuthority, ConservativePinSelection, ExaminedObject, GraphStep, InstalledModulesBacking,

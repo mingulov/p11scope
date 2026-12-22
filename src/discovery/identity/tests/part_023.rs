@@ -44,7 +44,7 @@
             &modules,
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -108,7 +108,7 @@
             &modules,
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -170,7 +170,7 @@
             &modules,
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Inspect,
         )
         .unwrap();
@@ -431,7 +431,7 @@
             &modules[..1],
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -443,7 +443,7 @@
             &manifest,
             &views,
             &mut budget,
-            Filing::Acquire(&mut table, DeferredReason::Trusted),
+            Filing::Acquire(table.filer(), DeferredReason::Trusted),
         )
         .unwrap();
         assert_eq!(
@@ -464,7 +464,7 @@
             &modules[1..],
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -526,7 +526,7 @@
             &modules[..87],
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -539,7 +539,7 @@
                 manifest,
                 &views,
                 &mut budget,
-                Filing::Acquire(&mut table, DeferredReason::Trusted),
+                Filing::Acquire(table.filer(), DeferredReason::Trusted),
             )
             .unwrap();
             assert!(
@@ -555,7 +555,7 @@
             &modules[87..],
             &mut budget,
             None,
-            &mut table,
+            table.filer(),
             DeferredReason::Live,
         )
         .unwrap();
@@ -590,7 +590,7 @@
             &manifest,
             &[view],
             &mut budget,
-            Filing::Acquire(&mut table, DeferredReason::Trusted),
+            Filing::Acquire(table.filer(), DeferredReason::Trusted),
         )
         .unwrap();
         assert_eq!(

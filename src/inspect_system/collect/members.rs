@@ -592,7 +592,7 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
         outcome.modules(),
         budget,
         None,
-        table,
+        table.filer(),
         member_pin_reason(one_shot),
     ) {
         Ok(pinned) => pinned,

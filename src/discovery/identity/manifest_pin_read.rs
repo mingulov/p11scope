@@ -44,7 +44,7 @@ pub(crate) fn pin_count_manifest_objects_in_views_with_prior_and_table(
         true,
         prior_objects,
         prior_bytes,
-        Filing::Acquire(table, reason),
+        Filing::Acquire(table.filer(), reason),
     )
 }
 

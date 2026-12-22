@@ -70,7 +70,7 @@ impl Engine {
             &mut self.teardown_deferral,
             cancel,
             None,
-            Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
+            Filing::Acquire(self.handles.filer(), DeferredReason::Live),
         );
         // Telemetry merges quietly (the watch files no gaps of its
         // own); loud loss still publishes through the same path as

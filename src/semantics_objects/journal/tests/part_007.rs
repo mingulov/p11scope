@@ -391,6 +391,296 @@ fn object_journal_absence_birth_requires_clean_chain() {
 }
 
 #[test]
+fn object_journal_fork_sighting_preserves_exec_novelty() {
+    // A TRUE fork record (event_type FORK) sights the child as
+    // inheritance: first_seen/first_affecting date it, but no
+    // provider history exists, so the child exec-births above the
+    // fork however the fork ring drains against the call journal.
+    // A pre-cut CALL still breaks novelty. Mutation: read
+    // first_seen in the ExecMarker check (or date history for fork
+    // records) and the first attest below refuses NoveltyBroken.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let begin = begin_bytes(1, 1, create, 0);
+    let child_image = ImageIdentity {
+        task_cookie: COOKIE + 11,
+        exec_id: EXEC,
+    };
+    let mut child_fixture = AttestationFixture::new(child_image);
+    let child_proof = scene
+        .adapter
+        .attest_key(&child_fixture.admit())
+        .expect("child key attests");
+    let mut fork = ordinary_for(&begin, 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = child_image;
+    scene.ingest_ordinary(fork);
+    let sighting = scene
+        .adapter
+        .sightings
+        .get(&(COOKIE + 11, EXEC))
+        .expect("fork sights the child");
+    assert_eq!(sighting.first_seen, 1);
+    assert_eq!(sighting.first_affecting, Some(1));
+    assert_eq!(
+        sighting.first_history, None,
+        "a fork carries no provider history"
+    );
+    BootstrapReceipt::attest(
+        &scene.adapter,
+        &SessionBirthGrant::scripted(
+            child_proof,
+            BirthKind::ExecMarker,
+            1,
+            scene.closure_generation(),
+        ),
+    )
+    .expect("fork-sighted exec is novel at its cut");
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                child_proof,
+                BirthKind::AbsenceAppearance,
+                1,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::AbsenceUnproven),
+        "fork inheritance still affects absence births"
+    );
+    // The child's first call dates history: the same cut above the
+    // fork still births, but a cut at/after the call refuses.
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, (COOKIE + 11, EXEC)));
+    let sighting = scene
+        .adapter
+        .sightings
+        .get(&(COOKIE + 11, EXEC))
+        .expect("call keeps the sighting");
+    assert_eq!(sighting.first_history, Some(2));
+    BootstrapReceipt::attest(
+        &scene.adapter,
+        &SessionBirthGrant::scripted(
+            child_proof,
+            BirthKind::ExecMarker,
+            1,
+            scene.closure_generation(),
+        ),
+    )
+    .expect("cut above the fork still births after the call");
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                child_proof,
+                BirthKind::ExecMarker,
+                2,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::NoveltyBroken),
+        "a pre-cut call still breaks novelty"
+    );
+}
+
+#[test]
+fn object_journal_exec_marker_cut_backdates_to_cookie_mint() {
+    // Scan-delayed exec detection (nesting-66 cell): the fork mints
+    // the cookie at 1, the exec's first call under the post-exec
+    // image consumes at 2, and the birth is attempted a quantum late
+    // with cut=10. The same-image call postdates the exec in time,
+    // so the exec is novel: the cut backdates to the cookie mint,
+    // and the receipt carries the effective cut for the seal.
+    // (Exec ids are opaque labels here: the fixture routes exec 0,
+    // so the post-exec image takes EXEC and the pre-exec mint a
+    // distinct id. The mechanism keys on cookie plus sighting
+    // order, never on exec sequence.) Mutation: keep the quantum
+    // cut and the attest below refuses NoveltyBroken.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let begin = begin_bytes(1, 1, create, 0);
+    let cookie = COOKIE + 21;
+    let pre = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC + 9,
+    };
+    let post = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC,
+    };
+    let mut fixture = AttestationFixture::new(post);
+    let proof = scene
+        .adapter
+        .attest_key(&fixture.admit())
+        .expect("post-exec key attests");
+    let mut fork = ordinary_for(&begin, 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = pre;
+    scene.ingest_ordinary(fork);
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, (cookie, EXEC)));
+    let sighting = scene
+        .adapter
+        .sightings
+        .get(&(cookie, EXEC))
+        .expect("call sights the post-exec image");
+    assert_eq!(sighting.first_history, Some(2));
+    let receipt = BootstrapReceipt::attest(
+        &scene.adapter,
+        &SessionBirthGrant::scripted(proof, BirthKind::ExecMarker, 10, scene.closure_generation()),
+    )
+    .expect("late-cut exec with post-mint calls is novel");
+    assert_eq!(
+        receipt.birth_cut(),
+        1,
+        "the receipt carries the backdated cut"
+    );
+}
+
+#[test]
+fn object_journal_exec_marker_cut_backdate_boundaries() {
+    // No backdate without a strictly-earlier fork-only sighting of
+    // the same cookie; never above the quantum cut; never below
+    // the key fence. Other birth kinds keep their exact cut.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let begin = begin_bytes(1, 1, create, 0);
+    // Daemon: calls only, no fork sighting. The quantum cut stands,
+    // so a late cut still breaks novelty exactly as before.
+    let daemon = ImageIdentity {
+        task_cookie: COOKIE + 31,
+        exec_id: EXEC,
+    };
+    let mut daemon_fixture = AttestationFixture::new(daemon);
+    let daemon_proof = scene
+        .adapter
+        .attest_key(&daemon_fixture.admit())
+        .expect("daemon key attests");
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, (COOKIE + 31, EXEC)));
+    assert_eq!(
+        scene
+            .adapter
+            .exec_marker_cut(&daemon_proof, BirthKind::ExecMarker, 10, 0),
+        10,
+        "no mint sighting keeps the quantum cut"
+    );
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                daemon_proof,
+                BirthKind::ExecMarker,
+                10,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::NoveltyBroken),
+        "daemon late cut still breaks novelty"
+    );
+    // Ring-reordered fork/call: the fork-only sighting is not
+    // strictly earlier than the image's own first sighting, so no
+    // backdate (fail closed on disorder).
+    let cookie = COOKIE + 32;
+    let post = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC,
+    };
+    let mut fixture = AttestationFixture::new(post);
+    let proof = scene
+        .adapter
+        .attest_key(&fixture.admit())
+        .expect("reordered key attests");
+    scene.ingest(&begin_bytes_image(1, 2, create, 0, (cookie, EXEC)));
+    let mut fork = ordinary_for(&begin, 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC + 9,
+    };
+    scene.ingest_ordinary(fork);
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                proof,
+                BirthKind::ExecMarker,
+                10,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::NoveltyBroken),
+        "call predating the mint keeps the quantum cut"
+    );
+    // Other birth kinds keep their exact cut.
+    assert_eq!(
+        scene
+            .adapter
+            .exec_marker_cut(&daemon_proof, BirthKind::AbsenceAppearance, 10, 0),
+        10,
+        "absence keeps the quantum cut"
+    );
+    assert_eq!(
+        scene
+            .adapter
+            .exec_marker_cut(&daemon_proof, BirthKind::AttachObserved, 10, 0),
+        10,
+        "attach keeps the quantum cut"
+    );
+}
+
+#[test]
+fn object_journal_exec_marker_cut_backdate_floors_at_fence() {
+    // The backdate never drops below the key fence: pre-fence
+    // history keeps its NoveltyBroken (void-reseed) path instead of
+    // converting to a fence refusal.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let begin = begin_bytes(1, 1, create, 0);
+    let cookie = COOKIE + 41;
+    let post = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC,
+    };
+    let mut fixture = AttestationFixture::new(post);
+    let proof = scene
+        .adapter
+        .attest_key(&fixture.admit())
+        .expect("fenced key attests");
+    let mut fork = ordinary_for(&begin, 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = ImageIdentity {
+        task_cookie: cookie,
+        exec_id: EXEC + 9,
+    };
+    scene.ingest_ordinary(fork);
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, (cookie, EXEC)));
+    *scene.adapter.voided_through.edit() = 3;
+    assert_eq!(
+        scene
+            .adapter
+            .exec_marker_cut(&proof, BirthKind::ExecMarker, 10, 3),
+        3,
+        "the backdate floors at the fence"
+    );
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                proof,
+                BirthKind::ExecMarker,
+                10,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::NoveltyBroken),
+        "pre-fence history keeps its reseed path"
+    );
+}
+
+#[test]
 fn object_journal_birth_cut_covers_and_pins_history() {
     // Direct: the cover rule over staged begins, ignoring staged
     // history for other images and vacuous when nothing is staged.

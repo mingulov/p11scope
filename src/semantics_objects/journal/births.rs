@@ -24,6 +24,13 @@ mod retained_admission;
 pub(super) struct ImageSighting {
     pub(super) first_seen: u64,
     pub(super) first_affecting: Option<u64>,
+    /// First sighting that carries provider history (a call): fork
+    /// records sight the child (inheritance) but carry no calls and
+    /// no mappings of its own, so they set `first_seen` (and
+    /// `first_affecting`) without setting this. Exec novelty reads
+    /// this: a fork-sighted exec is novel when no call precedes its
+    /// cut, however the fork ring drains against the call journal.
+    pub(super) first_history: Option<u64>,
 }
 
 /// Which rule mints a binding's next incarnation (see

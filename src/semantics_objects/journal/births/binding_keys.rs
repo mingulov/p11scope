@@ -5,6 +5,51 @@
 use super::*;
 
 impl JournalAdapter {
+    /// ExecMarker cut backdate for scan-delayed exec detection. The
+    /// quantum birth cut is minted at the consumed frontier when the
+    /// birth is attempted, but a scan-detected exec is attempted a
+    /// quantum after the exec: a short-lived caller's first calls
+    /// are already consumed below the cut, so novelty would falsely
+    /// break. Same-image records necessarily postdate the exec in
+    /// time, so the cut backdates to the cookie's mint: the earliest
+    /// fork-only sighting of this cookie strictly before the image's
+    /// own first sighting. A fork carries no provider history, and
+    /// cookies are never reused, so history below the mint is
+    /// impossible-in-time (still refused: misassignment); history at
+    /// or above it is this process's own. No backdate without a
+    /// strictly-earlier fork-only sighting (daemons, ring-reordered
+    /// fork/call, pre-exec calls keep the quantum cut), never above
+    /// the quantum cut, and never below the key fence (void-reseed
+    /// keeps its NoveltyBroken path instead of a fence refusal).
+    /// Other birth kinds keep their exact cut.
+    pub(in crate::semantics_objects::journal) fn exec_marker_cut(
+        &self,
+        proof: &JournalDomainProof,
+        birth: BirthKind,
+        cut: u64,
+        fenced_through: u64,
+    ) -> u64 {
+        if birth != BirthKind::ExecMarker {
+            return cut;
+        }
+        let image = (proof.key.cookie, proof.key.exec);
+        let own_first = self
+            .sightings
+            .get(&image)
+            .map(|sighting| sighting.first_seen)
+            .unwrap_or(u64::MAX);
+        let mint = self
+            .sightings
+            .range((image.0, 0)..=(image.0, u64::MAX))
+            .filter(|(_, sighting)| {
+                sighting.first_history.is_none() && sighting.first_seen < own_first
+            })
+            .map(|(_, sighting)| sighting.first_seen)
+            .min();
+        mint.map(|at| cut.min(at.max(fenced_through)))
+            .unwrap_or(cut)
+    }
+
     /// Verify one Session-granted birth claim: its native evidence
     /// first, then the retained sightings/audit backstop. Shared by
     /// production attestation (grant-bundled evidence) and the seal's
@@ -77,7 +122,12 @@ impl JournalAdapter {
         };
         match birth {
             BirthKind::ExecMarker => {
-                if sighting.first_seen <= birth_cut {
+                // Novelty is about provider history, not sightings: a
+                // fork-sighted exec is novel when no call precedes its
+                // cut. (`first_seen` would break on fork-drain order:
+                // a promptly drained fork predates the cut while a
+                // late one does not, for identical callers.)
+                if sighting.first_history.is_some_and(|at| at <= birth_cut) {
                     return Err(BirthRefusal::NoveltyBroken);
                 }
             }

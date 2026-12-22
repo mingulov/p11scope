@@ -25,28 +25,36 @@ impl BootstrapReceipt {
         if grant.closure_generation != adapter.closure_generation {
             return Err(BirthRefusal::ClosureStale);
         }
+        let fenced_through = adapter.key_resume_fence(grant.proof.key);
+        // ExecMarker cuts backdate to the cookie mint (scan-delayed
+        // exec detection); the receipt carries the effective cut so
+        // the seal re-verifies and pins the same value attestation
+        // checked. Other kinds keep the quantum cut exactly.
+        let birth_cut =
+            adapter.exec_marker_cut(&grant.proof, grant.birth, grant.birth_cut, fenced_through);
         if let Some(stream) = grant.stream
             && (stream.native.journal_tag() != grant.proof.key.domain_tag
                 || !adapter.accepts_birth_cut(&JournalBirthCut {
                     binding: stream,
-                    ordinal: ConsumptionOrdinal(grant.birth_cut),
+                    ordinal: ConsumptionOrdinal(birth_cut),
                 }))
         {
             return Err(BirthRefusal::EvidenceMismatch);
         }
-        let fenced_through = adapter.key_resume_fence(grant.proof.key);
-        if grant.birth_cut < fenced_through {
+        if birth_cut < fenced_through {
             return Err(BirthRefusal::BelowVoidFence);
         }
         adapter.verify_birth(
             &grant.proof,
             grant.birth,
-            grant.birth_cut,
+            birth_cut,
             fenced_through,
             &grant.evidence,
             grant.closure_generation,
         )?;
-        Ok(Self { grant: *grant })
+        let mut grant = *grant;
+        grant.birth_cut = birth_cut;
+        Ok(Self { grant })
     }
 
     pub(crate) fn proof(&self) -> JournalDomainProof {

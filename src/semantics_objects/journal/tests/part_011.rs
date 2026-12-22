@@ -208,12 +208,11 @@ fn object_journal_fork_child_birth_after_parent_h3_void_respects_fence() {
             );
         }
     }
-    // At the fence the kind rules still apply on top of it.
-    assert_eq!(
-        attest(&scene, a_proof, BirthKind::ExecMarker, 6),
-        Err(BirthRefusal::NoveltyBroken),
-        "A sighted at its cut"
-    );
+    // At the fence the kind rules still apply on top of it. A fork
+    // sighting is inheritance, not history, so a fork-only past stays
+    // novel: A and C exec-birth at the fence (their calls are above
+    // it), while absence still needs more than fork inheritance.
+    attest(&scene, a_proof, BirthKind::ExecMarker, 6).expect("A fork-only past is novel");
     assert_eq!(
         attest(&scene, b_proof, BirthKind::AbsenceAppearance, 6),
         Err(BirthRefusal::AbsenceUnproven),
@@ -224,11 +223,7 @@ fn object_journal_fork_child_birth_after_parent_h3_void_respects_fence() {
         Err(BirthRefusal::AbsenceUnproven),
         "B fork inheritance is affecting"
     );
-    assert_eq!(
-        attest(&scene, c_proof, BirthKind::ExecMarker, 6),
-        Err(BirthRefusal::NoveltyBroken),
-        "C fenced past is still a past"
-    );
+    attest(&scene, c_proof, BirthKind::ExecMarker, 6).expect("C pre-void fork is not history");
     // Scripted receipts bypassing attestation still refuse at seal.
     let audit = scene.audit();
     let frontier = scene.adapter.consumed_frontier();

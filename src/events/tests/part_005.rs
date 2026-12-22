@@ -179,3 +179,40 @@ fn begin_bytes_for_legacy() -> [u8; 224] {
     let function = tests::function_id("C_Sign");
     tests::begin_bytes(1, 1, function, 0)
 }
+
+/// Only a read that finds the ring truly empty marks it as drained: a
+/// reserved but uncommitted head also reads as nothing, and records behind it
+/// may still come. Later empty reads move the mark.
+#[test]
+fn drain_empty_read_stamps_drained_at_only_when_truly_empty() {
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+
+    let mut busy = CursorScript::scripted([]);
+    busy.producer = 8;
+    let mut busy = DiscoveryDrain::over_domain(busy, DiscoveryDomain::test_standin(0xd0));
+    assert_eq!(busy.drained_at(), None);
+    assert!(busy.dequeue().is_none(), "the busy head reads as empty");
+    assert_eq!(busy.drained_at(), None, "a busy-head None stamps no drain");
+
+    let mut empty = DiscoveryDrain::over_domain(
+        CursorScript::scripted([]),
+        DiscoveryDomain::test_standin(0xd1),
+    );
+    assert!(empty.dequeue().is_none());
+    assert_eq!(empty.drained_at(), Some(0));
+
+    let mut consumed = DiscoveryDrain::over_domain(
+        CursorScript::scripted([discovery_bytes(&exit)]),
+        DiscoveryDomain::test_standin(0xd2),
+    );
+    assert!(matches!(consumed.dequeue(), Some(DiscoveryItem::Record(_))));
+    assert_eq!(consumed.drained_at(), None, "no empty read yet");
+    assert!(consumed.dequeue().is_none());
+    assert_eq!(consumed.consumed(), 1);
+    assert_eq!(
+        consumed.drained_at(),
+        Some(1),
+        "the empty read stamps the drain to consumed"
+    );
+}

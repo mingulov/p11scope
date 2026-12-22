@@ -28,6 +28,13 @@ pub(crate) struct ScriptedSession {
     /// scripted ring outcomes here, `discovery_dequeue` serves it
     /// first, and staged items hold shared-allowance credits.
     staged: VecDeque<crate::events::DiscoveryItem>,
+    /// Items taken off the scripted ring, staged ones included.
+    pub(crate) consumed: u64,
+    /// `consumed` at the last empty read: a scripted `None` is always a
+    /// truly empty ring. Tests overwrite it to pose a refusal.
+    pub(crate) drained_at: Option<u64>,
+    /// Poses a session that never read its ring.
+    pub(crate) discovery_consumer_absent: bool,
     /// Scripted pre-arm link facts (packet 6.13 residual tests): live
     /// slot links plus their attach-complete stamps. Empty unless a test
     /// sets them; production `Session` supplies the real ones.

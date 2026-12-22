@@ -150,7 +150,21 @@ impl EngineSession for ScriptedSession {
         if let Some(item) = self.staged.pop_front() {
             return Ok(Some(item));
         }
-        self.dequeues.pop_front().unwrap_or(Ok(None))
+        let next = self.dequeues.pop_front().unwrap_or(Ok(None));
+        match next {
+            Ok(Some(_)) => self.consumed += 1,
+            Ok(None) => self.drained_at = Some(self.consumed),
+            Err(_) => {}
+        }
+        next
+    }
+
+    fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState> {
+        (!self.discovery_consumer_absent).then_some(crate::attach::DiscoveryRingState {
+            consumed: self.consumed,
+            drained_at: self.drained_at,
+            staged: self.staged.len(),
+        })
     }
 
     fn stage_discovery(
@@ -165,6 +179,7 @@ impl EngineSession for ScriptedSession {
         while staged < quantum && self.staged.len() < shared_cap {
             match self.dequeues.pop_front() {
                 Some(Ok(Some(item))) => {
+                    self.consumed += 1;
                     self.staged.push_back(item);
                     staged += 1;
                 }

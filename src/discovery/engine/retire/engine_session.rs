@@ -118,6 +118,9 @@ pub(crate) trait EngineSession {
     }
     fn capture_policy(&self) -> CapturePolicy;
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>>;
+    /// How far the session has read the DISCOVERY ring; `None` if it never
+    /// read it. Every session states it, so there is no default.
+    fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState>;
     /// Moves up to `quantum` DISCOVERY items off the kernel ring into the
     /// session's FIFO without applying any (RB-2), without letting staged
     /// plus `engine_held` exceed the shared 4,096-item allowance.
@@ -440,6 +443,10 @@ impl EngineSession for Session {
     }
     fn capture_policy(&self) -> CapturePolicy {
         Session::capture_policy(self)
+    }
+
+    fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState> {
+        Session::discovery_ring_state(self)
     }
 
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {

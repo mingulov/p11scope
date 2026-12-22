@@ -10,7 +10,7 @@ fn mixed_live_owner_with_proving_exit_still_admits() {
     engine.views.push(dead);
     engine.views.push(live);
     let victim = FAKE_PID_FLOOR;
-    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(
         pid,
         Some(4_000_000),
@@ -44,7 +44,7 @@ fn mixed_viewless_unordered_still_admits() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
     assert_eq!(
@@ -69,7 +69,7 @@ fn mixed_viewless_unordered_defers_without_victim() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
     child.close();
     assert_eq!(
@@ -96,7 +96,7 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
         let pid = live.pid();
         engine.views.push(dead);
         engine.views.push(live);
-        engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+        engine.leader_exit.order.exits.insert((pid, 6_000));
         let accepted = engine.request_refresh_consumed_for_matched(
             pid,
             Some(4_000_000),
@@ -156,7 +156,7 @@ fn mixed_weak_owned_zombie_with_exit_files_loss() {
         "fixture precondition: the weak pin still matches the zombie"
     );
     let victim = FAKE_PID_FLOOR;
-    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -192,7 +192,7 @@ fn mixed_weak_owned_zombie_without_victim_files_loss() {
         .kill()
         .expect("kill the owner without reaping it");
     wait_sleep_child_zombie(pid);
-    engine.leader_exit.all_leader_exit_events.insert((pid, 6_000));
+    engine.leader_exit.order.exits.insert((pid, 6_000));
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -362,7 +362,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
         "fixture precondition: the exit matched and closed the admission"
     );
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, exit_hook)),
+        engine.leader_exit.order.exits.contains(&(pid, exit_hook)),
         "fixture precondition: the matched exit lands in the order ledger"
     );
     assert!(
@@ -614,7 +614,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
     );
     child.close();
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, hook)),
+        engine.leader_exit.order.exits.contains(&(pid, hook)),
         "a matched exit lands in the order ledger"
     );
     assert!(
@@ -640,7 +640,7 @@ fn unmatched_exit_lands_in_both_ledgers() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.order.exits.contains(&(pid, 6_000)),
         "an unmatched exit lands in the order ledger"
     );
     assert!(
@@ -675,7 +675,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.order.exits.contains(&(pid, 6_000)),
         "a covered exit lands in the order ledger"
     );
     assert!(
@@ -702,7 +702,7 @@ fn kthread_exit_lands_only_in_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)),
+        engine.leader_exit.order.exits.contains(&(pid, 6_000)),
         "a kthread exit lands in the order ledger"
     );
     assert!(
@@ -729,8 +729,8 @@ fn redelivered_exit_records_once_in_the_order_ledger() {
             &mut PendingViewRetirements::new(),
         );
     }
-    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), 1);
-    assert!(engine.leader_exit.all_leader_exit_events.contains(&(pid, 6_000)));
+    assert_eq!(engine.leader_exit.order.exits.len(), 1);
+    assert!(engine.leader_exit.order.exits.contains(&(pid, 6_000)));
 }
 
 /// A hook-unknown exit proves no ordering and stays out of the order
@@ -750,48 +750,8 @@ fn hook_unknown_exit_stays_out_of_the_order_ledger() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        engine.leader_exit.all_leader_exit_events.is_empty(),
+        engine.leader_exit.order.exits.is_empty(),
         "a hook-unknown exit records nothing"
-    );
-}
-
-/// Past the bound further exits drop with one honest PARTIAL; earlier
-/// entries keep proving order.
-#[test]
-fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
-    let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    for offset in 0..MAX_SCAN_PIDS as u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
-    }
-    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "no overflow PARTIAL at the bound"
-    );
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
-    assert_eq!(engine.leader_exit.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    let overflows: Vec<_> = engine
-        .counters
-        .object_skips
-        .iter()
-        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
-        .collect();
-    assert_eq!(overflows.len(), 1, "overflow files exactly once");
-    assert_eq!(
-        overflows[0].subject, "live discovery refresh",
-        "the overflow files under its consuming subsystem, leaving ingress counts stable"
-    );
-    assert!(
-        engine
-            .leader_exit.all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR, 1_000)),
-        "earlier entries keep proving order past the overflow"
     );
 }
 

@@ -14,6 +14,9 @@ versioned separately and are opaque, exact dispatch keys.
   search for new code are hooked again once the search reopens, and
   each one that is never hooked again is reported as a coverage gap
   (KI-54).
+- On a busy machine the record of finished processes no longer fills
+  up and reports lost ordering: entries no waiting event can ask about
+  are dropped once the kernel queue is known to be empty.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

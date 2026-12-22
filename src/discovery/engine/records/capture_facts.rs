@@ -119,6 +119,9 @@ impl Engine {
         if count == 0 {
             return;
         }
+        // They left the ring in a nested read that lost its generation, and
+        // no other intake counts them.
+        self.charge_discovery_drain(usize::try_from(count).unwrap_or(usize::MAX), 0);
         self.owned_initial_exec = None;
         self.discovery_truncated = self.discovery_truncated.saturating_add(count);
         self.invalidate_silent_selection_coverage();
@@ -271,6 +274,7 @@ impl Engine {
         malformed: u64,
     ) {
         let units = (records as u64).saturating_add(malformed);
+        self.note_discovery_received(units);
         if units != 0 {
             self.budget.charge(units);
         }
@@ -285,6 +289,12 @@ impl Engine {
             self.mark_live_loss("live discovery drain", reason);
         }
     }
+    /// Records were taken off the session and dropped unapplied (a
+    /// promotion's bounded finish). They still left the ring.
+    pub(crate) fn note_dropped_discovery_intake(&mut self, records: usize, malformed: u64) {
+        self.charge_discovery_drain(records, malformed);
+    }
+
     pub(in crate::discovery::engine) fn publish_current_capture_facts(&mut self) -> Result<()> {
         // A failed or staged publication cannot keep an earlier planning
         // proof alive. Successful stationary loader finalization may reseed.

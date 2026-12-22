@@ -415,7 +415,7 @@ fn terminal_retained_exit_for_later_refusal_files_the_refresh_loss() {
         .retain_terminal_batch(vec![exit], false, 0)
         .expect("the incomplete batch retains");
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        engine.leader_exit.order.exits.contains(&(pid, 3_000_000)),
         "the retain seeds the ledger before anything dispatches"
     );
     let mut exec = exec_record_for(pid);
@@ -505,7 +505,7 @@ fn terminal_restored_exit_for_later_refusal_files_the_refresh_loss() {
         .install_terminal_batch(batch, vec![exit])
         .expect("the restore installs");
     assert!(
-        engine.leader_exit.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        engine.leader_exit.order.exits.contains(&(pid, 3_000_000)),
         "the install seeds the ledger before anything dispatches"
     );
     let mut exec = exec_record_for(pid);

@@ -131,6 +131,18 @@ impl Session {
         self.discovery_staged.len()
     }
 
+    /// How far this session has read the DISCOVERY ring; `None` if it never
+    /// read it. Creates no reader.
+    pub(crate) fn discovery_ring_state(&self) -> Option<DiscoveryRingState> {
+        self.discovery_consumer
+            .as_ref()
+            .map(|drain| DiscoveryRingState {
+                consumed: drain.consumed(),
+                drained_at: drain.drained_at(),
+                staged: self.discovery_staged.len(),
+            })
+    }
+
     /// Userspace consumed totals per ring: what each retained drain took
     /// off its ring. `None` per ring without a drain (never drained in
     /// this session): unknown, never zero. Read-only: it never creates a

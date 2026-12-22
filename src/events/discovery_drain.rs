@@ -16,6 +16,10 @@ pub(crate) struct DiscoveryDrain<S> {
     /// per-ring cross-check. Session staging pops via `dequeue`, so
     /// staged-but-unapplied items are already counted here.
     pub(super) consumed: u64,
+    /// `consumed` at the last read that found the ring truly empty. A read
+    /// that found nothing behind a reserved but uncommitted head does not
+    /// count.
+    pub(super) drained_at: Option<u64>,
     pub(super) _domain: Option<DiscoveryDomain>,
     pub(super) trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
     pub(super) pid_lifecycle_tap: Option<crate::attach::PidLifecycleTap>,
@@ -43,6 +47,7 @@ impl OwnedDiscoveryDrain {
         Ok(Self {
             source: ring,
             consumed: 0,
+            drained_at: None,
             _domain: Some(domain.clone()),
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -99,6 +104,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         Self {
             source,
             consumed: 0,
+            drained_at: None,
             _domain: Some(domain),
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -110,6 +116,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         Self {
             source,
             consumed: 0,
+            drained_at: None,
             _domain: None,
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -131,6 +138,12 @@ impl<S: RecordSource> DiscoveryDrain<S> {
     /// unapplied items are already counted.
     pub(crate) fn consumed(&self) -> u64 {
         self.consumed
+    }
+
+    /// `consumed` at the last read that found the ring empty, or `None` if
+    /// no read has.
+    pub(crate) fn drained_at(&self) -> Option<u64> {
+        self.drained_at
     }
 
     pub(crate) fn dequeue(&mut self) -> Option<DiscoveryItem>
@@ -162,13 +175,19 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         if decoded.is_some() {
             self.consumed = self.consumed.saturating_add(1);
         }
-        let empty_positions = if decoded.is_none()
-            && (self.pid_lifecycle_tap.is_some() || self.trace_tap.is_some())
-        {
+        // One read of the positions serves the drain mark and both taps. A
+        // drain without its domain reads none.
+        let empty_positions = if decoded.is_none() && self._domain.is_some() {
             Some(self.source.positions())
         } else {
             None
         };
+        if empty_positions
+            .as_ref()
+            .is_some_and(|positions| positions.producer == positions.consumer)
+        {
+            self.drained_at = Some(self.consumed);
+        }
         // Observe the first raw consumption before any caller can stage or hold it.
         if let Some(tap) = &self.pid_lifecycle_tap {
             match &decoded {

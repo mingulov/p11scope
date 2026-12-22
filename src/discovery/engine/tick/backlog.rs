@@ -139,6 +139,7 @@ impl Engine {
             self.pending_discovery_records.drain(..take).collect()
         };
         self.charge_discovery_drain(fresh_records, malformed);
+        self.retire_exit_order_at_ring_proof(session, &queued);
         // A backlog pass is never pause-owned: nothing here was handed to
         // a pause stop, and no stale pause-held set survives into it.
         self.frame.release_held_records();

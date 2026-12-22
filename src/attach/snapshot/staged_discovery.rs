@@ -158,3 +158,14 @@ pub(crate) fn collect_staged_discovery_to_position<S: events::BoundedRecordSourc
         })?;
     Ok((records, malformed, post_q_record, backlog))
 }
+
+/// How far the session has read the DISCOVERY ring, read together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DiscoveryRingState {
+    /// Items taken off the ring, malformed ones included.
+    pub(crate) consumed: u64,
+    /// `consumed` at the last read that found the ring truly empty.
+    pub(crate) drained_at: Option<u64>,
+    /// Taken items still waiting in the session's FIFO.
+    pub(crate) staged: usize,
+}

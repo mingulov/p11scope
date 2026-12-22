@@ -26,6 +26,8 @@ mod inventory_claims;
 pub(super) mod member_stop_charge;
 #[path = "o2c_deferral_tests.rs"]
 mod o2c_deferral;
+#[path = "engine_tests/order_ledger.rs"]
+mod order_ledger;
 #[path = "quantum_prefault_tests.rs"]
 mod quantum_prefault;
 #[path = "resume_arm_tests.rs"]

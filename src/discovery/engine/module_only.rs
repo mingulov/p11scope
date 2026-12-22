@@ -545,7 +545,7 @@ mod tests {
             assert!(outcome.required_complete());
             assert_eq!(taps(&mut engine), vec![(424_242, 777)], "kind {kind}");
             assert!(
-                engine.leader_exit.all_leader_exit_events.is_empty(),
+                engine.leader_exit.order.exits.is_empty(),
                 "kind {kind}: scan-only order ledger stays empty in module-only"
             );
             assert_eq!(
@@ -618,13 +618,10 @@ mod tests {
         engine.record_all_leader_exit(600_001, 10_000);
         assert_eq!(taps(&mut engine).len(), fed as usize, "every tap survives");
         assert!(
-            engine.leader_exit.all_leader_exit_events.is_empty(),
+            engine.leader_exit.order.exits.is_empty(),
             "no module-only feed reaches the scan-only ledger"
         );
-        assert!(
-            !engine.leader_exit.exit_order_overflow,
-            "no overflow filing"
-        );
+        assert!(!engine.leader_exit.order.overflow, "no overflow filing");
         assert!(
             engine
                 .counters
@@ -898,7 +895,7 @@ mod tests {
                 &mut mismatches,
             )
             .unwrap();
-        assert!(engine.leader_exit.all_leader_exit_events.is_empty());
+        assert!(engine.leader_exit.order.exits.is_empty());
         let engine_taps = engine.take_exit_taps(usize::MAX);
         assert_eq!(engine_taps.len(), 1, "exactly one tap");
         tracker.note_exit_taps(engine_taps, 1000);

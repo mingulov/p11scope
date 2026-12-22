@@ -775,3 +775,49 @@ fn architecture_guards_run_in_ci() {
         "the tests job no longer runs the rest partition as `{expected}`"
     );
 }
+
+/// A discovery record is reserved before its hook time is read. The exit-order
+/// ledger relies on it: a record stamped no later than an exit it asks about
+/// was reserved before that exit's record, so an empty ring proves it is not
+/// still under way.
+#[test]
+fn a_discovery_record_is_reserved_before_its_hook_time_is_read() {
+    let mut reserves = Vec::new();
+    let mut stamps = Vec::new();
+    let mut folders = vec![std::path::PathBuf::from("crates/ebpf/src")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("list BPF sources") {
+            let path = entry.expect("read BPF source entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let source = read(path.to_str().expect("utf-8 path"));
+            let lines: Vec<&str> = source.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                if line.contains("DISCOVERY.reserve") {
+                    reserves.push(enclosing_bpf_fn(&lines, index));
+                }
+                if line.contains("addr_of_mut!((*raw).hook_ts_ns)") {
+                    stamps.push(enclosing_bpf_fn(&lines, index));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        reserves,
+        ["fn reserve_discovery() -> Option<RingBufEntry<DiscoveryRecord>> {"],
+        "one place reserves"
+    );
+    assert_eq!(stamps, ["fn finish_discovery_record("], "one place stamps");
+    let source = read("crates/ebpf/src/main.rs");
+    assert!(
+        source.contains(
+            "fn finish_discovery_record(\n    mut entry: RingBufEntry<DiscoveryRecord>,"
+        ),
+        "the stamping function takes an entry already reserved"
+    );
+}

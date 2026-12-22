@@ -285,7 +285,11 @@ impl Engine {
         for record in &records {
             self.note_exit_order_record(record);
         }
+        // The pause's own prefix enters the engine here for the first time; a
+        // deferred reinstall brings no records.
+        let before = batch.records.len();
         batch.extend(records);
+        self.charge_discovery_drain(batch.records.len() - before, 0);
         self.terminal.terminal_batch = Some(batch);
         Ok(())
     }

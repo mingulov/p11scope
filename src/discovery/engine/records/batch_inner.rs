@@ -71,6 +71,7 @@ impl Engine {
             terminal_owner: None,
             terminal_exports: Vec::new(),
         }));
+        self.retire_exit_order_at_ring_proof(session, &queued);
         self.record_malformed_discovery(malformed);
         let queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session)) {
             Ok(records) => records,

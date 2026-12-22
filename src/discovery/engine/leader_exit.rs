@@ -3,6 +3,12 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use order_ledger::ExitOrderLedger;
+
+mod order_ledger;
+pub(crate) use order_ledger::EXIT_ORDER_LEDGER_OVERFLOW_REASON;
+#[cfg(test)]
+pub(crate) use order_ledger::{EXIT_ORDER_RETIRE_FLOOR, ExitOrderRingProof};
 
 owned_state! {
     pub(in crate::discovery::engine) struct LeaderExitState {
@@ -42,15 +48,8 @@ owned_state! {
         /// with a ledger entry), so it shares that ledger's bound.
         consumed_leader_exit_events: BTreeSet<(u32, u64)>,
         cgroup_ingress_overflow: bool,
-        /// Every leader exit once, before matched/unmatched attribution:
-        /// the complete order ledger behind reuse proofs. Gap attribution
-        /// consumes `unmatched_leader_exit_events` without erasing the
-        /// generation-order fact a later reuse check needs; matched exits,
-        /// covered-but-viewless exits, and proved-kthread exits all land
-        /// here (a hook-unknown exit proves no ordering and is skipped).
-        /// Bounded like the unmatched ledger, with its own honest overflow.
-        all_leader_exit_events: BTreeSet<(u32, u64)>,
-        exit_order_overflow: bool,
+        /// Every leader exit once, for the order proof behind a reused pid.
+        order: ExitOrderLedger,
         /// 6.14 Option A exit-time mapping split: capture-local
         /// mapped/unknown counts over the novel unmatched-exit
         /// subpopulation. Read only while extensive mode is armed.
@@ -158,8 +157,7 @@ impl LeaderExitState {
             unmatched_leader_exit_events: BTreeSet::new(),
             consumed_leader_exit_events: BTreeSet::new(),
             cgroup_ingress_overflow: false,
-            all_leader_exit_events: BTreeSet::new(),
-            exit_order_overflow: false,
+            order: ExitOrderLedger::empty(),
             exit_map: ExitMappingState::default(),
             task_uprobe_link_losses: 0,
         }
@@ -236,29 +234,12 @@ impl Engine {
         if hook_ts_ns == 0 {
             return;
         }
-        if self
-            .leader_exit
-            .all_leader_exit_events
-            .contains(&(pid, hook_ts_ns))
-        {
-            return;
+        if self.leader_exit.order.record(pid, hook_ts_ns) {
+            // Filed under the consuming subsystem (not ingress
+            // tracking): the degradation is unavailable reuse
+            // proofs at refresh refusal, beside the R2 rows.
+            self.mark_partial("live discovery refresh", EXIT_ORDER_LEDGER_OVERFLOW_REASON);
         }
-        if self.leader_exit.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
-            if !self.leader_exit.exit_order_overflow {
-                self.leader_exit.exit_order_overflow = true;
-                // Filed under the consuming subsystem (not ingress
-                // tracking): the degradation is unavailable reuse
-                // proofs at refresh refusal, beside the R2 rows.
-                self.mark_partial(
-                    "live discovery refresh",
-                    "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
-                );
-            }
-            return;
-        }
-        self.leader_exit
-            .all_leader_exit_events
-            .insert((pid, hook_ts_ns));
     }
 
     /// hg#2: seed the exit-order ledger from every leader exit in hand
@@ -401,11 +382,7 @@ impl Engine {
     /// owner. The complete ledger (not the gap-attribution subset)
     /// keeps matched exits proving order after attribution.
     pub(super) fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
-        self.leader_exit
-            .all_leader_exit_events
-            .range((pid, hook_ts_ns)..=(pid, u64::MAX))
-            .next()
-            .is_some()
+        self.leader_exit.order.has_exit_at_or_after(pid, hook_ts_ns)
     }
 
     /// Judge the failed-drain record at capture end. It announces a *retry* —

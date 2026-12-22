@@ -380,7 +380,7 @@ pub(super) fn read_mount_table(
     let Some(path) = mountinfo.to_str() else {
         return fallback();
     };
-    let mut file = match metered_io::MeteredFile::open(path, admit) {
+    let mut file = match metered::MeteredFile::open(path, admit) {
         None => {
             return MountTableRead {
                 mounts: fallback().mounts,

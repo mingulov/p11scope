@@ -770,6 +770,6 @@ impl ScanIo for BracketFixture {
                 )
             });
         }
-        crate::process::metered_io::readlink_once(&format!("/proc/{}/exe", view.pid()), admit)
+        scopekit_procfs::metered::readlink_once(&format!("/proc/{}/exe", view.pid()), admit)
     }
 }

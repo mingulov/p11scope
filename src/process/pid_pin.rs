@@ -3,7 +3,8 @@
 //! split-from: src/process.rs
 
 use super::*;
-use scopekit_procfs::stat::{read_stat_bytes, start_time_from_stat};
+use scopekit_procfs::metered;
+use scopekit_procfs::stat::{STAT_LIMIT, read_stat_bytes, start_time_from_stat};
 
 /// A generation probe's verdict, metered or direct: the original
 /// process is still the same, it provably exited or its pid was reused,
@@ -24,15 +25,14 @@ pub(crate) enum GenerationProof {
 pub(crate) fn metered_start_time(
     pid: u32,
     admit: &mut dyn FnMut() -> bool,
-) -> Option<metered_io::Native<u64>> {
+) -> Option<metered::Native<u64>> {
     // The whole record, parsed past the task name's closing parenthesis:
     // a task name can hold a newline, so no row reader applies.
-    const MAX_STAT_BYTES: usize = 4096;
     Some(
-        metered_io::read_record(&format!("/proc/{pid}/stat"), MAX_STAT_BYTES, admit)?.and_then(
+        metered::read_record(&format!("/proc/{pid}/stat"), STAT_LIMIT as usize, admit)?.and_then(
             |record| {
                 start_time_from_stat(&String::from_utf8_lossy(&record))
-                    .map_err(metered_io::Unproven::new)
+                    .map_err(metered::Unproven::new)
             },
         ),
     )
@@ -53,7 +53,7 @@ pub(crate) fn metered_pid_generation(
     Some(match metered_start_time(pid, admit)? {
         Ok(current) if current == retained => GenerationProof::Current,
         Ok(_) => GenerationProof::Changed,
-        Err(_) => match metered_io::pid_absent(pid, admit)? {
+        Err(_) => match metered::pid_absent(pid, admit)? {
             Ok(true) => GenerationProof::Changed,
             Ok(false) | Err(_) => GenerationProof::Unknown,
         },
@@ -643,7 +643,7 @@ impl PidPin {
         generation_probe_test::probe();
         match &self.pidfd {
             Some(fd) => Some(
-                match metered_io::poll_ready_once(std::os::fd::AsFd::as_fd(fd), admit)? {
+                match metered::poll_ready_once(std::os::fd::AsFd::as_fd(fd), admit)? {
                     Ok(false) => GenerationProof::Current,
                     Ok(true) => GenerationProof::Changed,
                     Err(_) => GenerationProof::Unknown,

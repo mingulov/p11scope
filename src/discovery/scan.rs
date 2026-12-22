@@ -27,7 +27,6 @@ use crate::discovery::scan_pass::{
 };
 use crate::discovery::sweep_attribution::is_caller_range;
 use crate::process::leader_exit::LeaderExitReadBudget;
-use crate::process::metered_io::LinkRead;
 use crate::process::{ClosingProof, GenerationProof};
 use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
@@ -43,6 +42,7 @@ use pkcs11_module::{
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use scopekit_heldfile::open_object;
+use scopekit_procfs::metered::LinkRead;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;

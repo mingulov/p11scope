@@ -135,6 +135,23 @@ pub mod syscall_test {
         CALLS.with(|calls| calls.borrow()[from as usize..].to_vec())
     }
 
+    /// Run `action` with an `admit` that allows `credits` calls, and
+    /// return its result with the units taken.
+    pub fn with_credits<T>(
+        credits: u64,
+        action: impl FnOnce(&mut dyn FnMut() -> bool) -> T,
+    ) -> (T, u64) {
+        let mut admitted = 0;
+        let result = action(&mut || {
+            if admitted == credits {
+                return false;
+            }
+            admitted += 1;
+            true
+        });
+        (result, admitted)
+    }
+
     /// Fail the `nth` (0-based) next call of `op` with `errno`.
     pub fn fail_nth(op: NativeOp, nth: u32, errno: i32) {
         FAULT.with(|fault| fault.set(Some((op, nth, errno))));
@@ -667,6 +684,34 @@ mod tests {
 
     fn admit_all() -> Box<dyn FnMut() -> bool> {
         Box::new(|| true)
+    }
+
+    #[test]
+    fn path_stat_remains_between_open_and_close_under_a_single_debit() {
+        let before = syscall_test::count();
+        let ((), used) = syscall_test::with_credits(3, |admit| {
+            let held = MeteredFile::open("/dev/null", admit).unwrap().unwrap();
+            stat_path("/dev/null", admit).unwrap().unwrap();
+            drop(held);
+        });
+        assert_eq!(used, 3);
+        assert_eq!(
+            syscall_test::since(before),
+            [NativeOp::Open, NativeOp::Stat, NativeOp::Close]
+        );
+    }
+
+    #[test]
+    fn an_injected_stat_refusal_is_one_denied_unit() {
+        syscall_test::fail_nth(NativeOp::Stat, 0, libc::EACCES);
+        let before = syscall_test::count();
+        let (result, used) = syscall_test::with_credits(1, |admit| stat_path("/dev/null", admit));
+        syscall_test::disarm();
+        let error = result.unwrap().unwrap_err();
+        assert!(error.denied() && !error.entry_absent());
+        assert_eq!(error.io_error().raw_os_error(), Some(libc::EACCES));
+        assert_eq!(used, 1);
+        assert_eq!(syscall_test::since(before), [NativeOp::Stat]);
     }
 
     #[test]

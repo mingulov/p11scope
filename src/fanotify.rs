@@ -10,7 +10,7 @@
 //! the provider test never leave this module.
 
 use crate::process::LoaderPid;
-use crate::process::metered_io;
+use scopekit_procfs::metered;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};

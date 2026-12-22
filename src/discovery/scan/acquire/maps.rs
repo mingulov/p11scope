@@ -397,7 +397,7 @@ impl ScanMemory for File {
         offset: u64,
         admit: &mut dyn FnMut() -> bool,
     ) -> Option<std::io::Result<usize>> {
-        crate::process::metered_io::pread_once(std::os::fd::AsFd::as_fd(self), bytes, offset, admit)
+        scopekit_procfs::metered::pread_once(std::os::fd::AsFd::as_fd(self), bytes, offset, admit)
             .map(|read| read.map_err(|error| std::io::Error::other(error.to_string())))
     }
 }

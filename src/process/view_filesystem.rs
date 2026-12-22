@@ -7,6 +7,7 @@ use scopekit_heldfile::{
     NamespaceId, RootedOpenError, fallback_allowed, open_host_regular, pin_rooted_regular,
     reopen_pinned_regular,
 };
+use scopekit_procfs::metered;
 use scopekit_procfs::stat::{PF_EXITING, parse_stat};
 use scopekit_procfs::status::status_tgid;
 use std::io::Read;
@@ -223,7 +224,7 @@ fn task_from_stat(stat: &str) -> Result<Task, String> {
 /// One task's stat record read whole through the metered primitives.
 /// `None` is a refused admission.
 fn metered_task(path: &str, admit: &mut dyn FnMut() -> bool) -> Option<Result<Task, String>> {
-    Some(match metered_io::read_record(path, STAT_LIMIT, admit)? {
+    Some(match metered::read_record(path, STAT_LIMIT, admit)? {
         Ok(bytes) => task_from_stat(&String::from_utf8_lossy(&bytes)),
         Err(error) => Err(format!("cold process task stat unreadable: {error}")),
     })
@@ -233,15 +234,15 @@ fn metered_task(path: &str, admit: &mut dyn FnMut() -> bool) -> Option<Result<Ta
 /// open and one admitted `getdents64` per batch. `None` is a refused
 /// admission; more than [`MAX_MEMBERS`] members fails closed.
 fn metered_task_ids(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<Result<Vec<u32>, String>> {
-    let mut directory =
-        match metered_io::MeteredFile::directory(&format!("/proc/{pid}/task"), admit)? {
-            Ok(directory) => directory,
-            Err(error) => {
-                return Some(Err(format!(
-                    "cold process task census unavailable: {error}"
-                )));
-            }
-        };
+    let mut directory = match metered::MeteredFile::directory(&format!("/proc/{pid}/task"), admit)?
+    {
+        Ok(directory) => directory,
+        Err(error) => {
+            return Some(Err(format!(
+                "cold process task census unavailable: {error}"
+            )));
+        }
+    };
     let mut tids = Vec::new();
     let mut buffer = vec![0u8; 4096];
     // Every batch holds at least one record, so the census of at most
@@ -263,7 +264,7 @@ fn metered_task_ids(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<Result<
                 )));
             }
         };
-        for name in metered_io::dirent_names(&buffer[..read.min(buffer.len())]) {
+        for name in metered::dirent_names(&buffer[..read.min(buffer.len())]) {
             if name == b"." || name == b".." {
                 continue;
             }
@@ -372,7 +373,7 @@ pub(crate) fn metered_cold_closing_proof(
         }
         // Keep the retained `st_dev`/`st_ino` device domain (`stat`, not `statx`).
         let namespace_path = format!("{base}/ns/mnt");
-        let namespace = match scopekit_procfs::metered::stat_path(&namespace_path, admit)? {
+        let namespace = match metered::stat_path(&namespace_path, admit)? {
             Ok(stat) => MountNamespaceId {
                 device: stat.st_dev,
                 inode: stat.st_ino,
@@ -386,7 +387,7 @@ pub(crate) fn metered_cold_closing_proof(
         if let Err(reason) = ensure_same_mount_namespace(retained, namespace) {
             return Some(Err(reason));
         }
-        let root = match metered_io::statx_path(&format!("{base}/root"), admit)? {
+        let root = match metered::statx_path(&format!("{base}/root"), admit)? {
             // Members compare among themselves only, so the root keeps
             // statx's own (major, minor) device pair: no `st_dev` bridge.
             Ok(stat) => CensusRoot {

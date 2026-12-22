@@ -30,7 +30,7 @@ fn metered_start_time_reads_past_a_newline_in_the_task_name() {
 /// no close for a descriptor that never opened, and an error result.
 #[test]
 fn metered_open_interrupted_is_one_attempt() {
-    use crate::process::metered_io::{MeteredFile, NativeOp, syscall_test};
+    use scopekit_procfs::metered::{MeteredFile, NativeOp, syscall_test};
     let before = syscall_test::count();
     let mut admitted = 0u64;
     syscall_test::fail_nth(NativeOp::Open, 0, libc::EINTR);
@@ -356,34 +356,21 @@ fn resume_io_sites_admit_every_syscall() {
     };
 
     // 1. The metered primitives.
-    match production_code("process/metered_io.rs") {
-        None => violations.push("process/metered_io.rs: the metered primitives are missing".into()),
-        Some(mut primitives) => {
-            let shared = code_only(crate::test_support::split_sources::production(
+    {
+            let primitives = code_only(crate::test_support::split_sources::production(
                 "crates/shared/scopekit-procfs/src/metered.rs",
             ));
-            let shared_native = fn_body(&shared, "native");
-            assert_eq!(shared_native.matches("let result = call();").count(), 1);
+            let native = fn_body(&primitives, "native");
+            assert_eq!(native.matches("let result = call();").count(), 1);
             assert!(
                 !["loop", "while ", "for "]
                     .iter()
-                    .any(|kw| shared_native.contains(kw))
+                    .any(|kw| native.contains(kw))
             );
-            for name in ["fstat", "fstatfs", "stat_path"] {
-                let old = all_fn_bodies(&primitives)
-                    .iter()
-                    .filter(|(n, _)| n == name)
-                    .count();
-                let bodies = all_fn_bodies(&shared);
-                let mut canonical = bodies.iter().filter(|(n, _)| n == name);
-                let body = canonical.next().map(|(_, body)| *body);
-                assert!(old == 0 && body.is_some() && canonical.next().is_none());
-                primitives.push_str(&format!("\nfn {name}() {}\n", body.unwrap()));
-            }
             for token in PRIMITIVE_FORBIDDEN {
                 if primitives.contains(token) {
                     violations.push(format!(
-                        "metered_io: `{token}` (a retrying std wrapper or an errno read as proof)"
+                        "metered: `{token}` (a retrying std wrapper or an errno read as proof)"
                     ));
                 }
             }
@@ -392,14 +379,14 @@ fn resume_io_sites_admit_every_syscall() {
                 for (at, _) in primitives.match_indices(syscall) {
                     if !spans.iter().any(|(start, end)| *start < at && at < *end) {
                         violations.push(format!(
-                            "metered_io: `{syscall}` at byte {at} bypasses the counting shim"
+                            "metered: `{syscall}` at byte {at} bypasses the counting shim"
                         ));
                     }
                 }
             }
             for op in METERED_OPERATIONS {
                 if !primitives.contains(op) {
-                    violations.push(format!("metered_io: no `{op}` primitive"));
+                    violations.push(format!("metered: no `{op}` primitive"));
                 }
             }
             let mut covered = 0usize;
@@ -411,7 +398,7 @@ fn resume_io_sites_admit_every_syscall() {
                 covered += operations;
                 walked += operations;
                 violations.extend(admission_violations(
-                    &format!("metered_io::{name}"),
+                    &format!("metered::{name}"),
                     body,
                     &["admit()"],
                     &METERED_OPERATIONS,
@@ -420,14 +407,14 @@ fn resume_io_sites_admit_every_syscall() {
                     for keyword in ["loop", "while ", "for "] {
                         if body.contains(keyword) {
                             violations.push(format!(
-                                "metered_io::{name}: `{keyword}` around a native call (a retry)"
+                                "metered::{name}: `{keyword}` around a native call (a retry)"
                             ));
                         }
                     }
                 }
                 if (name == "open" || name == "directory") && body.matches("admit()").count() != 2 {
                     violations.push(format!(
-                        "metered_io::{name} must buy its open and its close"
+                        "metered::{name} must buy its open and its close"
                     ));
                 }
                 if name == "drop"
@@ -435,13 +422,13 @@ fn resume_io_sites_admit_every_syscall() {
                         || body.contains("admit()")
                         || !body.contains("native(NativeOp::Close,"))
                 {
-                    violations.push("metered_io: the close in drop is prepaid by the open".into());
+                    violations.push("metered: the close in drop is prepaid by the open".into());
                 }
                 if name == "find_line"
                     && !(body.contains("MeteredFile::open(")
                         && body.contains(".read(&mut chunk, admit)"))
                 {
-                    violations.push("metered_io::find_line reads only through MeteredFile".into());
+                    violations.push("metered::find_line reads only through MeteredFile".into());
                 }
             }
             let total: usize = METERED_OPERATIONS
@@ -450,14 +437,13 @@ fn resume_io_sites_admit_every_syscall() {
                 .sum();
             if total != covered {
                 violations.push(format!(
-                    "metered_io: {} native calls outside a walked fn",
+                    "metered: {} native calls outside a walked fn",
                     total - covered
                 ));
             }
             if covered < METERED_OPERATIONS.len() {
-                violations.push(format!("metered_io: only {covered} native calls found"));
+                violations.push(format!("metered: only {covered} native calls found"));
             }
-        }
     }
 
     // 2. Callers: no raw token at all.

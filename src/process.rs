@@ -19,7 +19,6 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 pub(crate) mod cgroup_context;
 pub(crate) mod child;
 pub(crate) mod leader_exit;
-pub(crate) mod metered_io;
 mod view_filesystem;
 
 mod exit_probe;

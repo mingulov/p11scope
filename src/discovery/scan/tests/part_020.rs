@@ -113,7 +113,7 @@ fn resume_exec_bracket_admits_each_generation_check_and_the_read() {
 /// executable link, a pidfd poll, fstat and fstatfs.
 #[test]
 fn metered_primitives_issue_one_native_call_per_admitted_unit() {
-    use crate::process::metered_io::{self, syscall_test};
+    use scopekit_procfs::metered::{self, syscall_test};
     let pid = std::process::id();
     let file = File::open("/proc/self/exe").unwrap();
     let pidfd = crate::process::ProcessView::open(ProcessViewId(91), pid).unwrap();
@@ -133,7 +133,7 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     };
     run("mount table to EOF", 1 << 20, &mut |admit| {
         matches!(
-            metered_io::find_line("/proc/self/mountinfo", admit, |_| None::<()>),
+            metered::find_line("/proc/self/mountinfo", admit, |_| None::<()>),
             Some(Ok(None))
         )
     });
@@ -145,8 +145,8 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     );
     let exe = std::fs::read_link("/proc/self/exe").unwrap();
     run("exe link", 1, &mut |admit| {
-        metered_io::readlink_once("/proc/self/exe", admit)
-            == Some(metered_io::LinkRead::Target(
+        metered::readlink_once("/proc/self/exe", admit)
+            == Some(metered::LinkRead::Target(
                 exe.as_os_str().as_bytes().to_vec(),
             ))
     });
@@ -166,8 +166,8 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
         )
     });
     assert_eq!(
-        metered_io::readlink_once("/proc/self/no-such-link", &mut || true),
-        Some(metered_io::LinkRead::Unknown)
+        metered::readlink_once("/proc/self/no-such-link", &mut || true),
+        Some(metered::LinkRead::Unknown)
     );
 }
 
@@ -365,7 +365,7 @@ fn cache_refused_completion_raises_no_pass() {
 /// a reaped child on the fallback pin is still a proved change).
 #[test]
 fn procfs_enoent_on_a_live_process_proves_nothing() {
-    use crate::process::metered_io::{self, NativeOp, syscall_test};
+    use scopekit_procfs::metered::{self, NativeOp, syscall_test};
     let pid = std::process::id();
     let pinned =
         crate::process::start_time_pinned_process_view_for_test(ProcessViewId(95), pid).unwrap();
@@ -378,11 +378,11 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
         "a hidden stat on a live pid is no exit"
     );
     syscall_test::fail_nth(NativeOp::Readlink, 0, libc::ENOENT);
-    let link = metered_io::readlink_once("/proc/self/exe", &mut || true);
+    let link = metered::readlink_once("/proc/self/exe", &mut || true);
     syscall_test::disarm();
     assert_eq!(
         link,
-        Some(metered_io::LinkRead::Unknown),
+        Some(metered::LinkRead::Unknown),
         "a hidden executable link is no image-less state"
     );
 
@@ -445,13 +445,13 @@ fn procfs_enoent_on_a_live_process_proves_nothing() {
 /// nothing (no retry, no current).
 #[test]
 fn production_closing_proof_issues_one_native_call_per_debit() {
-    use crate::process::metered_io::{NativeOp, syscall_test};
+    use scopekit_procfs::metered::{NativeOp, syscall_test};
     use std::sync::atomic::Ordering;
     let view = ProcessView::open(ProcessViewId(97), std::process::id()).unwrap();
     for credits in 0..=4u64 {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
-        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
+        let proof = ProcScanIo::new().final_generation(&view, &mut budget);
         let calls = syscall_test::count() - before;
         let debits = admitted.load(Ordering::SeqCst);
         assert!(
@@ -475,7 +475,7 @@ fn production_closing_proof_issues_one_native_call_per_debit() {
     let (mut budget, _) = credited_resume_budget(8);
     let before = syscall_test::count();
     syscall_test::fail_nth(NativeOp::Poll, 0, libc::EINTR);
-    let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
+    let proof = ProcScanIo::new().final_generation(&view, &mut budget);
     syscall_test::disarm();
     let polls = syscall_test::since(before)
         .into_iter()
@@ -501,14 +501,14 @@ fn production_closing_proof_issues_one_native_call_per_debit() {
 #[test]
 fn closing_namespace_enoent_takes_only_the_cold_proof() {
     use crate::process::cold_view_tests::ColdLeaderSubject;
-    use crate::process::metered_io::{NativeOp, syscall_test};
+    use scopekit_procfs::metered::{NativeOp, syscall_test};
     use std::sync::atomic::Ordering;
     let view = ProcessView::open(ProcessViewId(99), std::process::id()).unwrap();
     for credits in [1u64, 4, 8, 64] {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
         syscall_test::fail_nth(NativeOp::Stat, 0, libc::ENOENT);
-        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
+        let proof = ProcScanIo::new().final_generation(&view, &mut budget);
         syscall_test::disarm();
         let calls = syscall_test::since(before);
         let debits = admitted.load(Ordering::SeqCst);
@@ -579,7 +579,7 @@ fn thread_read_syscalls() -> u64 {
 #[test]
 fn cold_closing_proof_issues_only_metered_calls_per_debit() {
     use crate::process::cold_view_tests::ColdLeaderSubject;
-    use crate::process::metered_io::{NativeOp, syscall_test};
+    use scopekit_procfs::metered::{NativeOp, syscall_test};
     use std::sync::atomic::Ordering;
     let overhead = {
         let first = thread_read_syscalls();
@@ -609,7 +609,7 @@ fn cold_closing_proof_issues_only_metered_calls_per_debit() {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
         let reads_before = thread_read_syscalls();
-        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(view, &mut budget));
+        let proof = ProcScanIo::new().final_generation(view, &mut budget);
         let reads = thread_read_syscalls() - reads_before - overhead;
         let calls = syscall_test::since(before);
         let shim_reads = calls
@@ -684,7 +684,7 @@ fn cold_closing_proof_issues_only_metered_calls_per_debit() {
 /// unsuccessful attempt (no retry).
 #[test]
 fn replay_read_is_one_metered_pread_per_debit() {
-    use crate::process::metered_io::{NativeOp, syscall_test};
+    use scopekit_procfs::metered::{NativeOp, syscall_test};
     let file = File::open("/proc/self/exe").unwrap();
     let mut bytes = [0u8; 64];
     let before = syscall_test::count();
@@ -727,7 +727,7 @@ fn replay_read_is_one_metered_pread_per_debit() {
 /// open's second unit.
 #[test]
 fn every_metered_entry_point_issues_one_native_call_per_debit() {
-    use crate::process::metered_io::{self, MeteredFile, NativeOp, syscall_test};
+    use scopekit_procfs::metered::{self, MeteredFile, NativeOp, syscall_test};
     let pid = std::process::id();
     let file = File::open("/proc/self/exe").unwrap();
     let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
@@ -749,19 +749,19 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "find_line",
             Box::new(|admit| {
-                let _ = metered_io::find_line("/proc/self/mountinfo", admit, |_| None::<()>);
+                let _ = metered::find_line("/proc/self/mountinfo", admit, |_| None::<()>);
             }),
         ),
         (
             "read_record",
             Box::new(|admit| {
-                let _ = metered_io::read_record("/proc/self/stat", 4096, admit);
+                let _ = metered::read_record("/proc/self/stat", 4096, admit);
             }),
         ),
         (
             "readlink_once",
             Box::new(|admit| {
-                let _ = metered_io::readlink_once("/proc/self/exe", admit);
+                let _ = metered::readlink_once("/proc/self/exe", admit);
             }),
         ),
         (
@@ -791,7 +791,7 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "pid_absent",
             Box::new(|admit| {
-                let _ = metered_io::pid_absent(pid, admit);
+                let _ = metered::pid_absent(pid, admit);
             }),
         ),
         (
@@ -809,7 +809,7 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "pread_once",
             Box::new(|admit| {
-                let _ = metered_io::pread_once(
+                let _ = metered::pread_once(
                     std::os::fd::AsFd::as_fd(&file),
                     &mut [0u8; 64],
                     0,

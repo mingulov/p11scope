@@ -91,7 +91,7 @@ pub(crate) trait ScanIo {
         view: &ProcessView,
         admit: &mut dyn FnMut() -> bool,
     ) -> Option<LinkRead> {
-        crate::process::metered_io::readlink_once(&format!("/proc/{}/exe", view.pid()), admit)
+        scopekit_procfs::metered::readlink_once(&format!("/proc/{}/exe", view.pid()), admit)
     }
     /// The opened object's own `vm_file`, when `map_files` is readable
     /// (`identity::self_mapped_file`).

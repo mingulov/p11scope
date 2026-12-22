@@ -183,7 +183,7 @@ pub(super) fn filesystem_without_unique_inodes_metered(
 }
 
 /// The first row of a procfs file that `find` accepts, read through the
-/// metered row reader ([`crate::process::metered_io::find_line`]): the
+/// metered row reader ([`scopekit_procfs::metered::find_line`]): the
 /// open with its close, each chunk read and each 64 rows are admitted
 /// first; `None` is a refusal, and an over-long row fails closed.
 pub(super) fn metered_find_line<T>(
@@ -191,7 +191,7 @@ pub(super) fn metered_find_line<T>(
     admit: &mut dyn FnMut() -> bool,
     find: impl FnMut(&str) -> Option<T>,
 ) -> Option<Result<Option<T>, String>> {
-    crate::process::metered_io::find_line(path, admit, find)
+    scopekit_procfs::metered::find_line(path, admit, find)
         .map(|read| read.map_err(|error| error.to_string()))
 }
 

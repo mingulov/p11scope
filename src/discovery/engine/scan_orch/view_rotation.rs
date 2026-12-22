@@ -939,11 +939,8 @@ impl Engine {
                 backlog.contains(&pid) || rotation.contains(&pid)
             }
         };
-        if !backlog_or_rotation
-            && let Some(request) = self.refresh_queue.get_mut(&pid)
-            && !request.fresh_carry_spent
-        {
-            request.deferred_fresh = true;
+        if !backlog_or_rotation {
+            self.refresh_queue.keep_fresh(pid);
         }
     }
 

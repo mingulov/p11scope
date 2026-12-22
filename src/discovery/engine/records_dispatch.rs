@@ -87,27 +87,22 @@ impl Engine {
                 );
                 if record.kind == DISCOVERY_KIND_EXEC {
                     if accepted {
-                        let request = self
+                        let serial = self
                             .refresh_queue
-                            .get_mut(&pid)
-                            .expect("accepted refresh request");
-                        refreshed_serial = Some(request.serial);
-                        request.exec_binding = self
+                            .get(&pid)
+                            .expect("accepted refresh request")
+                            .serial;
+                        refreshed_serial = Some(serial);
+                        let binding = self
                             .view_table
                             .views()
                             .iter()
                             .find(|retained| retained.id() == view)
-                            .and_then(|retained| {
-                                session.bind_exec(retained, request.serial, record)
-                            });
-                        request.exec_hook_ts_ns = request
-                            .exec_binding
-                            .as_ref()
-                            .map(|_| record.hook_ts_ns)
-                            .filter(|timestamp| *timestamp != 0);
-                    } else if let Some(request) = self.refresh_queue.get_mut(&pid) {
-                        request.exec_binding = None;
-                        request.exec_hook_ts_ns = None;
+                            .and_then(|retained| session.bind_exec(retained, serial, record));
+                        self.refresh_queue
+                            .record_exec_binding(pid, binding, record.hook_ts_ns);
+                    } else {
+                        self.refresh_queue.drop_exec_binding(pid);
                     }
                 }
                 self.queue_retirement(view, cause, pending_views);

@@ -535,6 +535,61 @@ impl RefreshQueue {
         }
     }
 
+    /// `view`'s deferred loader arm is owed a re-arm through the entry
+    /// of `pid`. No entry, nothing owed.
+    pub(crate) fn mark_deferred_rearm(&mut self, pid: u32, view: ProcessViewId) {
+        if let Some(request) = self.queue.get_mut(&pid) {
+            request.deferred_rearm = Some(view);
+        }
+    }
+
+    /// An arm of `view` is attempted: the re-arm it was owed is spent.
+    /// Another view's mark stays.
+    pub(crate) fn consume_deferred_rearm(&mut self, pid: u32, view: ProcessViewId) {
+        if let Some(request) = self.queue.get_mut(&pid)
+            && request.deferred_rearm == Some(view)
+        {
+            request.deferred_rearm = None;
+        }
+    }
+
+    /// Records what a matched EXEC bound for the entry of `pid`. The
+    /// exec's hook clock is kept only with a binding, and only when it
+    /// was read (nonzero).
+    pub(crate) fn record_exec_binding(
+        &mut self,
+        pid: u32,
+        binding: Option<crate::attach::ExecBinding>,
+        hook_ts_ns: u64,
+    ) {
+        if let Some(request) = self.queue.get_mut(&pid) {
+            request.exec_hook_ts_ns = binding
+                .as_ref()
+                .map(|_| hook_ts_ns)
+                .filter(|timestamp| *timestamp != 0);
+            request.exec_binding = binding;
+        }
+    }
+
+    /// The exec of `pid` was not accepted: the retained entry loses any
+    /// earlier binding.
+    pub(crate) fn drop_exec_binding(&mut self, pid: u32) {
+        if let Some(request) = self.queue.get_mut(&pid) {
+            request.exec_binding = None;
+            request.exec_hook_ts_ns = None;
+        }
+    }
+
+    /// `pid` was not attempted: it keeps fresh priority for one more
+    /// tick, unless it already had that tick.
+    pub(crate) fn keep_fresh(&mut self, pid: u32) {
+        if let Some(request) = self.queue.get_mut(&pid)
+            && !request.fresh_carry_spent
+        {
+            request.deferred_fresh = true;
+        }
+    }
+
     /// The service-start snapshot: pid to the serial the pass may complete.
     pub(crate) fn snapshot(&self) -> BTreeMap<u32, u64> {
         self.queue

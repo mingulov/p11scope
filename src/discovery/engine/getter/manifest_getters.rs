@@ -161,10 +161,8 @@ impl Engine {
             // views are never gated, so every view reaching here is
             // ungated by construction. (The U-07 sweep keeps its own gate
             // check: it also covers provider-free views.)
-            if self.queue_stamp_redrive(pid)
-                && let Some(request) = self.refresh_queue.get_mut(&pid)
-            {
-                request.deferred_rearm = Some(view_id);
+            if self.queue_stamp_redrive(pid) {
+                self.refresh_queue.mark_deferred_rearm(pid, view_id);
             }
         }
         deferred
@@ -540,9 +538,7 @@ impl Engine {
             return;
         };
         self.request_refresh(pid, crate::attach::monotonic_ns());
-        if let Some(request) = self.refresh_queue.get_mut(&pid) {
-            request.deferred_rearm = Some(view_id);
-        }
+        self.refresh_queue.mark_deferred_rearm(pid, view_id);
     }
 
     /// Capture end: withdraw pin-omission gaps proven healed. A window

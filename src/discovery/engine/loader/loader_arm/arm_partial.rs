@@ -43,11 +43,7 @@ impl Engine {
         // way (success or ordinary failure on a retained entry, whose
         // ordinary re-queues leave existing fields untouched).
         let pid = self.view_table.views()[position].pid();
-        if let Some(request) = self.refresh_queue.get_mut(&pid)
-            && request.deferred_rearm == Some(view_id)
-        {
-            request.deferred_rearm = None;
-        }
+        self.refresh_queue.consume_deferred_rearm(pid, view_id);
         self.loader.loader_arms = self.loader.loader_arms.saturating_add(1);
         let named = matches!(self.inputs.scope(), Scope::Pid(_));
         let result = self.arm_loader_for_view(position, session, additions_allowed, pending_views);

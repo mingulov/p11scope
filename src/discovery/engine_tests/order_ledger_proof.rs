@@ -694,7 +694,9 @@ fn order_ledger_proven_frames_never_file_false_partial() {
 
 /// Counted exits of processes that no scope walk ever listed are forgotten
 /// once the ring is proven empty and a later walk has started: a busy machine
-/// never fills their ledger. The count keeps every one of them.
+/// never fills their ledger. The count keeps every one of them. The records are
+/// dispatched without the batch's own inventory tick: that one would walk the
+/// machine the test runs on and count its processes too.
 #[test]
 fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
     let listed = FAKE_PID_FLOOR - 1;
@@ -722,10 +724,24 @@ fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
                     ))))
                 })
                 .collect();
-            let (pulled, malformed) = pull_scripted_records(&mut session);
-            engine
-                .apply_discovery_batch(&mut session, pulled, malformed)
-                .expect("the batch applies");
+            let (pulled, _) = pull_scripted_records(&mut session);
+            engine.note_discovery_received(pulled.len() as u64);
+            let queued: Vec<_> = pulled
+                .into_iter()
+                .map(|record| QueuedDiscoveryRecord {
+                    record,
+                    terminal_owner: None,
+                    terminal_exports: Vec::new(),
+                })
+                .collect();
+            engine.retire_exit_order_at_ring_proof(&session, &queued);
+            for queued in &queued {
+                engine.dispatch_lifecycle_record(
+                    &mut session,
+                    &queued.record,
+                    &mut PendingViewRetirements::new(),
+                );
+            }
         }
         assert_eq!(engine.leader_exit.cgroup_ingress_overflow, !walks);
         let held = &engine.leader_exit.unmatched_leader_exit_events;

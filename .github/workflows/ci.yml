@@ -946,7 +946,7 @@ jobs:
           UNRUN: scripts/lane-receipt-lane02-oracle-10.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/lane-receipt-lane02-oracle-11.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/lane-receipt-lane02-oracle-12.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/verify-canaries.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
+          UNRUN: scripts/verify-canaries.sh (not run by this job: its live body is the privacy-canaries job of privileged-tests.yml; only its unprivileged self-test runs in this job)
           UNRUN: scripts/verify-capability-tier.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/verify-discover-containers.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/verify-induced-gaps.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)

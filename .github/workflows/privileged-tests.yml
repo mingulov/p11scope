@@ -2298,6 +2298,56 @@ jobs:
             --current-results "$RUNNER_TEMP/current-run-tree" \
             --cell privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage=task/v080-replace-inplace \
             --cell privileged_run_tree_arming_exhaustion_still_stages_and_counts=task/v080-replace-inplace
+  # Privacy canaries (gate G3) on this commit's own builds: hostile
+  # argument values across the whole capture-policy matrix. The script
+  # builds as the runner user and escalates for the live lanes itself.
+  # Output is withheld: its logs hold the planted values.
+  privacy-canaries:
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'schedule'
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
+      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Install packaged bpftool
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y linux-tools-generic
+          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
+            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
+          else
+            status=$?
+            [[ "$status" -eq 1 ]]
+            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
+            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
+            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
+            bpftool_files=$(dpkg-query -L "$tools_package")
+            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
+          fi
+          test -f "$bpftool_source"
+          test -x "$bpftool_source"
+          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
+          bpftool version
+          sudo bpftool version
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - name: Run the privacy canary matrix
+        run: scripts/ci/run-private.sh --canary $RUNNER_TEMP/canary.summary -- env P11SCOPE_RECEIPT_WORK=${{ runner.temp }}/private-tmp/canaries scripts/verify-canaries.sh
+      - name: Upload the canary summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: privacy-canary-summary
+          path: ${{ runner.temp }}/canary.summary
+          if-no-files-found: error
+          retention-days: 7
   # Real browsers: Firefox and Chromium started through Playwright with
   # a SoftHSM token, observed by the release binary as root, in strict
   # mode (a missing prerequisite fails instead of skipping).

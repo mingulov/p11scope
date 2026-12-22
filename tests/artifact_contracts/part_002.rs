@@ -712,7 +712,7 @@ fn check_profile_run(profile: &str) -> Result<(), String> {
         .1;
     require_contract_marker(
         terminal,
-        "context\n            .6\n            .terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
+        "context\n        .6\n        .terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
         "profile terminal collection owner",
     )
 }

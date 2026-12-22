@@ -823,8 +823,20 @@ fn the_capture_loop_consumer_map_is_frozen() {
     // below must still only ever consume the already-read
     // `facts.active_slots()` value, exactly like every other field here.
     check_consumer_map(sig, evidence).unwrap();
-    let profile = split_sources::item_inner("src/run.rs", "fn capture_profile");
-    let trace = split_sources::item_inner("src/run.rs", "fn capture_trace");
+    // The loop and the function it seals through, read as one text.
+    let profile_text = split_sources::excerpt(
+        "src/run.rs",
+        "",
+        &["fn capture_profile(", "fn run_terminal("],
+    );
+    let profile = profile_text.as_str();
+    // The loop and the function it seals through, read as one text.
+    let trace_text = split_sources::excerpt(
+        "src/run.rs",
+        "",
+        &["fn capture_trace(", "fn seal_trace_terminal("],
+    );
+    let trace = trace_text.as_str();
     check_evidence_callers(profile, trace).unwrap();
     // Module labels: capture-lifetime facts only. The old active-topology
     // label is gone, and every heading goes through the one policy.

@@ -56,6 +56,7 @@ use diagnostics::terminal_diagnostics;
 // The account block carries #[rustfmt::skip]: rustfmt would restore
 // alphabetical order, which inverts those pins. No macro_rules!
 // lives here, so mod order is behavior-free.
+mod capture_common;
 mod capture_profile;
 mod capture_trace;
 mod child;
@@ -80,6 +81,7 @@ mod account_sched;
 #[rustfmt::skip]
 mod account_tick;
 
+use self::capture_common::*;
 use self::capture_profile::*;
 use self::capture_trace::*;
 pub(crate) use self::child::*;

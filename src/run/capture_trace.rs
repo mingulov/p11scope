@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod terminal;
+use terminal::seal_trace_terminal;
 
 /// `p11scope trace`: one line per completed call, printed as it arrives,
 /// instead of `profile`'s periodic aggregate frame. A separate
@@ -64,25 +66,7 @@ pub(super) fn capture_trace(
                 sink: mut stdout_sink,
                 open: stdout_open_init,
                 deferred: mut stdout_error,
-            } = match open_capture_stdout(
-                || engine.note_stdout_unavailable(),
-                crate::sink::stdout_sink,
-                interrupted.stop_token(),
-            ) {
-                Ok(opened) => opened,
-                Err(error) => {
-                    return Err(finish_capture_error(
-                        ObserverFatal::new(
-                            "run:open-stdout",
-                            anyhow::Error::new(error).context("opening capture stdout"),
-                        ),
-                        engine,
-                        session,
-                        owned.as_deref_mut(),
-                        interrupted,
-                    ));
-                }
-            };
+            } = open_stdout_or_settle(engine, session, owned.as_deref_mut(), interrupted)?;
             let stdout: &mut crate::sink::SinkWriter<crate::sink::StdoutInner> = &mut stdout_sink;
 
             // Refusal disables naming only; the existing capture/count path continues.
@@ -98,16 +82,14 @@ pub(super) fn capture_trace(
             let mut state = semantics::State::for_capture(engine.plan(), policy, domain.clone());
             let mut process_tracker =
                 process::Tracker::for_producer(domain, process::PRODUCER_HISTORY_LIMIT);
-            if policy.uses_unsafe_decoders()
-                && let Err(error) = load_mech_shapes(&mut state)
-            {
-                return Err(finish_capture_error(
-                    ObserverFatal::new("run:load-mech-shapes", error),
+            if policy.uses_unsafe_decoders() {
+                load_mech_shapes_or_settle(
+                    &mut state,
                     engine,
                     session,
                     owned.as_deref_mut(),
                     interrupted,
-                ));
+                )?;
             }
             let mut tracer = trace::Tracer::new(engine.plan());
             if let (Some(command), Some(owned)) = (owned_command, owned.as_deref()) {
@@ -215,26 +197,7 @@ pub(super) fn capture_trace(
                     interrupted,
                 ));
             }
-            // The loader-hook recount is gated on diagnostics and deferred past
-            // the ready line (startup T2): the off path never touches the engine.
-            {
-                let diagnostics_on = capture_diagnostics_on();
-                let recount_start = if diagnostics_on {
-                    crate::attach::monotonic_ns()
-                } else {
-                    None
-                };
-                if let Some(active_loader_hooks) = loader_readiness_hooks(diagnostics_on, || {
-                    engine.active_loader_hook_count(session)
-                }) {
-                    let hook_recount_ms = match (recount_start, crate::attach::monotonic_ns()) {
-                        (Some(start), Some(end)) => Some(end.saturating_sub(start) / 1_000_000),
-                        _ => None,
-                    };
-                    emit_capture_diagnostic(&loader_readiness_line(active_loader_hooks));
-                    emit_capture_diagnostic(&startup_hook_recount_line(hook_recount_ms));
-                }
-            }
+            report_loader_readiness(engine, session);
             #[rustfmt::skip]
     let loop_result = (|| -> Result<CaptureEnd, ObserverFatal> {
     loop {
@@ -519,20 +482,15 @@ pub(super) fn capture_trace(
         );
     }
     })();
-            // First stop observation: request the stop immediately (before child
-            // waits, drains and snapshots) and emit the existing stop marker as
-            // the acknowledgement, adjacent to the request.
             let stop_started = Instant::now();
-            session.stop_gate().request_stop();
-            observe_capture_cancel(
+            stop_capture_loop(
+                engine,
+                session,
+                owned.as_deref_mut(),
                 interrupted,
                 &cancellation,
                 ticks,
-                if matches!(loop_result, Ok(CaptureEnd::Signal)) {
-                    CancellationPhase::Capture
-                } else {
-                    CancellationPhase::Finalization
-                },
+                &loop_result,
             );
             let poll_terminal_cancellation = || {
                 observe_capture_cancel(
@@ -542,11 +500,7 @@ pub(super) fn capture_trace(
                     CancellationPhase::Finalization,
                 );
             };
-            // The loop ended: no run member is stopped past it (the identity
-            // stop and quiesce below run no stop service).
-            if let Some(owned) = owned.as_deref_mut() {
-                owned.end_member_stops(engine);
-            }
+            // The identity stop takes what is left of the quiesce budget.
             let mut terminal = None;
             begin_trace_identity_stop(
                 engine,
@@ -555,73 +509,16 @@ pub(super) fn capture_trace(
                 &mut terminal,
                 STOP_QUIESCE_BUDGET.saturating_sub(stop_started.elapsed()),
             );
-            if matches!(loop_result, Ok(CaptureEnd::TargetExit)) {
-                // Owned runs name the child's status instead of this marker.
-                if owned.is_none() {
-                    let _ = crate::sink::try_stderr_line(&target_exit_marker());
-                }
-                if let Some(line) =
-                    target_exit_cleanup_pending_line(engine.expected_target_exit_tripped())
-                {
-                    let _ = crate::sink::try_stderr_line(&line);
-                }
-            }
-
-            // Authoritative loop-end stamp (T2, G-14): one clock read beside the
-            // loss sampling, with the loop's real ending.
-            let loop_end_ns = crate::attach::monotonic_ns();
-            // F3: watches close at the first effective STOP, not at this later
-            // loop-end sample (which follows the identity stop).
-            let watch_stop_ns = prearm_stop_ns(session.stop_gate().first_stop(), loop_end_ns);
-            let loop_end_reason = match &loop_result {
-                Ok(end) => end.reason_label(),
-                Err(_) => render::LOOP_END_ERROR,
-            };
-            let loop_event_loss = metrics::lost_events(session).ok();
-            note_session_ring_reading(engine, session);
-            scheduling.note_loop_end(
-                loop_event_loss.unwrap_or(0),
-                loop_end_discovery_loss(
-                    session
-                        .counter_snapshot()
-                        .map(|snapshot| snapshot.ring_loss),
-                    engine.capture_facts().discovery_losses()[0],
-                ),
-                loop_end_ns,
-                loop_end_reason,
+            // The watch stop precedes this loop-end sample, which follows
+            // the identity stop.
+            let watch_stop_ns = report_loop_end(
+                engine,
+                session,
+                owned.is_some(),
+                &mut scheduling,
+                &loop_result,
+                true,
             );
-            scheduling.sample_resource(crate::timing::ResourcePoint::End);
-            // Final identity/newcomer sync for the long-run verdict, as on
-            // the profile path: the independent control read refreshes the
-            // last-good per-tick sample without the evidence cells. The result
-            // always lands: a failed read marks the tail unread so a prior
-            // healthy sample cannot yield clean, and a run that never sampled
-            // identity health reports it unknown.
-            scheduling.sync_identity_health_result(metrics::kernel_control(session));
-            scheduling.sync_newcomer_stats(engine, crate::attach::monotonic_ns());
-            // Findings always warn; a clean or unavailable detector is diagnostics.
-            // Measured ring loss always warns too: produced/consumed/dropped are
-            // never silent.
-            let ring_accounts = engine.capture_facts().ring_readings().accounts();
-            if capture_diagnostics_on()
-                || scheduling.longrun_has_findings(loop_event_loss.is_some())
-                || ring_accounts.has_loss()
-            {
-                let _ = crate::sink::try_stderr_line(
-                    &scheduling.longrun_line(loop_event_loss.is_some()),
-                );
-                if let Some(line) = crate::ring_accounting::loop_end_line(&ring_accounts) {
-                    let _ = crate::sink::try_stderr_line(&line);
-                }
-            }
-            // The table's end-of-capture census: diagnostics only, never on
-            // the findings path above.
-            if capture_diagnostics_on() {
-                let _ = crate::sink::try_stderr_line(&format!(
-                    "p11scope: capture end: {}",
-                    engine.handle_table().diagnostic_line()
-                ));
-            }
             // Poll for quiescence (owner budget), servicing the drains between
             // polls without admitting producers. Discovery records stage here and
             // apply after the poll; EVENTS reduce in place. Every failure below
@@ -674,16 +571,8 @@ pub(super) fn capture_trace(
                     }),
                     |discovery_drain: &mut crate::events::OwnedDiscoveryDrain| {
                         poll_terminal_cancellation();
-                        if quiesce_overflow {
-                            return;
-                        }
-                        stage_quiesced_discovery_items(
-                            &mut *discovery_drain,
-                            |drain| drain.dequeue(),
-                            |drain| {
-                                let positions = crate::events::discovery_drain_positions(drain);
-                                positions.producer == positions.consumer
-                            },
+                        stage_quiesced_from_ring(
+                            discovery_drain,
                             &mut staged_records,
                             &mut staged_malformed,
                             quiesce_cap,
@@ -732,15 +621,14 @@ pub(super) fn capture_trace(
                         loop_result,
                         &mut settle_context,
                         |context| context.0.note_capture_loop_failure(),
-                        |context, end| match context.2.as_deref_mut() {
-                            Some(owned) => {
-                                let settled = owned.finish(context.0, context.1, end, interrupted);
-                                // A quiesce failure never reaches the terminal
-                                // print: name a handed-back survivor here.
-                                emit_stored_handoff_note(owned);
-                                settled
-                            }
-                            None => Ok(()),
+                        |context, end| {
+                            settle_after_quiesce_error(
+                                context.0,
+                                context.1,
+                                context.2.as_deref_mut(),
+                                end,
+                                interrupted,
+                            )
                         },
                         // Trace `-o` is a live stream, not a sealed report:
                         // quiesce-error publication stays profile-only until a
@@ -749,15 +637,11 @@ pub(super) fn capture_trace(
                         // other terminal, so the run names it and exits nonzero.
                         |_| combine_deferred_failure(Ok(()), stdout_error.take()),
                         |context| {
-                            let result = context.1.detach_producers_driven(
-                                || {
-                                    poll_terminal_cancellation();
-                                    interrupted.second_sigint_seen()
-                                },
-                                terminal_diagnostics().as_mut(),
-                            );
-                            poll_terminal_cancellation();
-                            result
+                            detach_capture_producers(
+                                context.1,
+                                interrupted,
+                                &poll_terminal_cancellation,
+                            )
                         },
                     ));
                 }
@@ -779,16 +663,7 @@ pub(super) fn capture_trace(
                     )
                 },
                 |context| {
-                    poll_terminal_cancellation();
-                    let result = context.1.detach_producers_driven(
-                        || {
-                            poll_terminal_cancellation();
-                            interrupted.second_sigint_seen()
-                        },
-                        terminal_diagnostics().as_mut(),
-                    );
-                    poll_terminal_cancellation();
-                    result
+                    detach_capture_producers(context.1, interrupted, &poll_terminal_cancellation)
                 },
                 |context, end, _detached| {
                     poll_terminal_cancellation();
@@ -823,7 +698,7 @@ pub(super) fn capture_trace(
                             let phase_start = Instant::now();
                             let mut post_q_discovery = false;
                             let mut terminal_gap_due = false;
-                            let outcome = match match quiesced {
+                            let drained = match quiesced {
                                 Some(q) => seal_terminal_discovery_or_gap(
                                     || terminal_gap_due = true,
                                     || {
@@ -838,42 +713,15 @@ pub(super) fn capture_trace(
                                     || terminal_gap_due = true,
                                     || context.0.drain_discovery_terminal(context.1),
                                 ),
-                            } {
-                                Ok(changed) => {
-                                    if terminal_gap_due {
-                                        context.0.note_terminal_discovery_failure();
-                                    }
-                                    (changed, None)
-                                }
-                                // One sequence: a typed fatal is named, the plan is
-                                // conservatively marked changed (earlier quanta may
-                                // already have committed), and the same accounting
-                                // below runs before the outcome (fatal included)
-                                // returns. A non-fatal error still stops the
-                                // terminal.
-                                Err(error) => {
-                                    let fatal = error.downcast::<ObserverFatal>()?;
-                                    let fatal = terminal_discovery_fatal_after_gap(
-                                        context.0,
-                                        terminal_gap_due,
-                                        fatal,
-                                    );
-                                    (true, Some(fatal))
-                                }
                             };
-                            let (plan_changed, fatal) = outcome;
-                            note_post_q_record(
-                                &mut consumers.stop_quiescence.post_q_discovery,
-                                "DISCOVERY",
+                            let (plan_changed, fatal) = terminal_discovery_outcome(
+                                context.0,
+                                drained,
+                                terminal_gap_due,
                                 post_q_discovery,
-                            );
-                            consumers
-                                .scheduling
-                                .add_phase(SchedulingPhase::Discovery, phase_start.elapsed());
-                            consumers.scheduling.add_phase(
-                                SchedulingPhase::DiscoveryTerminal,
-                                phase_start.elapsed(),
-                            );
+                                consumers,
+                                phase_start,
+                            )?;
                             // Trace identity servicing runs on the fatal path too:
                             // it only touches engine/session/identity state, never
                             // the discovery result, so skipping it would lose
@@ -990,335 +838,19 @@ pub(super) fn capture_trace(
                         },
                         |context| context.0.note_terminal_events_drain_failure(),
                         |context, consumers| {
-                            poll_terminal_cancellation();
-                            context.5.begin_tick(crate::sink::SINK_TICK_BUDGET);
-                            let identity_check = context.0.pinned().check_unchanged();
-                            let pinned_before_error = terminal_identity_or_gap(
-                                || context.0.note_terminal_identity_check_failed(),
-                                identity_check,
-                            )
-                            .err();
-                            // A failed terminal loss report degrades like the
-                            // reads below: unknown loss accounting with a named
-                            // gap, never an early return that would suppress the
-                            // terminal EVIDENCE (data-always).
-                            let loss_error = match report_trace_loss(
-                                context.1, context.4, context.5, context.6, context.7,
-                            ) {
-                                Ok(()) => None,
-                                Err(error) => {
-                                    emit_capture_diagnostic(&format!(
-                                        "p11scope: terminal trace-loss report failed; sealing the trace report with unknown loss accounting: {}",
-                                        crate::render::escape_controls(&format!("{error:#}")),
-                                    ));
-                                    Some(error)
-                                }
-                            };
-                            let maps_start = Instant::now();
-                            // A failed aggregate read seals with unknown counts
-                            // (empty reports) and a named gap instead of suppressing
-                            // the terminal EVIDENCE; the per-call lines the tracer
-                            // already streamed stay exact.
-                            let reports = metrics::read(context.1, context.0.plan()).inspect_err(|error| {
-                                emit_capture_diagnostic(&format!(
-                                    "p11scope: terminal reports read failed; sealing the trace report with unknown aggregate counts: {}",
-                                    crate::render::escape_controls(&format!("{error:#}")),
-                                ));
-                            });
-                            consumers
-                                .scheduling
-                                .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
-                            let identity_recheck = context.0.pinned().check_unchanged();
-                            // A revalidation failure files the gap once and fails
-                            // closed (the latched flag keeps the report non-clean);
-                            // the check itself re-reads the current pins rather
-                            // than short-circuiting on that flag.
-                            let pinned_after_error = if pinned_before_error.is_none() {
-                                terminal_identity_or_gap(
-                                    || context.0.note_terminal_identity_check_failed(),
-                                    identity_recheck,
-                                )
-                                .err()
-                            } else {
-                                None
-                            };
-                            // Terminal observation health is sampled beside the
-                            // reports, before the watches close on it. This feeds
-                            // watch health only; the publication sample stays after
-                            // `settle_terminal_drain` (trace terminal-order contract).
-                            let (watch_kernel, watch_error) = seal_trace_kernel(
-                                prearm_terminal_kernel(context.1),
-                                |error| {
-                                    emit_capture_diagnostic(&format!(
-                                        "p11scope: terminal watch-kernel read failed; sealing the trace report with unknown watch health: {}",
-                                        crate::render::escape_controls(&format!("{error:#}")),
-                                    ));
-                                },
-                            );
-                            let (prearm_hold, prearm_owned_run, prearm_release_ns) =
-                                owned_prearm_hold(context.2.as_deref());
-                            finish_prearm_terminal(
-                                context.0,
-                                &*context.1,
-                                context.1.attach_failures(),
+                            seal_trace_terminal(
+                                context,
+                                consumers,
                                 end,
-                                metrics::PrearmRead::trace(&reports, watch_kernel),
-                                *consumers.malformed_records,
                                 watch_stop_ns,
-                                prearm_hold,
-                                prearm_owned_run,
-                                prearm_release_ns,
-                            );
-                            let settle_start = crate::attach::monotonic_ns();
-                            context.0.settle_terminal_drain();
-                            consumers.scheduling.span_stage(
-                                crate::timing::StageKind::Cleanup,
-                                "settle_terminal_drain",
-                                settle_start,
-                                crate::attach::monotonic_ns(),
-                            );
-                            let trace_truncated =
-                                end == CaptureEnd::LimitReached || *context.3 == Some(0);
-                            let maps_start = Instant::now();
-                            let (reports, reports_error) = match reports {
-                                Ok(rows) => (rows, None),
-                                Err(error) => (Vec::new(), Some(error)),
-                            };
-                            let (terminal_kernel, kernel_error) = seal_trace_kernel(
-                                metrics::kernel_evidence(context.1),
-                                |error| {
-                                    emit_capture_diagnostic(&format!(
-                                        "p11scope: terminal kernel-evidence read failed; sealing the trace report with unknown kernel evidence: {}",
-                                        crate::render::escape_controls(&format!("{error:#}")),
-                                    ));
-                                },
-                            );
-                            consumers
-                                .scheduling
-                                .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
-                            consumers.scheduling.note_terminal(
-                                terminal_kernel.ring_loss,
-                                context.0.capture_facts().discovery_losses()[0],
-                            );
-                            // Pre-publication detach work only: the terminal
-                            // callback publishes before the producers detach, so
-                            // this reads 0 in every Detailed report and the
-                            // post-publication teardown stays explicitly unmeasured.
-                            consumers.scheduling.add_phase(
-                                SchedulingPhase::Detach,
-                                Duration::from_millis(context.1.detach_wall_ms()),
-                            );
-                            // Flush every pre-terminal byte BEFORE snapshotting, so
-                            // the terminal records account all drops so far (F3:
-                            // snapshotting first stranded the terminal flush's drops
-                            // outside the emitted EVIDENCE).
-                            flush_stdout(context.5, context.6)?;
-                            collect_sink_drops(
-                                context.5,
-                                consumers.scheduling,
-                                &mut None,
-                                Instant::now(),
-                            );
-                            consumers.scheduling.sync_discovery_deferrals(context.0);
-                            consumers.scheduling.sync_engine_stages(context.0);
-                            consumers
-                                .scheduling
-                                .sync_newcomer_stats(context.0, crate::attach::monotonic_ns());
-                            consumers.scheduling.sync_tail_stats(context.0);
-                            // The reap below never drains a ring, so the terminal ring
-                            // reading stays contemporaneous ahead of it, and the reap keeps
-                            // sitting immediately before the seal.
-                            let ring_outcome = note_terminal_ring_reading(context.0, &*context.1);
-                            // A staged child that already exited is reaped before the seal,
-                            // so the sealed disposition and the process exit agree on its
-                            // natural status; a live child stays staged for the outer commit.
-                            if let Some(owned) = context.2.as_deref_mut() {
-                                reap_exited_staged_handoff_before_seal(
-                                    &mut owned.pending_handoff,
-                                    &mut owned.handoff_note,
-                                    &mut owned.exit_code,
-                                    &mut owned.still_running,
-                                );
-                            }
-                            // The frozen consumer map pins the single-line coordinator
-                            // projections below; keep them byte-stable for the marker.
-                            #[rustfmt::skip]
-                    let mut evidence =
-                        evidence_for(
-                            context.0,
-                            context.0.capture_facts(),
-                            context.1.attached_probes(),
-                            context.1.dynamic_per_offset_attached(),
-                            context.1.static_multi_attached()
-                                || context.1.dynamic_multi_attached(),
-                            context.1.attach_backend_evidence(),
-                            context.1.object_capture_evidence(),
-                            context.1.attach_failures(),
-                            &reports,
-                            terminal_kernel,
-                            consumers.tracker.evidence(),
-                            *consumers.malformed_records,
-                            consumers.state,
-                            context.0.pinned().provider_changed(),
-                            true,
-                            context.2.as_deref().map_or_else(Default::default, |owned| owned.coordinator.counters()),
-                            context.2.as_deref().map_or(0, |owned| owned.coordinator.engine_incomplete_retirements()),
-                            context.2.as_deref().and_then(|owned| owned.coordinator.refusal()),
-                            context.2.as_deref().and_then(|owned| {
-                                if owned.settlement_unknown {
-                                    None
-                                } else {
-                                    Some(owned.still_running)
-                                }
-                            }),
-                            capture_tracking_degraded,
-                            consumers
-                                .scheduling
-                                .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
-                            uretprobe_override.clone(),
-                            context.2.as_deref().and_then(|owned| {
-                                if owned.settlement_unknown {
-                                    None
-                                } else {
-                                    owned.still_running.then_some(owned.pid)
-                                }
-                            }),
-                            None,
-                            context.1.unpublished_mechanisms(),
-                        );
-                            // An unsettled child, failed terminal reads (sealed
-                            // with unknown counts/evidence above), a failed loss
-                            // report, and failed pinned/watch reads each force
-                            // PARTIAL via the `skipped` cause, like the profile
-                            // terminal.
-                            let settlement_unknown = context
-                                .2
-                                .as_deref()
-                                .is_some_and(|owned| owned.settlement_unknown);
-                            if settlement_unknown {
-                                evidence.skipped.push(crate::render::SkippedOut {
-                                    name: "discovery subject".into(),
-                                    reason: "discovery unavailable".into(),
-                                });
-                                evidence.run_tree_handed_back =
-                                    Some(context.0.run_tree_handed_back());
-                            }
-                            if reports_error.is_some() || kernel_error.is_some() {
-                                evidence.skipped.push(crate::render::SkippedOut {
-                                    name: "discovery subject".into(),
-                                    reason: "discovery unavailable".into(),
-                                });
-                            }
-                            // A failed identity revalidation is already filed by the
-                            // latch through the engine gap; the watch read and the
-                            // loss report file here.
-                            if watch_error.is_some() || loss_error.is_some() {
-                                evidence.skipped.push(crate::render::SkippedOut {
-                                    name: "discovery subject".into(),
-                                    reason: "discovery unavailable".into(),
-                                });
-                            }
-                            apply_terminal_ring_outcome(&mut evidence, ring_outcome);
-                            // Trace without `-o` writes its data to stdout, so only
-                            // there are slow-sink drops lost data (review F-4).
-                            evidence.stdout_data_sink = context.7.is_none();
-                            // DR-RETRO-C6-1: a capped trace printed no line for the
-                            // events drained after the cap, so truncation is an
-                            // observation cause even behind a proven drain.
-                            evidence.trace_truncated = trace_truncated;
-                            evidence.apply_stop_quiescence(consumers.stop_quiescence);
-                            evidence.settle_terminal(true);
-                            // Every seal failure is kept for the nonzero exit below;
-                            // the publication combines with it instead of dropping it.
-                            let snapshot_error = match (reports_error, kernel_error) {
-                                (None, None) => None,
-                                (Some(error), None) | (None, Some(error)) => Some(error),
-                                (Some(reports), Some(kernel)) => {
-                                    Some(also_failed(reports, kernel, "terminal snapshot"))
-                                }
-                            };
-                            let pinned_error = match (pinned_before_error, pinned_after_error) {
-                                (None, None) => None,
-                                (Some(error), None) | (None, Some(error)) => Some(error),
-                                (Some(before), Some(after)) => {
-                                    Some(also_failed(before, after, "terminal pinned check"))
-                                }
-                            };
-                            let snapshot_error = snapshot_error.map(|error| {
-                                error.context(
-                            "terminal snapshot failed; trace report sealed with unknown counts",
-                        )
-                            });
-                            let watch_error = watch_error.map(|error| {
-                        error.context(
-                            "terminal watch-kernel read failed; trace report sealed with unknown watch health",
-                        )
-                    });
-                            let loss_error = loss_error.map(|error| {
-                        error.context(
-                            "terminal trace-loss report failed; trace report sealed with unknown loss accounting",
-                        )
-                    });
-                            let mut terminal_error = combine_terminal_errors([
-                                snapshot_error,
-                                pinned_error,
-                                watch_error,
-                                loss_error,
-                            ]);
-                            if *consumers.malformed_records > 0 {
-                                let _ = crate::sink::try_stderr_line(&format!(
-                                    "p11scope: {} malformed ring-buffer records discarded this capture",
-                                    *consumers.malformed_records
-                                ));
-                            }
-                            emit_trace_terminal_accounted(
-                                &mut evidence,
                                 policy,
                                 trace_limit,
-                                max_events.is_some(),
-                                &reports,
-                                consumers.tracer.as_deref().expect("trace consumer"),
-                                consumers.scheduling,
-                                context.5,
-                                context.6,
-                                context.7,
+                                max_events,
                                 stdout_is_file,
-                                crate::cli::text_verbosity(),
+                                capture_tracking_degraded,
+                                &uretprobe_override,
+                                &poll_terminal_cancellation,
                             )
-                            .map_err(|error| {
-                                terminal_publication_error(terminal_error.take(), error)
-                            })?;
-                            crate::attach::reexec_diagnostic::terminal!(context.1, |diag| {
-                                let gap = context.1.physical_gap_summary();
-                                diag.finish(
-                                    crate::attach::reexec_diagnostic::canary_counts(&reports),
-                                    consumers
-                                        .tracer
-                                        .as_deref()
-                                        .expect("trace consumer")
-                                        .raw_calls(),
-                                    [
-                                        evidence.scheduling.sink_dropped_bytes,
-                                        evidence.scheduling.sink_timeouts,
-                                        evidence.scheduling.sink_stall_ms,
-                                        u64::from(*context.6),
-                                    ],
-                                    [
-                                        Some(gap.episodes),
-                                        Some(u64::from(gap.open)),
-                                        Some(u64::from(gap.unknown)),
-                                        gap.max_gap_ns.map(|n| n / 1_000_000),
-                                    ],
-                                );
-                            });
-                            let summaries = timing_summary_lines(&evidence.scheduling);
-                            poll_terminal_cancellation();
-                            emit_timing_summaries(&evidence.scheduling, &summaries);
-                            emit_pidcache_stats(context.0);
-                            if let Some(error) = terminal_error {
-                                return Err(error);
-                            }
-                            Ok(evidence)
                         },
                     );
                     combine_deferred_failure(sealed, stdout_error.take())

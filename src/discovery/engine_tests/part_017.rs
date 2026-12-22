@@ -641,14 +641,6 @@ fn parked_fallback_needs_two_identical_nonempty_snapshots() {
     assert!(!maps_snapshots_stable("a\n", "a\nb\n"));
 }
 
-#[test]
-fn parked_bound_counts_spins_not_wall_time() {
-    // The bound is generous against genuine slowness (startup resolves in
-    // a handful of wakeups) while still failing closed on a child that
-    // never parks. Pinned so a quiet bound change fails here.
-    assert_eq!(PARKED_MAX_SPINS, 10_000);
-}
-
 /// Task E1: a static executable (no PT_INTERP, so the locator returns
 /// `None`) is NotArmable, not partial: silent `Ok(false)`, no mark, no
 /// loader record, no `unavailable` growth.

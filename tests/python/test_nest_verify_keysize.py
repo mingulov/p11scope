@@ -43,6 +43,7 @@ FAKE_OBSERVER = """#!/bin/sh
 # provider, then exits $FAKE_OBS_EXIT).
 out=""
 prev=""
+case " $* " in *" --duration "*) ;; *) echo "one pass only" >&2; exit 0 ;; esac
 for arg in "$@"; do
     if [ "$prev" = "-o" ]; then out=$arg; fi
     prev=$arg

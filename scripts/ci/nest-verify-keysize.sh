@@ -68,6 +68,9 @@ REPO=$PWD
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 READY_TIMEOUT_S=${READY_TIMEOUT_S:-600}
 PASS_TIMEOUT_S=${PASS_TIMEOUT_S:-300}
+# Without a duration the observer makes one pass and ends; this only has
+# to outlast every bound above.
+RUN_CAP=1h
 OBSERVER_TIMEOUT_S=${OBSERVER_TIMEOUT_S:-150}
 SETTLE_S=${SETTLE_S:-2}
 N_DRIVERS=${N_DRIVERS:-3}
@@ -320,7 +323,7 @@ mkdir -p "$dir" && chmod 0700 "$dir" || die "cell dir $dir"
 start_seed "$dir" || die "seed anchor failed"
 # shellcheck disable=SC2086
 $SUDO "$P11SCOPE" inventory --system --key-operations --key-sizes \
-    --module "$PROVIDER" --max-gaps 65536 -v \
+    --module "$PROVIDER" --max-gaps 65536 --duration "$RUN_CAP" -v \
     -o "$dir/out.json" > "$dir/observer.log" 2> "$dir/observer.stderr" &
 OBSERVER_PID=$!
 wait_for_line "$dir/observer.stderr" "$SEAL_LINE" "$READY_TIMEOUT_S" || {

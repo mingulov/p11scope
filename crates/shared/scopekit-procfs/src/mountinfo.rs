@@ -69,6 +69,40 @@ pub fn unescape_octal(field: &str) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
+/// One mountinfo row, as the kernel wrote it. A mount point is printed
+/// raw apart from four escaped characters, so no field need be UTF-8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MountRow<'a> {
+    pub mount_id: &'a [u8],
+    /// `major:minor`.
+    pub device: &'a [u8],
+    /// Still escaped ([`unescape_octal`]).
+    pub mount_point: &'a [u8],
+    pub fstype: &'a [u8],
+    pub super_options: Option<&'a [u8]>,
+}
+
+/// The rows of a mountinfo table. A line without the ` - ` separator,
+/// the five fields before it or the filesystem type after it is skipped.
+pub fn rows(table: &[u8]) -> impl Iterator<Item = MountRow<'_>> {
+    table.split(|byte| *byte == b'\n').filter_map(|line| {
+        let separator = line.windows(3).position(|window| window == b" - ")?;
+        let mut mount = line[..separator].split(|byte| *byte == b' ');
+        let mut source = line[separator + 3..].split(|byte| *byte == b' ');
+        let mount_id = mount.next()?;
+        let device = mount.nth(1)?;
+        let mount_point = mount.nth(1)?;
+        let fstype = source.next().filter(|fstype| !fstype.is_empty())?;
+        Some(MountRow {
+            mount_id,
+            device,
+            mount_point,
+            fstype,
+            super_options: source.nth(1),
+        })
+    })
+}
+
 /// The super-options field of mount `mnt_id` in a mountinfo table, or
 /// `None` when the mount is absent or its line is malformed. Pure so the
 /// table format is unit-testable.

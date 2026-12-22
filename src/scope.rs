@@ -13,6 +13,7 @@ use p11scope_ebpf_common::{
     FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config, valid_inventory_config,
 };
 use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
+use scopekit_procfs::host::timens_boottime_skewed;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
@@ -531,26 +532,6 @@ pub(crate) fn reads_pid_witness(scope: &Scope, has_witness_map: bool) -> bool {
     has_witness_map && matches!(scope, Scope::Pid(_))
 }
 
-/// I4 minor: whether `text` (the content of `/proc/self/timens_offsets`)
-/// shows a nonzero boottime offset. `/proc/PID/stat` field 22 adds the
-/// reader's time-namespace boottime offset, so a skewed reader would
-/// bind a tick the kernel never matches. `None` when the boottime line
-/// is missing or malformed; callers fail closed.
-fn timens_boottime_offset(text: &str) -> Option<bool> {
-    let line = text
-        .lines()
-        .find(|line| line.split_whitespace().next() == Some("boottime"))?;
-    let fields: Vec<&str> = line.split_whitespace().skip(1).collect();
-    if fields.is_empty() {
-        return None;
-    }
-    let mut offset = false;
-    for field in fields {
-        offset |= field.parse::<i64>().ok()? != 0;
-    }
-    Some(offset)
-}
-
 /// I4 minor: whether this process's time namespace skews the boottime
 /// clock the PID witness reads through. An absent file (no
 /// time-namespace support) means no skew; anything unreadable fails
@@ -561,7 +542,7 @@ pub(crate) fn reader_timens_skews_boottime() -> Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error).context("reading /proc/self/timens_offsets"),
     };
-    Ok(timens_boottime_offset(&text).unwrap_or(true))
+    Ok(timens_boottime_skewed(&text).unwrap_or(true))
 }
 
 pub(crate) fn publish_inventory(ebpf: &mut Ebpf, scope: &Scope, callers: bool) -> Result<()> {

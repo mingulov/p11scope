@@ -887,19 +887,7 @@ pub(crate) fn baseline_rss_if_diagnostics(on: bool) -> Option<u64> {
 /// counters stand alone).
 pub(crate) fn self_private_dirty_kb() -> Option<u64> {
     let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
-    for line in rollup.lines() {
-        let Some((key, rest)) = line.split_once(':') else {
-            continue;
-        };
-        if key != "Private_Dirty" {
-            continue;
-        }
-        return rest
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<u64>().ok());
-    }
-    None
+    scopekit_procfs::host::smaps_private_dirty_kb(&rollup)
 }
 
 /// The observer's own VmRSS/VmHWM in KiB, for the attribution table's

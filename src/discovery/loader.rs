@@ -179,42 +179,8 @@ fn host_monotonic_ns_with(
     if active != children {
         return None;
     }
-    let offset_ns = monotonic_timens_offset_ns(offsets)?;
+    let offset_ns = scopekit_procfs::host::timens_monotonic_offset_ns(offsets)?;
     u64::try_from(i128::from(clock_ns) - offset_ns).ok()
-}
-
-/// The one monotonic offset in a `timens_offsets` body, in
-/// nanoseconds: exactly one `monotonic <sec> <nsec>` line with no
-/// extra fields, in the kernel's canonical normalized-timespec
-/// form (any signed `sec`, `0 <= nsec < 1e9`; negative offsets
-/// carry into `sec`, e.g. `-1 500000000` is -0.5 s). A
-/// non-canonical sub-second field is an unknown offset and fails
-/// closed, like every other malformed shape.
-fn monotonic_timens_offset_ns(offsets: &str) -> Option<i128> {
-    let mut monotonic = None;
-    for line in offsets.lines() {
-        let mut fields = line.split_whitespace();
-        if fields.next() != Some("monotonic") {
-            continue;
-        }
-        if monotonic.is_some() {
-            return None;
-        }
-        let (Some(sec), Some(nsec)) = (fields.next(), fields.next()) else {
-            return None;
-        };
-        if fields.next().is_some() {
-            return None;
-        }
-        let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>()) else {
-            return None;
-        };
-        if !(0..1_000_000_000).contains(&nsec) {
-            return None;
-        }
-        monotonic = Some(i128::from(sec) * 1_000_000_000 + i128::from(nsec));
-    }
-    monotonic
 }
 
 /// [`host_monotonic_ns_with`] over this process's own timens files

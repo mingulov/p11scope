@@ -262,38 +262,11 @@ pub fn host_possible_cpus() -> Result<u64, String> {
     u64::try_from(cpus).map_err(|_| "possible CPU count does not fit u64".to_string())
 }
 
-/// Parse MemTotal (kB) from `/proc/meminfo` text into bytes. Only the
-/// MemTotal line is read; nothing else in the file is parsed or retained.
-pub fn mem_total_bytes_from_meminfo(text: &str) -> Result<u64, String> {
-    for line in text.lines() {
-        let Some(rest) = line.strip_prefix("MemTotal:") else {
-            continue;
-        };
-        let mut parts = rest.split_whitespace();
-        let value = parts
-            .next()
-            .ok_or_else(|| "MemTotal line has no value".to_string())?;
-        let unit = parts
-            .next()
-            .ok_or_else(|| "MemTotal line has no unit".to_string())?;
-        if unit != "kB" {
-            return Err(format!("MemTotal unit is {unit}, expected kB"));
-        }
-        let kb: u64 = value
-            .parse()
-            .map_err(|_| format!("MemTotal value {value:?} is not a number"))?;
-        return kb
-            .checked_mul(1024)
-            .ok_or_else(|| "MemTotal does not fit u64 bytes".to_string());
-    }
-    Err("MemTotal not found in meminfo".to_string())
-}
-
 /// Host RAM in bytes from `/proc/meminfo`.
 pub fn mem_total_bytes() -> Result<u64, String> {
     let text = std::fs::read_to_string("/proc/meminfo")
         .map_err(|error| format!("reading /proc/meminfo: {error}"))?;
-    mem_total_bytes_from_meminfo(&text)
+    scopekit_procfs::host::mem_total_bytes_from_meminfo(&text)
 }
 
 /// Size the Detailed ceiling for this host. Possible CPUs are required (a

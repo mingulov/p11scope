@@ -26,20 +26,7 @@ fn active_caps() -> u64 {
     let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
         return u64::MAX;
     };
-    let mut caps = 0u64;
-    let mut seen = 0;
-    for line in status.lines() {
-        let value = ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"]
-            .into_iter()
-            .find_map(|prefix| line.strip_prefix(prefix));
-        let Some(value) = value else { continue };
-        let Ok(value) = u64::from_str_radix(value.trim(), 16) else {
-            return u64::MAX;
-        };
-        caps |= value;
-        seen += 1;
-    }
-    if seen == 4 { caps } else { u64::MAX }
+    scopekit_procfs::status::status_active_caps(&status).unwrap_or(u64::MAX)
 }
 
 fn target_id(name: &str) -> Option<u32> {

@@ -25,6 +25,7 @@
 pub mod cgroup;
 pub mod error;
 pub mod fdinfo;
+pub mod host;
 pub mod maps;
 pub mod maps_read;
 pub mod metered;

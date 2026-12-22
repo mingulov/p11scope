@@ -463,3 +463,31 @@ fn one_call_read_polls_the_budget_deadline() {
         "{error}"
     );
 }
+
+#[test]
+fn rows_keep_raw_bytes_and_skip_short_lines() {
+    let table = b"30 22 0:5 / /m\xff rw shared:5 - proc proc rw,hidepid=2\n\
+                  31 22 8:1 / /d rw - ext4\n\
+                  32 22 8:1 - ext4 dev rw\n\
+                  33 22 8:1 / /x rw\n";
+    let rows: Vec<_> = rows(table).collect();
+    assert_eq!(
+        rows,
+        [
+            MountRow {
+                mount_id: b"30",
+                device: b"0:5",
+                mount_point: b"/m\xff",
+                fstype: b"proc",
+                super_options: Some(b"rw,hidepid=2"),
+            },
+            MountRow {
+                mount_id: b"31",
+                device: b"8:1",
+                mount_point: b"/d",
+                fstype: b"ext4",
+                super_options: None,
+            },
+        ]
+    );
+}

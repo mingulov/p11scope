@@ -368,7 +368,7 @@ static NEXT_SEMANTIC_CAPTURE: AtomicU64 = AtomicU64::new(0);
 /// failing closed to immediate shed.
 pub(crate) fn current_uptime_ticks() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/uptime").ok()?;
-    let secs: f64 = text.split_ascii_whitespace().next()?.parse().ok()?;
+    let secs = scopekit_procfs::host::parse_uptime_secs(&text)?;
     // SAFETY: sysconf with _SC_CLK_TCK only reads a constant.
     let per_sec: u64 = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }
         .try_into()

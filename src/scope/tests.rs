@@ -593,38 +593,13 @@ fn pid_start_tick_with_a_stale_pin_refuses() {
 }
 
 #[test]
-fn timens_boottime_offset_reads_the_boottime_line() {
-    // I4 minor: the offset detector fires on any nonzero field and
-    // stays quiet on zeros; a missing or malformed boottime line
-    // fails closed (None), never quiet.
-    for (text, expected) in [
-        (
-            "monotonic           0         0\nboottime            0         0\n",
-            Some(false),
-        ),
-        (
-            "monotonic           0         0\nboottime         3600         0\n",
-            Some(true),
-        ),
-        ("boottime            0         5\n", Some(true)),
-        ("boottime           -1         0\n", Some(true)),
-        ("monotonic           0         0\n", None),
-        ("boottime            0         x\n", None),
-        ("boottime\n", None),
-        ("", None),
-    ] {
-        assert_eq!(timens_boottime_offset(text), expected, "{text:?}");
-    }
-}
-
-#[test]
 fn reader_timens_check_agrees_with_the_live_offsets_file() {
     // I4 minor: the live check parses the same file the same way;
     // self-consistent on any host, with or without an offset.
     match std::fs::read_to_string("/proc/self/timens_offsets") {
         Ok(text) => assert_eq!(
             reader_timens_skews_boottime().expect("live check reads"),
-            timens_boottime_offset(&text).unwrap_or(true)
+            timens_boottime_skewed(&text).unwrap_or(true)
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             assert!(!reader_timens_skews_boottime().expect("absent file means no skew"))

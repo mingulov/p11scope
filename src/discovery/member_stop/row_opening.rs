@@ -22,22 +22,13 @@ pub(super) struct ExecRow {
 }
 
 /// Each mount of a `mountinfo` listing: its filesystem type and its
-/// device (kernel encoding). Parsed as bytes: a mount point is printed
-/// raw apart from four escaped characters, so it need not be UTF-8.
-/// Unparsable lines are skipped.
+/// device (kernel encoding). Unparsable lines are skipped.
 pub(super) fn mount_types(mountinfo: &[u8]) -> impl Iterator<Item = (&[u8], u64)> {
-    mountinfo.split(|byte| *byte == b'\n').filter_map(|line| {
-        let separator = line.windows(3).position(|window| window == b" - ")?;
-        let (mount, source) = (&line[..separator], &line[separator + 3..]);
-        let fstype = source
-            .split(|byte| *byte == b' ')
-            .next()
-            .unwrap_or_default();
-        let device = mount.split(|byte| *byte == b' ').nth(2)?;
-        let device = std::str::from_utf8(device).ok()?;
+    scopekit_procfs::mountinfo::rows(mountinfo).filter_map(|row| {
+        let device = std::str::from_utf8(row.device).ok()?;
         let (major, minor) = device.split_once(':')?;
         Some((
-            fstype,
+            row.fstype,
             kernel_dev(major.parse::<u64>().ok()?, minor.parse::<u64>().ok()?),
         ))
     })

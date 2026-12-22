@@ -119,6 +119,23 @@ pub fn status_rss_hwm_kb(status: &str) -> Option<(u64, u64)> {
     Some((rss?, hwm?))
 }
 
+/// The union of the inheritable, permitted, effective and ambient
+/// capability masks of a status text; `None` unless all four lines are
+/// there and parse.
+pub fn status_active_caps(status: &str) -> Option<u64> {
+    let mut caps = 0u64;
+    let mut seen = 0;
+    for line in status.lines() {
+        let value = ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"]
+            .into_iter()
+            .find_map(|prefix| line.strip_prefix(prefix));
+        let Some(value) = value else { continue };
+        caps |= u64::from_str_radix(value.trim(), 16).ok()?;
+        seen += 1;
+    }
+    (seen == 4).then_some(caps)
+}
+
 /// The effective capability mask (`CapEff:`, hex) of a status text:
 /// the first line with the prefix, trimmed, parsed base 16. `None`
 /// when the line is missing or malformed. One shape serves the three
@@ -205,6 +222,14 @@ mod tests {
     use super::*;
 
     const STATUS: &str = "Name:\tp11scope\nTgid:\t42\nPid:\t43\nNSpid:\t42\nVmHWM:\t906112 kB\n";
+
+    #[test]
+    fn active_caps_need_all_four_masks() {
+        let text = "CapInh:\t1\nCapPrm:\t2\nCapEff:\t4\nCapBnd:\tff\nCapAmb:\t8\n";
+        assert_eq!(status_active_caps(text), Some(0xf));
+        assert_eq!(status_active_caps("CapInh:\t1\nCapEff:\t4\n"), None);
+        assert_eq!(status_active_caps(&text.replace("\t8", "\tz")), None);
+    }
 
     #[test]
     fn tgid_needs_the_prefixed_line() {

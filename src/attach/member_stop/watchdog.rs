@@ -359,21 +359,15 @@ fn wait_ready(stdout: std::process::ChildStdout) -> Result<Vec<String>, String> 
 /// Whether a `mountinfo` listing mounts `/proc` with `hidepid` set (any
 /// value but `off`), as `ProtectProc=` does.
 fn proc_hides_pids(mountinfo: &str) -> bool {
-    mountinfo.lines().any(|line| {
-        let Some((mount, source)) = line.split_once(" - ") else {
-            return false;
-        };
-        let mut source = source.split(' ');
-        let (Some(fstype), Some(_), Some(options)) = (source.next(), source.next(), source.next())
-        else {
-            return false;
-        };
-        fstype == "proc"
-            && mount.split(' ').nth(4) == Some("/proc")
-            && options.split(',').any(|option| {
-                option
-                    .strip_prefix("hidepid=")
-                    .is_some_and(|value| value != "off" && value != "0")
+    scopekit_procfs::mountinfo::rows(mountinfo.as_bytes()).any(|row| {
+        row.fstype == b"proc"
+            && row.mount_point == b"/proc"
+            && row.super_options.is_some_and(|options| {
+                options.split(|byte| *byte == b',').any(|option| {
+                    option
+                        .strip_prefix(b"hidepid=")
+                        .is_some_and(|value| value != b"off" && value != b"0")
+                })
             })
     })
 }

@@ -293,16 +293,3 @@ fn sized_slots_never_drop_below_512() {
     assert_eq!(budget.slots(), MAX_SLOTS);
     assert_eq!(DetailedBudget::compiled().slots(), MAX_SLOTS);
 }
-
-#[test]
-fn meminfo_parser_reads_memtotal_kilobytes_only() {
-    let text = "MemTotal:       16384000 kB\nMemFree:         1234567 kB\n";
-    assert_eq!(
-        mem_total_bytes_from_meminfo(text).unwrap(),
-        16_384_000 * 1024
-    );
-    assert!(mem_total_bytes_from_meminfo("MemFree: 1 kB\n").is_err());
-    assert!(mem_total_bytes_from_meminfo("MemTotal: lots kB\n").is_err());
-    assert!(mem_total_bytes_from_meminfo("MemTotal: 1 MB\n").is_err());
-    assert!(mem_total_bytes_from_meminfo("MemTotal: 18446744073709551615 kB\n").is_err());
-}

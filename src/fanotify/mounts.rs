@@ -3,7 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
-use scopekit_procfs::mountinfo::{MountIdDev, mount_identity_pair, unescape_octal};
+use scopekit_procfs::mountinfo::{MountIdDev, mount_identity_pair, rows, unescape_octal};
 
 /// Pseudo filesystems that never hold providers and are never marked.
 /// Anything else is attempted; per-mount failures (overlayfs/9p
@@ -82,19 +82,14 @@ pub(crate) fn mounts_for_marks(mountinfo: &str) -> Vec<MountToMark> {
     // quadratic on every dense table either way.
     let mut mounts: Vec<MountToMark> = Vec::new();
     let mut index: HashMap<std::path::PathBuf, usize> = HashMap::new();
-    for line in mountinfo.lines() {
-        let fields: Vec<&str> = line.split(' ').collect();
-        let Some(sep) = fields.iter().position(|field| *field == "-") else {
-            continue;
-        };
-        if fields.len() < 5 || fields.len() <= sep + 1 {
-            continue;
-        }
-        let point = unescape_octal(fields[4]);
+    for row in rows(mountinfo.as_bytes()) {
+        // The table is UTF-8 text, so these slices of it are too.
+        let text = |field| std::str::from_utf8(field).unwrap_or_default();
+        let point = unescape_octal(text(row.mount_point));
         if point.as_os_str().is_empty() {
             continue;
         }
-        if PSEUDO_FS.contains(&fields[sep + 1]) {
+        if PSEUDO_FS.contains(&text(row.fstype)) {
             // What the trigger covers is hidden: drop the lower
             // same-path locator and any descendant locators mounted
             // before it, so neither reaches the mark pass (opening
@@ -112,7 +107,7 @@ pub(crate) fn mounts_for_marks(mountinfo: &str) -> Vec<MountToMark> {
             }
             continue;
         }
-        let identity = mount_identity_pair(fields[0], fields[2]);
+        let identity = mount_identity_pair(text(row.mount_id), text(row.device));
         if let Some(&at) = index.get(&point) {
             mounts[at].identity = identity;
             continue;

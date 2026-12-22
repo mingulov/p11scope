@@ -228,7 +228,7 @@ fn dropped_pair_raw_reads_remain_diagnostic_without_becoming_published_counts() 
             scene.native.scene.coordinator.commit_batch(false).unwrap();
             assert_eq!(g21_committed_edge(scene, "a.so").unwrap().1, 161950);
             assert!(matches!(
-                scene.native.scene.coordinator.pair_targets.get(&key),
+                scene.native.scene.coordinator.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { .. })
             ));
             assert!(
@@ -236,6 +236,7 @@ fn dropped_pair_raw_reads_remain_diagnostic_without_becoming_published_counts() 
                     .native
                     .scene
                     .coordinator
+                    .pairs
                     .pair_counts
                     .contains_key(&key)
             );
@@ -586,7 +587,7 @@ fn exhausted_actual_pending_handle_refuses_growth_without_changing_history() {
         scene.observe(false, true, 300);
         scene.count(8);
         scene.horizons();
-        scene.native.scene.coordinator.next_pending_id = u64::MAX;
+        scene.native.scene.coordinator.placement.next_pending_id = u64::MAX;
         scene.count(10);
         scene.horizons();
         scene.count(12);

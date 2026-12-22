@@ -8,6 +8,61 @@ use crate::semantics_objects::journal::{
     H3DispositionEvidence, H3EvidenceSource, H3FinalizerPort, H3VoidAcknowledgement,
 };
 
+owned_state! {
+    /// Audit and re-arm counts for calls held without an attributed caller.
+    pub(crate) struct JointAuditCounts {
+        /// Marked S1-only subjects this run (diagnostics): every staging
+        /// mark that committed, for marks-per-audit with
+        /// [`Self::joint_subject_audits`]. Saturating; instrumentation
+        /// only, never authority.
+        joint_subject_marks: u64,
+        /// Ingested-quantum audits this run (diagnostics): every
+        /// [`Self::audit_ingested_quantum`] call. Saturating.
+        joint_subject_audits: u64,
+        /// Audit refusals before the first running re-arm (diagnostics):
+        /// every refused [`Self::audit_ingested_quantum`] call while no
+        /// re-arm had happened yet. Saturating.
+        joint_subject_refusals_before_rearm: u64,
+        /// Audit refusals after the first running re-arm (diagnostics).
+        /// Saturating.
+        joint_subject_refusals_after_rearm: u64,
+        /// A running re-arm happened this run (diagnostics): splits the
+        /// refusal counters above, so a soak can tell whether re-arms
+        /// make later refusals more likely.
+        joint_first_rearm_seen: bool,
+    }
+}
+
+impl JointAuditCounts {
+    pub(crate) fn new() -> Self {
+        Self {
+            joint_subject_marks: 0,
+            joint_subject_audits: 0,
+            joint_subject_refusals_before_rearm: 0,
+            joint_subject_refusals_after_rearm: 0,
+            joint_first_rearm_seen: false,
+        }
+    }
+
+    /// A call held without an attributed caller was marked for the audit.
+    pub(crate) fn subject_marked(&mut self) {
+        self.joint_subject_marks = self.joint_subject_marks.saturating_add(1);
+    }
+
+    pub(crate) fn rearmed_while_running(&mut self) {
+        self.joint_first_rearm_seen = true;
+    }
+
+    pub(crate) fn diagnosis(&self) -> JointAuditSubjectDiagnosis {
+        JointAuditSubjectDiagnosis {
+            marks: self.joint_subject_marks,
+            audits: self.joint_subject_audits,
+            refusals_before_first_rearm: self.joint_subject_refusals_before_rearm,
+            refusals_after_first_rearm: self.joint_subject_refusals_after_rearm,
+        }
+    }
+}
+
 pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerState {
     pub(super) domain: NativeDomainId,
     #[cfg_attr(not(test), allow(dead_code))] // Staged: tested only; no production seal path.
@@ -443,7 +498,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         use crate::semantics_objects::journal::joint_driver::RawQuantumRefusal;
         // Diagnostic-only: every audit call counts; refusals split by
         // whether a running re-arm happened yet.
-        self.joint_subject_audits = self.joint_subject_audits.saturating_add(1);
+        self.joint_audit.joint_subject_audits =
+            self.joint_audit.joint_subject_audits.saturating_add(1);
         if let Err(reason) = ingested.validate_owner(self.joint_capture.adapter(), producers) {
             self.note_joint_subject_audit_refusal();
             return Err((ingested, reason));
@@ -480,12 +536,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Record one refused ingested-quantum audit (diagnostics): before
     /// or after the first running re-arm. Instrumentation only.
     fn note_joint_subject_audit_refusal(&mut self) {
-        if self.joint_first_rearm_seen {
-            self.joint_subject_refusals_after_rearm =
-                self.joint_subject_refusals_after_rearm.saturating_add(1);
+        if self.joint_audit.joint_first_rearm_seen {
+            self.joint_audit.joint_subject_refusals_after_rearm = self
+                .joint_audit
+                .joint_subject_refusals_after_rearm
+                .saturating_add(1);
         } else {
-            self.joint_subject_refusals_before_rearm =
-                self.joint_subject_refusals_before_rearm.saturating_add(1);
+            self.joint_audit.joint_subject_refusals_before_rearm = self
+                .joint_audit
+                .joint_subject_refusals_before_rearm
+                .saturating_add(1);
         }
     }
 

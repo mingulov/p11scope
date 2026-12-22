@@ -4,6 +4,42 @@
 
 use super::*;
 
+owned_state! {
+    /// Mutations staged for the next publication, and the witness census.
+    pub(crate) struct RegistryIntake {
+        staged: Vec<Mutation>,
+        /// The native binder's latest census (published with the batch).
+        witness_census: BindingCensus,
+    }
+}
+
+impl RegistryIntake {
+    pub(crate) fn new() -> Self {
+        Self {
+            staged: Vec::new(),
+            witness_census: BindingCensus::default(),
+        }
+    }
+
+    /// Stage one change; it takes effect at the next publication.
+    pub(crate) fn stage(&mut self, mutation: Mutation) {
+        self.staged.push(mutation);
+    }
+
+    /// What is staged so far, in order.
+    pub(crate) fn staged(&self) -> &[Mutation] {
+        &self.staged
+    }
+
+    pub(crate) fn take_staged(&mut self) -> Vec<Mutation> {
+        std::mem::take(&mut self.staged)
+    }
+
+    pub(crate) fn publish_census(&mut self, census: BindingCensus) {
+        self.witness_census = census;
+    }
+}
+
 impl CallerRegistry {
     /// What the edge's entry columns mean, from its coverage. A positive
     /// count always reads as observed; a zero reads observed only under
@@ -79,7 +115,7 @@ impl CallerRegistry {
         evidence: MappingEvidence,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteMapping {
+        self.intake.staged.push(Mutation::NoteMapping {
             admitted,
             info,
             evidence,
@@ -132,7 +168,7 @@ impl CallerRegistry {
         delta: u64,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::ObserveEntries {
+        self.intake.staged.push(Mutation::ObserveEntries {
             caller,
             module: module.clone(),
             delta,
@@ -142,7 +178,7 @@ impl CallerRegistry {
 
     #[allow(dead_code)] // Privileged BPF usage-feed seam; unit tests pin the semantics.
     pub(crate) fn set_in_flight(&mut self, caller: CallerId, module: &ModuleKey, in_flight: bool) {
-        self.staged.push(Mutation::SetInFlight {
+        self.intake.staged.push(Mutation::SetInFlight {
             caller,
             module: module.clone(),
             in_flight,
@@ -168,7 +204,7 @@ impl CallerRegistry {
         module: &ModuleKey,
         call: SemanticCall,
     ) {
-        self.staged.push(Mutation::ObserveSemantic {
+        self.intake.staged.push(Mutation::ObserveSemantic {
             caller,
             module: module.clone(),
             call,
@@ -181,7 +217,7 @@ impl CallerRegistry {
     /// still use — but never invents an edge.
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C4 binder.
     pub(crate) fn note_witness(&mut self, caller: CallerId, module: &ModuleKey, first_ns: u64) {
-        self.staged.push(Mutation::NoteWitness {
+        self.intake.staged.push(Mutation::NoteWitness {
             caller,
             module: module.clone(),
             first_ns,
@@ -201,7 +237,7 @@ impl CallerRegistry {
         modules: Vec<ModuleKey>,
         first_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteBoundWitness {
+        self.intake.staged.push(Mutation::NoteBoundWitness {
             caller,
             modules,
             first_ns,
@@ -220,7 +256,8 @@ impl CallerRegistry {
         caller: CallerId,
         modules: Vec<ModuleKey>,
     ) {
-        self.staged
+        self.intake
+            .staged
             .push(Mutation::NoteUnprovenSeedExcluded { caller, modules });
     }
 
@@ -254,7 +291,7 @@ impl CallerRegistry {
         entries: u64,
         image: Option<UnboundImage>,
     ) {
-        self.staged.push(Mutation::NoteUnboundWitness {
+        self.intake.staged.push(Mutation::NoteUnboundWitness {
             modules,
             first_ns,
             reason,
@@ -266,7 +303,7 @@ impl CallerRegistry {
     /// Stage one decided witness row whose endpoint resolved to no admitted
     /// module (the caller records the gap): counted, never shown.
     pub(crate) fn note_unresolved_witness(&mut self) {
-        self.staged.push(Mutation::NoteUnresolvedWitness);
+        self.intake.staged.push(Mutation::NoteUnresolvedWitness);
     }
 
     /// Stage R-C51-1 for `caller`'s edge on `module` (`None`: every edge
@@ -278,7 +315,7 @@ impl CallerRegistry {
         caller: CallerId,
         module: Option<ModuleKey>,
     ) {
-        self.staged.push(Mutation::NoteUseBeforeAdmission {
+        self.intake.staged.push(Mutation::NoteUseBeforeAdmission {
             caller,
             module,
             reason: UnknownReason::UseBeforeAdmission,
@@ -294,7 +331,7 @@ impl CallerRegistry {
         caller: CallerId,
         module: Option<ModuleKey>,
     ) {
-        self.staged.push(Mutation::NoteUseBeforeAdmission {
+        self.intake.staged.push(Mutation::NoteUseBeforeAdmission {
             caller,
             module,
             reason: UnknownReason::CallerExitedBeforeMatch,
@@ -309,7 +346,7 @@ impl CallerRegistry {
         module: Option<ModuleKey>,
         reason: &str,
     ) {
-        self.staged.push(Mutation::NoteUseBeforeAdmission {
+        self.intake.staged.push(Mutation::NoteUseBeforeAdmission {
             caller,
             module,
             reason: UnknownReason::Loss(reason.into()),
@@ -318,113 +355,19 @@ impl CallerRegistry {
 
     /// Stage the native binder's census (the unbound-witness measurement).
     pub(crate) fn note_witness_census(&mut self, census: BindingCensus) {
-        self.staged.push(Mutation::NoteWitnessCensus { census });
+        self.intake
+            .staged
+            .push(Mutation::NoteWitnessCensus { census });
     }
 
     /// The published native binder census.
     pub(crate) fn witness_census(&self) -> &BindingCensus {
-        &self.witness_census
+        &self.intake.witness_census
     }
 
     /// Where the published decided witness rows went.
     pub(crate) fn witness_placement(&self) -> WitnessPlacement {
-        self.witness_placement
-    }
-
-    /// Run-wide distinct unidentified caller images (slice 1): the
-    /// published count — retained plus folded, exact, and a lower
-    /// bound while [`Self::unidentified_images_saturated`].
-    pub(crate) fn unidentified_images(&self) -> u64 {
-        u64::try_from(self.unidentified_images.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(self.unidentified_folded_total)
-    }
-
-    /// The run-wide image set hit its bound. Sticky.
-    pub(crate) fn unidentified_images_saturated(&self) -> bool {
-        self.unidentified_images_saturated
-    }
-
-    /// Retained run-wide images, oldest first call first (Part C):
-    /// the bounded recent sample (at most [`UNBOUND_RETAINED_MAX`]),
-    /// never deduplicated. Complete while nothing folded and
-    /// [`Self::unidentified_pids_dropped`] is zero; past the
-    /// retention bound the oldest images live in the exact
-    /// aggregates ([`Self::unidentified_exe_summary`]).
-    /// Test-facing (retention twins pin it); production renders the
-    /// merged summary.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn unidentified_pids(&self) -> Vec<UnboundPid> {
-        #[cfg(test)]
-        self.note_registry_visits(self.unidentified_images.len());
-        let mut pids: Vec<UnboundPid> = self.unidentified_images.values().cloned().collect();
-        pids.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
-        pids
-    }
-
-    /// Bounded merged run-wide exe summary for the presentation:
-    /// folded buckets plus retained images grouped alike, domains
-    /// merged — every collected image in exactly one group, ranked
-    /// busiest first, with the counted overflow past the group
-    /// bound. At most [`UNBOUND_FOLD_GROUPS_MAX`] groups: further
-    /// merged groups join the overflow with their images and calls,
-    /// so groups plus overflow always reconcile to
-    /// [`Self::unidentified_images`].
-    pub(crate) fn unidentified_exe_summary(&self) -> UnboundExeSummary {
-        let mut merged: HashMap<UnboundExeGroupKey, UnboundExeGroup> = HashMap::new();
-        #[cfg(test)]
-        self.note_registry_visits(self.unidentified_folded.len());
-        for (key, bucket) in &self.unidentified_folded {
-            merged
-                .entry(key.group.clone())
-                .or_insert_with(|| UnboundExeGroup::empty(key.group.clone(), bucket.exe.clone()))
-                .merge(bucket);
-        }
-        #[cfg(test)]
-        self.note_registry_visits(self.unidentified_images.len());
-        for pid in self.unidentified_images.values() {
-            let key = UnboundExeGroupKey::of(&pid.exe);
-            merged
-                .entry(key.clone())
-                .or_insert_with(|| UnboundExeGroup::empty(key, pid.exe.clone()))
-                .absorb(pid);
-        }
-        let mut groups: Vec<UnboundExeGroup> = merged.into_values().collect();
-        groups.sort_by(|a, b| b.calls.cmp(&a.calls).then(a.first_ns.cmp(&b.first_ns)));
-        // The global oldest sample comes first: every group's sample
-        // holds its oldest images, so the union of samples holds the
-        // global oldest — but only before the drain below drops quiet
-        // groups (with their older pids) past the group bound.
-        let mut oldest: Vec<UnboundPid> = groups
-            .iter()
-            .flat_map(|group| group.sample.iter().cloned())
-            .collect();
-        oldest.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
-        oldest.truncate(UNBOUND_FOLD_SAMPLE);
-        let mut overflow_images = self.unidentified_fold_overflow_images;
-        let mut overflow_calls = self.unidentified_fold_overflow_calls;
-        if groups.len() > UNBOUND_FOLD_GROUPS_MAX {
-            for group in groups.drain(UNBOUND_FOLD_GROUPS_MAX..) {
-                overflow_images = overflow_images.saturating_add(group.images);
-                overflow_calls = overflow_calls.saturating_add(group.calls);
-            }
-        }
-        debug_assert!(
-            groups.len() <= UNBOUND_FOLD_GROUPS_MAX,
-            "the merged summary keeps the group bound"
-        );
-        UnboundExeSummary {
-            groups,
-            overflow_images,
-            overflow_calls,
-            oldest,
-        }
-    }
-
-    /// Distinct images (with their host pids) the run-wide bound
-    /// turned away, saturating. Sticky.
-    pub(crate) fn unidentified_pids_dropped(&self) -> u64 {
-        self.unidentified_pids_dropped
+        self.witness.placement()
     }
 
     /// Stage one coverage note for an edge from its producer (the capture
@@ -436,7 +379,7 @@ impl CallerRegistry {
         module: &ModuleKey,
         note: CoverageNote,
     ) {
-        self.staged.push(Mutation::NoteCoverage {
+        self.intake.staged.push(Mutation::NoteCoverage {
             caller,
             module: module.clone(),
             note,
@@ -462,7 +405,7 @@ impl CallerRegistry {
         last_ns: u64,
         base: u64,
     ) {
-        self.staged.push(Mutation::NoteCountedUse {
+        self.intake.staged.push(Mutation::NoteCountedUse {
             caller,
             module: module.clone(),
             count,
@@ -497,7 +440,7 @@ impl CallerRegistry {
         since_ns: u64,
         base: u64,
     ) {
-        self.staged.push(Mutation::NotePendingCount {
+        self.intake.staged.push(Mutation::NotePendingCount {
             pending_id,
             caller,
             modules,
@@ -513,7 +456,7 @@ impl CallerRegistry {
     /// order: one decision per staged pending count. The coordinator
     /// finalizes its pair targets from these (P3).
     pub(crate) fn take_pending_count_decisions(&mut self) -> Vec<PendingCountDecision> {
-        std::mem::take(&mut self.pending_count_decisions)
+        self.witness.take_decisions()
     }
 
     /// Stage one global health regression (a native identity, pair, or
@@ -529,7 +472,7 @@ impl CallerRegistry {
         at_ns: u64,
         detected_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteHealthRegression {
+        self.intake.staged.push(Mutation::NoteHealthRegression {
             subject: "usage coverage health regression",
             reason: reason.into(),
             at_ns,
@@ -544,7 +487,7 @@ impl CallerRegistry {
     /// unknown; no watch starts afterwards.
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 stops native capture.
     pub(crate) fn note_watch_end(&mut self, reason: impl Into<Arc<str>>, at_ns: u64) {
-        self.staged.push(Mutation::EndWatches {
+        self.intake.staged.push(Mutation::EndWatches {
             reason: reason.into(),
             at_ns,
         });
@@ -563,7 +506,7 @@ impl CallerRegistry {
         reason: impl Into<Arc<str>>,
         at_ns: u64,
     ) {
-        self.staged.push(Mutation::NoteHealthRegression {
+        self.intake.staged.push(Mutation::NoteHealthRegression {
             subject,
             reason: reason.into(),
             at_ns,
@@ -580,7 +523,7 @@ impl CallerRegistry {
     /// touch ongoing watches, so the uncounted reason wins over the
     /// coincident loss demotion while both gaps stay recorded.
     pub(crate) fn note_pairs_uncounted(&mut self, reason: impl Into<Arc<str>>, at_ns: u64) {
-        self.staged.push(Mutation::NotePairsUncounted {
+        self.intake.staged.push(Mutation::NotePairsUncounted {
             reason: reason.into(),
             at_ns,
         });
@@ -592,7 +535,9 @@ impl CallerRegistry {
     /// silent completion, never silent loss.
     #[allow(dead_code)] // Privileged semantic-feed seam; unit tests pin the semantics.
     pub(crate) fn note_capture_loss(&mut self, reason: String) {
-        self.staged.push(Mutation::NoteSemanticLoss { reason });
+        self.intake
+            .staged
+            .push(Mutation::NoteSemanticLoss { reason });
     }
 
     /// Stage one pass-wide count-refresh loss boundary: a refresh
@@ -601,7 +546,9 @@ impl CallerRegistry {
     /// quiet claim over the stale count), the observed counts stand, and
     /// the loss itself is a gap — never silent loss.
     pub(crate) fn note_refresh_loss(&mut self, reason: String) {
-        self.staged.push(Mutation::NoteRefreshLoss { reason });
+        self.intake
+            .staged
+            .push(Mutation::NoteRefreshLoss { reason });
     }
 
     /// Stage one capture-unproven boundary: lifecycle evidence or scope
@@ -611,7 +558,7 @@ impl CallerRegistry {
     /// stand; the lifecycle/custody gap discloses the cause, so this
     /// stages no second gap — never silent loss.
     pub(crate) fn note_counted_loss(&mut self) {
-        self.staged.push(Mutation::NoteCountedLoss);
+        self.intake.staged.push(Mutation::NoteCountedLoss);
     }
 
     /// Stage one clean PID-target exit boundary: same staging as
@@ -619,13 +566,13 @@ impl CallerRegistry {
     /// dropped), so counted columns name it until a generic loss
     /// clears the claim.
     pub(crate) fn note_counted_pid_exit(&mut self) {
-        self.staged.push(Mutation::NoteCountedPidExit);
+        self.intake.staged.push(Mutation::NoteCountedPidExit);
     }
 
     /// Stage one caller retirement: the caller's edges end with the
     /// reason and its counts freeze. Evidence is retained.
     pub(crate) fn retire_caller(&mut self, caller: CallerId, reason: String, at_ns: u64) {
-        self.staged.push(Mutation::RetireCaller {
+        self.intake.staged.push(Mutation::RetireCaller {
             caller,
             reason,
             at_ns,

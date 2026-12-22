@@ -427,11 +427,11 @@ fn demotion_retirement_round5_folded_edge_semantics_stay_exact() {
     // stalled recovery leave with it instead of pinning the caller.
     // Past the grace the staged absolute reaches the counted totals.
     assert!(
-        scene.native.scene.coordinator.pair_counts.is_empty(),
+        scene.native.scene.coordinator.pairs.pair_counts.is_empty(),
         "no held read survives the fold"
     );
     assert!(
-        scene.native.scene.coordinator.recoveries.is_empty(),
+        scene.native.scene.coordinator.recovery.recoveries.is_empty(),
         "no stalled recovery survives the fold"
     );
     scene
@@ -445,7 +445,7 @@ fn demotion_retirement_round5_folded_edge_semantics_stay_exact() {
         "the staged absolute reaches the counted totals"
     );
     assert!(
-        scene.native.scene.coordinator.pair_targets.is_empty(),
+        scene.native.scene.coordinator.pairs.pair_targets.is_empty(),
         "the dropped pair prunes on schedule"
     );
     let coordinator = &scene.native.scene.coordinator;

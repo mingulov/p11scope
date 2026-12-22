@@ -56,8 +56,7 @@ impl CallerRegistry {
             Mutation::NoteSemanticLoss { reason } => {
                 // Generic loss: no counted column may claim an
                 // exit-only cause, now or later.
-                self.counted_generic_loss = true;
-                self.counted_clean_exit = false;
+                self.coverage.records_lost();
                 #[cfg(test)]
                 self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
@@ -84,8 +83,7 @@ impl CallerRegistry {
             Mutation::NoteRefreshLoss { reason } => {
                 // Generic loss: no counted column may claim an
                 // exit-only cause, now or later.
-                self.counted_generic_loss = true;
-                self.counted_clean_exit = false;
+                self.coverage.records_lost();
                 #[cfg(test)]
                 self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
@@ -111,9 +109,7 @@ impl CallerRegistry {
                 // Sticky for the capture: every later counted install
                 // and `Counted` note honors it, including edges born
                 // after the loss. Generic: no exit-only claim survives.
-                self.counted_loss = true;
-                self.counted_generic_loss = true;
-                self.counted_clean_exit = false;
+                self.coverage.counts_lost();
                 #[cfg(test)]
                 self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
@@ -133,10 +129,7 @@ impl CallerRegistry {
                 // the exit-only cause: honored only when no generic
                 // loss of any kind came before (a later one still
                 // clears it).
-                if !self.counted_generic_loss && !self.counted_loss {
-                    self.counted_clean_exit = true;
-                }
-                self.counted_loss = true;
+                self.coverage.counted_process_exited();
                 #[cfg(test)]
                 self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
@@ -165,7 +158,7 @@ impl CallerRegistry {
                     edge.coverage.witnessed_first_ns = Some(first);
                 }
                 if let Some(id) = self.modules_by_key.get(&module).copied() {
-                    self.dirty_observe_pairs.insert((caller, id));
+                    self.coverage.pair_changed(caller, id);
                 }
             }
             Mutation::NoteBoundWitness {
@@ -194,10 +187,10 @@ impl CallerRegistry {
                         image,
                     );
                 }
-                [] => self.witness_placement.unresolved += 1,
+                [] => self.witness.note_unresolved(),
                 shared => self.apply_shared_endpoint(shared, reason.text()),
             },
-            Mutation::NoteUnresolvedWitness => self.witness_placement.unresolved += 1,
+            Mutation::NoteUnresolvedWitness => self.witness.note_unresolved(),
             Mutation::NoteUseBeforeAdmission {
                 caller,
                 module,
@@ -225,7 +218,7 @@ impl CallerRegistry {
                     }
                 }
             }
-            Mutation::NoteWitnessCensus { census } => self.witness_census = census,
+            Mutation::NoteWitnessCensus { census } => self.intake.publish_census(census),
             Mutation::NoteCoverage {
                 caller,
                 module,
@@ -286,8 +279,7 @@ impl CallerRegistry {
                 });
             }
             Mutation::EndWatches { reason, at_ns } => {
-                if self.watches_ended_ns.is_none() {
-                    self.watches_ended_ns = Some(at_ns);
+                if self.coverage.end_watches(at_ns) {
                     #[cfg(test)]
                     self.note_registry_visits(self.edges.len());
                     for edge in self.edges.values_mut() {
@@ -318,10 +310,7 @@ impl CallerRegistry {
                 restartable,
             } => {
                 let restart = detected_ns.max(at_ns);
-                self.last_health_regression_ns = Some(
-                    self.last_health_regression_ns
-                        .map_or(restart, |last| last.max(restart)),
-                );
+                self.coverage.health_regressed(restart);
                 let mut demoted = 0usize;
                 #[cfg(test)]
                 self.note_registry_visits(self.edges.len());
@@ -427,9 +416,7 @@ impl CallerRegistry {
                 terminal,
             } => self.push_gap_classified(gap, terminal, false, GapClass::Note(kind)),
             Mutation::ClassifyGap { gap, class } => {
-                if let Some(&index) = self.gap_index.get(&gap) {
-                    self.gap_classes[index] = class;
-                }
+                self.gap_log.classify(&gap, class);
             }
             Mutation::RecordAggregatedUnrouted {
                 subject,

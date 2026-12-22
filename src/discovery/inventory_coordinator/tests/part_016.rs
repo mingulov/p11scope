@@ -26,7 +26,7 @@ fn a_stopped_collection_exec_needs_the_original_task_before_retirement() {
             assert_eq!(adapter.live_id(7), Some(caller));
         }
         assert_eq!(adapter.len(), 1, "stop never admits a successor");
-        assert!(native.scene.coordinator.pending_successors.is_empty());
+        assert!(native.scene.coordinator.successor.pending_successors.is_empty());
         assert_eq!(native.cookies.queries, usize::from(ticket != 0));
     }
 }
@@ -76,7 +76,7 @@ fn a_held_image_keeps_the_collection_exec_on_the_row_proven_path() {
 fn a_collection_exec_without_comparable_clocks_queries_no_ticket() {
     let (mut native, caller) = NativeScene::with_collection_admission_window();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = false;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     let at = native.stamps.tick();
     let mut drain = exec_hook_drain(native.domain, at, 125);
     drain.records[0].binding_id = 41;
@@ -100,7 +100,7 @@ fn a_queued_old_exec_cannot_retire_a_reused_pid_inside_collection() {
     for ticket in [0, 41] {
         let (mut native, original) = NativeScene::new();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let mut queued_old_exec = exec_hook_drain(native.domain, 300, 125);
         queued_old_exec.records[0].binding_id = ticket;
         native.scene.source.spawn(7, 700);
@@ -139,7 +139,7 @@ fn a_stale_exec_hook_mints_no_successor() {
     // retire a live caller for another process's exec.
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let mut drain = DiscoveryBatch::scripted(native.domain, Vec::new(), at);
     // SAFETY: DiscoveryRecord contains only integer fields; this is the
@@ -163,7 +163,7 @@ fn an_exec_without_comparable_clocks_mints_no_successor() {
     // so the successor is refused (fail-closed) and disclosed.
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = false;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     let at = native.stamps.tick();
     let mut drain = DiscoveryBatch::scripted(native.domain, Vec::new(), at);
     // SAFETY: DiscoveryRecord contains only integer fields; this is the
@@ -207,7 +207,7 @@ fn an_exec_without_a_live_answer_mints_no_successor() {
     // `an_exec_hook_mints_while_the_leader_holds_no_ticket_yet`.)
     let (mut native, caller) = NativeScene::new();
     native.unavailable_answer(7, 500);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let mut drain = DiscoveryBatch::scripted(native.domain, Vec::new(), at);
     // SAFETY: DiscoveryRecord contains only integer fields; this is the
@@ -251,7 +251,7 @@ fn a_second_exec_hook_mints_no_second_successor() {
     // successor's admission, so it is stale and mints nothing.
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let mut drain = DiscoveryBatch::scripted(native.domain, Vec::new(), at);
     // SAFETY: DiscoveryRecord contains only integer fields; this is the
@@ -494,7 +494,7 @@ fn cgroup_pass_prunes_departed_native_state() {
     let departed = 4_000_001u32;
     let batch = DiscoveryBatch::scripted(domain, vec![exec_record(41, departed, at, 8, 99)], at);
     coordinator.binder.absorb_lifecycle(&batch);
-    coordinator.exec_exe.insert(
+    coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(domain, 41),
         StashedExec {
             dev: 8,
@@ -505,7 +505,7 @@ fn cgroup_pass_prunes_departed_native_state() {
         },
     );
     assert_eq!(coordinator.binder.exec_instants_for_test(), 1);
-    assert_eq!(coordinator.exec_exe.len(), 1);
+    assert_eq!(coordinator.exec_stash.exec_exe.len(), 1);
     // The first pass observes the exit and starts the grace.
     let _ = cgroup_pass(
         &mut coordinator,
@@ -514,7 +514,7 @@ fn cgroup_pass_prunes_departed_native_state() {
         at + 1,
     );
     assert_eq!(coordinator.binder.exec_instants_for_test(), 1);
-    assert_eq!(coordinator.exec_exe.len(), 1);
+    assert_eq!(coordinator.exec_stash.exec_exe.len(), 1);
     let _ = cgroup_pass(
         &mut coordinator,
         CgroupWalkState::default(),
@@ -527,7 +527,7 @@ fn cgroup_pass_prunes_departed_native_state() {
         "a cgroup pass past the grace prunes a departed exec instant"
     );
     assert_eq!(
-        coordinator.exec_exe.len(),
+        coordinator.exec_stash.exec_exe.len(),
         0,
         "a cgroup pass past the grace prunes a departed EXEC stash"
     );
@@ -549,7 +549,7 @@ fn departed_dropped_pair_bases_prune_into_the_exact_class_aggregate() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         first,
         PairTarget::Dropped {
             base: 20,
@@ -558,7 +558,7 @@ fn departed_dropped_pair_bases_prune_into_the_exact_class_aggregate() {
             owner_start: None,
         },
     );
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         second,
         PairTarget::Dropped {
             base: 7,
@@ -573,14 +573,14 @@ fn departed_dropped_pair_bases_prune_into_the_exact_class_aggregate() {
         .coordinator
         .prune_departed_native_state(1_000 + EXEC_STATE_GRACE_NS);
     assert!(
-        !native.scene.coordinator.pair_targets.contains_key(&first)
-            && !native.scene.coordinator.pair_targets.contains_key(&second),
+        !native.scene.coordinator.pairs.pair_targets.contains_key(&first)
+            && !native.scene.coordinator.pairs.pair_targets.contains_key(&second),
         "departed dropped pair targets leave the map"
     );
     let after = native
         .scene
         .coordinator
-        .pair_targets
+        .pairs.pair_targets
         .values()
         .filter_map(|target| match target {
             PairTarget::Dropped { base, .. } => Some(*base),
@@ -611,7 +611,7 @@ fn fresh_dropped_pair_bases_survive_the_grace() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 9,
@@ -625,7 +625,7 @@ fn fresh_dropped_pair_bases_survive_the_grace() {
         .coordinator
         .prune_departed_native_state(5_000 + EXEC_STATE_GRACE_NS - 1);
     assert!(
-        native.scene.coordinator.pair_targets.contains_key(&key),
+        native.scene.coordinator.pairs.pair_targets.contains_key(&key),
         "a within-grace dropped pair keeps its exact base"
     );
     assert_eq!(
@@ -642,7 +642,7 @@ fn proven_image_proofs_are_pruned_with_their_bindings() {
     native
         .scene
         .coordinator
-        .proven_images
+        .semantic_tail.proven_images
         .insert((native.domain, 9), 9);
     assert_eq!(native.scene.coordinator.proven_image_count(), 1);
     native

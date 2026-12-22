@@ -12,6 +12,113 @@ mod holder_scan;
 
 pub(in crate::discovery::engine::inventory_coordinator) use self::holder_scan::*;
 
+owned_state! {
+    /// Leader exits: proven, pending, and waiting for a holder scan.
+    pub(crate) struct LeaderExits<Pin> {
+        /// Leader exits already recorded as link loss (H6 slice 2): one entry
+        /// per incarnation at most, never cleared (IDs never reuse).
+        leader_link_loss_noted: BTreeSet<CallerId>,
+        /// Kernel-stamped leader exits per proven incarnation (system
+        /// scope, F7 clocks only): the earliest `LEADER_EXIT` hook for the
+        /// pid at or after the instant the incarnation's leader was proven
+        /// alive ([`CallerAdapter::leader_alive_ns`]). While that leader
+        /// lived no other process could hold its tgid, and its own exit is
+        /// the first leader exit of the tgid after that instant, so a row
+        /// stamped inside `[alive, exit)` is that caller's. One entry per
+        /// retained record at most; removed when its record folds.
+        leader_exit_witness: HashMap<CallerId, u64>,
+        /// The staging's holder-scan pool, reset at each staging entry:
+        /// every per-PID holder inspection charges one unit against it.
+        holder_pool: HolderScanBudget,
+        /// Leader-exit hooks that did not fit their staging's pool, in
+        /// arrival order, with the pids they gate and blind.
+        deferred_hooks: DeferredExitHooks,
+        pending_leader_exits: BTreeMap<CallerId, leader_exit::PendingLeaderExit<Pin>>,
+        leader_exit_cursor: Option<CallerId>,
+        /// Whether BPF hook timestamps and observer admission stamps share
+        /// a clock (F7): `bpf_ktime_get_ns` is never time-namespace
+        /// offset, while the observer's `CLOCK_MONOTONIC` is. The stale
+        /// exit guard only orders the two when this holds; otherwise exits
+        /// record unfiltered and one gap says so. Read once per
+        /// coordinator: the decision is immutable for the process.
+        exit_clocks_comparable: bool,
+        /// The unvalidated-clocks gap was already noted once.
+        exit_clock_gap_noted: bool,
+    }
+}
+
+impl<Pin> LeaderExits<Pin> {
+    pub(crate) fn new() -> Self {
+        Self {
+            leader_link_loss_noted: BTreeSet::new(),
+            leader_exit_witness: HashMap::new(),
+            holder_pool: HolderScanBudget::new(),
+            deferred_hooks: DeferredExitHooks::new(),
+            pending_leader_exits: BTreeMap::new(),
+            leader_exit_cursor: None,
+            exit_clocks_comparable: exit_clocks_comparable(),
+            exit_clock_gap_noted: false,
+        }
+    }
+
+    /// Whether kernel exit stamps and admission stamps share one clock.
+    pub(crate) fn clocks_comparable(&self) -> bool {
+        self.exit_clocks_comparable
+    }
+
+    /// A detection clock failed: kernel exit stamps and admission stamps
+    /// may not share a clock any more. Tells the binder's gate at once, so
+    /// a decision that runs before the next staged batch already sees it.
+    pub(crate) fn clocks_diverged(&mut self, binder: &mut NativeBinder) {
+        self.exit_clocks_comparable = false;
+        binder.set_exit_clocks_comparable(false);
+    }
+
+    /// A new staging starts with a full holder-scan pool.
+    pub(crate) fn refill_holder_pool(&self) {
+        self.holder_pool.reset();
+    }
+
+    /// Keep `units` of the pool for the row that waited longest.
+    pub(crate) fn reserve_holder_scans(&self, units: usize) {
+        self.holder_pool.set_reservation(units);
+    }
+
+    /// The gate a retained caller must pass to own a row: `allowed` by
+    /// its scope proof, `exit_allowed` by a witnessed leader exit.
+    pub(super) fn gate<'a, Source: ProcessSource<Pin = Pin>>(
+        &'a self,
+        adapter: &'a CallerAdapter<Source>,
+        allowed: bool,
+        exit_allowed: bool,
+    ) -> RetainedGate<'a, Source> {
+        RetainedGate {
+            adapter,
+            allowed,
+            exit_witness: &self.leader_exit_witness,
+            exit_allowed,
+            pool: &self.holder_pool,
+            hooks: &self.deferred_hooks,
+        }
+    }
+
+    /// Callers whose leader exited and whose group is not proven gone.
+    pub(crate) fn unsettled(&self) -> impl Iterator<Item = CallerId> + '_ {
+        self.pending_leader_exits.keys().copied()
+    }
+
+    /// The caller retired: its leader exit has nothing left to settle.
+    pub(crate) fn caller_retired(&mut self, caller: CallerId) {
+        self.pending_leader_exits.remove(&caller);
+    }
+
+    /// The caller's record was folded away.
+    pub(crate) fn caller_folded(&mut self, caller: CallerId) {
+        self.leader_link_loss_noted.remove(&caller);
+        self.leader_exit_witness.remove(&caller);
+    }
+}
+
 /// Whether BPF `hook_ts_ns` (kernel ktime, never time-namespace
 /// offset) and the observer's admission stamps (`CLOCK_MONOTONIC`,
 /// offset under a time namespace) share a clock (F7). The observer
@@ -58,14 +165,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// instead: a queue-only hold is waiting evidence, never a failed
     /// charge.
     pub(super) fn record_holder_pool_exhaustion(&mut self) {
-        if self.holder_pool.deferrals() > 0 {
+        if self.leader_exit.holder_pool.deferrals() > 0 {
             self.registry.record_aggregated_exhaustion(
-                self.holder_pool.deferrals(),
-                self.holder_pool.over_limit_attempted(),
+                self.leader_exit.holder_pool.deferrals(),
+                self.leader_exit.holder_pool.over_limit_attempted(),
                 HolderScanBudget::limit(),
             );
         }
-        if self.holder_pool.reserved_holds() > 0 {
+        if self.leader_exit.holder_pool.reserved_holds() > 0 {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,
@@ -79,7 +186,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        if self.holder_pool.queued_holds() > 0 {
+        if self.leader_exit.holder_pool.queued_holds() > 0 {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,
@@ -101,7 +208,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         hook_ns: u64,
         domain: NativeDomainId,
     ) {
-        if self.leader_link_loss_noted.contains(&caller) || self.adapter.leader_exit_pending(caller)
+        if self.leader_exit.leader_link_loss_noted.contains(&caller)
+            || self.adapter.leader_exit_pending(caller)
         {
             return;
         }
@@ -124,7 +232,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
             return;
         };
-        self.pending_leader_exits.insert(
+        self.leader_exit.pending_leader_exits.insert(
             caller,
             PendingLeaderExit {
                 pid,
@@ -141,7 +249,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     fn retry_pending_leader_exits_with(&mut self, work: &mut LeaderExitReadBudget) {
-        if self.stopped || self.pending_leader_exits.is_empty() {
+        if self.stop.is_stopped() || self.leader_exit.pending_leader_exits.is_empty() {
             return;
         }
         // Fair bounded scheduling, without collecting the caller population
@@ -149,13 +257,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         const CALLERS: usize = 8;
         let mut selected = [None; CALLERS];
         use std::ops::Bound::{Excluded, Included, Unbounded};
-        let start = self.leader_exit_cursor.map_or(Unbounded, Excluded);
-        let end = self.leader_exit_cursor.map_or(Unbounded, Included);
-        let keys = self.pending_leader_exits.range((start, Unbounded)).chain(
-            self.pending_leader_exits
-                .range((Unbounded, end))
-                .filter(|_| self.leader_exit_cursor.is_some()),
-        );
+        let start = self
+            .leader_exit
+            .leader_exit_cursor
+            .map_or(Unbounded, Excluded);
+        let end = self
+            .leader_exit
+            .leader_exit_cursor
+            .map_or(Unbounded, Included);
+        let keys = self
+            .leader_exit
+            .pending_leader_exits
+            .range((start, Unbounded))
+            .chain(
+                self.leader_exit
+                    .pending_leader_exits
+                    .range((Unbounded, end))
+                    .filter(|_| self.leader_exit.leader_exit_cursor.is_some()),
+            );
         for (slot, (caller, _)) in selected.iter_mut().zip(keys) {
             *slot = Some(*caller);
         }
@@ -163,14 +282,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if !work.spend(1) {
                 break;
             }
-            self.leader_exit_cursor = Some(caller);
-            let Some(pending) = self.pending_leader_exits.remove(&caller) else {
+            self.leader_exit.leader_exit_cursor = Some(caller);
+            let Some(pending) = self.leader_exit.pending_leader_exits.remove(&caller) else {
                 continue;
             };
             if self.adapter.live_id(pending.pid) != Some(caller)
                 || self.adapter.record(caller).is_none_or(|record| {
                     record.retired
-                        || (self.exit_clocks_comparable && pending.hook_ns < record.admitted_ns)
+                        || (self.leader_exit.exit_clocks_comparable
+                            && pending.hook_ns < record.admitted_ns)
                 })
             {
                 self.adapter.mark_leader_exit_pending(caller, false);
@@ -190,7 +310,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     self.record_live_nonleader_loss(caller, pending.pid);
                 }
                 LeaderExitObservation::Unresolved => {
-                    self.pending_leader_exits.insert(caller, pending);
+                    self.leader_exit
+                        .pending_leader_exits
+                        .insert(caller, pending);
                 }
             }
         }
@@ -198,7 +320,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     fn record_live_nonleader_loss(&mut self, caller: CallerId, pid: u32) {
         self.adapter.mark_leader_exit_pending(caller, false);
-        if self.leader_link_loss_noted.insert(caller) {
+        if self.leader_exit.leader_link_loss_noted.insert(caller) {
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller), module: None, pid: Some(pid),
                 subject: "leader task link loss".into(),
@@ -207,7 +329,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
             if self.semantic_bindings.get(caller).is_some() {
-                self.tail_uncertain.insert(caller);
+                self.semantic_tail.physically_uncertain(caller);
             }
         }
     }
@@ -220,7 +342,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         domain: NativeDomainId,
         work: &mut LeaderExitReadBudget,
     ) {
-        if self.leader_link_loss_noted.contains(&caller) || self.adapter.leader_exit_pending(caller)
+        if self.leader_exit.leader_link_loss_noted.contains(&caller)
+            || self.adapter.leader_exit_pending(caller)
         {
             return;
         }
@@ -252,17 +375,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(super) fn resolve_leader_exit_for_exec(&mut self, caller: CallerId) {
         if self.adapter.leader_exit_pending(caller) && self.semantic_bindings.get(caller).is_some()
         {
-            self.tail_uncertain.insert(caller);
+            self.semantic_tail.physically_uncertain(caller);
         }
-        self.pending_leader_exits.remove(&caller);
+        self.leader_exit.pending_leader_exits.remove(&caller);
         self.adapter.mark_leader_exit_pending(caller, false);
     }
 
     pub(super) fn stop_pending_leader_exits(&mut self) {
-        let count = self.pending_leader_exits.len();
+        let count = self.leader_exit.pending_leader_exits.len();
         // Retain the allocation-free fence through final H0 disposition.
         // Stop releases retry rows, not the caller's original custody.
-        if let Some((caller, pending)) = self.pending_leader_exits.first_key_value() {
+        if let Some((caller, pending)) = self.leader_exit.pending_leader_exits.first_key_value() {
             self.registry.record_gap(RegistryGap {
                 caller: Some(*caller), module: None, pid: Some(pending.pid),
                 subject: "leader exit status unresolved at stop".into(),
@@ -271,19 +394,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        self.pending_leader_exits.clear();
-    }
-
-    /// The exit clocks went incomparable (a detection clock failed): BPF
-    /// hook stamps and admission stamps may not share a clock. Updates
-    /// both the coordinator's guard and the binder's retained-identity
-    /// gate immediately, so a revalidation or exec-coverage decision that
-    /// runs before the next staged batch still sees the current value.
-    /// Takes the two fields (not `&mut self`) because the call sites hold
-    /// disjoint borrows of the engine or attach set.
-    pub(super) fn note_exit_clocks_incomparable(flag: &mut bool, binder: &mut NativeBinder) {
-        *flag = false;
-        binder.set_exit_clocks_comparable(false);
+        self.leader_exit.pending_leader_exits.clear();
     }
 
     /// Stamps the kernel leader exit `hook_ts_ns` on every proven
@@ -300,15 +411,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stamp, so a deferred hook gates its pid's resolutions until
     /// the drain stamps it.
     fn note_leader_exit_witness(&mut self, pid: u32, hook_ts_ns: u64) {
-        if !self.exit_clocks_comparable || !matches!(self.engine.scope, Scope::System) {
+        if !self.leader_exit.exit_clocks_comparable || !matches!(self.engine.scope, Scope::System) {
             return;
         }
-        if self.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
+        if self.leader_exit.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
             // Hooks for a blinded pid change nothing: its rows
             // already fail closed under the named loss gap.
             return;
         }
-        if !self.holder_pool.try_charge(self.adapter.proven_count(pid)) {
+        if !self
+            .leader_exit
+            .holder_pool
+            .try_charge(self.adapter.proven_count(pid))
+        {
             self.push_deferred_hook(pid, hook_ts_ns);
             return;
         }
@@ -344,9 +459,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // the pass-start clock. Under an unknown clock offset the
             // guard stays off and the exit records: never silently
             // suppress a genuine exit.
-            if !self.exit_clocks_comparable {
-                if !self.exit_clock_gap_noted {
-                    self.exit_clock_gap_noted = true;
+            if !self.leader_exit.exit_clocks_comparable {
+                if !self.leader_exit.exit_clock_gap_noted {
+                    self.leader_exit.exit_clock_gap_noted = true;
                     self.registry.record_gap(RegistryGap {
                         caller: Some(caller),
                         module: None,
@@ -367,7 +482,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             {
                 continue;
             }
-            if self.stopped {
+            if self.stop.is_stopped() {
                 self.adjudicate_stopped_leader_exit(
                     caller,
                     pid,
@@ -388,7 +503,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     fn stamp_leader_exit_hook(&mut self, pid: u32, hook_ts_ns: u64) {
         for (id, alive_ns) in self.adapter.leader_proven(pid) {
             if alive_ns <= hook_ts_ns {
-                let exit_ns = self.leader_exit_witness.entry(id).or_insert(hook_ts_ns);
+                let exit_ns = self
+                    .leader_exit
+                    .leader_exit_witness
+                    .entry(id)
+                    .or_insert(hook_ts_ns);
                 *exit_ns = (*exit_ns).min(hook_ts_ns);
             }
         }
@@ -398,7 +517,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// named loss gap when the queue overflows into a blinded pid or
     /// the capture-wide latch.
     fn push_deferred_hook(&mut self, pid: u32, hook_ts_ns: u64) {
-        match self.deferred_hooks.push_deferred(pid, hook_ts_ns) {
+        match self
+            .leader_exit
+            .deferred_hooks
+            .push_deferred(pid, hook_ts_ns)
+        {
             DeferredPush::Queued | DeferredPush::AlreadyBlind => {}
             DeferredPush::BlindTransition => {
                 self.registry.record_gap(RegistryGap {
@@ -466,21 +589,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !crate::pidns::numbering().agrees() {
             return;
         }
-        while let Some((pid, hook)) = self.deferred_hooks.peek_for_drain() {
-            if self.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
-                if !self.holder_pool.try_charge(1) {
+        while let Some((pid, hook)) = self.leader_exit.deferred_hooks.peek_for_drain() {
+            if self.leader_exit.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
+                if !self.leader_exit.holder_pool.try_charge(1) {
                     break;
                 }
-                self.deferred_hooks.pop_drained();
+                self.leader_exit.deferred_hooks.pop_drained();
                 continue;
             }
             if !self
+                .leader_exit
                 .holder_pool
                 .try_charge(self.adapter.proven_count(pid).saturating_add(1))
             {
                 break;
             }
-            self.deferred_hooks.pop_drained();
+            self.leader_exit.deferred_hooks.pop_drained();
             self.stamp_leader_exit_hook(pid, hook);
         }
     }

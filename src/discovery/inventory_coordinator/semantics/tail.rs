@@ -4,6 +4,87 @@
 
 use super::*;
 
+owned_state! {
+    /// Callers whose physical identity waits for the end of the commit.
+    pub(crate) struct SemanticTail {
+        /// Pending physical adjudication (H3 Task 3): one marker per live
+        /// caller whose unscanned placeholder waits for the commit tail.
+        /// Bounded by the caller budget; drained every commit.
+        pending_adjudication: BTreeMap<CallerId, u32>,
+        /// Callers with genuine physical uncertainty this publication
+        /// (unscanned members, incomplete absences): the tail-gap source.
+        tail_uncertain: BTreeSet<CallerId>,
+        /// Callers with complete same-custody caller/provider/full-image
+        /// proof this publication: the suppression source.
+        complete_scanned: BTreeSet<CallerId>,
+        /// Latest observed exec per Detailed ticket: H0-association proof
+        /// for gap minting, keyed conservatively for refusal.
+        proven_images: HashMap<(NativeDomainId, u64), u64>,
+    }
+}
+
+impl SemanticTail {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending_adjudication: BTreeMap::new(),
+            tail_uncertain: BTreeSet::new(),
+            complete_scanned: BTreeSet::new(),
+            proven_images: HashMap::new(),
+        }
+    }
+
+    /// Not every mapping of the caller was read in this publication.
+    pub(crate) fn physically_uncertain(&mut self, caller: CallerId) {
+        self.tail_uncertain.insert(caller);
+    }
+
+    /// The caller's mappings were read completely in this publication.
+    pub(crate) fn scanned_completely(&mut self, caller: CallerId) {
+        self.complete_scanned.insert(caller);
+    }
+
+    /// The complete read no longer counts: its owner is gone.
+    pub(crate) fn owner_lost(&mut self, caller: CallerId) {
+        self.complete_scanned.remove(&caller);
+    }
+
+    /// A new publication starts: earlier complete reads prove nothing in it.
+    pub(crate) fn publication_began(&mut self) {
+        self.complete_scanned.clear();
+    }
+
+    /// Decide the caller's physical identity at the end of the commit.
+    pub(crate) fn adjudicate_later(&mut self, caller: CallerId, pid: u32) {
+        self.pending_adjudication.insert(caller, pid);
+    }
+
+    /// Callers still waiting for that decision.
+    pub(crate) fn undecided(&self) -> impl Iterator<Item = CallerId> + '_ {
+        self.pending_adjudication.keys().copied()
+    }
+
+    pub(crate) fn forget_caller(&mut self, caller: CallerId) {
+        self.tail_uncertain.remove(&caller);
+        self.complete_scanned.remove(&caller);
+        self.pending_adjudication.remove(&caller);
+    }
+
+    /// Keep only the image proofs `keep` accepts, by domain and ticket.
+    pub(crate) fn retain_image_proofs(&mut self, keep: impl Fn(NativeDomainId, u64) -> bool) {
+        self.proven_images
+            .retain(|(domain, cookie), _| keep(*domain, *cookie));
+    }
+
+    /// What the image proofs keep in memory, for the memory line.
+    pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
+        crate::memory_counters::counter_row(
+            self.proven_images.len(),
+            std::mem::size_of::<((NativeDomainId, u64), u64)>(),
+            crate::memory_counters::HEAP_MAP_ENTRY,
+        )
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The private semantic finalizer: consumes pending semantic batches,
     /// validates receipts through the lane owner, and alone constructs H2
@@ -28,14 +109,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // No validation authority: refuse unpublished batches loudly.
                 // Tail bits drain uncut: the cut joins its own publication
                 // or not at all, never a later one.
-                std::mem::take(&mut self.tail_uncertain);
+                std::mem::take(&mut self.semantic_tail.tail_uncertain);
                 if let Some(dropped) = self
                     .semantic_finalizer
                     .as_mut()
                     .and_then(SessionFinalizerState::take_collected)
                 {
                     let births = Self::drained_batch_births(&dropped);
-                    self.joint_birth_funnel.dropped_no_lane = self
+                    self.joint_births.joint_birth_funnel.dropped_no_lane = self
+                        .joint_births
                         .joint_birth_funnel
                         .dropped_no_lane
                         .saturating_add(births);
@@ -69,17 +151,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// uncertainty plus tail semantic uncertainty. Markers already
     /// staged genuinely are consumed silently, never duplicated.
     pub(crate) fn adjudicate_provisional_unscanned(&mut self, publication_complete: bool) {
-        let markers = std::mem::take(&mut self.pending_adjudication);
+        let markers = std::mem::take(&mut self.semantic_tail.pending_adjudication);
         for (caller, pid) in markers {
-            if self.tail_uncertain.contains(&caller) {
+            if self.semantic_tail.tail_uncertain.contains(&caller) {
                 continue;
             }
             let live = self.adapter.live_id(pid) == Some(caller);
-            if publication_complete && live && self.complete_scanned.contains(&caller) {
+            if publication_complete && live && self.semantic_tail.complete_scanned.contains(&caller)
+            {
                 continue;
             }
             self.registry.note_member_unscanned(caller);
-            self.tail_uncertain.insert(caller);
+            self.semantic_tail.tail_uncertain.insert(caller);
         }
     }
 
@@ -94,7 +177,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut domains = Vec::new();
         for history in self.semantic_bindings.admission_images.values_mut() {
             if let Some(gap) = history.pending_gap.take() {
-                if self.refused_semantic_domains.contains(&history.domain) {
+                if self.joint_domain.has_ended(history.domain) {
                     continue;
                 }
                 gaps.push(gap);
@@ -103,7 +186,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
         }
-        for caller in std::mem::take(&mut self.tail_uncertain) {
+        for caller in std::mem::take(&mut self.semantic_tail.tail_uncertain) {
             let Some(binding) = self.semantic_bindings.get(caller) else {
                 continue;
             };
@@ -111,11 +194,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             let domain = binding.domain();
-            if self.refused_semantic_domains.contains(&domain) {
+            if self.joint_domain.has_ended(domain) {
                 continue;
             }
             let image = binding.image();
             let proven = self
+                .semantic_tail
                 .proven_images
                 .get(&(domain, image.task_cookie))
                 .is_some_and(|exec| *exec == image.exec_id);
@@ -162,7 +246,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         receipt: &crate::semantic_capture::CurrentPartitionReceipt,
     ) {
-        Self::record_proven_image(&self.semantic_bindings, &mut self.proven_images, receipt);
+        Self::record_proven_image(
+            &self.semantic_bindings,
+            &mut self.semantic_tail.proven_images,
+            receipt,
+        );
     }
 
     fn record_proven_image(
@@ -190,7 +278,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         };
         for receipt in batch.current_receipts() {
-            Self::record_proven_image(&self.semantic_bindings, &mut self.proven_images, receipt);
+            Self::record_proven_image(
+                &self.semantic_bindings,
+                &mut self.semantic_tail.proven_images,
+                receipt,
+            );
         }
     }
 
@@ -202,7 +294,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !self.semantic_bindings.has_ticket(domain, image.task_cookie) {
             return;
         }
-        self.proven_images
+        self.semantic_tail
+            .proven_images
             .entry((domain, image.task_cookie))
             .and_modify(|exec| *exec = (*exec).max(image.exec_id))
             .or_insert(image.exec_id);
@@ -212,7 +305,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// have staged, so the cut legs exercise downstream of it.
     #[cfg(test)]
     pub(crate) fn reference_mark_tail(&mut self, caller: CallerId) {
-        self.tail_uncertain.insert(caller);
+        self.semantic_tail.tail_uncertain.insert(caller);
     }
 
     /// The original H0 cut is finalized before preparing ordinary admissions.
@@ -255,7 +348,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // authority in the affected domains; broad Inventory
                     // continues.
                     for domain in domains {
-                        self.refused_semantic_domains.insert(domain);
+                        self.joint_domain.end(domain);
                         self.registry.record_gap(RegistryGap {
                             caller: None,
                             module: None,

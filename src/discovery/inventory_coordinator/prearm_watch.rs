@@ -4,6 +4,89 @@
 
 use super::*;
 
+owned_state! {
+    /// The pre-armed modules: their pins, watches and frozen stop.
+    pub(crate) struct PrearmWatch {
+        /// Retained `--prearm-module` pins (packet 6.13 round-2, F5): startup
+        /// validation, pin and held-FD custody for supported auto/native
+        /// Inventory capture. Proved offsets lower into the run's attach set
+        /// through [`Self::absorb_prearm_plan`].
+        prearm: Option<crate::discovery::identity::PrearmPinning>,
+        /// The retained pre-arm pins' object/byte usage (packet 6.13 round-3,
+        /// finding 3): manifests pin after pre-arm in inventory, so both the
+        /// semantic and the count readers charge this usage against the one
+        /// shared capture-level manifest+pre-arm budget.
+        prearm_prior: (usize, u64),
+        /// Pre-arm watch state: one watch per pre-armed object over its frozen
+        /// declared proved set, armed from the lane's own attach receipts.
+        /// Reuses `PrearmState`, never a forked machine.
+        prearm_state: crate::prearm_module::PrearmState,
+        /// The capture's scope start for pre-arm window bounds: the run start,
+        /// never absorb time (which would understate the unobserved outer
+        /// bound). Set by [`Self::absorb_prearm_plan`].
+        prearm_scope_start_ns: Option<u64>,
+        /// Declared pre-arm keys (prearm-pin id space) to the attach-set
+        /// endpoint ids their absorb minted: how receipt stamps address
+        /// watches. Populated by [`Self::absorb_prearm_plan`].
+        prearm_endpoints: BTreeMap<crate::plan::AttachKey, EndpointId>,
+        /// Frozen pre-arm stop boundary: set once, first wins, by
+        /// `end_capture_coverage` (native lane) or `freeze_prearm_stop`
+        /// (scan/no-lane path). `None` means not yet frozen (the terminal
+        /// close uses its passed instant); `Some(bound)` is frozen, with a
+        /// `None` bound meaning the stop instant is unknown (the blind tail
+        /// is never backfilled).
+        prearm_stop: Option<Option<u64>>,
+    }
+}
+
+impl PrearmWatch {
+    pub(crate) fn new() -> Self {
+        Self {
+            prearm: None,
+            prearm_prior: (0, 0),
+            prearm_state: crate::prearm_module::PrearmState::empty(),
+            prearm_scope_start_ns: None,
+            prearm_endpoints: BTreeMap::new(),
+            prearm_stop: None,
+        }
+    }
+
+    /// Objects and bytes the pins charge against the shared pin budget.
+    pub(crate) fn charged(&self) -> (usize, u64) {
+        self.prearm_prior
+    }
+
+    /// Coverage ended at `at_ns`, unless an earlier end was recorded.
+    pub(crate) fn coverage_ended(&mut self, at_ns: u64) {
+        self.prearm_stop.get_or_insert(Some(at_ns));
+    }
+
+    pub(crate) fn pinning(&self) -> Option<&crate::discovery::identity::PrearmPinning> {
+        self.prearm.as_ref()
+    }
+
+    pub(crate) fn state(&self) -> &crate::prearm_module::PrearmState {
+        &self.prearm_state
+    }
+
+    pub(crate) fn watch_mut(
+        &mut self,
+        object: PinnedObjectId,
+    ) -> Option<&mut crate::prearm_module::PrearmWatch> {
+        self.prearm_state.get_mut(object)
+    }
+
+    /// The pins beside the watches over them.
+    pub(crate) fn pins_and_watches(
+        &mut self,
+    ) -> Option<(
+        &crate::discovery::identity::PrearmPinning,
+        &mut crate::prearm_module::PrearmState,
+    )> {
+        Some((self.prearm.as_ref()?, &mut self.prearm_state))
+    }
+}
+
 /// Subject of the scope gap staged per unpinnable `--prearm-module`
 /// path (never-stop): the path resolved to no retained object, so it
 /// carries no `prearm[]` row; the gap's reason names it as
@@ -81,8 +164,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pinning.pins.pinned().count(),
             pinning.pins.pinned_object_bytes(),
         );
-        self.prearm_prior = usage;
-        self.semantic_inputs.set_prearm_prior(usage.0, usage.1);
+        self.prearm_watch.prearm_prior = usage;
+        self.scan_mint
+            .inputs_mut()
+            .set_prearm_prior(usage.0, usage.1);
         // Never-stop: each unpinnable path publishes one scope gap while
         // good pins continue. Staged at retention, before the first
         // commit, so the first pass already carries it (like the plan
@@ -93,7 +178,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 format!("{}: {}", skip.subject, skip.reason),
             );
         }
-        self.prearm = Some(pinning);
+        self.prearm_watch.prearm = Some(pinning);
     }
 
     /// Lowers the retained `--prearm-module` pinning into the run's attach
@@ -107,7 +192,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pinning. Entry-only, retained-FD, count-only: capture attaches the
     /// absorbed delta through the existing facade like every other delta.
     pub(crate) fn absorb_prearm_plan(&mut self, scope_start_ns: u64) {
-        let Some(prearm) = self.prearm.as_ref() else {
+        let Some(prearm) = self.prearm_watch.prearm.as_ref() else {
             return;
         };
         let pins = prearm.pins.clone();
@@ -153,12 +238,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             for key in keys {
                 if target.same_object_as(&pins, key.object) {
-                    self.prearm_endpoints.insert(*key, endpoint.id);
+                    self.prearm_watch.prearm_endpoints.insert(*key, endpoint.id);
                 }
             }
         }
         self.record_absorbed(absorbed);
-        self.prearm_scope_start_ns = Some(scope_start_ns);
+        self.prearm_watch.prearm_scope_start_ns = Some(scope_start_ns);
         // Plan-level refusals never reach the attach set as modules (the
         // set still verdicts them refused), but the operator declaration
         // stands: disclose each by name with the run's refusal vocabulary
@@ -195,7 +280,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut watched = plan.modules.clone();
         watched.extend(refused_watches);
-        self.prearm_state.create_watches(&watched, &declared, &pins);
+        self.prearm_watch
+            .prearm_state
+            .create_watches(&watched, &declared, &pins);
     }
 
     /// Freezes the pre-arm stop boundary for runs without native coverage
@@ -204,13 +291,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// freeze (if any) stands. A `None` bound means the stop instant is
     /// unknown: the blind tail is never backfilled.
     pub(crate) fn freeze_prearm_stop(&mut self, stop_ns: Option<u64>) {
-        self.prearm_stop.get_or_insert(stop_ns);
+        self.prearm_watch.prearm_stop.get_or_insert(stop_ns);
     }
 
     /// Whether this run retains any `--prearm-module` pinning (the terminal
     /// close and its guarded scan commit run only then, never on every run).
     pub(crate) fn has_prearm(&self) -> bool {
-        self.prearm.is_some()
+        self.prearm_watch.prearm.is_some()
     }
 
     /// Current declared-link facts per pre-armed object from the lane's own
@@ -225,10 +312,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::discovery::identity::PinnedObjectId,
             Vec<crate::prearm_module::DeclaredLink>,
         > = BTreeMap::new();
-        let Some(capture) = self.capture.as_ref() else {
+        let Some(capture) = self.coverage.capture() else {
             return links_by_object;
         };
-        for (key, id) in &self.prearm_endpoints {
+        for (key, id) in &self.prearm_watch.prearm_endpoints {
             let stamped = capture.attached_at.get(id).copied();
             links_by_object.entry(key.object).or_default().push(
                 crate::prearm_module::DeclaredLink {
@@ -261,7 +348,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// * Anything unboundable (no stamps, no scope start) stays undisclosed:
     ///   absence claims nothing.
     pub(crate) fn prearm_rows(&self) -> Vec<PrearmReportRow> {
-        let Some(prearm) = self.prearm.as_ref() else {
+        let Some(prearm) = self.prearm_watch.prearm.as_ref() else {
             return Vec::new();
         };
         let undeclared_max = self.prearm_undeclared_max_all();
@@ -269,12 +356,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for input in &prearm.inputs {
             let object = prearm.pins.id_for_prearm(input.key, &input.path);
             let watch = object
-                .and_then(|id| self.prearm_state.get(id))
+                .and_then(|id| self.prearm_watch.prearm_state.get(id))
                 .map(|watch| watch.render());
             let attached_at = object.and_then(|id| self.prearm_attached_at(id));
             let mapped = object.is_some_and(|id| self.prearm_object_mapped(&prearm.pins, id));
             let mut windows = Vec::new();
-            if mapped && let (Some(start), Some(end)) = (self.prearm_scope_start_ns, attached_at) {
+            if mapped
+                && let (Some(start), Some(end)) =
+                    (self.prearm_watch.prearm_scope_start_ns, attached_at)
+            {
                 windows.push(crate::render::UnobservedWindow {
                     start_ns: start,
                     end_ns: end,
@@ -327,11 +417,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
         object: crate::discovery::identity::PinnedObjectId,
     ) -> Option<u64> {
-        let watch = self.prearm_state.get(object)?;
-        let capture = self.capture.as_ref()?;
+        let watch = self.prearm_watch.prearm_state.get(object)?;
+        let capture = self.coverage.capture()?;
         let mut latest: Option<u64> = None;
         for key in watch.declared().iter() {
             let stamped = self
+                .prearm_watch
                 .prearm_endpoints
                 .get(key)
                 .and_then(|id| capture.attached_at.get(id).copied())?;
@@ -350,7 +441,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> BTreeMap<crate::discovery::identity::PinnedObjectId, u64> {
         let mut max_by_object: BTreeMap<crate::discovery::identity::PinnedObjectId, u64> =
             BTreeMap::new();
-        let (Some(capture), Some(prearm)) = (self.capture.as_ref(), self.prearm.as_ref()) else {
+        let (Some(capture), Some(prearm)) =
+            (self.coverage.capture(), self.prearm_watch.prearm.as_ref())
+        else {
             return max_by_object;
         };
         let pins = &prearm.pins;
@@ -361,7 +454,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             AttachObjectId,
             crate::discovery::identity::PinnedObjectId,
         > = BTreeMap::new();
-        for (key, endpoint_id) in &self.prearm_endpoints {
+        for (key, endpoint_id) in &self.prearm_watch.prearm_endpoints {
             if let Some(endpoint) = self.attach_set.endpoint(*endpoint_id) {
                 attach_to_pin.insert(endpoint.object, key.object);
             }
@@ -381,6 +474,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         continue;
                     };
                     let Some(pin) = self
+                        .prearm_watch
                         .prearm_state
                         .watches()
                         .keys()
@@ -392,14 +486,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     pin
                 }
             };
-            let Some(watch) = self.prearm_state.get(pin) else {
+            let Some(watch) = self.prearm_watch.prearm_state.get(pin) else {
                 continue;
             };
             let key = crate::plan::AttachKey {
                 object: pin,
                 file_offset: endpoint.file_offset,
             };
-            if watch.declared().contains(&key) || self.prearm_endpoints.contains_key(&key) {
+            if watch.declared().contains(&key)
+                || self.prearm_watch.prearm_endpoints.contains_key(&key)
+            {
                 continue;
             }
             if let Some(stamped) = capture.attached_at.get(&id).copied() {
@@ -475,19 +571,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
         object: crate::discovery::identity::PinnedObjectId,
     ) -> Option<BTreeSet<crate::plan::AttachKey>> {
-        self.prearm_state
+        self.prearm_watch
+            .prearm_state
             .get(object)
             .map(|watch| watch.declared().clone())
     }
 
     #[cfg(test)]
     pub(crate) fn prearm_prior(&self) -> (usize, u64) {
-        self.prearm_prior
+        self.prearm_watch.prearm_prior
     }
 
     #[cfg(test)]
     pub(crate) fn semantic_prearm_prior(&self) -> (usize, u64) {
-        self.semantic_inputs.prearm_prior()
+        self.scan_mint.inputs().prearm_prior()
     }
 
     /// Evaluates pre-arm arming from the lane's current attach stamps:
@@ -497,17 +594,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stamp (the facade stamps every attach), so a fully attached declared
     /// set always arms with a known instant.
     pub(super) fn note_prearm_receipt(&mut self) {
-        if self.prearm_state.is_empty() {
+        if self.prearm_watch.prearm_state.is_empty() {
             return;
         }
-        let Some(capture) = self.capture.as_ref() else {
+        let Some(capture) = self.coverage.capture() else {
             return;
         };
         let mut links_by_object: BTreeMap<
             crate::discovery::identity::PinnedObjectId,
             Vec<crate::prearm_module::DeclaredLink>,
         > = BTreeMap::new();
-        for (key, id) in &self.prearm_endpoints {
+        for (key, id) in &self.prearm_watch.prearm_endpoints {
             let stamped = capture.attached_at.get(id).copied();
             links_by_object.entry(key.object).or_default().push(
                 crate::prearm_module::DeclaredLink {
@@ -518,7 +615,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         for (object, links) in &links_by_object {
-            if let Some(watch) = self.prearm_state.get_mut(*object) {
+            if let Some(watch) = self.prearm_watch.prearm_state.get_mut(*object) {
                 watch.evaluate_arm(links);
             }
         }
@@ -538,18 +635,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         cause: crate::render::PrearmWatchEnd,
         now: Option<u64>,
     ) {
-        if self.prearm_state.is_empty() {
+        if self.prearm_watch.prearm_state.is_empty() {
             return;
         }
         // The frozen first-stop boundary wins over any later read.
-        let stop = self.prearm_stop.unwrap_or(now);
+        let stop = self.prearm_watch.prearm_stop.unwrap_or(now);
         let unknown_stop = stop.is_none();
         // Health state before any link verification: a final link-only
         // snapshot must not advance the proven-clean bound when the
         // counters already show loss. The sticky first loss counts too: a
         // mid-run counter rise or unreadable health truncates even when a
         // later sweep reads clean.
-        let (health_dirty, loss_cause) = match self.capture.as_ref() {
+        let (health_dirty, loss_cause) = match self.coverage.capture() {
             Some(capture) if capture.unproven.is_some() => {
                 (true, crate::render::PrearmWatchEnd::ScopeUncertain)
             }
@@ -575,7 +672,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // terminal or unproven identity verifies presence without advancing the bound.
         let (identity, links_by_object) = self.prearm_links_with_identity();
         for (object, links, proven) in links_by_object {
-            if let Some(watch) = self.prearm_state.get_mut(object) {
+            if let Some(watch) = self.prearm_watch.prearm_state.get_mut(object) {
                 watch.evaluate_arm(&links);
                 watch.verify_links(&links, if health_dirty || !proven { None } else { stop });
             }
@@ -591,14 +688,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // its start.
         if health_dirty {
             let (clean, first_loss) = self
-                .capture
-                .as_ref()
+                .coverage
+                .capture()
                 .map(|capture| (capture.last_clean_ns, capture.prearm_first_loss))
                 .unwrap_or((None, None));
-            let ids: Vec<crate::discovery::identity::PinnedObjectId> =
-                self.prearm_state.watches().keys().copied().collect();
+            let ids: Vec<crate::discovery::identity::PinnedObjectId> = self
+                .prearm_watch
+                .prearm_state
+                .watches()
+                .keys()
+                .copied()
+                .collect();
             for id in ids {
-                let armed_since = self.prearm_state.get(id).and_then(|watch| {
+                let armed_since = self.prearm_watch.prearm_state.get(id).and_then(|watch| {
                     (watch.render().state == crate::render::PrearmWatchState::Armed)
                         .then(|| watch.render().since_ns)
                         .flatten()
@@ -619,13 +721,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     (None, Some(current)) => Some(current),
                     (None, None) => None,
                 };
-                if let Some(watch) = self.prearm_state.get_mut(id) {
+                if let Some(watch) = self.prearm_watch.prearm_state.get_mut(id) {
                     watch.cap_verified_to(bound);
                     watch.end(loss_cause, stop);
                 }
             }
         }
-        self.prearm_state.end_all(cause, stop);
-        self.prearm_state.clamp_all_to_stop(stop);
+        self.prearm_watch.prearm_state.end_all(cause, stop);
+        self.prearm_watch.prearm_state.clamp_all_to_stop(stop);
     }
 }

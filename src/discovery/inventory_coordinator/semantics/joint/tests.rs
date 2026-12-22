@@ -664,7 +664,7 @@ fn staging_marks_counter_counts_only_reported_marks() {
             .expect("the report gates the counter");
     let counted = gate
         + body[gate..]
-            .find("self.joint_subject_marks = self.joint_subject_marks.saturating_add(1);")
+            .find("self.joint_audit.subject_marked();")
             .expect("the counter increment follows its gate");
     assert!(
         report < gate && gate < counted,

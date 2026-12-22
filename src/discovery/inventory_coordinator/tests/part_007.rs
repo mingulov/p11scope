@@ -325,7 +325,7 @@ fn stop_backlog_drain_folds_one_credit_per_call() {
         info_revoked: vec![],
     });
     assert_eq!(
-        coordinator.stop_backlog_pending.len(),
+        coordinator.deferral.stop_backlog_pending.len(),
         130,
         "the note stashes the whole backlog without folding"
     );
@@ -333,9 +333,9 @@ fn stop_backlog_drain_folds_one_credit_per_call() {
         coordinator.drain_stop_backlog(),
         "the first credit reports more work"
     );
-    assert_eq!(coordinator.stop_backlog_pending.len(), 66);
+    assert_eq!(coordinator.deferral.stop_backlog_pending.len(), 66);
     assert_eq!(
-        coordinator.folded_deferral_ids.len(),
+        coordinator.deferral.folded_deferral_ids.len(),
         64,
         "one credit folds exactly 64 ids"
     );
@@ -343,14 +343,14 @@ fn stop_backlog_drain_folds_one_credit_per_call() {
         coordinator.drain_stop_backlog(),
         "the second credit reports more work"
     );
-    assert_eq!(coordinator.stop_backlog_pending.len(), 2);
-    assert_eq!(coordinator.folded_deferral_ids.len(), 128);
+    assert_eq!(coordinator.deferral.stop_backlog_pending.len(), 2);
+    assert_eq!(coordinator.deferral.folded_deferral_ids.len(), 128);
     assert!(
         !coordinator.drain_stop_backlog(),
         "the remainder credit reports empty"
     );
-    assert!(coordinator.stop_backlog_pending.is_empty());
-    assert_eq!(coordinator.folded_deferral_ids.len(), 130);
+    assert!(coordinator.deferral.stop_backlog_pending.is_empty());
+    assert_eq!(coordinator.deferral.folded_deferral_ids.len(), 130);
     coordinator.commit_batch(false).unwrap();
     coordinator.end_capture_coverage(1000);
     coordinator.commit_batch(false).unwrap();
@@ -520,9 +520,9 @@ fn stop_backlog_drain_keeps_fold_attribution_across_membership_shrink() {
     });
     while coordinator.drain_stop_backlog() {}
     assert!(
-        !coordinator.deferral_folds.contains_key(&None),
+        !coordinator.deferral.deferral_folds.contains_key(&None),
         "no run-wide fold for an endpoint a receipt folded under its module: {:?}",
-        coordinator.deferral_folds.keys().collect::<Vec<_>>()
+        coordinator.deferral.deferral_folds.keys().collect::<Vec<_>>()
     );
     coordinator.commit_batch(false).unwrap();
     coordinator.end_capture_coverage(1000);
@@ -575,7 +575,7 @@ fn note_stop_backlog_drops_without_capture() {
     );
     coordinator.note_stop_backlog(absorbed.delta);
     assert!(
-        coordinator.stop_backlog_pending.is_empty(),
+        coordinator.deferral.stop_backlog_pending.is_empty(),
         "no stash without capture"
     );
     assert!(
@@ -649,7 +649,7 @@ fn stop_backlog_drain_folds_shared_endpoint_once_per_claiming_module() {
         "one id drains in one credit"
     );
     let holding: Vec<_> = coordinator
-        .deferral_folds
+        .deferral.deferral_folds
         .iter()
         .filter(|(_, fold)| fold.deferred_ids.contains(&shared.id))
         .map(|(key, _)| key.clone())

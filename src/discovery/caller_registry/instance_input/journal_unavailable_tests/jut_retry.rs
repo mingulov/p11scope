@@ -26,12 +26,13 @@ pub(super) fn filtered_late_grant_for_registered_key_names_gap_and_counts_once()
     {
         let grant = scene
             .registry
+            .grants
             .joint_grants
             .get_mut(&key)
             .expect("grant installed");
         grant.origin = Some(CollectedCallOrigin::scripted(999));
         grant.registration = Some(0);
-        scene.registry.origin_grant_keys.insert(key.clone());
+        scene.registry.grants.origin_grant_keys.insert(key.clone());
     }
     let first = AdmittedInstanceCall::scripted(
         key.clone(),
@@ -380,20 +381,21 @@ pub(super) fn unstaged_origin_grant_drops_at_validation() {
     {
         let grant = scene
             .registry
+            .grants
             .joint_grants
             .get_mut(&key)
             .expect("grant installed");
         grant.origin = Some(CollectedCallOrigin::scripted(999));
         grant.registration = Some(0);
-        scene.registry.origin_grant_keys.insert(key.clone());
+        scene.registry.grants.origin_grant_keys.insert(key.clone());
     }
     assert!(
-        scene.registry.joint_grants.contains_key(&key),
+        scene.registry.grants.joint_grants.contains_key(&key),
         "precondition: the posed origin is installed"
     );
     scene.registry.publish();
     assert!(
-        !scene.registry.joint_grants.contains_key(&key),
+        !scene.registry.grants.joint_grants.contains_key(&key),
         "validation drops the unstaged origin"
     );
     assert!(

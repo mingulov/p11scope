@@ -39,7 +39,7 @@ pub(crate) enum ReceiptKind {
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn publication_pending(&self) -> bool {
-        self.joint_publication.is_some() || self.registry.publication_pending()
+        self.joint_commit.pending().is_some() || self.registry.publication_pending()
     }
 
     pub(super) fn prepare_physical_publication(
@@ -59,8 +59,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Fresh per-publication proof tracking for the tail adjudication.
         // Tail bits are NOT cleared here: they join this publication's
         // cut directly, and drain in the finalizer either way.
-        self.complete_scanned.clear();
-        let mut publishing_cgroup = self.pending_cgroup.take();
+        self.semantic_tail.publication_began();
+        let mut publishing_cgroup = self.cgroup_pass.take_pending();
         let mut scoped_events = Vec::new();
         let mut scoped_semantic_successors = Vec::new();
         let mut scoped_admitted = 0;
@@ -76,7 +76,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 == ScopedCollectionOutcome::Cancelled(
                     crate::scope::inventory_cgroup::CollectionStop::OperatorStop,
                 )
-                && self.passes == 1
+                && self.scan_pass.number() == 1
                 && self.adapter.len() == 0
                 && !scan_only_observed.is_empty();
             // Dead custody can never re-enter: release those handoffs
@@ -84,7 +84,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.release_dead_handoffs();
             // At most one held handoff commits per pid in a transaction.
             let mut handoff_pids = BTreeMap::new();
-            for (old, pending) in &self.pending_successors {
+            for (old, pending) in self.successor.held() {
                 let previous = handoff_pids.insert(pending.pid, *old);
                 debug_assert!(previous.is_none(), "at most one held handoff per pid");
             }
@@ -112,13 +112,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // and require the walk to show its current image.
                     // Anything unproven here stays held silently for a
                     // fresher walk; only terminal refusals consume.
-                    let Some(pending) = self.pending_successors.get(&old) else {
+                    let Some(pending) = self.successor.held().get(&old) else {
                         continue;
                     };
                     let verified = self.verify_pending_successor(pending);
                     let (mint_start, mint_exe) = (pending.mint_start, pending.mint_exe.clone());
                     if let Err(failure) = verified {
-                        self.pending_successors.remove(&old);
+                        self.successor.take(old);
                         collection.preparation_failed();
                         scoped_events.push(CallerEvent::AdmitFailed {
                             pid,
@@ -231,9 +231,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let (staged_owners, staged_refreshes) = match acquisition {
                 None => (Vec::new(), Vec::new()),
                 Some(acq) => {
-                    let (activations, mut refreshes): (Vec<_>, Vec<_>) = owner_candidates
-                        .into_iter()
-                        .partition(|(_, caller, _)| !self.owners.contains_key(caller));
+                    let (activations, mut refreshes): (Vec<_>, Vec<_>) =
+                        owner_candidates.into_iter().partition(|(_, caller, _)| {
+                            !self.native_owners.owner_of(*caller).is_some()
+                        });
                     let staged = self.prepare_scoped_native_owners(activations, &work, &mut *acq);
                     // Refresh preparation runs only when no activation
                     // was staged: the pass's one scoped commit then
@@ -242,9 +243,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     let refreshes = if staged.is_empty() {
                         refreshes.sort_by_key(|(pid, caller, _)| {
                             let serviced = self
-                                .owners
-                                .get(caller)
-                                .and_then(|owner| self.engine.inventory_refresh_epochs(*owner).ok())
+                                .native_owners
+                                .owner_of(*caller)
+                                .and_then(|owner| self.engine.inventory_refresh_epochs(owner).ok())
                                 .map(|(_, serviced)| serviced)
                                 .unwrap_or(u64::MAX);
                             (serviced, *pid)
@@ -340,11 +341,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // borrow the permit, commit the moved custody, finish. No
             // permit this transaction holds the handoff for a fresher one.
             for (pid, (old, generation)) in prepared_handoffs {
-                let Some(pending) = self.pending_successors.remove(&old) else {
+                let Some(pending) = self.successor.take(old) else {
                     continue;
                 };
                 let Some(permit) = collection.permit(pid) else {
-                    self.pending_successors.insert(old, pending);
+                    self.successor.hold(old, pending);
                     continue;
                 };
                 let semantic = pending.semantic;
@@ -399,10 +400,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
             if self.adapter.take_detection_clock_failed() {
-                Self::note_exit_clocks_incomparable(
-                    &mut self.exit_clocks_comparable,
-                    &mut self.binder,
-                );
+                self.leader_exit.clocks_diverged(&mut self.binder);
             }
             scoped_scan_callers = allowed.len();
             collection.observe_allowed(&allowed);
@@ -450,7 +448,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // attempt after the pass. Only when the run will
                     // actually attempt that seal, and only disjoint
                     // field access fits beside the provider borrow.
-                    if self.scan_mint_requested {
+                    if self.scan_mint.wants_scan_sources() {
                         if lowering.modules.is_empty() {
                             // A scan that reconciled no provider
                             // replaces the stash too (see
@@ -676,10 +674,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit
                         )
                     )
-                ) && self.cgroup_file_facts.scan_progress_totals().is_some();
+                ) && self
+                    .cgroup_pass
+                    .file_facts()
+                    .scan_progress_totals()
+                    .is_some();
                 if translated {
                     // Not silent: counted until a complete walk follows.
-                    self.walk_incomplete_passes = self.walk_incomplete_passes.saturating_add(1);
+                    self.cgroup_pass.count_resumable_walk();
                 } else {
                     self.registry.record_gap(RegistryGap {
                         caller: None,
@@ -695,7 +697,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 cgroup_proof_complete = true;
                 // A complete walk saw the whole scope again: earlier
                 // cut-short walks are covered from here on.
-                self.walk_incomplete_passes = 0;
+                self.cgroup_pass.walk_completed();
             }
             // A prior binding is not current membership. Suspend failed
             // members and cut their live operations before any queued owner
@@ -721,7 +723,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &crate::attach::SessionDrainProducers,
         )>,
     ) -> Result<usize> {
-        let registry_applied = if let Some(recorder) = &mut self.diagnostics {
+        let registry_applied = if let Some(recorder) = self.diag.recorder() {
             let adapter = &self.adapter;
             let mut observer = |count: CountPublication| {
                 let mut record = DiagnosticRecord::new(DiagnosticKind::Publication);
@@ -779,15 +781,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.attach_set.len(),
             );
             let (state, outcome) = collection.finish();
-            self.completed_cgroup = Some(CgroupCompletion {
+            let completed = CgroupCompletion {
                 state,
                 outcome,
                 events: completion.events,
                 admitted: completion.admitted,
                 scan_callers: completion.scan_callers,
-                progress: self.cgroup_file_facts.scan_progress_totals(),
-                resume: self.cgroup_file_facts.resume_observation(),
-            });
+                progress: self.cgroup_pass.file_facts().scan_progress_totals(),
+                resume: self.cgroup_pass.file_facts().resume_observation(),
+            };
+            self.cgroup_pass.pass_completed(completed);
             // A cgroup-scope capture opens the same native lane, so its
             // pass seam releases departed native state exactly like the
             // classic catalog seam. The transaction has just completed;

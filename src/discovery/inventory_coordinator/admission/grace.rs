@@ -49,8 +49,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Advance the pass clock by one. Every place that completes a pass
     /// comes through here, so none can forget to expire the grace.
     pub(in super::super) fn advance_pass_clock(&mut self) {
-        self.passes += 1;
-        let pass = self.passes;
+        let pass = self.scan_pass.advance();
         self.admission
             .grace
             .retain(|_, first| pass.saturating_sub(*first) < LATE_BIND_PASSES);
@@ -65,7 +64,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         for image in images {
             self.admission
-                .refused_before_binding(domain, image, self.passes);
+                .refused_before_binding(domain, image, self.scan_pass.number());
         }
     }
 
@@ -80,7 +79,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         image: ImageIdentity,
     ) {
         let key = (image.task_cookie, image.exec_id);
-        if self.admission.bound_in_grace(domain, key, self.passes) {
+        if self
+            .admission
+            .bound_in_grace(domain, key, self.scan_pass.number())
+        {
             self.joint_capture.adapter_mut().untaint_shed_image(key);
         }
     }

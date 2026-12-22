@@ -112,7 +112,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The pre-admission stash's counters (R-C51-5), `None` without a
     /// native capture.
     pub(crate) fn preadmission_counters(&self) -> Option<PreadmissionCounters> {
-        self.capture
+        self.coverage
+            .capture
             .as_ref()
             .map(|capture| capture.preadmission.counters())
     }
@@ -127,7 +128,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         pid: u32,
         key: &ModuleKey,
     ) -> Option<bool> {
-        let stash = &self.capture.as_ref()?.preadmission;
+        let stash = &self.coverage.capture.as_ref()?.preadmission;
         if stash.overflowed {
             return Some(false);
         }
@@ -180,7 +181,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         row_ns: u64,
     ) {
         let loss = unbound == UnboundReason::LifecycleLoss;
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         let stash = &mut capture.preadmission;

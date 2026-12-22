@@ -4,6 +4,88 @@
 
 use super::*;
 
+owned_state! {
+    /// Images whose caller could not be identified.
+    pub(crate) struct UnidentifiedImages {
+        /// Module-level witness gaps already recorded, once per (module,
+        /// subject); bounded like `coverage_gap_memo`.
+        witness_gap_memo: BTreeSet<(ModuleKey, &'static str)>,
+        /// Bounds for unidentified caller-image sets (slice 1, LIM-1).
+        /// `pub(crate)` so tests shrink them; production keeps defaults.
+        unbound_image_limits: UnboundImageLimits,
+        /// Run-wide distinct unidentified caller images (slice 1): the
+        /// union of committed single-module inserts, each with its
+        /// historical host pid (Part C). Cookies never publish: only
+        /// the count, the saturation flag, and the host-pid list reach
+        /// output. Every publish folds images past
+        /// [`UNBOUND_RETAINED_MAX`] (oldest first) into the exact
+        /// per-exe aggregates below, so this stays bounded while totals
+        /// stay exact.
+        unidentified_images: HashMap<DomainCookie, UnboundPid>,
+        /// The run-wide image set hit its bound: the published count is a
+        /// lower bound. Sticky.
+        unidentified_images_saturated: bool,
+        /// Distinct images (with their host pids) the run-wide bound
+        /// turned away, saturating. Sticky.
+        unidentified_pids_dropped: u64,
+        /// Folded run-wide images past the retention bound: exact
+        /// per-(domain, exe) aggregates. Bounded by
+        /// [`UNBOUND_FOLD_GROUPS_MAX`]; past it further groups fold into
+        /// the counted overflow below.
+        unidentified_folded: HashMap<UnboundFoldKey, UnboundExeGroup>,
+        /// Folded images whose exe group found no bucket past the group
+        /// bound: counted, never named.
+        unidentified_fold_overflow_images: u64,
+        /// Their folded `calls_at_least` sum: counted with the images.
+        unidentified_fold_overflow_calls: u64,
+        /// Exact folded image total (buckets plus overflow): with the
+        /// retained map length this sums the published total in O(1).
+        /// Monotonic: folds never leave the aggregate.
+        unidentified_folded_total: u64,
+        /// Recently-folded run-wide cookies with the fold key each image
+        /// folded under (its bucket, or the overflowed group when no
+        /// bucket fit): the bounded re-witness index. Disjoint from the
+        /// retained map (folding removes from retained before recording
+        /// here, and a ring cookie never re-inserts as new). Bounded by
+        /// [`UNBOUND_FOLD_RING_MAX`], FIFO-evicted via the order queue.
+        unidentified_fold_ring: HashMap<DomainCookie, UnboundFoldKey>,
+        /// Fold order of the ring above, oldest first: eviction order.
+        unidentified_fold_ring_order: VecDeque<DomainCookie>,
+    }
+}
+
+impl UnidentifiedImages {
+    pub(crate) fn new() -> Self {
+        Self {
+            witness_gap_memo: BTreeSet::new(),
+            unbound_image_limits: UnboundImageLimits::default(),
+            unidentified_images: HashMap::new(),
+            unidentified_images_saturated: false,
+            unidentified_pids_dropped: 0,
+            unidentified_folded: HashMap::new(),
+            unidentified_fold_overflow_images: 0,
+            unidentified_fold_overflow_calls: 0,
+            unidentified_folded_total: 0,
+            unidentified_fold_ring: HashMap::new(),
+            unidentified_fold_ring_order: VecDeque::new(),
+        }
+    }
+
+    pub(crate) fn limits(&self) -> UnboundImageLimits {
+        self.unbound_image_limits
+    }
+
+    /// What the retained, folded and recently folded images hold in
+    /// memory: how many rows each.
+    pub(crate) fn retained_rows(&self) -> [usize; 3] {
+        [
+            self.unidentified_images.len(),
+            self.unidentified_folded.len(),
+            self.unidentified_fold_ring.len(),
+        ]
+    }
+}
+
 impl CallerRegistry {
     /// Insert `image` into a slice-1 image set: a known image keeps
     /// the earliest call, accumulates its folded calls, and keeps
@@ -42,12 +124,13 @@ impl CallerRegistry {
     /// fold oldest-first. Totals stay exact; only per-image naming
     /// past the bound is lost, and the aggregates say so.
     pub(super) fn fold_unbound_retention(&mut self) {
-        if self.unidentified_images.len() <= UNBOUND_RETAINED_MAX {
+        if self.unidentified.unidentified_images.len() <= UNBOUND_RETAINED_MAX {
             return;
         }
         #[cfg(test)]
-        self.note_registry_visits(self.unidentified_images.len());
+        self.note_registry_visits(self.unidentified.unidentified_images.len());
         let mut order: Vec<(DomainCookie, u64, u32)> = self
+            .unidentified
             .unidentified_images
             .iter()
             .map(|(cookie, pid)| (*cookie, pid.first_call_ns, pid.pid_host))
@@ -55,7 +138,7 @@ impl CallerRegistry {
         order.sort_by_key(|a| (a.1, a.2));
         let victims = order.len() - UNBOUND_RETAINED_MAX;
         for (cookie, _, _) in order.into_iter().take(victims) {
-            let Some(pid) = self.unidentified_images.remove(&cookie) else {
+            let Some(pid) = self.unidentified.unidentified_images.remove(&cookie) else {
                 continue;
             };
             self.fold_unbound_image(cookie, pid);
@@ -73,19 +156,27 @@ impl CallerRegistry {
             domain: cookie.domain(),
             group: UnboundExeGroupKey::of(&pid.exe),
         };
-        self.unidentified_folded_total = self.unidentified_folded_total.saturating_add(1);
-        if let Some(bucket) = self.unidentified_folded.get_mut(&key) {
+        self.unidentified.unidentified_folded_total = self
+            .unidentified
+            .unidentified_folded_total
+            .saturating_add(1);
+        if let Some(bucket) = self.unidentified.unidentified_folded.get_mut(&key) {
             bucket.absorb(&pid);
-        } else if self.unidentified_folded.len() >= UNBOUND_FOLD_GROUPS_MAX {
-            self.unidentified_fold_overflow_images =
-                self.unidentified_fold_overflow_images.saturating_add(1);
-            self.unidentified_fold_overflow_calls = self
+        } else if self.unidentified.unidentified_folded.len() >= UNBOUND_FOLD_GROUPS_MAX {
+            self.unidentified.unidentified_fold_overflow_images = self
+                .unidentified
+                .unidentified_fold_overflow_images
+                .saturating_add(1);
+            self.unidentified.unidentified_fold_overflow_calls = self
+                .unidentified
                 .unidentified_fold_overflow_calls
                 .saturating_add(pid.calls_at_least);
         } else {
             let mut bucket = UnboundExeGroup::empty(key.group.clone(), pid.exe.clone());
             bucket.absorb(&pid);
-            self.unidentified_folded.insert(key.clone(), bucket);
+            self.unidentified
+                .unidentified_folded
+                .insert(key.clone(), bucket);
         }
         self.remember_folded_cookie(cookie, key);
     }
@@ -95,16 +186,18 @@ impl CallerRegistry {
     /// Each cookie folds once (a ring cookie never re-inserts as
     /// new), so the order queue holds no duplicates.
     pub(super) fn remember_folded_cookie(&mut self, cookie: DomainCookie, key: UnboundFoldKey) {
-        self.unidentified_fold_ring.insert(cookie, key);
-        self.unidentified_fold_ring_order.push_back(cookie);
-        while self.unidentified_fold_ring.len() > UNBOUND_FOLD_RING_MAX {
-            let Some(oldest) = self.unidentified_fold_ring_order.pop_front() else {
+        self.unidentified.unidentified_fold_ring.insert(cookie, key);
+        self.unidentified
+            .unidentified_fold_ring_order
+            .push_back(cookie);
+        while self.unidentified.unidentified_fold_ring.len() > UNBOUND_FOLD_RING_MAX {
+            let Some(oldest) = self.unidentified.unidentified_fold_ring_order.pop_front() else {
                 break;
             };
-            self.unidentified_fold_ring.remove(&oldest);
+            self.unidentified.unidentified_fold_ring.remove(&oldest);
         }
         debug_assert!(
-            self.unidentified_fold_ring.len() <= UNBOUND_FOLD_RING_MAX,
+            self.unidentified.unidentified_fold_ring.len() <= UNBOUND_FOLD_RING_MAX,
             "the folded-cookie ring keeps its bound"
         );
     }
@@ -117,7 +210,7 @@ impl CallerRegistry {
     /// every module per EXEC.
     #[cfg_attr(not(test), allow(dead_code))] // Retention twins pin the index; production gates on the ring window.
     pub(crate) fn has_unbound_image(&self, cookie: DomainCookie) -> bool {
-        self.unidentified_images.contains_key(&cookie)
+        self.unidentified.unidentified_images.contains_key(&cookie)
     }
 
     /// Whether a late EXEC for `cookie` is worth resolving: the
@@ -129,21 +222,24 @@ impl CallerRegistry {
     /// verdict everywhere. The run-wide ring (thousands of images)
     /// covers the usual EXEC delay of a pass or two.
     pub(crate) fn unbound_backfill_admits(&self, cookie: DomainCookie) -> bool {
-        self.unidentified_images.contains_key(&cookie)
-            || self.unidentified_fold_ring.contains_key(&cookie)
+        self.unidentified.unidentified_images.contains_key(&cookie)
+            || self
+                .unidentified
+                .unidentified_fold_ring
+                .contains_key(&cookie)
     }
 
     /// Test-only: folded cookies remembered in the re-witness ring.
     #[cfg(test)]
     pub(crate) fn fold_ring_len_for_test(&self) -> usize {
-        self.unidentified_fold_ring.len()
+        self.unidentified.unidentified_fold_ring.len()
     }
 
     /// Backfill one joined executable into every image set holding
     /// `cookie` (the EXEC arrived after the row staged). Unknown
     /// cookies attach nowhere and refuse nothing.
     pub(crate) fn attach_unbound_exe(&mut self, cookie: DomainCookie, exe: UnboundExe) {
-        if let Some(known) = self.unidentified_images.get_mut(&cookie) {
+        if let Some(known) = self.unidentified.unidentified_images.get_mut(&cookie) {
             known.exe = exe.clone();
         }
         #[cfg(test)]
@@ -172,15 +268,16 @@ impl CallerRegistry {
             identity_candidates: Vec::new(),
         };
         #[cfg(test)]
-        self.note_registry_visits(self.unidentified_images.len());
-        for (cookie, known) in self.unidentified_images.iter_mut() {
+        self.note_registry_visits(self.unidentified.unidentified_images.len());
+        for (cookie, known) in self.unidentified.unidentified_images.iter_mut() {
             if cookie.domain() == domain && known.exe.resolution == ExeResolution::NoExecRecord {
                 known.exe = lost.clone();
             }
         }
         #[cfg(test)]
-        self.note_registry_visits(self.unidentified_folded.len());
+        self.note_registry_visits(self.unidentified.unidentified_folded.len());
         let moving: Vec<UnboundFoldKey> = self
+            .unidentified
             .unidentified_folded
             .keys()
             .filter(|key| {
@@ -193,26 +290,28 @@ impl CallerRegistry {
             .cloned()
             .collect();
         for key in moving {
-            let Some(bucket) = self.unidentified_folded.remove(&key) else {
+            let Some(bucket) = self.unidentified.unidentified_folded.remove(&key) else {
                 continue;
             };
             let target = UnboundFoldKey {
                 domain,
                 group: UnboundExeGroupKey::Unknown(ExeResolution::ExecRecordLost, 0, 0),
             };
-            if let Some(lost_bucket) = self.unidentified_folded.get_mut(&target) {
+            if let Some(lost_bucket) = self.unidentified.unidentified_folded.get_mut(&target) {
                 lost_bucket.merge(&bucket);
             } else {
                 let mut merged = UnboundExeGroup::empty(target.group.clone(), lost.clone());
                 merged.merge(&bucket);
-                self.unidentified_folded.insert(target.clone(), merged);
+                self.unidentified
+                    .unidentified_folded
+                    .insert(target.clone(), merged);
             }
             // The re-witness ring follows the flip: a refresh of a
             // flipped cookie accumulates into the lost bucket, never
             // a resurrected provisional one.
             #[cfg(test)]
-            self.note_registry_visits(self.unidentified_fold_ring.len());
-            for ring_key in self.unidentified_fold_ring.values_mut() {
+            self.note_registry_visits(self.unidentified.unidentified_fold_ring.len());
+            for ring_key in self.unidentified.unidentified_fold_ring.values_mut() {
                 if *ring_key == key {
                     *ring_key = target.clone();
                 }
@@ -242,11 +341,11 @@ impl CallerRegistry {
         reason: String,
     ) {
         let memo = (key.clone(), subject);
-        if self.witness_gap_memo.contains(&memo) {
+        if self.unidentified.witness_gap_memo.contains(&memo) {
             return;
         }
-        if self.witness_gap_memo.len() < self.limits.max_gaps {
-            self.witness_gap_memo.insert(memo);
+        if self.unidentified.witness_gap_memo.len() < self.limits.max_gaps {
+            self.unidentified.witness_gap_memo.insert(memo);
         }
         self.push_gap(RegistryGap {
             caller: None,
@@ -274,11 +373,10 @@ impl CallerRegistry {
         last_ns: u64,
     ) {
         if let Some(id) = self.modules_by_key.get(module).copied() {
-            self.dirty_observe_pairs.insert((caller, id));
+            self.coverage.pair_changed(caller, id);
         }
-        let pass = self.entry_pass;
-        let counted_loss = self.counted_loss;
-        let counted_clean_exit = self.counted_clean_exit;
+        let pass = self.publication.entry_pass();
+        let (counted_loss, counted_clean_exit) = self.coverage.count_loss();
         let Some(edge) = self.coverage_edge(caller, module) else {
             return;
         };
@@ -303,31 +401,6 @@ impl CallerRegistry {
             // Recency survives saturation: the count stops,
             // last-seen does not.
             edge.entry_last_seen_ns = Some(last_ns);
-        }
-    }
-
-    /// Merge one demoted placement into the (module, subject) counted
-    /// row: the first placement retains one module-level row, later
-    /// placements rewrite it in place with the new placement count.
-    /// The row keeps `repeats` 1 (consumers multiply count by
-    /// repeats, so a summed row must not count placements there). A
-    /// suppressed aggregate counts once per (module, subject), never
-    /// once per merged placement.
-    /// Count one demoted placement into the (module, subject)
-    /// accumulator, keeping the module resolved at the first
-    /// placement. Nothing retains mid-run; the settle disclosure
-    /// retains one immutable row per key.
-    pub(super) fn push_demoted_placed(&mut self, key: &ModuleKey, module: Option<ModuleId>) {
-        let aggregate = self
-            .demoted_placed_aggregates
-            .entry((key.clone(), DEMOTED_COUNT_PLACED))
-            .or_insert(DemotedPlacedAggregate {
-                placements: 0,
-                module: None,
-            });
-        aggregate.placements = aggregate.placements.saturating_add(1);
-        if aggregate.module.is_none() {
-            aggregate.module = module;
         }
     }
 
@@ -356,29 +429,6 @@ impl CallerRegistry {
                     self.record_unproven_seed_excluded_immediate(modules.len())
                 }
             },
-        }
-    }
-
-    /// Count one unproven-seed exclusion into the (module, subject)
-    /// accumulator, keeping the module resolved at the first
-    /// exclusion. Nothing retains mid-run; the settle disclosure
-    /// retains one immutable row per key. Crate-visible: the bind
-    /// site lives in the coordinator, not the registry.
-    pub(crate) fn push_unproven_seed_excluded(
-        &mut self,
-        key: &ModuleKey,
-        module: Option<ModuleId>,
-    ) {
-        let aggregate = self
-            .unproven_seed_excluded_aggregates
-            .entry((key.clone(), UNPROVEN_SETUP_SEED_EXCLUDED))
-            .or_insert(UnprovenSeedAggregate {
-                exclusions: 0,
-                module: None,
-            });
-        aggregate.exclusions = aggregate.exclusions.saturating_add(1);
-        if aggregate.module.is_none() {
-            aggregate.module = module;
         }
     }
 
@@ -430,16 +480,207 @@ impl CallerRegistry {
             self.push_demoted_placed(module, Some(id));
         }
         let absolute = base.saturating_add(growth);
-        let state = self
-            .demoted_place_growth
-            .entry((caller, id))
-            .or_insert(DemotedGrowth {
-                base_edge,
-                segments: Vec::new(),
-            });
+        let state = self.publication.demoted_growth((caller, id), base_edge);
         state.segments.push((base, absolute, first_ns, last_ns));
         let (first_ns, last_ns) = state.stamps();
         let install = state.base_edge.saturating_add(state.total());
         self.apply_counted_install(caller, module, install, first_ns, last_ns);
+    }
+}
+
+impl CallerRegistry {
+    /// Insert `image` into the run-wide slice-1 image set: a
+    /// retained image refreshes in place (earliest call kept, calls
+    /// accumulated, first executable kept); a folded image inside
+    /// the re-witness ring refreshes its bucket exactly (images
+    /// unchanged — never a new image); a folded image past the ring
+    /// window but still held by this row's module (which never
+    /// folds) refreshes into the counted overflow (images
+    /// unchanged, calls exact); anything else inserts new or, past
+    /// the bound, saturates and counts as dropped. `module_refresh`
+    /// is the row module's pre-insert membership: only a refresh
+    /// the module already holds may take the overflow path, so a
+    /// genuinely new cookie always inserts. Residual: a refresh on
+    /// a module the cookie never touched, past the ring window
+    /// (4096+ folds between touches), re-inserts as new — bounded
+    /// by the run-wide cap and disclosed, never silent saturation.
+    pub(super) fn insert_run_wide_unbound_image(
+        &mut self,
+        limit: usize,
+        module_refresh: bool,
+        image: UnboundImage,
+    ) {
+        if let Some(known) = self.unidentified.unidentified_images.get_mut(&image.cookie) {
+            known.first_call_ns = known.first_call_ns.min(image.first_call_ns);
+            known.calls_at_least = known.calls_at_least.saturating_add(image.calls);
+            return;
+        }
+        if self
+            .unidentified
+            .unidentified_fold_ring
+            .contains_key(&image.cookie)
+        {
+            self.refresh_folded_unbound_image(image);
+            return;
+        }
+        if module_refresh {
+            self.unidentified.unidentified_fold_overflow_calls = self
+                .unidentified
+                .unidentified_fold_overflow_calls
+                .saturating_add(image.calls);
+            return;
+        }
+        if self.unidentified.unidentified_images_saturated
+            || self.unidentified_images() >= limit as u64
+        {
+            // The run-wide bound is lifetime, not retained: retention
+            // folding drains the map after every apply while decisions
+            // stagger across applies, so the map alone may never fill.
+            // A genuinely new cookie past the total drops disclosed
+            // instead of growing the count past the bound.
+            self.unidentified.unidentified_images_saturated = true;
+            self.unidentified.unidentified_pids_dropped = self
+                .unidentified
+                .unidentified_pids_dropped
+                .saturating_add(1);
+            return;
+        }
+        Self::insert_unbound_image(
+            &mut self.unidentified.unidentified_images,
+            &mut self.unidentified.unidentified_images_saturated,
+            &mut self.unidentified.unidentified_pids_dropped,
+            limit,
+            image,
+        );
+    }
+
+    /// Refresh one folded run-wide image inside the re-witness ring:
+    /// the bucket's calls grow by the refresh and its first call
+    /// stays minimal, while images, the pid sample and the
+    /// representative executable stay untouched (the image is
+    /// already counted once, already sampled, and resolve-once).
+    /// When the ring remembers an overflowed group instead of a
+    /// bucket — or the bucket is gone for any reason — the calls
+    /// join the counted overflow instead. Images never move here.
+    pub(super) fn refresh_folded_unbound_image(&mut self, image: UnboundImage) {
+        let key = self
+            .unidentified
+            .unidentified_fold_ring
+            .get(&image.cookie)
+            .cloned();
+        if let Some(key) = key
+            && let Some(bucket) = self.unidentified.unidentified_folded.get_mut(&key)
+        {
+            bucket.calls = bucket.calls.saturating_add(image.calls);
+            bucket.first_ns = bucket.first_ns.min(image.first_call_ns);
+            return;
+        }
+        self.unidentified.unidentified_fold_overflow_calls = self
+            .unidentified
+            .unidentified_fold_overflow_calls
+            .saturating_add(image.calls);
+    }
+}
+
+impl CallerRegistry {
+    /// Run-wide distinct unidentified caller images (slice 1): the
+    /// published count — retained plus folded, exact, and a lower
+    /// bound while [`Self::unidentified_images_saturated`].
+    pub(crate) fn unidentified_images(&self) -> u64 {
+        u64::try_from(self.unidentified.unidentified_images.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.unidentified.unidentified_folded_total)
+    }
+
+    /// The run-wide image set hit its bound. Sticky.
+    pub(crate) fn unidentified_images_saturated(&self) -> bool {
+        self.unidentified.unidentified_images_saturated
+    }
+
+    /// Retained run-wide images, oldest first call first (Part C):
+    /// the bounded recent sample (at most [`UNBOUND_RETAINED_MAX`]),
+    /// never deduplicated. Complete while nothing folded and
+    /// [`Self::unidentified_pids_dropped`] is zero; past the
+    /// retention bound the oldest images live in the exact
+    /// aggregates ([`Self::unidentified_exe_summary`]).
+    /// Test-facing (retention twins pin it); production renders the
+    /// merged summary.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn unidentified_pids(&self) -> Vec<UnboundPid> {
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified.unidentified_images.len());
+        let mut pids: Vec<UnboundPid> = self
+            .unidentified
+            .unidentified_images
+            .values()
+            .cloned()
+            .collect();
+        pids.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
+        pids
+    }
+
+    /// Bounded merged run-wide exe summary for the presentation:
+    /// folded buckets plus retained images grouped alike, domains
+    /// merged — every collected image in exactly one group, ranked
+    /// busiest first, with the counted overflow past the group
+    /// bound. At most [`UNBOUND_FOLD_GROUPS_MAX`] groups: further
+    /// merged groups join the overflow with their images and calls,
+    /// so groups plus overflow always reconcile to
+    /// [`Self::unidentified_images`].
+    pub(crate) fn unidentified_exe_summary(&self) -> UnboundExeSummary {
+        let mut merged: HashMap<UnboundExeGroupKey, UnboundExeGroup> = HashMap::new();
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified.unidentified_folded.len());
+        for (key, bucket) in &self.unidentified.unidentified_folded {
+            merged
+                .entry(key.group.clone())
+                .or_insert_with(|| UnboundExeGroup::empty(key.group.clone(), bucket.exe.clone()))
+                .merge(bucket);
+        }
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified.unidentified_images.len());
+        for pid in self.unidentified.unidentified_images.values() {
+            let key = UnboundExeGroupKey::of(&pid.exe);
+            merged
+                .entry(key.clone())
+                .or_insert_with(|| UnboundExeGroup::empty(key, pid.exe.clone()))
+                .absorb(pid);
+        }
+        let mut groups: Vec<UnboundExeGroup> = merged.into_values().collect();
+        groups.sort_by(|a, b| b.calls.cmp(&a.calls).then(a.first_ns.cmp(&b.first_ns)));
+        // The global oldest sample comes first: every group's sample
+        // holds its oldest images, so the union of samples holds the
+        // global oldest — but only before the drain below drops quiet
+        // groups (with their older pids) past the group bound.
+        let mut oldest: Vec<UnboundPid> = groups
+            .iter()
+            .flat_map(|group| group.sample.iter().cloned())
+            .collect();
+        oldest.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
+        oldest.truncate(UNBOUND_FOLD_SAMPLE);
+        let mut overflow_images = self.unidentified.unidentified_fold_overflow_images;
+        let mut overflow_calls = self.unidentified.unidentified_fold_overflow_calls;
+        if groups.len() > UNBOUND_FOLD_GROUPS_MAX {
+            for group in groups.drain(UNBOUND_FOLD_GROUPS_MAX..) {
+                overflow_images = overflow_images.saturating_add(group.images);
+                overflow_calls = overflow_calls.saturating_add(group.calls);
+            }
+        }
+        debug_assert!(
+            groups.len() <= UNBOUND_FOLD_GROUPS_MAX,
+            "the merged summary keeps the group bound"
+        );
+        UnboundExeSummary {
+            groups,
+            overflow_images,
+            overflow_calls,
+            oldest,
+        }
+    }
+
+    /// Distinct images (with their host pids) the run-wide bound
+    /// turned away, saturating. Sticky.
+    pub(crate) fn unidentified_pids_dropped(&self) -> u64 {
+        self.unidentified.unidentified_pids_dropped
     }
 }

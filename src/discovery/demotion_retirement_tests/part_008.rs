@@ -1,6 +1,6 @@
 
 fn round3_debug(scene: &Scene) {
-    for recovery in scene.native.scene.coordinator.recoveries.values().take(4) {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values().take(4) {
         println!(
             "state epoch={:?} scan={:?} fence={:?} wm={} H={} D={} blocked={} defer={} refused={} epoch_pending={} recovered={} sighting={}",
             recovery.epoch.map(|epoch| epoch.0),
@@ -43,11 +43,11 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
-    let eight = scene.native.scene.coordinator.pair_counts[&key];
+    let eight = scene.native.scene.coordinator.pairs.pair_counts[&key];
     scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 10)]);
     for _ in 0..20 {
         QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
@@ -59,7 +59,7 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .iter()
         .filter(|(_, pending)| {
             pending.key == key && matches!(pending.origin, PendingCountOrigin::Recovered(_))
@@ -72,7 +72,7 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
         "only the immutable actual10 recovery request is staged"
     );
     assert_eq!(pending[0].1, 10);
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert_eq!(
         recovery.watermark, 10,
         "watermark includes the immutable publication reservation"
@@ -93,12 +93,12 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
         scene.native.read(Vec::new());
         receipts.assert_bounded();
     }
-    assert!(scene.native.scene.coordinator.recoveries[&key].epoch == epoch);
+    assert!(scene.native.scene.coordinator.recovery.recoveries[&key].epoch == epoch);
     let original = scene
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .get(&pending[0].0)
         .unwrap();
     assert_eq!(
@@ -106,7 +106,7 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
         (10, pending[0].2)
     );
     assert_eq!(
-        scene.native.scene.coordinator.recoveries[&key]
+        scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .unwrap()
             .count,
@@ -114,9 +114,9 @@ fn demotion_retirement_round3_staged_growth_keeps_original_fence_until_publicati
     );
     scene.native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(scene.counts(), (5, 2));
-    assert!(scene.native.scene.coordinator.recoveries[&key].recovered);
+    assert!(scene.native.scene.coordinator.recovery.recoveries[&key].recovered);
     assert_eq!(
-        scene.native.scene.coordinator.recoveries[&key]
+        scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .unwrap()
             .count,

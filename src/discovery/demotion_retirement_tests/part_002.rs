@@ -235,7 +235,7 @@ fn demotion_retirement_another_endpoint_of_same_object_keeps_ownership_shared() 
         "all retained endpoints of the physical object participate"
     );
     assert!(matches!(
-        scene.native.scene.coordinator.count_ownership.candidates(
+        scene.native.scene.coordinator.pairs.count_ownership.candidates(
             scene.caller,
             scene.native.scene.delta.endpoints[0].object.index()
         ),
@@ -259,7 +259,7 @@ fn demotion_retirement_pending_handles_and_epochs_are_checked() {
     scene.observe(false, true, 300);
     scene.count(8);
     scene.horizons();
-    scene.native.scene.coordinator.next_pending_id = u64::MAX;
+    scene.native.scene.coordinator.placement.next_pending_id = u64::MAX;
     scene.count(10);
     scene.horizons();
     scene.count(12);
@@ -274,7 +274,7 @@ fn demotion_retirement_pending_handles_and_epochs_are_checked() {
         .native
         .scene
         .coordinator
-        .count_ownership
+        .pairs.count_ownership
         .exhaust_epochs();
     scene.observe(false, true, 300);
     scene.count(8);
@@ -363,7 +363,7 @@ fn demotion_retirement_pending_observations_and_historical_range_union_are_immut
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .values()
         .map(|pending| pending.observation.count)
         .collect();
@@ -451,7 +451,7 @@ fn demotion_retirement_pending_proof_reuses_first_fence_and_supporting_scan() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .values()
         .next()
         .unwrap();
@@ -708,7 +708,7 @@ fn demotion_retirement_long_stable_index_and_repeated_observations_keep_first_fe
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .retained_cells();
         let max = scene.native.scene.coordinator.registry.limits().max_edges;
         assert!(observations <= max && index <= max && pairs <= max);
@@ -727,7 +727,7 @@ fn demotion_retirement_long_stable_index_and_repeated_observations_keep_first_fe
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .values()
         .next()
         .unwrap();

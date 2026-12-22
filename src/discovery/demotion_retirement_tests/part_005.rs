@@ -14,7 +14,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .retained_cells()
             .2,
         1,
@@ -37,9 +37,9 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
     let key = PairKey::of(&row);
     scene.native.read(vec![row]);
     scene.native.counts_read(Vec::new(), vec![(99, 1, 0, 5)]);
-    let original = scene.native.scene.coordinator.pair_counts[&key];
+    let original = scene.native.scene.coordinator.pairs.pair_counts[&key];
     assert_eq!(original.count, 5);
-    assert!(!scene.native.scene.coordinator.recoveries.contains_key(&key));
+    assert!(!scene.native.scene.coordinator.recovery.recoveries.contains_key(&key));
     let mut original_decisions = Vec::new();
     if delayed_staging {
         assert!(
@@ -47,7 +47,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
                 .native
                 .scene
                 .coordinator
-                .pair_targets
+                .pairs.pair_targets
                 .contains_key(&key),
             "the second domain's real binder must still await its horizons"
         );
@@ -58,7 +58,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .values()
             .find(|pending| pending.key == key)
             .expect("actual original generic5 handle");
@@ -85,7 +85,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             ),
             "hold a real successful historical5 decision, never manufacture one"
         );
-        assert!(!scene.native.scene.coordinator.recoveries.contains_key(&key));
+        assert!(!scene.native.scene.coordinator.recovery.recoveries.contains_key(&key));
     }
 
     // Only first-domain services run while the second-domain original5 waits.
@@ -108,7 +108,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
         .native
         .scene
         .coordinator
-        .count_ownership
+        .pairs.count_ownership
         .candidates(scene.caller, key.object)
     else {
         unreachable!()
@@ -118,7 +118,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .newest_accepted_post(scene.caller)
             > original.last_ns,
         "first staging/publication happens after a newer accepted return-to-A scan"
@@ -129,7 +129,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             "the original equivalent receipt remains separate from the newest accepted POST"
         );
     }
-    assert!(!scene.native.scene.coordinator.recoveries.contains_key(&key));
+    assert!(!scene.native.scene.coordinator.recovery.recoveries.contains_key(&key));
 
     scene.native.domain = second_domain;
     if delayed_staging {
@@ -139,7 +139,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .values()
             .find(|pending| pending.key == key)
             .expect("late first stage preserves actual old5");
@@ -159,7 +159,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
         scene.native.scene.coordinator.finalize_pending_counts();
     }
     scene.native.scene.coordinator.commit_batch(false).unwrap();
-    assert!(scene.native.scene.coordinator.recoveries.contains_key(&key));
+    assert!(scene.native.scene.coordinator.recovery.recoveries.contains_key(&key));
     assert_eq!(
         scene.counts(),
         (5, 0),
@@ -168,7 +168,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
 
     QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
     scene.native.counts_read(Vec::new(), vec![(99, 1, 0, 10)]);
-    let actual_ten = scene.native.scene.coordinator.pair_counts[&key];
+    let actual_ten = scene.native.scene.coordinator.pairs.pair_counts[&key];
     for _ in 0..16 {
         scene.horizons();
         receipts.assert_bounded();
@@ -178,7 +178,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
         (5, 0),
         "an old first read cannot acquire ordinary authority from current summary state at staging/publication"
     );
-    let fence = scene.native.scene.coordinator.recoveries[&key]
+    let fence = scene.native.scene.coordinator.recovery.recoveries[&key]
         .fence
         .expect("the second exact pair needs its own new actual10 boundary");
     assert_eq!(

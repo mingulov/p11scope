@@ -4,13 +4,144 @@
 
 use super::*;
 
+owned_state! {
+    /// The run's retained gap rows and their aggregates.
+    pub(crate) struct GapLog {
+        gaps: Vec<RegistryGap>,
+        /// Parallel to `gaps`: how many times each retained gap was recorded
+        /// this run (>= 1).
+        gap_repeats: Vec<u64>,
+        /// Parallel to `gaps`: each retained row's verdict class.
+        gap_classes: Vec<GapClass>,
+        /// Distinct typed notes past the gap bound: counted apart from
+        /// `gaps_suppressed`, because a suppressed note records no loss.
+        notes_suppressed: u64,
+        /// Retained gap -> its index in `gaps`: the run-wide dedupe key.
+        gap_index: HashMap<RegistryGap, usize>,
+        /// Distinct gaps already counted as suppressed (bounded by
+        /// `MAX_SUPPRESSED_GAP_MEMORY`), so a suppressed gap that recurs every
+        /// pass is counted once. Each fingerprint remembers whether it was
+        /// suppressed as a loss: the memory is keyed by identity alone, so a
+        /// repeat with the other class would count in neither counter, and
+        /// debug builds assert no identity is ever suppressed as both a
+        /// note and a loss (no such identity exists today).
+        suppressed_seen: HashMap<u64, bool>,
+        /// Randomly keyed, so a target cannot steer fingerprint collisions.
+        suppressed_hasher: std::hash::RandomState,
+        gaps_suppressed: u64,
+        /// Settled-aggregate accumulators (shed disclosures by
+        /// (subject, note-kind), unrouted sheds by (subject, bindings),
+        /// the lane-wide exhaustion condition, demoted placements by
+        /// (module, subject), the degraded INFO lane): filings, drains,
+        /// placements and receipts sum here across the run and the
+        /// settle disclosure retains one immutable row per entry.
+        /// Nothing retains mid-run, so a published aggregate row is never
+        /// rewritten. Bounded by distinct keys (three shed subjects, two
+        /// unrouted subjects, one exhaustion condition, few modules, one
+        /// lane condition).
+        unrouted_aggregates: BTreeMap<(String, usize), UnroutedAggregate>,
+        /// Shed-disclosure aggregates by (subject, note-kind): repeated
+        /// per-stage filings sum here across the run and the settle
+        /// disclosure retains one immutable row per key instead of one
+        /// row per stage against `--max-gaps`. Nothing retains mid-run,
+        /// so a published aggregate row is never rewritten. Key order
+        /// (BTreeMap) keeps the disclosure order deterministic.
+        shed_aggregates: BTreeMap<(String, Option<NoteKind>), ShedAggregate>,
+        /// Terminal INFO aggregates retained: counted separately from
+        /// ordinary gaps, so either stage order preserves both budgets —
+        /// early aggregates never consume the shared stop-time reserve a
+        /// late ordinary diagnostic needs, and ordinary rows never consume
+        /// the dedicated aggregate headroom.
+        terminal_aggregate_retained: usize,
+        /// The one lane-wide exhaustion aggregate, if any staging filed
+        /// it yet.
+        exhaustion_aggregate: Option<ExhaustionAggregate>,
+        /// Aggregated demoted-placement markers by (module, subject):
+        /// repeated placements sum here instead of one row per caller.
+        /// Bounded by distinct (module, subject) pairs (few modules,
+        /// one subject).
+        demoted_placed_aggregates: BTreeMap<(ModuleKey, &'static str), DemotedPlacedAggregate>,
+        /// Aggregated unproven-seed exclusions by (module, subject):
+        /// repeated weak-evidence single-call exclusions sum here instead
+        /// of one row per caller. Bounded by distinct (module, subject)
+        /// pairs (few modules, one subject).
+        unproven_seed_excluded_aggregates: BTreeMap<(ModuleKey, &'static str), UnprovenSeedAggregate>,
+        /// The degraded INFO lane's settled state, if any receipt
+        /// filed it yet.
+        info_lane_pending: Option<InfoLanePending>,
+        /// Terminal/stop-time phase: set once the lane stops. Gaps staged
+        /// from now on carry the terminal flag and may use the headroom
+        /// above the bound; gaps staged before it keep the plain bound
+        /// even when their publication lands after the flip.
+        terminal_phase: bool,
+        /// Why an edge no producer covered reads unknown: `ScanOnly` until a
+        /// native usage producer runs (Task 6 C5 sets `NotAttached`).
+        uncovered_reason: UnknownReason,
+    }
+}
+
+impl GapLog {
+    pub(crate) fn new() -> Self {
+        Self {
+            gaps: Vec::new(),
+            gap_repeats: Vec::new(),
+            gap_classes: Vec::new(),
+            notes_suppressed: 0,
+            gap_index: HashMap::new(),
+            suppressed_seen: HashMap::new(),
+            suppressed_hasher: std::hash::RandomState::new(),
+            gaps_suppressed: 0,
+            unrouted_aggregates: BTreeMap::new(),
+            shed_aggregates: BTreeMap::new(),
+            terminal_aggregate_retained: 0,
+            exhaustion_aggregate: None,
+            demoted_placed_aggregates: BTreeMap::new(),
+            unproven_seed_excluded_aggregates: BTreeMap::new(),
+            info_lane_pending: None,
+            terminal_phase: false,
+            uncovered_reason: UnknownReason::ScanOnly,
+        }
+    }
+
+    pub(crate) fn rows(&self) -> &[RegistryGap] {
+        &self.gaps
+    }
+
+    pub(crate) fn holds(&self, gap: &RegistryGap) -> bool {
+        self.gap_index.contains_key(gap)
+    }
+
+    /// Give a retained row its settled class.
+    pub(crate) fn classify(&mut self, gap: &RegistryGap, class: GapClass) {
+        if let Some(&index) = self.gap_index.get(gap) {
+            self.gap_classes[index] = class;
+        }
+    }
+
+    /// Why an edge without a watch or a feed is unknown.
+    pub(crate) fn uncovered_reason(&self) -> UnknownReason {
+        self.uncovered_reason.clone()
+    }
+
+    /// Add one new row. A retained row's identity never changes after.
+    fn retain_row(&mut self, gap: RegistryGap, class: GapClass, terminal_aggregate: bool) {
+        self.gap_index.insert(gap.clone(), self.gaps.len());
+        self.gaps.push(gap);
+        self.gap_repeats.push(1);
+        self.gap_classes.push(class);
+        if terminal_aggregate {
+            self.terminal_aggregate_retained = self.terminal_aggregate_retained.saturating_add(1);
+        }
+    }
+}
+
 impl CallerRegistry {
     /// Stage one module-absence observation: a pass over the live caller
     /// did not show the module. Only a complete scan ends the edge; an
     /// incomplete one marks it uncertain.
     pub(crate) fn note_absent(&mut self, absent: ProvenAbsent, at_ns: u64) {
-        self.staged
-            .push(Mutation::NoteModuleAbsent { absent, at_ns });
+        self.intake
+            .stage(Mutation::NoteModuleAbsent { absent, at_ns });
     }
 
     /// Scripted [`Self::note_absent`].
@@ -29,12 +160,12 @@ impl CallerRegistry {
     /// this pass (cap, loss), so its mapped edges become uncertain —
     /// neither confirmed nor refuted.
     pub(crate) fn note_member_unscanned(&mut self, caller: CallerId) {
-        self.staged.push(Mutation::NoteMemberUnscanned { caller });
+        self.intake.stage(Mutation::NoteMemberUnscanned { caller });
     }
 
     pub(crate) fn record_gap(&mut self, gap: RegistryGap) {
-        let terminal = self.terminal_phase;
-        self.staged.push(Mutation::RecordGap {
+        let terminal = self.gap_log.terminal_phase;
+        self.intake.stage(Mutation::RecordGap {
             gap,
             terminal,
             aggregate: false,
@@ -47,8 +178,8 @@ impl CallerRegistry {
     /// a pass discloses its exact count as the row's repeats without
     /// staging once per occurrence.
     pub(crate) fn record_gap_repeated(&mut self, gap: RegistryGap, repeats: u64) {
-        let terminal = self.terminal_phase;
-        self.staged.push(Mutation::RecordGap {
+        let terminal = self.gap_log.terminal_phase;
+        self.intake.stage(Mutation::RecordGap {
             gap,
             terminal,
             aggregate: false,
@@ -60,8 +191,8 @@ impl CallerRegistry {
     /// run-wide dedupe, but renders as a note and never counts toward
     /// PARTIAL.
     pub(crate) fn record_note(&mut self, gap: RegistryGap, kind: NoteKind) {
-        let terminal = self.terminal_phase;
-        self.staged.push(Mutation::RecordNote {
+        let terminal = self.gap_log.terminal_phase;
+        self.intake.stage(Mutation::RecordNote {
             gap,
             kind,
             terminal,
@@ -71,7 +202,7 @@ impl CallerRegistry {
     /// Stage one reclassification of a retained row (exact identity),
     /// applied in staging order after the rows staged before it.
     pub(crate) fn classify_gap(&mut self, gap: RegistryGap, class: GapClass) {
-        self.staged.push(Mutation::ClassifyGap { gap, class });
+        self.intake.stage(Mutation::ClassifyGap { gap, class });
     }
 
     /// Stage one terminal INFO aggregate (spec §17.4): the cut, a run
@@ -83,7 +214,7 @@ impl CallerRegistry {
     /// `on_lane_stopped`), so other stop-time gaps can never suppress
     /// them; at most six stage per run.
     pub(crate) fn record_terminal_aggregate(&mut self, gap: RegistryGap) {
-        self.staged.push(Mutation::RecordGap {
+        self.intake.stage(Mutation::RecordGap {
             gap,
             terminal: true,
             aggregate: true,
@@ -109,7 +240,7 @@ impl CallerRegistry {
         labels: Vec<(String, u64)>,
         bindings: usize,
     ) {
-        self.staged.push(Mutation::RecordAggregatedUnrouted {
+        self.intake.stage(Mutation::RecordAggregatedUnrouted {
             subject,
             total,
             labels,
@@ -132,7 +263,7 @@ impl CallerRegistry {
         max_attempted: u64,
         limit: u64,
     ) {
-        self.staged.push(Mutation::RecordAggregatedExhaustion {
+        self.intake.stage(Mutation::RecordAggregatedExhaustion {
             deferrals,
             max_attempted,
             limit,
@@ -147,13 +278,13 @@ impl CallerRegistry {
     /// fields (no rows touched), so receipts note directly instead
     /// of staging.
     pub(crate) fn note_info_lane_receipt(&mut self, cause: Option<String>, downgraded: u64) {
-        if self.info_lane_pending.is_none() && (cause.is_some() || downgraded > 0) {
-            self.info_lane_pending = Some(InfoLanePending {
+        if self.gap_log.info_lane_pending.is_none() && (cause.is_some() || downgraded > 0) {
+            self.gap_log.info_lane_pending = Some(InfoLanePending {
                 cause: None,
                 downgraded: 0,
             });
         }
-        if let Some(pending) = self.info_lane_pending.as_mut() {
+        if let Some(pending) = self.gap_log.info_lane_pending.as_mut() {
             if pending.cause.is_none() {
                 pending.cause = cause;
             }
@@ -171,16 +302,17 @@ impl CallerRegistry {
     /// Shed note keys never count here: notes are not loss.
     pub(crate) fn pending_aggregate_loss(&self) -> u64 {
         #[cfg(test)]
-        self.note_registry_visits(self.shed_aggregates.len());
-        self.shed_aggregates
+        self.note_registry_visits(self.gap_log.shed_aggregates.len());
+        self.gap_log
+            .shed_aggregates
             .keys()
             .filter(|(_, note)| note.is_none())
             .count() as u64
-            + self.unrouted_aggregates.len() as u64
-            + u64::from(self.exhaustion_aggregate.is_some())
-            + self.demoted_placed_aggregates.len() as u64
-            + self.unproven_seed_excluded_aggregates.len() as u64
-            + u64::from(self.info_lane_pending.is_some())
+            + self.gap_log.unrouted_aggregates.len() as u64
+            + u64::from(self.gap_log.exhaustion_aggregate.is_some())
+            + self.gap_log.demoted_placed_aggregates.len() as u64
+            + self.gap_log.unproven_seed_excluded_aggregates.len() as u64
+            + u64::from(self.gap_log.info_lane_pending.is_some())
     }
 
     /// Whether shed note filings await settle disclosure: notes are
@@ -190,8 +322,11 @@ impl CallerRegistry {
     /// row would never retain.
     pub(super) fn shed_notes_pending(&self) -> bool {
         #[cfg(test)]
-        self.note_registry_visits(self.shed_aggregates.len());
-        self.shed_aggregates.keys().any(|(_, note)| note.is_some())
+        self.note_registry_visits(self.gap_log.shed_aggregates.len());
+        self.gap_log
+            .shed_aggregates
+            .keys()
+            .any(|(_, note)| note.is_some())
     }
 
     /// Stage the settle disclosure: the ONE emitter for every
@@ -208,7 +343,7 @@ impl CallerRegistry {
         if self.pending_aggregate_loss() == 0 && !self.shed_notes_pending() {
             return false;
         }
-        self.staged.push(Mutation::DiscloseSettledAggregates);
+        self.intake.stage(Mutation::DiscloseSettledAggregates);
         true
     }
 
@@ -218,7 +353,7 @@ impl CallerRegistry {
     /// disturbing the accumulators.
     #[cfg(test)]
     pub(crate) fn unrouted_pending_entries_for_test(&self) -> usize {
-        self.unrouted_aggregates.len()
+        self.gap_log.unrouted_aggregates.len()
     }
 
     /// Test-only fail-closed gate: every retained-row reader of
@@ -265,7 +400,7 @@ impl CallerRegistry {
         total: u64,
         note: Option<NoteKind>,
     ) {
-        self.staged.push(Mutation::RecordAggregatedShed {
+        self.intake.stage(Mutation::RecordAggregatedShed {
             subject,
             total,
             note,
@@ -278,7 +413,7 @@ impl CallerRegistry {
     /// stopping, before staging any terminal disclosure (stop request
     /// first; the lane stop re-enters for bare stops).
     pub(crate) fn enter_terminal_phase(&mut self) {
-        self.terminal_phase = true;
+        self.gap_log.terminal_phase = true;
     }
 
     /// Staged (subject, reason) gap pairs awaiting the next commit, in
@@ -286,7 +421,8 @@ impl CallerRegistry {
     /// unfinished publication stands in front of it).
     #[cfg(test)]
     pub(crate) fn staged_scope_gaps_for_test(&self) -> Vec<(String, String)> {
-        self.staged
+        self.intake
+            .staged()
             .iter()
             .filter_map(|staged| match staged {
                 Mutation::RecordGap { gap, .. } => Some((gap.subject.clone(), gap.reason.clone())),
@@ -299,7 +435,8 @@ impl CallerRegistry {
     /// caller attribution: for twins that pin whom a disclosure names.
     #[cfg(test)]
     pub(crate) fn staged_gaps_for_test(&self) -> Vec<RegistryGap> {
-        self.staged
+        self.intake
+            .staged()
             .iter()
             .filter_map(|staged| match staged {
                 Mutation::RecordGap { gap, .. } => Some(gap.clone()),
@@ -313,7 +450,8 @@ impl CallerRegistry {
     /// what a disclosure stages before it applies.
     #[cfg(test)]
     pub(crate) fn staged_aggregated_shed_for_test(&self) -> Vec<(String, u64, Option<NoteKind>)> {
-        self.staged
+        self.intake
+            .staged()
             .iter()
             .filter_map(|staged| match staged {
                 Mutation::RecordAggregatedShed {
@@ -330,7 +468,7 @@ impl CallerRegistry {
     /// pin what a commit would apply at a phase boundary.
     #[cfg(test)]
     pub(crate) fn staged_len_for_test(&self) -> usize {
-        self.staged.len()
+        self.intake.staged().len()
     }
 
     /// Staged mutations that can reach `invalidate_instance` on the
@@ -340,7 +478,8 @@ impl CallerRegistry {
     /// counted arms invalidate only on refusal sub-paths.
     #[cfg(test)]
     pub(crate) fn staged_instance_invalidations_for_test(&self) -> usize {
-        self.staged
+        self.intake
+            .staged()
             .iter()
             .filter(|staged| {
                 // Exhaustive: every `Mutation` arm names its verdict, so
@@ -393,7 +532,8 @@ impl CallerRegistry {
     /// refresh stages past a revived base.
     #[cfg(test)]
     pub(crate) fn staged_pending_counts_for_test(&self) -> Vec<(u64, u64, u64)> {
-        self.staged
+        self.intake
+            .staged()
             .iter()
             .filter_map(|staged| match staged {
                 Mutation::NotePendingCount {
@@ -424,8 +564,8 @@ impl CallerRegistry {
         reason: String,
         budget: Option<BudgetRefusal>,
     ) {
-        let terminal = self.terminal_phase;
-        self.staged.push(Mutation::RecordKeyedGap {
+        let terminal = self.gap_log.terminal_phase;
+        self.intake.stage(Mutation::RecordKeyedGap {
             key,
             caller,
             pid,
@@ -447,6 +587,7 @@ impl CallerRegistry {
         bindings: usize,
     ) {
         let aggregate = self
+            .gap_log
             .unrouted_aggregates
             .entry((subject, bindings))
             .or_insert_with(|| UnroutedAggregate {
@@ -471,6 +612,7 @@ impl CallerRegistry {
         limit: u64,
     ) {
         let aggregate = self
+            .gap_log
             .exhaustion_aggregate
             .get_or_insert(ExhaustionAggregate {
                 deferrals: 0,
@@ -492,8 +634,8 @@ impl CallerRegistry {
     /// disclosure a silent no-op.
     pub(super) fn disclose_settled_aggregates(&mut self) {
         #[cfg(test)]
-        self.note_registry_visits(self.shed_aggregates.len());
-        for ((subject, note), aggregate) in std::mem::take(&mut self.shed_aggregates) {
+        self.note_registry_visits(self.gap_log.shed_aggregates.len());
+        for ((subject, note), aggregate) in std::mem::take(&mut self.gap_log.shed_aggregates) {
             let gap = RegistryGap {
                 caller: None,
                 module: None,
@@ -510,8 +652,10 @@ impl CallerRegistry {
             self.push_gap_classified(gap, true, false, class);
         }
         #[cfg(test)]
-        self.note_registry_visits(self.unrouted_aggregates.len());
-        for ((subject, bindings), aggregate) in std::mem::take(&mut self.unrouted_aggregates) {
+        self.note_registry_visits(self.gap_log.unrouted_aggregates.len());
+        for ((subject, bindings), aggregate) in
+            std::mem::take(&mut self.gap_log.unrouted_aggregates)
+        {
             let gap = RegistryGap {
                 caller: None,
                 module: None,
@@ -528,7 +672,7 @@ impl CallerRegistry {
             };
             self.push_gap_as(gap, true, false);
         }
-        if let Some(aggregate) = self.exhaustion_aggregate.take() {
+        if let Some(aggregate) = self.gap_log.exhaustion_aggregate.take() {
             let gap = RegistryGap {
                 caller: None,
                 module: None,
@@ -545,8 +689,10 @@ impl CallerRegistry {
             self.push_gap_as(gap, true, false);
         }
         #[cfg(test)]
-        self.note_registry_visits(self.demoted_placed_aggregates.len());
-        for ((key, subject), aggregate) in std::mem::take(&mut self.demoted_placed_aggregates) {
+        self.note_registry_visits(self.gap_log.demoted_placed_aggregates.len());
+        for ((key, subject), aggregate) in
+            std::mem::take(&mut self.gap_log.demoted_placed_aggregates)
+        {
             let gap = RegistryGap {
                 caller: None,
                 module: aggregate.module,
@@ -563,9 +709,9 @@ impl CallerRegistry {
             self.push_gap_as(gap, true, false);
         }
         #[cfg(test)]
-        self.note_registry_visits(self.unproven_seed_excluded_aggregates.len());
+        self.note_registry_visits(self.gap_log.unproven_seed_excluded_aggregates.len());
         for ((key, subject), aggregate) in
-            std::mem::take(&mut self.unproven_seed_excluded_aggregates)
+            std::mem::take(&mut self.gap_log.unproven_seed_excluded_aggregates)
         {
             // A module-less aggregate (single candidate, never
             // acquired an ID) renders the candidate wording, never
@@ -587,7 +733,7 @@ impl CallerRegistry {
             };
             self.push_gap_as(gap, true, false);
         }
-        if let Some(pending) = self.info_lane_pending.take() {
+        if let Some(pending) = self.gap_log.info_lane_pending.take() {
             // Counts alone open the entry, so a cause may never have
             // arrived: mark that narrow case explicitly rather than
             // dropping the counts or inventing a cause.
@@ -623,9 +769,213 @@ impl CallerRegistry {
         note: Option<NoteKind>,
     ) {
         let aggregate = self
+            .gap_log
             .shed_aggregates
             .entry((subject, note))
             .or_insert_with(|| ShedAggregate { total: 0 });
         aggregate.total = aggregate.total.saturating_add(total);
+    }
+}
+
+impl CallerRegistry {
+    /// Publish one gap generated while applying: it carries the live
+    /// phase (staged gaps carry their flag captured at stage time).
+    pub(super) fn push_gap(&mut self, gap: RegistryGap) {
+        let terminal = self.gap_log.terminal_phase;
+        self.push_gap_as(gap, terminal, false);
+    }
+
+    /// Publish one gap once per run. Identity is every published field
+    /// (caller, module, pid, subject, reason, budget); gaps carry no
+    /// time or pass-specific field, so none is excluded. A repeat of a
+    /// retained gap bumps its `repeats` and consumes no `--max-gaps`
+    /// budget; only a distinct gap past the bound is suppressed, and each
+    /// distinct suppressed gap counts once. Suppressed gaps are
+    /// remembered up to `MAX_SUPPRESSED_GAP_MEMORY` as 64-bit keyed-hash
+    /// fingerprints of the identity fields (a collision, odds about
+    /// 2^-40 at the bound, would under-count one gap); past that, a
+    /// recurrence of an unremembered suppressed gap counts again (the
+    /// counter then over-counts, never under-counts). In-run gaps keep
+    /// the full `max_gaps` bound; terminal gaps (staged after
+    /// `enter_terminal_phase`) may use [`TERMINAL_GAP_RESERVE`] headroom
+    /// rows above it, so a per-drain flood can never crowd out the
+    /// stop-time disclosures. Terminal INFO aggregates use a separate
+    /// [`TERMINAL_AGGREGATE_HEADROOM`] count above the shared reserve,
+    /// so either stage order preserves both budgets.
+    pub(super) fn push_gap_as(&mut self, gap: RegistryGap, terminal: bool, aggregate: bool) {
+        self.push_gap_classified(gap, terminal, aggregate, GapClass::Loss);
+    }
+
+    /// [`Self::push_gap_as`] for `repeats` occurrences staged at once:
+    /// a retained row's repeat count grows by exactly `repeats`; a
+    /// suppressed identity counts once, like any suppressed row.
+    pub(super) fn push_gap_repeated(
+        &mut self,
+        gap: RegistryGap,
+        terminal: bool,
+        aggregate: bool,
+        repeats: u64,
+    ) {
+        if repeats <= 1 {
+            self.push_gap_as(gap, terminal, aggregate);
+            return;
+        }
+        self.push_gap_as(gap.clone(), terminal, aggregate);
+        if let Some(&index) = self.gap_log.gap_index.get(&gap) {
+            self.gap_log.gap_repeats[index] =
+                self.gap_log.gap_repeats[index].saturating_add(repeats - 1);
+        }
+    }
+
+    /// [`Self::push_gap_as`] with the row's verdict class. A repeat
+    /// re-raises the class: a loss recording of a row that resolved to a
+    /// note (or a note recording of a cleared row) returns it to the
+    /// incoming class, so a recurring condition is never hidden by an
+    /// earlier resolution. A note never lowers a loss row. A distinct
+    /// note past the bound counts in `notes_suppressed`, never in
+    /// `gaps_suppressed`.
+    pub(super) fn push_gap_classified(
+        &mut self,
+        gap: RegistryGap,
+        terminal: bool,
+        aggregate: bool,
+        class: GapClass,
+    ) {
+        if let Some(&index) = self.gap_log.gap_index.get(&gap) {
+            self.gap_log.gap_repeats[index] = self.gap_log.gap_repeats[index].saturating_add(1);
+            let held = self.gap_log.gap_classes[index];
+            self.gap_log.gap_classes[index] = match (held, class) {
+                (_, GapClass::Loss) => GapClass::Loss,
+                (GapClass::Cleared, note) => note,
+                (held, _) => held,
+            };
+            return;
+        }
+        // Separate budgets: aggregates use only the dedicated
+        // headroom count, ordinary rows use only the ordinary count
+        // (total rows minus aggregates). Either stage order preserves
+        // both: early aggregates never shrink the shared reserve, and
+        // a filled shared reserve never shrinks the aggregate slots.
+        let ordinary_retained = self
+            .gap_log
+            .gaps
+            .len()
+            .saturating_sub(self.gap_log.terminal_aggregate_retained);
+        let retain = if aggregate && terminal {
+            self.gap_log.terminal_aggregate_retained < TERMINAL_AGGREGATE_HEADROOM
+        } else if terminal {
+            ordinary_retained < self.limits.max_gaps.saturating_add(TERMINAL_GAP_RESERVE)
+        } else {
+            ordinary_retained < self.limits.max_gaps
+        };
+        if !retain {
+            let fingerprint = self.gap_log.suppressed_hasher.hash_one(&gap);
+            let is_loss = class == GapClass::Loss;
+            if let Some(&was_loss) = self.gap_log.suppressed_seen.get(&fingerprint) {
+                debug_assert_eq!(
+                    was_loss, is_loss,
+                    "a gap identity suppressed as both a note and a loss counts in neither \
+                     counter: {gap:?}"
+                );
+                return;
+            }
+            if is_loss {
+                self.gap_log.gaps_suppressed = self.gap_log.gaps_suppressed.saturating_add(1);
+            } else {
+                self.gap_log.notes_suppressed = self.gap_log.notes_suppressed.saturating_add(1);
+            }
+            if self.gap_log.suppressed_seen.len() < MAX_SUPPRESSED_GAP_MEMORY {
+                self.gap_log.suppressed_seen.insert(fingerprint, is_loss);
+            }
+            return;
+        }
+        self.gap_log.retain_row(gap, class, aggregate && terminal);
+    }
+}
+
+impl CallerRegistry {
+    pub(crate) fn gaps(&self) -> &[RegistryGap] {
+        &self.gap_log.gaps
+    }
+
+    /// Per-gap record counts, parallel to [`Self::gaps`]; each is >= 1.
+    pub(crate) fn gap_repeats(&self) -> &[u64] {
+        &self.gap_log.gap_repeats
+    }
+
+    pub(crate) fn gaps_suppressed(&self) -> u64 {
+        self.gap_log.gaps_suppressed
+    }
+
+    /// Per-row verdict classes, parallel to [`Self::gaps`].
+    pub(crate) fn gap_classes(&self) -> &[GapClass] {
+        &self.gap_log.gap_classes
+    }
+
+    /// Distinct typed notes dropped past the gap bound (no loss).
+    pub(crate) fn notes_suppressed(&self) -> u64 {
+        self.gap_log.notes_suppressed
+    }
+}
+
+impl CallerRegistry {
+    /// Merge one demoted placement into the (module, subject) counted
+    /// row: the first placement retains one module-level row, later
+    /// placements rewrite it in place with the new placement count.
+    /// The row keeps `repeats` 1 (consumers multiply count by
+    /// repeats, so a summed row must not count placements there). A
+    /// suppressed aggregate counts once per (module, subject), never
+    /// once per merged placement.
+    /// Count one demoted placement into the (module, subject)
+    /// accumulator, keeping the module resolved at the first
+    /// placement. Nothing retains mid-run; the settle disclosure
+    /// retains one immutable row per key.
+    pub(super) fn push_demoted_placed(&mut self, key: &ModuleKey, module: Option<ModuleId>) {
+        let aggregate = self
+            .gap_log
+            .demoted_placed_aggregates
+            .entry((key.clone(), DEMOTED_COUNT_PLACED))
+            .or_insert(DemotedPlacedAggregate {
+                placements: 0,
+                module: None,
+            });
+        aggregate.placements = aggregate.placements.saturating_add(1);
+        if aggregate.module.is_none() {
+            aggregate.module = module;
+        }
+    }
+
+    /// Count one unproven-seed exclusion into the (module, subject)
+    /// accumulator, keeping the module resolved at the first
+    /// exclusion. Nothing retains mid-run; the settle disclosure
+    /// retains one immutable row per key. Crate-visible: the bind
+    /// site lives in the coordinator, not the registry.
+    pub(crate) fn push_unproven_seed_excluded(
+        &mut self,
+        key: &ModuleKey,
+        module: Option<ModuleId>,
+    ) {
+        let aggregate = self
+            .gap_log
+            .unproven_seed_excluded_aggregates
+            .entry((key.clone(), UNPROVEN_SETUP_SEED_EXCLUDED))
+            .or_insert(UnprovenSeedAggregate {
+                exclusions: 0,
+                module: None,
+            });
+        aggregate.exclusions = aggregate.exclusions.saturating_add(1);
+        if aggregate.module.is_none() {
+            aggregate.module = module;
+        }
+    }
+}
+
+impl CallerRegistry {
+    /// Why edges no producer covered read unknown. The scan lane leaves
+    /// `ScanOnly`; the native lane (Task 6 C5) sets `NotAttached`. This
+    /// only names the reason — it never makes a zero read observed.
+    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 native lane.
+    pub(crate) fn set_uncovered_reason(&mut self, reason: UnknownReason) {
+        self.gap_log.uncovered_reason = reason;
     }
 }

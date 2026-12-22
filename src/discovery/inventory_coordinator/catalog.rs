@@ -11,7 +11,7 @@ mod prearm_identity;
 /// and the scan lane is a recorded fallback, not a compile-time fork.
 pub(super) struct AuthorityResolver<'a, Pin> {
     pub(super) engine: &'a mut Engine,
-    pub(super) pending: &'a mut BTreeMap<u32, ProcessViewId>,
+    pub(super) owners: &'a mut NativeOwners,
     pub(super) guard: &'a mut dyn ImageGuard,
     pub(super) identity: &'a mut dyn NativeIdentity<Pin>,
     pub(super) native_failures: Vec<(u32, String)>,
@@ -28,7 +28,7 @@ impl<Pin> AuthorityResolver<'_, Pin> {
                 .open_inventory_owner(pid, image, &mut *self.guard)
             {
                 Ok(owner) => {
-                    self.pending.insert(pid, owner);
+                    self.owners.opened(pid, owner);
                     ImageAuthority::NativeExact { image }
                 }
                 Err(error) => {
@@ -168,7 +168,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // (covering `scan_pass` too): the owner scans below inherit
         // the previous pass's spent budget without this reset.
         self.engine.begin_teardown_pass();
-        if self.stopped {
+        if self.stop.is_stopped() {
             return self.stopped_pass_report("a catalog pass");
         }
         if matches!(self.engine.scope, Scope::Cgroup { .. }) {
@@ -217,7 +217,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .count();
         let mut resolver = AuthorityResolver {
             engine: &mut self.engine,
-            pending: &mut self.pending_owners,
+            owners: &mut self.native_owners,
             guard,
             identity,
             native_failures: Vec::new(),
@@ -238,7 +238,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             &mut crate::attach::monotonic_ns,
         );
         if self.adapter.take_detection_clock_failed() {
-            Self::note_exit_clocks_incomparable(&mut self.exit_clocks_comparable, &mut self.binder);
+            self.leader_exit.clocks_diverged(&mut self.binder);
         }
         let (native_failures, scan_pinned) = resolver.finish();
         self.apply_reconcile_events(&events, now_ns);
@@ -254,14 +254,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut pending_refresh = Vec::new();
         let mut engine_changed = false;
         let native: Vec<(CallerId, ProcessViewId)> = self
-            .owners
-            .iter()
+            .native_owners
+            .bound()
             .filter(|(caller, _)| {
                 self.adapter
-                    .record(**caller)
+                    .record(*caller)
                     .is_some_and(|record| !record.retired)
             })
-            .map(|(caller, owner)| (*caller, *owner))
             .collect();
         for (caller, owner) in &native {
             match self.scan_owner(*owner, guard, deadline_ns, now_ns) {
@@ -329,14 +328,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
         let native_callers = native.len();
-        let pass = self.passes;
+        let pass = self.scan_pass.number();
         self.advance_pass_clock();
         // The scan completed: hooks that drained before it are covered
         // (or pre-pass), so only later arrivals count as post-pass.
         // Hooks drained between this collection's end and this apply
         // (a pending publication's service window) clear as covered
         // though the catalog could not hold them — a known narrow miss.
-        self.post_pass_exec_newcomers.clear();
+        self.newcomers.pass_covers_starts();
         // This pass's examined tasks seed the next pass's freshness
         // selection, so a rotated-out newcomer gets priority next time.
         self.note_applied_scan_tasks(&catalog);
@@ -360,8 +359,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // thread, and freeing it here would leave its arena's pages
         // resident. The handoff never waits (D3): a busy worker keeps
         // it in custody for the next pass.
-        self.pass_reclaim.hand_off(catalog);
-        self.completed_scan_pass = true;
+        self.scan_pass.reclaim().hand_off(catalog);
+        self.newcomers.pass_completed();
         PassReport {
             pass,
             scanned,
@@ -391,8 +390,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
     ) {
         use crate::inspect_system::{MemberStatus, ObservationEvidence};
-        self.count_ownership.begin_catalog_pass();
-        self.count_ownership
+        self.pairs.ownership_mut().begin_catalog_pass();
+        self.pairs
+            .ownership_mut()
             .invalidate_memberships(self.attach_set.count_revision());
         let mut by_pid: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
         for (object_index, object) in catalog.objects.iter().enumerate() {
@@ -468,8 +468,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .edges_of(caller)
                         .filter(|edge| edge.mapping == MappingState::Mapped)
                         .count();
-                    self.tail_uncertain.insert(caller);
-                    self.count_ownership
+                    self.semantic_tail.physically_uncertain(caller);
+                    self.pairs
+                        .ownership_mut()
                         .queue_observation(caller, Vec::new(), None);
                     continue;
                 }
@@ -495,8 +496,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     });
                 }
                 self.registry.note_member_unscanned(caller);
-                self.tail_uncertain.insert(caller);
-                self.count_ownership
+                self.semantic_tail.physically_uncertain(caller);
+                self.pairs
+                    .ownership_mut()
                     .queue_observation(caller, Vec::new(), None);
                 continue;
             }
@@ -507,8 +509,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // The collected mappings belong to another generation or
                     // image: they neither confirm nor refute this caller's.
                     self.registry.note_member_unscanned(caller);
-                    self.tail_uncertain.insert(caller);
-                    self.count_ownership
+                    self.semantic_tail.physically_uncertain(caller);
+                    self.pairs
+                        .ownership_mut()
                         .queue_observation(caller, Vec::new(), None);
                     continue;
                 }
@@ -580,7 +583,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // Complete same-custody caller/provider/full-image proof:
                 // the generation join held above, the member image
                 // scanned completely, and provider mappings re-observed.
-                self.complete_scanned.insert(caller);
+                self.semantic_tail.scanned_completely(caller);
             }
             let shown: BTreeSet<ModuleKey> = process
                 .objects
@@ -611,7 +614,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         catalog.collection_start_ns,
                     );
                     if !complete {
-                        self.tail_uncertain.insert(caller);
+                        self.semantic_tail.physically_uncertain(caller);
                     }
                     absent = complete && mapping == MappingState::Mapped;
                 }
@@ -638,7 +641,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // This projection's mappings are staged above, unpublished: the
             // observation is judged against the publication that carries
             // them, never against the committed snapshot before it.
-            if !self.count_ownership.queue_projected_observation(
+            if !self.pairs.ownership_mut().queue_projected_observation(
                 caller,
                 shown.into_iter().collect(),
                 complete_scan,
@@ -646,8 +649,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             ) {
                 self.registry.record_gap(RegistryGap { caller: Some(caller), module: None, pid: Some(process.pid), subject: "current count ownership storage refused".into(), reason: "the bounded ownership observation could not be retained; historical evidence remains, current count eligibility is unknown".into(), budget: Some(BudgetRefusal { resource: "inventory_count_observations", limit: self.registry.limits().max_edges, requested: self.registry.limits().max_edges.saturating_add(1) }) , units: None, });
             }
-            if absent && let Some(owner) = self.owners.get(&caller).copied() {
-                self.churned_owners.insert(owner);
+            if absent && let Some(owner) = self.native_owners.owner_of(caller) {
+                self.native_owners.mappings_changed(owner);
             }
         }
         if !join_losses.is_empty() {
@@ -690,7 +693,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     "pass {} bound no provider key while {} members' maps were unchanged since \
                      the prior applied pass; their established edges were kept ({} mapped) and \
                      this pass proved nothing new",
-                    self.passes,
+                    self.scan_pass.number(),
                     retained.len(),
                     retained_edges,
                 ),
@@ -901,7 +904,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     reason,
                     budget,
                 } => {
-                    if self.pending_owners.remove(pid).is_some() {
+                    if self.native_owners.take_opened(*pid).is_some() {
                         // The native owner opened but the caller pin
                         // failed (an exit raced admission): no removal
                         // API exists, so the owner stays retained under
@@ -927,9 +930,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             let pid = self.adapter.record(id).map(|record| record.pid);
             if let Some(pid) = pid
-                && let Some(owner) = self.pending_owners.remove(&pid)
+                && let Some(owner) = self.native_owners.take_opened(pid)
             {
-                self.owners.insert(id, owner);
+                self.native_owners.bind(id, owner);
             }
         }
         self.record_admission_failures(&failed);

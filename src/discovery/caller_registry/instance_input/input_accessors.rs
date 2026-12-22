@@ -180,26 +180,26 @@ impl CallerRegistry {
     }
 
     pub(crate) fn note_instance(&mut self, input: AdmittedInstance) {
-        self.staged.push(Mutation::NoteInstance(input));
+        self.intake.stage(Mutation::NoteInstance(input));
     }
 
     pub(crate) fn begin_joint_registrations(&self) -> JointRegistrationStart {
-        JointRegistrationStart(self.staged.len())
+        JointRegistrationStart(self.intake.staged().len())
     }
 
     pub(crate) fn end_joint_registrations(
         &self,
         start: JointRegistrationStart,
     ) -> JointRegistrationWindow {
-        assert!(start.0 <= self.staged.len());
+        assert!(start.0 <= self.intake.staged().len());
         JointRegistrationWindow {
             start: start.0,
-            end: self.staged.len(),
+            end: self.intake.staged().len(),
         }
     }
 
     pub(super) fn joint_staged_key(&self, at: usize) -> &InstanceKey {
-        match &self.staged[at] {
+        match &self.intake.staged()[at] {
             Mutation::NoteInstance(input) => &input.key,
             Mutation::ObserveInstanceSemantic(input) => &input.key,
             Mutation::InstanceSemanticLoss(_)
@@ -257,7 +257,7 @@ impl CallerRegistry {
     /// correctness). Keys already held need no mirror: the fits
     /// loop skips by_key hits itself.
     pub(super) fn staged_row_could_mint(&self, at: usize) -> bool {
-        let Mutation::NoteInstance(input) = &self.staged[at] else {
+        let Mutation::NoteInstance(input) = &self.intake.staged()[at] else {
             return false;
         };
         if matches!(input.key.module, ModuleKey::Unidentified { .. })
@@ -276,7 +276,7 @@ impl CallerRegistry {
         let staged_mapping = |caller: Option<CallerId>| {
             #[cfg(test)]
             self.note_registry_visits(at);
-            self.staged[..at].iter().any(|mutation| {
+            self.intake.staged()[..at].iter().any(|mutation| {
                 matches!(mutation, Mutation::NoteMapping { admitted, info, .. }
                     if info.key == input.key.module
                         && caller.is_none_or(|caller| admitted.caller() == caller))

@@ -11,7 +11,7 @@ fn settled_recovery_drops_with_its_live_caller_pid() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Bound {
             caller,
@@ -24,14 +24,14 @@ fn settled_recovery_drops_with_its_live_caller_pid() {
         },
     );
     let recovery = PairRecovery::scripted(caller, 0, ModuleId(3));
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native
         .scene
         .coordinator
         .settle_pair_recovery(key, recovery, None, None);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 5,
                 pid: 7,
@@ -71,7 +71,7 @@ fn caller_fold_drops_pair_targets_with_the_record_pid() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Bound {
             caller,
@@ -94,7 +94,7 @@ fn caller_fold_drops_pair_targets_with_the_record_pid() {
         .drop_caller_pairs_for_fold(caller, &mut work);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 5,
                 pid: 7,
@@ -645,7 +645,7 @@ fn verbose_unidentified_use_lists_executable_detail() {
 fn live_unadmitted_process_resolves_through_its_proc_reads() {
     let (mut native, _) = NativeScene::new();
     native.scene.coordinator.set_exe_index_dirs(Vec::new());
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     native.scene.source.spawn(9, 0);
     let hook = crate::discovery::pause::boot_ns().expect("boottime reads");
     native.execs(vec![exec_record(41, 9, hook, 1, 100)]);
@@ -671,7 +671,7 @@ fn live_unadmitted_process_resolves_through_its_proc_reads() {
 fn live_process_resolves_through_maps_identity_not_stat() {
     let (mut native, _) = NativeScene::new();
     native.scene.coordinator.set_exe_index_dirs(Vec::new());
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     native.scene.source.spawn(9, 0);
     native
         .scene

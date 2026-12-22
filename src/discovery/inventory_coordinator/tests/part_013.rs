@@ -26,7 +26,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     };
     let request = CgroupCollectRequest {
         root: Arc::clone(dir),
-        fence: coordinator.cgroup_fence.issue(),
+        fence: coordinator.cgroup_pass.cgroup_fence.issue(),
         state: CgroupWalkState::default(),
         limits: CgroupWalkLimits::default(),
         control: control.clone(),
@@ -37,7 +37,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
         ),
         observer: None,
         count_manifests: coordinator.count_manifests.clone(),
-        prearm_prior: coordinator.prearm_prior,
+        prearm_prior: coordinator.prearm_watch.prearm_prior,
         progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
         scripted_member_gaps: Vec::new(),
         scripted_member_gaps_only: None,
@@ -209,8 +209,8 @@ fn cgroup_exhausted_exec_fence_never_wraps_or_reads_provider_inputs() {
         )
         .unwrap()();
     assert!(old.preparation(child.id()).is_some());
-    coordinator.cgroup_fence.exhaust();
-    coordinator.cgroup_fence.invalidate();
+    coordinator.cgroup_pass.cgroup_fence.exhaust();
+    coordinator.cgroup_pass.cgroup_fence.invalidate();
     let stale_work = old.work();
     assert!(!stale_work.charge(0));
     coordinator.apply_cgroup_collection(old, 1_000).unwrap();

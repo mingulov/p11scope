@@ -4,6 +4,50 @@
 
 use super::*;
 
+owned_state! {
+    /// What the joint stop has already disclosed.
+    pub(crate) struct JointDisclosure {
+        /// Audit voids already disclosed as counted scope gaps, per
+        /// audit-void sub-cause in `AUDIT_VOID_GAPS` order (scope round):
+        /// the drain notes one gap per void above this baseline, so
+        /// retries and owner replacement neither repeat nor lose a void.
+        audit_voids_disclosed: [u64; 7],
+        /// The last lane-release snapshot of the retained EVENTS
+        /// decoder's malformed total (`None` means unknown: never
+        /// snapshotted, or the released lane had no readable drain).
+        /// The verbose tails fall back to it once the healthy
+        /// wound-down path has handed the live session away; each
+        /// release overwrites, so the value always names the last
+        /// released lane, never an earlier one.
+        retained_decoder_malformed: Option<u64>,
+        /// Calls into `note_joint_watchdog_trip` (test count): the exit
+        /// hold's two trip arms are pinned through it.
+        #[cfg(test)]
+        joint_watchdog_notes: u64,
+        /// Whether the run's first kept Joint hold error came from a typed
+        /// no-progress overload trip (the finish or audit watchdog): the
+        /// only Joint stop the terminal fold may degrade to counted gaps.
+        joint_first_overload: bool,
+    }
+}
+
+impl JointDisclosure {
+    pub(crate) fn new() -> Self {
+        Self {
+            audit_voids_disclosed: [0; 7],
+            retained_decoder_malformed: None,
+            #[cfg(test)]
+            joint_watchdog_notes: 0,
+            joint_first_overload: false,
+        }
+    }
+
+    /// The decoder's malformed total as of the last released lane.
+    pub(crate) fn released_decoder_malformed(&self) -> Option<u64> {
+        self.retained_decoder_malformed
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointCommitProgress {
     Pending,
@@ -64,7 +108,7 @@ pub(crate) struct JointAbandonRecord {
     pub(crate) outcome: JointAbandonOutcome,
 }
 
-pub(super) struct PendingJointPublication {
+pub(crate) struct PendingJointPublication {
     pub(super) completion: PublicationCompletion,
     pub(super) cut_barrier: Option<u64>,
     pub(super) finish:
@@ -78,7 +122,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Whether the run's first kept Joint hold error carries a typed
     /// overload cause ([`Self::set_joint_first_overload`]).
     pub(crate) fn joint_first_overload(&self) -> bool {
-        self.joint_first_overload
+        self.joint_disclosure.joint_first_overload
     }
 
     /// Note the no-progress watchdog trip on every retained Joint
@@ -86,20 +130,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// `watchdog_no_progress` in the next publication.
     /// Record the typed cause of the run's first kept Joint hold error.
     pub(crate) fn set_joint_first_overload(&mut self, overload: bool) {
-        self.joint_first_overload = overload;
+        self.joint_disclosure.joint_first_overload = overload;
     }
 
     pub(crate) fn note_joint_watchdog_trip(&mut self) {
         #[cfg(test)]
         {
-            self.joint_watchdog_notes = self.joint_watchdog_notes.saturating_add(1);
+            self.joint_disclosure.joint_watchdog_notes =
+                self.joint_disclosure.joint_watchdog_notes.saturating_add(1);
         }
         self.registry.note_joint_watchdog_trip();
     }
 
     #[cfg(test)]
     pub(crate) fn joint_watchdog_notes_for_test(&self) -> u64 {
-        self.joint_watchdog_notes
+        self.joint_disclosure.joint_watchdog_notes
     }
 
     /// Snapshot the released lane's retained-decoder total for the
@@ -108,7 +153,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// overwrites, so the retained value always names the last
     /// released lane.
     pub(crate) fn note_joint_decoder_malformed(&mut self, total: Option<u64>) {
-        self.retained_decoder_malformed = total;
+        self.joint_disclosure.retained_decoder_malformed = total;
     }
 
     /// Disclose audit voids as counted scope gaps (scope round): one
@@ -146,7 +191,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 JournalGap::ResourceUnavailable => split.audit_resource_unavailable,
                 _ => 0,
             };
-            let disclosed = &mut self.audit_voids_disclosed[index];
+            let disclosed = &mut self.joint_disclosure.audit_voids_disclosed[index];
             let new = total.saturating_sub(*disclosed);
             *disclosed = total;
             if !linked {
@@ -165,7 +210,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// audit refusals count as after the first re-arm. Called by the
     /// machine on every re-arm success; instrumentation only.
     pub(crate) fn note_joint_running_rearm(&mut self) {
-        self.joint_first_rearm_seen = true;
+        self.joint_audit.rearmed_while_running();
     }
 
     /// Note one stuck pass on reseeded feeds (see the registry:
@@ -189,7 +234,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Refuse the final receiver only after its actual disposal is retained.
     #[cfg(test)]
     pub(crate) fn reference_refuse_joint_finish_publication_once(&mut self) {
-        self.refuse_joint_finish_publication_once = true;
+        self.joint_commit.refuse_joint_finish_publication_once = true;
     }
 
     /// The standing Joint publication as one value: whether the
@@ -197,7 +242,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// half's phase.
     pub(crate) fn joint_publication_phase(&self) -> JointPublicationPhase {
         JointPublicationPhase {
-            context: self.joint_publication.is_some(),
+            context: self.joint_commit.pending().is_some(),
             registry: self.registry.joint_phase(),
         }
     }
@@ -339,7 +384,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 )
             }
         };
-        if let Some(pending) = self.joint_publication.take() {
+        if let Some(pending) = self.joint_commit.take_pending() {
             let _ = self.finish_publication_context(pending.completion, applied);
             drop(pending._storage);
         }
@@ -365,7 +410,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// poll's stand-in). Returns whether one stood.
     #[cfg(test)]
     pub(crate) fn complete_posed_joint_publication_for_test(&mut self) -> bool {
-        match self.joint_publication.take() {
+        match self.joint_commit.take_pending() {
             Some(pending) => {
                 let _ = self.finish_publication_context(pending.completion, 0);
                 true
@@ -383,7 +428,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .registry
             .reserve_semantic_storage(std::mem::size_of::<PendingJointPublication>())
             .expect("the test publication lease fits its budget");
-        self.joint_publication = Some(PendingJointPublication {
+        self.joint_commit.joint_publication = Some(PendingJointPublication {
             completion: PublicationCompletion {
                 cgroup: None,
                 events: Vec::new(),

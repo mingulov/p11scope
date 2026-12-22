@@ -202,7 +202,7 @@ fn retire_joint_domain_refuses_foreign_completion() {
     assert_eq!(err, JointRetireRefusal::NotLiveDomain);
     assert_eq!(completion.domain(), foreign);
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.is_empty());
+    assert!(coordinator.joint_domain.refused_semantic_domains.is_empty());
     assert_eq!(charged(&coordinator), before);
 }
 
@@ -220,7 +220,7 @@ fn retire_joint_domain_refuses_pending_work() {
     assert_eq!(completion.domain(), a, "the refusal hands the proof back");
     let state = coordinator.semantic_finalizer.as_ref().expect("kept");
     assert_eq!(state.pending_drop, Some((7, false)));
-    assert!(coordinator.refused_semantic_domains.is_empty());
+    assert!(coordinator.joint_domain.refused_semantic_domains.is_empty());
 }
 
 #[test]
@@ -554,7 +554,7 @@ fn retire_joint_domain_disposes_refused_drop_shadow_without_positives() {
     let mut finalizer = SessionFinalizerState::new(a);
     finalizer.pending_drop = Some((7, false));
     coordinator.semantic_finalizer = Some(finalizer);
-    coordinator.refused_semantic_domains.insert(a);
+    coordinator.joint_domain.refused_semantic_domains.insert(a);
     assert!(
         !coordinator.joint_domain_has_pending_work(a),
         "a refused shadow needs no lane"
@@ -563,7 +563,7 @@ fn retire_joint_domain_disposes_refused_drop_shadow_without_positives() {
         .retire_joint_domain(SessionNativeCompletion::scripted(a))
         .expect("the refused shadow disposes");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
     coordinator.stage_semantic_batch(crate::inventory_semantics::SemanticBatch::scripted(
         a,
         Vec::new(),
@@ -586,7 +586,7 @@ fn retire_joint_domain_still_holds_staged_quantum_when_refused() {
     finalizer.pending_semantic =
         Some(crate::inventory_semantics::SemanticBatch::scripted(a, Vec::new(), 1).into());
     coordinator.semantic_finalizer = Some(finalizer);
-    coordinator.refused_semantic_domains.insert(a);
+    coordinator.joint_domain.refused_semantic_domains.insert(a);
     assert!(
         coordinator.joint_domain_has_pending_work(a),
         "a staged quantum still needs its lane"
@@ -612,10 +612,10 @@ fn retire_joint_domain_retires_namespace_and_replaces_owner() {
         .semantic_bindings
         .insert_for_test(binding(3, b))
         .unwrap();
-    coordinator.proven_images.insert((a, 9), 9);
-    coordinator.proven_images.insert((b, 9), 9);
-    coordinator.tail_uncertain.insert(CallerId(1));
-    coordinator.complete_scanned.insert(CallerId(1));
+    coordinator.semantic_tail.proven_images.insert((a, 9), 9);
+    coordinator.semantic_tail.proven_images.insert((b, 9), 9);
+    coordinator.semantic_tail.tail_uncertain.insert(CallerId(1));
+    coordinator.semantic_tail.complete_scanned.insert(CallerId(1));
     let clean = charged(&coordinator);
     coordinator
         .joint_capture
@@ -631,13 +631,13 @@ fn retire_joint_domain_retires_namespace_and_replaces_owner() {
         .retire_joint_domain(SessionNativeCompletion::scripted(a))
         .expect("quiescent A retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
     assert!(coordinator.semantic_bindings.get(CallerId(1)).is_none());
     assert!(coordinator.semantic_bindings.get(CallerId(3)).is_some());
-    assert!(!coordinator.proven_images.contains_key(&(a, 9)));
-    assert!(coordinator.proven_images.contains_key(&(b, 9)));
-    assert!(!coordinator.tail_uncertain.contains(&CallerId(1)));
-    assert!(!coordinator.complete_scanned.contains(&CallerId(1)));
+    assert!(!coordinator.semantic_tail.proven_images.contains_key(&(a, 9)));
+    assert!(coordinator.semantic_tail.proven_images.contains_key(&(b, 9)));
+    assert!(!coordinator.semantic_tail.tail_uncertain.contains(&CallerId(1)));
+    assert!(!coordinator.semantic_tail.complete_scanned.contains(&CallerId(1)));
     assert_eq!(
         charged(&coordinator),
         clean,
@@ -718,7 +718,7 @@ fn retire_joint_domain_with_lane_refuses_h3_pending_and_returns_completion() {
             .is_some_and(|state| state.h3_pending.is_some()),
         "the evidence stays staged"
     );
-    assert!(coordinator.refused_semantic_domains.is_empty());
+    assert!(coordinator.joint_domain.refused_semantic_domains.is_empty());
     // Drain the evidence; the retained proof retires on retry.
     coordinator
         .semantic_finalizer
@@ -729,7 +729,7 @@ fn retire_joint_domain_with_lane_refuses_h3_pending_and_returns_completion() {
         .retire_joint_domain_with_lane(&lane, completion)
         .expect("drained evidence retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
 }
 
 #[test]
@@ -760,7 +760,7 @@ fn retire_joint_domain_with_lane_refuses_staged_h9() {
         "the staged entry survives the refusal"
     );
     assert!(coordinator.semantic_finalizer.is_some(), "namespace kept");
-    assert!(coordinator.refused_semantic_domains.is_empty());
+    assert!(coordinator.joint_domain.refused_semantic_domains.is_empty());
     // Drain the ledger; the retained proof retires on retry.
     coordinator.joint_capture.ledger_mut().release(7, 64);
     assert_eq!(coordinator.joint_capture.ledger().staged(), 0);
@@ -768,7 +768,7 @@ fn retire_joint_domain_with_lane_refuses_staged_h9() {
         .retire_joint_domain_with_lane(&lane, completion)
         .expect("a drained ledger retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
 }
 
 #[test]
@@ -789,14 +789,14 @@ fn retire_joint_domain_with_lane_refuses_retained_joint_frame() {
     assert_eq!(err, JointRetireRefusal::PendingWork);
     assert_eq!(completion.domain(), a, "the refusal hands the proof back");
     assert!(coordinator.semantic_finalizer.is_some(), "namespace kept");
-    assert!(coordinator.refused_semantic_domains.is_empty());
+    assert!(coordinator.joint_domain.refused_semantic_domains.is_empty());
     // Drop the frame; the retained proof retires on retry.
     lane.set_test_joint_frame(false);
     coordinator
         .retire_joint_domain_with_lane(&lane, completion)
         .expect("a frameless lane retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
 }
 
 #[test]
@@ -812,7 +812,7 @@ fn retire_joint_domain_with_lane_retires_when_drained() {
         .retire_joint_domain_with_lane(&lane, SessionNativeCompletion::scripted(a))
         .expect("a drained domain retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&a));
 }
 
 /// Admit the test process itself through the real adapter path

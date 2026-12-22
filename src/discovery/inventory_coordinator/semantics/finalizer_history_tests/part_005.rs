@@ -149,7 +149,7 @@ fn shed_taint_stays_when_image_binds_after_grace() {
         apply_own_passes(&mut coordinator, 3);
         // The sweep dropped the real entry; plant a stale one with the
         // same first pass to prove the lift re-checks timeliness.
-        let stale_first = coordinator.passes.saturating_sub(3);
+        let stale_first = coordinator.scan_pass.passes.saturating_sub(3);
         coordinator
             .admission
             .grace

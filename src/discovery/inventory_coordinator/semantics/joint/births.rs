@@ -147,7 +147,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// trigger. One-shot, cleared when read.
     #[cfg(test)]
     pub(crate) fn force_prepare_refusal_for_test(&mut self, site: ForcePrepareRefusal) {
-        self.test_force_prepare_refusal = Some(site);
+        self.joint_births.test_force_prepare_refusal = Some(site);
     }
 
     /// Take the one-shot forced arm for one gate. Takes only the
@@ -194,7 +194,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .as_mut()
                 .and_then(|state| state.pending_semantic.as_mut())
             {
-                note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_owner);
+                note_prepare_birth_drop(
+                    batch,
+                    &mut self.joint_births.joint_birth_funnel.prepare_owner,
+                );
             }
             return Err(refusal);
         }
@@ -206,7 +209,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Err(RawQuantumRefusal::Admission);
         };
         if batch.domain != producers.native_domain() {
-            note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_owner);
+            note_prepare_birth_drop(
+                batch,
+                &mut self.joint_births.joint_birth_funnel.prepare_owner,
+            );
             return Err(RawQuantumRefusal::ForeignCapture);
         }
         if batch.births_decided {
@@ -220,7 +226,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         }
         if batch.claim_cursor != batch.entries.len() || batch.stage_cursor != 0 {
-            note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_cursor);
+            note_prepare_birth_drop(
+                batch,
+                &mut self.joint_births.joint_birth_funnel.prepare_cursor,
+            );
             return Err(RawQuantumRefusal::Admission);
         }
         let mut preamble_failed = false;
@@ -239,7 +248,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         if preamble_failed {
-            note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_entry);
+            note_prepare_birth_drop(
+                batch,
+                &mut self.joint_births.joint_birth_funnel.prepare_entry,
+            );
             return Err(RawQuantumRefusal::Admission);
         }
         // OD33/R-50 wedge guard, after the admission preamble (whose
@@ -253,8 +265,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .and_then(|state| state.pending_semantic.as_mut())
             {
                 let drops = crate::semantic_capture::count_birth_receipts(batch.current_receipts());
-                self.joint_birth_funnel.unlinked =
-                    self.joint_birth_funnel.unlinked.saturating_add(drops);
+                self.joint_births.joint_birth_funnel.unlinked = self
+                    .joint_births
+                    .joint_birth_funnel
+                    .unlinked
+                    .saturating_add(drops);
                 batch.births_decided = true;
             }
             // Unlinked drops count exactly in the funnel beside the
@@ -276,13 +291,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         #[cfg(test)]
         let overflowed = overflowed
             || Self::take_forced_prepare_refusal(
-                &mut self.test_force_prepare_refusal,
+                &mut self.joint_births.test_force_prepare_refusal,
                 ForcePrepareRefusal::CapacityCount,
             );
         let count = match sum {
             Some(count) if !overflowed => count,
             _ => {
-                note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_capacity_count);
+                note_prepare_birth_drop(
+                    batch,
+                    &mut self.joint_births.joint_birth_funnel.prepare_capacity_count,
+                );
                 return Err(RawQuantumRefusal::Capacity);
             }
         };
@@ -307,14 +325,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         #[cfg(test)]
         let sizing_failed = sizing_failed
             || Self::take_forced_prepare_refusal(
-                &mut self.test_force_prepare_refusal,
+                &mut self.joint_births.test_force_prepare_refusal,
                 ForcePrepareRefusal::CapacityBytes,
             );
         let reserve = self.registry.semantic_storage_reserver();
         let bytes = match sized {
             Some(bytes) if !sizing_failed => bytes,
             _ => {
-                note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_capacity_bytes);
+                note_prepare_birth_drop(
+                    batch,
+                    &mut self.joint_births.joint_birth_funnel.prepare_capacity_bytes,
+                );
                 return Err(RawQuantumRefusal::Capacity);
             }
         };
@@ -379,11 +400,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         #[cfg(test)]
         let duplicated = duplicated
             || Self::take_forced_prepare_refusal(
-                &mut self.test_force_prepare_refusal,
+                &mut self.joint_births.test_force_prepare_refusal,
                 ForcePrepareRefusal::Duplicate,
             );
         if duplicated {
-            note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_duplicate);
+            note_prepare_birth_drop(
+                batch,
+                &mut self.joint_births.joint_birth_funnel.prepare_duplicate,
+            );
             return Err(RawQuantumRefusal::Admission);
         }
         // Descending original positions allow moving each Current once with
@@ -531,7 +555,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let Ok(slot) = births.reserve_for_current(
                     &reserve,
                     receipt,
-                    &mut self.joint_birth_funnel.resource,
+                    &mut self.joint_births.joint_birth_funnel.resource,
                 ) else {
                     association[first].refusal = Some((caller, BirthRefusal::Resource));
                     association[first].deferred = Some(DeferredBirth {
@@ -660,7 +684,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // An install clears the key's decline streak: pressure
             // cleared for this key, so a later episode gets a fresh
             // bounded grace instead of inheriting this one's.
-            self.birth_decline_streak.remove(&(
+            self.birth_reoffer.installed((
                 reoffer_key.0.task_cookie,
                 reoffer_key.0.exec_id,
                 reoffer_key.1,
@@ -705,7 +729,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         births.order_for_native_reads();
-        self.joint_births_installed = self.joint_births_installed.saturating_add(installed as u64);
+        self.joint_births.joint_births_installed = self
+            .joint_births
+            .joint_births_installed
+            .saturating_add(installed as u64);
         Ok(PreparedBirthDisposition {
             installed,
             reoffers,

@@ -241,7 +241,7 @@ fn a_full_preadmission_stash_degrades_the_scope_with_a_gap() {
     native
         .scene
         .coordinator
-        .capture
+        .coverage.capture
         .as_mut()
         .unwrap()
         .preadmission
@@ -300,7 +300,7 @@ fn stash_limit(native: &mut NativeScene, limit: usize) {
     native
         .scene
         .coordinator
-        .capture
+        .coverage.capture
         .as_mut()
         .unwrap()
         .preadmission
@@ -519,7 +519,7 @@ fn a_bound_row_of_the_same_pid_keeps_the_caller_counted() {
         native
             .scene
             .coordinator
-            .capture
+            .coverage.capture
             .as_ref()
             .unwrap()
             .preadmission
@@ -534,7 +534,7 @@ fn a_row_decided_after_stop_with_an_exec_in_its_window_still_downgrades_a_frozen
     // An exec at 45 sits strictly inside the row's late window (t0 40,
     // admission 50), so the post-stop decision keeps BeforeAdmission.
     // The hook predates the admission, so no successor is minted.
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let drain = exec_hook_drain(native.domain, at, 45);
     let receipt = native.stage(NativeBatch::Lifecycle(drain));
@@ -794,7 +794,7 @@ fn ingest_info_batch_resolves_joins_and_gaps() {
     native.stage(NativeBatch::Info(batch));
     // Registry gaps stage until the batch commits.
     native.scene.coordinator.commit_batch(false).unwrap();
-    let (providers, observations) = native.scene.coordinator.info_join.snapshot();
+    let (providers, observations) = native.scene.coordinator.info.info_join.snapshot();
     assert_eq!(providers.len(), 1, "one provider row joins");
     assert!(providers.contains_key(&module));
     assert_eq!(observations.tokens.len(), 1, "one token row joins");

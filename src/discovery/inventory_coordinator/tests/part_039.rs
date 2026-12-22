@@ -609,13 +609,13 @@ fn sweep_expires_only_tombstones_pruned_before_it_began() {
 fn finishing_a_domain_drops_its_departed_tombstones() {
     let (mut native, _caller) = NativeScene::new();
     let cookie = DomainCookie::scripted(native.domain, 41);
-    native.scene.coordinator.exec_pruned.insert(cookie, 1_000);
+    native.scene.coordinator.exec_stash.exec_pruned.insert(cookie, 1_000);
     native
         .scene
         .coordinator
-        .exec_loss_domains
+        .exec_stash.exec_loss_domains
         .insert(native.domain);
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         PairKey {
             image: cookie,
             exec: 1,
@@ -629,7 +629,7 @@ fn finishing_a_domain_drops_its_departed_tombstones() {
             owner_start: None,
         },
     );
-    native.scene.coordinator.pair_folded.insert(
+    native.scene.coordinator.folded_pairs.pair_folded.insert(
         PairKey {
             image: cookie,
             exec: 1,
@@ -657,7 +657,7 @@ fn finishing_a_domain_drops_its_departed_tombstones() {
         "the finished domain's pair tombstones are gone"
     );
     assert_eq!(
-        native.scene.coordinator.pair_folded.len(),
+        native.scene.coordinator.folded_pairs.pair_folded.len(),
         0,
         "the finished domain's folded pairs are gone"
     );
@@ -683,7 +683,7 @@ fn dropped_pair_tombstone_overflow_folds_rows_and_counts_once() {
         },
     ];
     for (index, key) in keys.iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             *key,
             PairTarget::Dropped {
                 base: 10 + index as u64,
@@ -698,7 +698,7 @@ fn dropped_pair_tombstone_overflow_folds_rows_and_counts_once() {
         .coordinator
         .prune_departed_native_state(1_000 + EXEC_STATE_GRACE_NS);
     assert!(
-        native.scene.coordinator.pair_targets.is_empty(),
+        native.scene.coordinator.pairs.pair_targets.is_empty(),
         "every due dropped row leaves the map at the bound"
     );
     assert_eq!(
@@ -738,7 +738,7 @@ fn pair_tombstones_expire_past_the_revival_window_into_exact_totals() {
     };
     // Pid 9 is never spawned: the task is gone, so the age drain
     // still expires its tombstone.
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -795,7 +795,7 @@ fn revived_redropped_pair_base_stays_exact_across_prunes() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -824,7 +824,7 @@ fn revived_redropped_pair_base_stays_exact_across_prunes() {
     );
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Pending { base: 5, .. })
         ),
         "the revival rebases past the exact pruned base"
@@ -836,7 +836,7 @@ fn revived_redropped_pair_base_stays_exact_across_prunes() {
         .coordinator
         .drop_pair_count(&row, DiagnosticReason::NotAdmitted);
     assert!(matches!(
-        native.scene.coordinator.pair_targets.get(&key),
+        native.scene.coordinator.pairs.pair_targets.get(&key),
         Some(PairTarget::Dropped { base: 5, .. })
     ));
     native

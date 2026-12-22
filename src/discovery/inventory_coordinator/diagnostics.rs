@@ -4,6 +4,32 @@
 
 use super::*;
 
+owned_state! {
+    /// The diagnostics recorder and what it could not read.
+    pub(crate) struct DiagnosticsState {
+        diagnostics: Option<Recorder>,
+        diagnostic_native_unavailable: bool,
+    }
+}
+
+impl DiagnosticsState {
+    pub(crate) fn new() -> Self {
+        Self {
+            diagnostics: None,
+            diagnostic_native_unavailable: false,
+        }
+    }
+
+    /// Whether this run records diagnostics.
+    pub(crate) fn is_on(&self) -> bool {
+        self.diagnostics.is_some()
+    }
+
+    pub(crate) fn recorder(&mut self) -> Option<&mut Recorder> {
+        self.diagnostics.as_mut()
+    }
+}
+
 /// Audit-subject telemetry (diagnostics): staging marks committed,
 /// ingested-quantum audits run, and audit refusals split by whether
 /// a running re-arm had happened yet. Counts only; no identities.
@@ -72,24 +98,25 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         outcome: DiagnosticOutcome,
     ) -> Option<FinishedDiagnostics> {
-        self.diagnostics
+        self.diag
+            .diagnostics
             .take()
             .map(|recorder| recorder.finish(outcome))
     }
 
     pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {
-        self.diagnostics = Some(Recorder::try_new(config)?);
+        self.diag.diagnostics = Some(Recorder::try_new(config)?);
         Ok(())
     }
 
     pub(crate) fn note_diagnostics_native_unavailable(&mut self) {
-        if let Some(recorder) = &mut self.diagnostics
-            && !self.diagnostic_native_unavailable
+        if let Some(recorder) = &mut self.diag.diagnostics
+            && !self.diag.diagnostic_native_unavailable
         {
             let mut record = DiagnosticRecord::new(DiagnosticKind::CaptureHealth);
             record.reason = Some(DiagnosticReason::NativeUnavailable);
             recorder.record(record);
-            self.diagnostic_native_unavailable = true;
+            self.diag.diagnostic_native_unavailable = true;
         }
     }
 
@@ -112,7 +139,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         staged: u64,
         since: u64,
     ) -> DiagnosticRecord {
-        let recovery = self.recoveries.get(&key);
+        let recovery = self.recovery.of(&key);
         let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
             .with_pair(key.diagnostic_key())
             .with_private_ids(
@@ -158,10 +185,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         interval: (u64, u64),
         valid: bool,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
-        let previous = self.pair_counts.get(&key).copied();
+        let previous = self.pairs.held(&key).copied();
         let reason = if previous.is_some_and(|held| count < held.count) {
             Some(DiagnosticReason::StaleObservation)
         } else if !valid {
@@ -171,14 +198,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         if previous.is_some_and(|held| held.diagnostic_last_raw == Some(count)) {
             if let Some(reason) = reason {
-                self.diagnostics
+                self.diag
+                    .diagnostics
                     .as_mut()
                     .expect("enabled recorder")
                     .note_reason(reason);
             }
             return;
         }
-        let caller = match self.pair_targets.get(&key) {
+        let caller = match self.pairs.target(&key) {
             Some(
                 PairTarget::Bound { caller, .. }
                 | PairTarget::Pending { caller, .. }
@@ -199,12 +227,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         record.post = Some(post);
         record.reason = reason;
         let seq = self
+            .diag
             .diagnostics
             .as_mut()
             .expect("enabled recorder")
             .record_changed(previous.and_then(|held| held.diagnostic_last_raw), record)
             .unwrap_or(0);
-        if let Some(held) = self.pair_counts.get_mut(&key) {
+        if let Some(held) = self.pairs.held_mut(&key) {
             held.diagnostic_last_raw = Some(count);
             if count > held.count {
                 held.diagnostic_observation = seq;
@@ -220,7 +249,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         held: Option<PairCount>,
         decision: DiagnosticDecision,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
         let state = (
@@ -231,7 +260,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             recovery.fence.map_or(0, |read| read.count),
         );
         if recovery.diagnostic.wait == Some(state) {
-            self.diagnostics
+            self.diag
+                .diagnostics
                 .as_mut()
                 .expect("enabled recorder")
                 .note_reason(reason);
@@ -258,7 +288,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         record.transition_ref = nonzero_ref(recovery.diagnostic.transition_ref);
         record.decision = Some(decision);
         record.reason = Some(reason);
-        self.diagnostics
+        self.diag
+            .diagnostics
             .as_mut()
             .expect("enabled recorder")
             .record(record);
@@ -284,7 +315,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         last_cause: RevocationCause,
         raw_sequence: u64,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
         let (eligibility, module, epoch, interval, reason) = match candidate {
@@ -346,6 +377,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         record.transition_ref = nonzero_ref(recovery.diagnostic.transition_ref);
         recovery.diagnostic.transition_ref = self
+            .diag
             .diagnostics
             .as_mut()
             .expect("enabled recorder")
@@ -361,7 +393,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         recovery: &mut PairRecovery,
         proven: bool,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
         let state = (
@@ -382,7 +414,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Name what armed this fence: the revocation that broke
             // ordinary continuity for this pair, when one is recorded.
             diagnostic_revocation_reason(
-                self.count_ownership
+                self.pairs
+                    .ownership()
                     .revocation_cause(recovery.caller, key.object),
             )
             .unwrap_or(DiagnosticReason::OwnershipTransition)
@@ -415,6 +448,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             record.context_unavailable = true;
         }
         recovery.diagnostic.transition_ref = self
+            .diag
             .diagnostics
             .as_mut()
             .expect("enabled recorder")
@@ -432,16 +466,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         since: u64,
         reason: DiagnosticReason,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
         let state = (reason, observation.count, base);
         if self
-            .pair_counts
-            .get(&key)
+            .pairs
+            .held(&key)
             .is_some_and(|held| held.diagnostic_refusal == Some(state))
         {
-            self.diagnostics
+            self.diag
+                .diagnostics
                 .as_mut()
                 .expect("enabled recorder")
                 .note_reason(reason);
@@ -450,11 +485,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut record = self.diagnostic_count_record(key, caller, observation, base, base, since);
         record.decision = Some(DiagnosticDecision::Rejected);
         record.reason = Some(reason);
-        self.diagnostics
+        self.diag
+            .diagnostics
             .as_mut()
             .expect("enabled recorder")
             .record(record);
-        if let Some(held) = self.pair_counts.get_mut(&key) {
+        if let Some(held) = self.pairs.held_mut(&key) {
             held.diagnostic_refusal = Some(state);
         }
     }
@@ -465,7 +501,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         pending: &PendingCountObservation,
         outcome: Option<&PendingCountOutcome>,
     ) {
-        if self.diagnostics.is_none() {
+        if self.diag.diagnostics.is_none() {
             return;
         }
         let mut record = self
@@ -530,7 +566,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 record.reason = Some(DiagnosticReason::StaleDecision);
             }
         }
-        self.diagnostics
+        self.diag
+            .diagnostics
             .as_mut()
             .expect("enabled recorder")
             .record(record);
@@ -545,7 +582,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         reason: DiagnosticReason,
         read: Option<PairCount>,
     ) {
-        if self.diagnostics.is_none() || through <= after {
+        if self.diag.diagnostics.is_none() || through <= after {
             return;
         }
         let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
@@ -566,7 +603,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             record.observation_ref = nonzero_ref(read.diagnostic_observation);
         }
         record.context_unavailable = true;
-        self.diagnostics
+        self.diag
+            .diagnostics
             .as_mut()
             .expect("enabled recorder")
             .record(record);
@@ -574,7 +612,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Joint-seal outcomes by progress kind (diagnostics).
     pub(crate) fn seal_diagnosis(&self) -> semantics::SealDiagnosis {
-        self.seal_diagnosis
+        self.joint_commit.seal_outcomes()
     }
 
     /// Ingest contradiction counts by kind plus the first taint's
@@ -596,7 +634,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The last lane-release decoder snapshot (`None` means unknown),
     /// for the verbose tails once the seated lane no longer reads.
     pub(crate) fn joint_decoder_diagnosis(&self) -> Option<u64> {
-        self.retained_decoder_malformed
+        self.joint_disclosure.released_decoder_malformed()
     }
 
     /// Joint re-entry telemetry: sibling binds past fenced siblings,
@@ -640,12 +678,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Audit-subject telemetry: marks, audits and refusals split by
     /// the first running re-arm (diagnostics).
     pub(crate) fn joint_audit_subject_diagnosis(&self) -> JointAuditSubjectDiagnosis {
-        JointAuditSubjectDiagnosis {
-            marks: self.joint_subject_marks,
-            audits: self.joint_subject_audits,
-            refusals_before_first_rearm: self.joint_subject_refusals_before_rearm,
-            refusals_after_first_rearm: self.joint_subject_refusals_after_rearm,
-        }
+        self.joint_audit.diagnosis()
     }
 
     /// First birth-registration `Capacity` arm and table sizes

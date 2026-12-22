@@ -111,7 +111,7 @@ fn staged_disposal_current_resume_consumes_its_unit() {
 fn staged_disposal_prepares_fallback_before_first_credit() {
     let mut registry = CallerRegistry::new(RegistryLimits::default_limits());
     assert!(
-        !registry.assoc_fallback.is_prepared_for_test(),
+        !registry.joint_reduce.assoc_fallback.is_prepared_for_test(),
         "premise: the fallback starts cold"
     );
     let pool = SemanticResourcePool::default();
@@ -138,7 +138,7 @@ fn staged_disposal_prepares_fallback_before_first_credit() {
     registry.instance_state.semantics.insert(id, record);
     registry.start_staged_disposal();
     assert!(
-        registry.assoc_fallback.is_prepared_for_test(),
+        registry.joint_reduce.assoc_fallback.is_prepared_for_test(),
         "start prepares the fallback before any credited poll"
     );
     let mut polls = 0usize;
@@ -152,11 +152,11 @@ fn staged_disposal_prepares_fallback_before_first_credit() {
         assert!(polls < 4096, "the disposal must complete");
     }
     assert_eq!(
-        registry.joint_keyuse.evidence().rows_refused,
+        registry.joint_reduce.joint_keyuse.evidence().rows_refused,
         0,
         "the prepared mint succeeds"
     );
-    assert_eq!(registry.assoc_fallback.census(), 0);
+    assert_eq!(registry.joint_reduce.assoc_fallback.census(), 0);
 }
 
 /// A pool too small for the fallback table still disposes
@@ -192,7 +192,7 @@ fn staged_disposal_cold_pool_full_refuses_without_table() {
     registry.instance_state.semantics.insert(id, record);
     registry.start_staged_disposal();
     assert!(
-        !registry.assoc_fallback.is_prepared_for_test(),
+        !registry.joint_reduce.assoc_fallback.is_prepared_for_test(),
         "a pool-full start cannot prepare the table"
     );
     let mut polls = 0usize;
@@ -206,11 +206,11 @@ fn staged_disposal_cold_pool_full_refuses_without_table() {
         assert!(polls < 4096, "the disposal must complete");
     }
     assert_eq!(
-        registry.joint_keyuse.evidence().rows_refused,
+        registry.joint_reduce.joint_keyuse.evidence().rows_refused,
         1,
         "exactly one refused row without a table"
     );
-    assert_eq!(registry.assoc_fallback.census(), 0);
+    assert_eq!(registry.joint_reduce.assoc_fallback.census(), 0);
 }
 
 /// The departed-caller fold must defer while a staged disposal is
@@ -324,12 +324,12 @@ fn staged_disposal_fold_mid_disposal_defers_and_preserves() {
     // Exact rows: four Init heads dispose as four truncated Unknown
     // rows beside four counted history disposals, nothing refused.
     let mut unknown = 0u64;
-    for row in registry.joint_keyuse.unknown_counters().iter() {
+    for row in registry.joint_reduce.joint_keyuse.unknown_counters().iter() {
         unknown += row.unknown;
     }
     assert_eq!(unknown, 4, "four Init heads preserve four Unknown rows");
     assert_eq!(
-        registry.joint_keyuse.evidence().rows_refused,
+        registry.joint_reduce.joint_keyuse.evidence().rows_refused,
         0,
         "no preserved mint refuses"
     );
@@ -343,9 +343,16 @@ fn staged_disposal_fold_mid_disposal_defers_and_preserves() {
     }
     assert_eq!(disposed, 4, "every staged head disposes exactly once");
     assert_eq!(ledger.staged(), 0, "every H9 released");
-    assert_eq!(registry.assoc_fallback.census(), 0, "every assoc released");
     assert_eq!(
-        registry.assoc_fallback.free_list_len_for_test(),
+        registry.joint_reduce.assoc_fallback.census(),
+        0,
+        "every assoc released"
+    );
+    assert_eq!(
+        registry
+            .joint_reduce
+            .assoc_fallback
+            .free_list_len_for_test(),
         crate::semantics_objects::journal::MAX_UNSETTLED_STAGED,
         "the fallback table is whole again"
     );
@@ -531,7 +538,7 @@ fn staged_disposal_sync_charge_while_pending_panics_in_debug() {
         .insert(id, empty_record(id));
     registry.start_staged_disposal();
     assert!(registry.staged_disposal_pending());
-    let _ = registry.assoc_fallback.mint_keyassoc(16);
+    let _ = registry.joint_reduce.assoc_fallback.mint_keyassoc(16);
 }
 
 /// A synchronous association release under a pending staged
@@ -543,8 +550,16 @@ fn staged_disposal_sync_charge_while_pending_panics_in_debug() {
 #[should_panic(expected = "no sync release while a staged disposal owns the table")]
 fn staged_disposal_sync_release_while_pending_panics_in_debug() {
     let mut registry = CallerRegistry::new(RegistryLimits::default_limits());
-    registry.assoc_fallback.prepare_capacity().unwrap();
-    let ticket = registry.assoc_fallback.mint_keyassoc(16).unwrap();
+    registry
+        .joint_reduce
+        .assoc_fallback
+        .prepare_capacity()
+        .unwrap();
+    let ticket = registry
+        .joint_reduce
+        .assoc_fallback
+        .mint_keyassoc(16)
+        .unwrap();
     let id = RegistryInstanceId::from_raw(24);
     registry
         .instance_state
@@ -552,7 +567,10 @@ fn staged_disposal_sync_release_while_pending_panics_in_debug() {
         .insert(id, empty_record(id));
     registry.start_staged_disposal();
     assert!(registry.staged_disposal_pending());
-    registry.assoc_fallback.release_keyassoc(ticket);
+    registry
+        .joint_reduce
+        .assoc_fallback
+        .release_keyassoc(ticket);
 }
 
 /// A synchronous bulk H8 release under a pending staged disposal
@@ -569,7 +587,7 @@ fn staged_disposal_sync_release_all_while_pending_panics_in_debug() {
         .insert(id, empty_record(id));
     registry.start_staged_disposal();
     assert!(registry.staged_disposal_pending());
-    registry.assoc_fallback.release_all_h8open();
+    registry.joint_reduce.assoc_fallback.release_all_h8open();
 }
 
 /// Draining the disposal clears the table ownership: a mint and
@@ -592,10 +610,14 @@ fn staged_disposal_drain_clears_sync_ownership() {
     assert_eq!((spent, registry.test_disposal_reads_for_test()), (2, 2));
     assert!(!registry.staged_disposal_pending());
     let ticket = registry
+        .joint_reduce
         .assoc_fallback
         .mint_keyassoc(16)
         .expect("a mint past a drained disposal succeeds");
-    registry.assoc_fallback.release_keyassoc(ticket);
+    registry
+        .joint_reduce
+        .assoc_fallback
+        .release_keyassoc(ticket);
 }
 
 /// Abandoning the disposal clears the table ownership and counts
@@ -644,10 +666,14 @@ fn staged_disposal_abandon_clears_sync_ownership() {
         "the abandon stages its named gap exactly once"
     );
     let ticket = registry
+        .joint_reduce
         .assoc_fallback
         .mint_keyassoc(16)
         .expect("a mint past an abandoned disposal succeeds");
-    registry.assoc_fallback.release_keyassoc(ticket);
+    registry
+        .joint_reduce
+        .assoc_fallback
+        .release_keyassoc(ticket);
 }
 
 /// Abandoning without a disposal is a quiet no-op: no gap stages
@@ -662,6 +688,7 @@ fn staged_disposal_abandon_without_disposal_is_quiet() {
         "no disposal means no abandon gap"
     );
     registry
+        .joint_reduce
         .assoc_fallback
         .mint_keyassoc(16)
         .expect("the table stays unowned without a disposal");

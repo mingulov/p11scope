@@ -4,6 +4,33 @@
 
 use super::*;
 
+owned_state! {
+    /// Semantic totals of folded callers, across the run.
+    pub(crate) struct FoldedGlobals {
+        /// Distinct folded mechanism rows across all per-module departed
+        /// aggregates: the run-wide [`MAX_FOLDED_MECHANISMS_GLOBAL`]
+        /// budget. Monotonic: folds never leave the aggregate.
+        folded_mechs_global: usize,
+        /// Folded caller identities across all per-module departed sets:
+        /// the run-wide identity budget (mirroring
+        /// [`DEFAULT_MAX_UNBOUND_IMAGES_GLOBAL`]). Monotonic.
+        folded_identities_global: usize,
+        /// Folded instance join keys across all per-module departed sets:
+        /// the run-wide [`MAX_FOLDED_INSTANCES_GLOBAL`] budget. Monotonic.
+        folded_instances_global: usize,
+    }
+}
+
+impl FoldedGlobals {
+    pub(crate) fn new() -> Self {
+        Self {
+            folded_mechs_global: 0,
+            folded_identities_global: 0,
+            folded_instances_global: 0,
+        }
+    }
+}
+
 impl CallerRegistry {
     /// Derived summary only: true when at least one edge holds usage
     /// coverage (counted, witnessed, or watched). Never an input to any
@@ -14,14 +41,6 @@ impl CallerRegistry {
         self.edges
             .values()
             .any(|edge| !matches!(self.coverage(edge), UseCoverage::Unknown(_)))
-    }
-
-    pub(crate) fn facts_revision(&self) -> u64 {
-        self.facts_revision
-    }
-
-    pub(crate) fn published_revision(&self) -> u64 {
-        self.published_revision
     }
 
     pub(crate) fn modules(&self) -> impl Iterator<Item = &ModuleRecord> {
@@ -123,8 +142,7 @@ impl CallerRegistry {
             .as_ref()
             .is_some_and(EdgeSemantics::has_claims);
         if edge.semantics.is_some() {
-            debug_assert!(self.semantic_occupied > 0);
-            self.semantic_occupied = self.semantic_occupied.saturating_sub(1);
+            self.semantic_budget.release();
         }
         let stats = EdgeFoldStats {
             entries: edge.entry_count,
@@ -234,7 +252,7 @@ impl CallerRegistry {
             departed.semantic_unknown_edges = departed.semantic_unknown_edges.saturating_add(1);
         }
         if let Some(semantics) = edge.semantics {
-            Self::fold_reducer(departed, &mut self.folded_mechs_global, semantics);
+            Self::fold_reducer(departed, &mut self.folded.folded_mechs_global, semantics);
         }
         stats
     }
@@ -461,7 +479,7 @@ impl CallerRegistry {
                 departed.instance_semantic_unknown_edges.saturating_add(1);
         }
         if let Some(reducer) = semantic.semantics {
-            Self::fold_reducer(departed, &mut self.folded_mechs_global, reducer);
+            Self::fold_reducer(departed, &mut self.folded.folded_mechs_global, reducer);
         }
     }
 
@@ -516,10 +534,11 @@ impl CallerRegistry {
             return;
         }
         if departed.identities.len() < DEFAULT_MAX_UNBOUND_IMAGES_PER_MODULE
-            && self.folded_identities_global < DEFAULT_MAX_UNBOUND_IMAGES_GLOBAL
+            && self.folded.folded_identities_global < DEFAULT_MAX_UNBOUND_IMAGES_GLOBAL
         {
             departed.identities.insert(identity.caller, identity);
-            self.folded_identities_global = self.folded_identities_global.saturating_add(1);
+            self.folded.folded_identities_global =
+                self.folded.folded_identities_global.saturating_add(1);
             return;
         }
         departed.identities_saturated = true;
@@ -548,10 +567,11 @@ impl CallerRegistry {
             return;
         }
         if departed.folded_instances.len() < MAX_FOLDED_INSTANCES_PER_MODULE
-            && self.folded_instances_global < MAX_FOLDED_INSTANCES_GLOBAL
+            && self.folded.folded_instances_global < MAX_FOLDED_INSTANCES_GLOBAL
         {
             departed.folded_instances.insert(instance, caller);
-            self.folded_instances_global = self.folded_instances_global.saturating_add(1);
+            self.folded.folded_instances_global =
+                self.folded.folded_instances_global.saturating_add(1);
             return;
         }
         departed.folded_instances_saturated = true;
@@ -565,29 +585,6 @@ impl CallerRegistry {
         self.edges
             .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
             .map(|(_, edge)| edge)
-    }
-
-    pub(crate) fn gaps(&self) -> &[RegistryGap] {
-        &self.gaps
-    }
-
-    /// Per-gap record counts, parallel to [`Self::gaps`]; each is >= 1.
-    pub(crate) fn gap_repeats(&self) -> &[u64] {
-        &self.gap_repeats
-    }
-
-    pub(crate) fn gaps_suppressed(&self) -> u64 {
-        self.gaps_suppressed
-    }
-
-    /// Per-row verdict classes, parallel to [`Self::gaps`].
-    pub(crate) fn gap_classes(&self) -> &[GapClass] {
-        &self.gap_classes
-    }
-
-    /// Distinct typed notes dropped past the gap bound (no loss).
-    pub(crate) fn notes_suppressed(&self) -> u64 {
-        self.notes_suppressed
     }
 
     /// The enforced budgets (limits, occupancy, and loss counters render
@@ -640,12 +637,6 @@ impl CallerRegistry {
         self.endpoints_refused
     }
 
-    /// Edges with materialized semantic state (the `semantic_state`
-    /// budget occupancy). Zero while capture stays withheld.
-    pub(crate) fn semantic_occupied(&self) -> usize {
-        self.semantic_occupied
-    }
-
     /// Edges whose semantic label reads unknown: withheld edges, tracked
     /// edges whose feed established no mechanism/operation claim, and
     /// latched same-file double-load edges (retained claims, unknown
@@ -670,12 +661,6 @@ impl CallerRegistry {
             .filter_map(|module| module.departed_use.as_ref())
             .map(|departed| departed.semantic_unknown_edges as usize)
             .fold(live, usize::saturating_add)
-    }
-
-    /// Semantic keys refused past budget (the `semantic_state` loss
-    /// counter — exact even when gap retention overflows).
-    pub(crate) fn semantic_refused(&self) -> u64 {
-        self.semantic_refused
     }
 
     /// Counter budget census: edges with observed entries (count or
@@ -746,7 +731,7 @@ impl CallerRegistry {
                 until_ns: *until_ns,
             },
             Watch::Unknown(reason) => UseCoverage::Unknown(reason.clone()),
-            Watch::Unset => UseCoverage::Unknown(self.uncovered_reason.clone()),
+            Watch::Unset => UseCoverage::Unknown(self.gap_log.uncovered_reason()),
         }
     }
 }

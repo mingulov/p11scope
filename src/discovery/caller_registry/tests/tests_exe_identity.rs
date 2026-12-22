@@ -106,6 +106,7 @@ pub(crate) fn deliver_pending_decisions(
     decisions: &[PendingCountDecision],
 ) {
     registry
+        .witness
         .pending_count_decisions
         .extend_from_slice(decisions);
 }

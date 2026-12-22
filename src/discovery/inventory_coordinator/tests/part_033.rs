@@ -82,7 +82,7 @@ fn automatic_exec_failed_exec_preserves_live_call() {
         assert_eq!(native.scene.coordinator.adapter.live_id(7), Some(caller));
         assert_eq!(native.scene.coordinator.adapter.len(), 1, "no successor");
         assert!(
-            native.scene.coordinator.pending_successors.is_empty(),
+            native.scene.coordinator.successor.pending_successors.is_empty(),
             "no rearm"
         );
         assert!(
@@ -201,7 +201,7 @@ fn automatic_exec_failed_exec_preserves_live_call() {
         assert_eq!(native.scene.coordinator.adapter.live_id(8), Some(sibling));
         assert_eq!(native.scene.coordinator.adapter.len(), 2, "no successor");
         assert!(
-            native.scene.coordinator.pending_successors.is_empty(),
+            native.scene.coordinator.successor.pending_successors.is_empty(),
             "no rearm"
         );
         assert!(
@@ -310,7 +310,7 @@ int main(void) {
         coordinator.commit_batch(false).unwrap();
         assert_eq!(coordinator.adapter.live_id(pid), Some(caller));
         assert_eq!(coordinator.adapter.len(), 1, "no successor");
-        assert!(coordinator.pending_successors.is_empty(), "no rearm");
+        assert!(coordinator.successor.pending_successors.is_empty(), "no rearm");
         assert!(
             coordinator.binder.take_transitions().is_empty(),
             "no ended-incarnation proof"

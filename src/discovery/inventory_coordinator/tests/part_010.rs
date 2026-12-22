@@ -247,7 +247,7 @@ fn collect_with_window(
     let hooks = coordinator.engine.hooks.clone();
     let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
     let count_manifests = coordinator.count_manifests.clone();
-    let prearm_prior = coordinator.prearm_prior;
+    let prearm_prior = coordinator.prearm_watch.prearm_prior;
     let window = InventoryWindowLimits::new(
         work.window.io_bytes,
         window_work,
@@ -258,8 +258,8 @@ fn collect_with_window(
     .expect("the test window keeps the run's non-zero ceilings");
     let shrunk = InventoryDiscoveryLimits::new(work.per_operation_bytes, window, work.retained())
         .expect("the test window keeps the run's byte ceiling");
-    let carried = std::mem::take(&mut coordinator.cgroup_file_facts);
-    let fence = coordinator.cgroup_fence.issue();
+    let carried = std::mem::take(&mut coordinator.cgroup_pass.cgroup_file_facts);
+    let fence = coordinator.cgroup_pass.cgroup_fence.issue();
     let scan_budget = coordinator.collector_budget(
         CaptureWorkBudget::for_inventory(shrunk).with_retained_file_facts(carried),
         false,

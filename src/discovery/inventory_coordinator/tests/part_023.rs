@@ -10,7 +10,7 @@ fn a_leader_exit_under_a_mismatched_numbering_records_nothing() {
     // invariant for the fenced-caller concern.)
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     // SAFETY: DiscoveryRecord contains only integer fields; this is the
     // same fixed, zero-reserved lifecycle wire shape the real producer emits.
     let mut record: p11scope_ebpf_common::DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -28,7 +28,7 @@ fn a_leader_exit_under_a_mismatched_numbering_records_nothing() {
         });
     assert!(receipt.events.is_empty(), "{:?}", receipt.events);
     assert!(
-        !native.scene.coordinator.tail_uncertain.contains(&caller),
+        !native.scene.coordinator.semantic_tail.tail_uncertain.contains(&caller),
         "no fence on the unrelated caller"
     );
     native.scene.coordinator.commit_batch(false).unwrap();
@@ -53,7 +53,7 @@ fn an_exec_hook_with_a_stale_staging_clock_mints_no_successor() {
     for (hook_ts_ns, now_ns) in [(1_500, 1_500), (1_500, 1_400)] {
         let (mut native, caller) = NativeScene::new();
         native.answer(7, 500, 41);
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let at = native.stamps.tick();
         let drain = exec_hook_drain(native.domain, at, hook_ts_ns);
         assert!(
@@ -454,7 +454,7 @@ fn cgroup_prepared_absorb_preserves_counts_for_unnamed_slots() {
         "the cgroup pass absorbed endpoints"
     );
     assert!(
-        coordinator.setup_endpoints.is_empty(),
+        coordinator.pairs.setup_endpoints.is_empty(),
         "unknown slot names carry no setup evidence"
     );
 }
@@ -469,14 +469,14 @@ fn prepared_absorb_classifies_named_setup_endpoints() {
     let setup_id = native.scene.delta.endpoints[setup].id;
     let ordinary_id = native.scene.delta.endpoints[ordinary].id;
     assert!(
-        native.scene.coordinator.setup_endpoints.contains(&setup_id),
+        native.scene.coordinator.pairs.setup_endpoints.contains(&setup_id),
         "the prepared commit classifies its setup endpoint"
     );
     assert!(
         !native
             .scene
             .coordinator
-            .setup_endpoints
+            .pairs.setup_endpoints
             .contains(&ordinary_id),
         "the ordinary endpoint carries no setup evidence"
     );
@@ -492,7 +492,7 @@ fn a_reused_endpoint_loses_setup_when_an_ordinary_alias_arrives() {
     let (setup, _ordinary) = extend_with_setup(&mut native);
     let endpoint = native.scene.delta.endpoints[setup].id;
     assert!(
-        native.scene.coordinator.setup_endpoints.contains(&endpoint),
+        native.scene.coordinator.pairs.setup_endpoints.contains(&endpoint),
         "plan 1 records the hooks-only endpoint as setup"
     );
     // Plan 2 reuses the same endpoint under an ordinary alias: the
@@ -520,7 +520,7 @@ fn a_reused_endpoint_loses_setup_when_an_ordinary_alias_arrives() {
         .coordinator
         .note_setup_endpoints(&plan, &absorbed);
     assert!(
-        !native.scene.coordinator.setup_endpoints.contains(&endpoint),
+        !native.scene.coordinator.pairs.setup_endpoints.contains(&endpoint),
         "the ordinary alias retires the stale setup evidence"
     );
 }
@@ -530,11 +530,11 @@ fn attach_tick_cutover_stamps_once() {
     // The lane start stamps the cutover; later stamps never move
     // it. Tests leave it unstamped (None) unless they set it.
     let (mut native, _) = watched_native();
-    assert_eq!(native.scene.coordinator.attach_ticks, None);
+    assert_eq!(native.scene.coordinator.pairs.attach_ticks, None);
     native.scene.coordinator.note_attach_ticks();
-    native.scene.coordinator.attach_ticks = Some(123);
+    native.scene.coordinator.pairs.attach_ticks = Some(123);
     native.scene.coordinator.note_attach_ticks();
-    assert_eq!(native.scene.coordinator.attach_ticks, Some(123));
+    assert_eq!(native.scene.coordinator.pairs.attach_ticks, Some(123));
 }
 
 #[test]
@@ -640,7 +640,7 @@ fn lifecycle_loss_during_churn_never_freezes_a_loss_free_count() {
     let held = native
         .scene
         .coordinator
-        .pair_counts
+        .pairs.pair_counts
         .get(&key)
         .map(|held| held.count)
         .unwrap_or(0);
@@ -737,7 +737,7 @@ fn custody_loss_during_churn_never_freezes_a_loss_free_count() {
     let held = native
         .scene
         .coordinator
-        .pair_counts
+        .pairs.pair_counts
         .get(&key)
         .map(|held| held.count)
         .unwrap_or(0);
@@ -819,7 +819,7 @@ fn a_count_placed_after_lifecycle_loss_reads_lossy() {
     let held = native
         .scene
         .coordinator
-        .pair_counts
+        .pairs.pair_counts
         .get(&key)
         .map(|held| held.count)
         .unwrap_or(0);

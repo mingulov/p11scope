@@ -179,7 +179,7 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(|recovery| !recovery.blocked
                 && recovery.epoch.is_none()
@@ -194,7 +194,7 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter(|(_, recovery)| !recovery.blocked)
         .map(|(&key, recovery)| (key, recovery.caller))
@@ -211,7 +211,7 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original_eights = scene.native.scene.coordinator.pair_counts.clone();
+    let original_eights = scene.native.scene.coordinator.pairs.pair_counts.clone();
     receipts.assert_bounded();
     scene.native.counts_read(
         Vec::new(),
@@ -236,7 +236,7 @@ fn demotion_retirement_round2_direct_bound_transition_keeps_first_advance() {
             (5, 2),
             "the actual transition must retain first8 before generic pending accounting can erase it"
         );
-        let recovery = scene.native.scene.coordinator.recoveries.get(&key).unwrap();
+        let recovery = scene.native.scene.coordinator.recovery.recoveries.get(&key).unwrap();
         let fence = recovery.fence.expect("original advancing fence");
         let original = original_eights.get(&key).unwrap();
         assert_eq!(fence.count, 8);
@@ -268,7 +268,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(|recovery| !recovery.blocked
                 && recovery.epoch.is_none()
@@ -304,7 +304,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .any(|recovery| !recovery.blocked)
     );
@@ -316,7 +316,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original_eights = scene.native.scene.coordinator.pair_counts.clone();
+    let original_eights = scene.native.scene.coordinator.pairs.pair_counts.clone();
     receipts.assert_bounded();
     scene.native.counts_read(
         Vec::new(),
@@ -342,7 +342,7 @@ fn demotion_retirement_round2_membership_change_with_present_owner_keeps_fence()
             "membership-only carrier change must not publish unfenced generic growth"
         );
     }
-    for (key, recovery) in &scene.native.scene.coordinator.recoveries {
+    for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
         let fence = recovery.fence.expect("original actual first advance");
         let original = original_eights.get(key).unwrap();
         assert_eq!(fence.count, 8);
@@ -373,7 +373,7 @@ fn demotion_retirement_round2_deferred_same_carrier_keeps_all_ordinary_growth() 
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .deferred(caller, object)),
         "actual bounded comparison leaves at least one same-carrier observation pending"
     );
@@ -434,7 +434,7 @@ fn demotion_retirement_round2_settled_fence_survives_unrelated_revision() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .values()
         .next()
         .unwrap();
@@ -481,7 +481,7 @@ fn demotion_retirement_round2_settled_fence_survives_unrelated_revision() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .values()
         .next()
         .unwrap();
@@ -564,10 +564,10 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
             .reconcile_count_eligibility(&mut scene.native.cookies, &mut RecoveryWorkBudget::new());
     }
     assert_eq!(
-        scene.native.scene.coordinator.recoveries.len(),
+        scene.native.scene.coordinator.recovery.recoveries.len(),
         members.len()
     );
-    for recovery in scene.native.scene.coordinator.recoveries.values() {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
         assert!(recovery.sighting.is_some() && recovery.fence.is_none());
     }
@@ -580,13 +580,13 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original_eights = scene.native.scene.coordinator.pair_counts.clone();
+    let original_eights = scene.native.scene.coordinator.pairs.pair_counts.clone();
     assert!(
         scene
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .any(|recovery| recovery.fence.is_none()),
         "the actual bounded service leaves at least one pair unvisited"
@@ -626,7 +626,7 @@ fn demotion_retirement_fix_many_pairs_keep_the_actual_first_advance() {
                 .any(|gap| gap.caller == Some(caller) && gap.reason.contains("(7, 10]"))
         );
     }
-    for (key, recovery) in &scene.native.scene.coordinator.recoveries {
+    for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
         let fence = recovery.fence.unwrap();
         let original = original_eights.get(key).unwrap();
         assert_eq!(fence.count, 8);
@@ -714,13 +714,13 @@ fn demotion_retirement_fix_one_edge_multiple_objects_keep_ordinary_growth() {
     assert_eq!(edge_count(&native, caller, "a.so"), before + 4);
     let key = PairKey::of(&native.row(41, 1, 7, 100, 1));
     assert!(matches!(
-        native.scene.coordinator.pair_targets.get(&key),
+        native.scene.coordinator.pairs.pair_targets.get(&key),
         Some(PairTarget::Bound { .. })
     ));
-    assert!(!native.scene.coordinator.recoveries.contains_key(&key));
-    assert_eq!(native.scene.coordinator.recoveries.len(), 0);
+    assert!(!native.scene.coordinator.recovery.recoveries.contains_key(&key));
+    assert_eq!(native.scene.coordinator.recovery.recoveries.len(), 0);
     assert_eq!(
-        native.scene.coordinator.count_ownership.retained_cells().2,
+        native.scene.coordinator.pairs.count_ownership.retained_cells().2,
         1
     );
     assert!(
@@ -775,9 +775,9 @@ fn demotion_retirement_fix_one_edge_multiple_objects_keep_ordinary_growth() {
         before + 4,
         "a pair without retirement metadata cannot continue through ownership ambiguity"
     );
-    assert_eq!(native.scene.coordinator.recoveries.len(), 0);
+    assert_eq!(native.scene.coordinator.recovery.recoveries.len(), 0);
     assert_eq!(
-        native.scene.coordinator.count_ownership.retained_cells().2,
+        native.scene.coordinator.pairs.count_ownership.retained_cells().2,
         1
     );
 }

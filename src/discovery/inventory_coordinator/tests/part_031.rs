@@ -235,10 +235,10 @@ fn unvalidated_exit_clocks_record_without_filtering() {
 
     let (mut native, _leader) = NativeScene::new();
     assert!(
-        native.scene.coordinator.exit_clocks_comparable,
+        native.scene.coordinator.leader_exit.exit_clocks_comparable,
         "scripted scenes define comparable clocks"
     );
-    native.scene.coordinator.exit_clocks_comparable = false;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     // Predates pid 7's admission at 50: filtered with validated
     // clocks, recorded without.
     for _ in 0..2 {

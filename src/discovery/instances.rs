@@ -118,82 +118,32 @@ pub(crate) struct InstanceRouter {
     limits: RouterLimits,
     /// (full image, file slot) -> retained observations, oldest first.
     observed: BTreeMap<(ImageKey, u32), VecDeque<Observed>>,
-    /// (image, file) keys with an admitted call whose next observation
-    /// mints the birth quantum. Consumed by that observation; a
-    /// failed mint leaves the key unminted so the next admission
-    /// re-marks it. Sighting mints (`New`) are unaffected.
-    /// Union-capped with `admitted_minted` by the observed-keys cap:
-    /// marks beyond it are refused, which fails closed to the old
-    /// behavior.
-    admitted_pending: BTreeSet<(ImageKey, u32)>,
-    /// (image, file) keys whose admitted mint already installed: a
-    /// second install for the same key refuses (AlreadySelected) and
-    /// a second witness in the same domain would break the
-    /// ready-domain binary search. Marks for these keys are refused;
-    /// only retirement clears them.
-    admitted_minted: BTreeSet<(ImageKey, u32)>,
-    /// (image, file) keys sighted `New` that have had no routed call
-    /// yet. A later continued observation of such a key carries that
-    /// quantum's birth, so the quantum holding the key's first call can
-    /// birth it (the cut precedes the image's first record, as for a
-    /// same-pass `New`). The admitted mark arrives a pass too late for
-    /// that: by then the image's own records are consumed. A retry
-    /// fires at most once per quantum and ends with the quantum of the
-    /// key's first routed call (see [`BirthRetry`]), a consumed or
-    /// absence birth, an admission mark, eviction or retirement; it is
-    /// capped by the observed-keys cap, where an unarmed key fails
-    /// closed to the old behavior.
-    birth_retry: MeteredMap<(ImageKey, u32), BirthRetry>,
-    /// Resume point of the at-cap corpse sweep over `birth_retry`
-    /// (the last examined key; the next sweep starts after it and
-    /// wraps once).
-    retry_sweep_cursor: Option<(ImageKey, u32)>,
-    /// Retry rows the corpse sweep may still examine this scan pass
-    /// (refilled to [`RETRY_SWEEP_PER_PASS`] by
-    /// [`Self::begin_scan_pass`]). Spent: an arm at the cap fails
-    /// closed (the key stays unarmed, the old full-table behavior).
-    retry_sweep_budget: usize,
-    /// Arms so far, in order: each arm or re-arm stamps its retry
-    /// with the next value (see [`RearmCursor`]).
-    retry_arms: u64,
-    /// Reseed re-arms in progress: image -> the walk's cursor at its
-    /// open (its span and arm stamp). A sliced re-arm acts as if it
-    /// ran whole at its open, so the first call routed after the
-    /// open becomes the key's usable call even when the walk has not
-    /// reached its row yet (see [`Self::note_routed_call`]). The open
-    /// span suffices: every row behind the walk was either restarted
-    /// by it (armed after the open) or first sighted mid-walk and
-    /// restamped then (see [`Self::leave_sighted_retry_to_open_walk`]),
-    /// so no row behind it still holds an older stamp. Inserted by
-    /// [`Self::open_rearm`], removed when the walk ends or the image
-    /// retires; probed only.
-    rearm_opened: BTreeMap<ImageKey, RearmCursor>,
-    /// Unarmed-at-cap arms not yet disclosed (a subset of
-    /// [`RouterCounters::retry_unarmed_at_cap`]).
-    retry_unarmed_undisclosed: u64,
-    /// Bounded re-offer budget per (image, file) key: how many
-    /// times a transiently refused Joint birth already evicted
-    /// this key's observation for a fresh mint. Entries are
-    /// created only by [`Self::evict_for_birth_reoffer`], dropped
-    /// at image/task retirement beside the sibling sets, and the
-    /// table refuses past the observed-keys cap, so a long run
-    /// cannot grow it without bound.
-    birth_reoffers: MeteredMap<(ImageKey, u32), ReofferSpend>,
-    /// Expiry index of `birth_reoffers`: (due pass, key) for every
-    /// entry, so a pass repays exactly the entries falling due
-    /// instead of sweeping the table.
-    reoffer_expiry: MeteredMap<(u64, ImageKey, u32), ()>,
-    /// Scan passes seen by [`Self::resume_reoffer_budgets`] (the
-    /// re-offer repayment clock).
-    reoffer_pass: u64,
-    /// Keys whose first re-observation after a re-offer eviction
-    /// must not carry a birth yet: the evicted instance's
-    /// retirement (and its journal domain's refusal) lands in
-    /// that same batch's audit, after its claim phase, so a
-    /// birth claimed there would meet the still-live sibling
-    /// key. The capture consumes the flag at that observation;
-    /// the next admitted observation mints as usual.
-    birth_reoffer_cooldown: BTreeSet<(ImageKey, u32)>,
+    faulted: BTreeSet<(ImageKey, u32)>,
+    /// P2-1: a coverage-fault tombstone was evicted under capacity pressure.
+    /// The router can no longer name the discredited key, so every unknown
+    /// key (no retained observation) is refused with `CoverageFault` — fail
+    /// closed. Capture-sticky: set once, never cleared (a fault-era advance
+    /// clears observations, not the fault registry). Retained keys keep
+    /// continuity; only unknown keys pay the availability cost — until a
+    /// fault-era change clears all observations, after which every key is
+    /// unknown and every observation and route is refused until the router
+    /// is recreated. That total refusal is conservative and sound (the
+    /// forgotten tombstones could be any of the cleared keys), and it is
+    /// the documented price of bounding the fault registry.
+    faulted_overflowed: bool,
+    next_id: u64,
+    minted: usize,
+    ranges: usize,
+    /// Current scan pass's `INSTANCE_COUNT.storage_null` snapshot, set by
+    /// the capture loop once per pass. `None` until the first snapshot
+    /// (legacy backends never set it) keeps the legacy continuity rule.
+    storage_snapshot: Option<u64>,
+    /// B17 W1: identities newly qualified by a global-only continuation,
+    /// drained by the owning adapter for the
+    /// [`RELOAD_NOT_EXCLUDED_LABEL`] disclosure. Each entry is pushed once
+    /// per identity, so the queue shares the retained-history bound.
+    reload_not_excluded: Vec<ReloadNotExcluded>,
+    retries: birth_retry::BirthRetryState,
     /// (image, file) keys whose latest scan proved the module unmapped.
     /// The flag breaks continuity: the next observation for the key
     /// mints instead of continuing, even over an unchanged mapping with
@@ -213,28 +163,10 @@ pub(crate) struct InstanceRouter {
     /// Cleared by every era reset beside `absent`. Bounded: one bit,
     /// no allocation past the cap.
     absence_overflowed: bool,
-    faulted: BTreeSet<(ImageKey, u32)>,
-    /// P2-1: a coverage-fault tombstone was evicted under capacity pressure.
-    /// The router can no longer name the discredited key, so every unknown
-    /// key (no retained observation) is refused with `CoverageFault` — fail
-    /// closed. Capture-sticky: set once, never cleared (a fault-era advance
-    /// clears observations, not the fault registry). Retained keys keep
-    /// continuity; only unknown keys pay the availability cost — until a
-    /// fault-era change clears all observations, after which every key is
-    /// unknown and every observation and route is refused until the router
-    /// is recreated. That total refusal is conservative and sound (the
-    /// forgotten tombstones could be any of the cleared keys), and it is
-    /// the documented price of bounding the fault registry.
-    faulted_overflowed: bool,
-    retired: BTreeSet<ImageKey>,
-    /// Evicted image refusals and terminal task death remain permanent in
-    /// this native domain. Ordinary fault eras never clear this ledger.
-    retirement: RetirementLedger,
     authority_failed: bool,
     image_failed: bool,
     /// Original publication fence; checked advance or permanent refusal.
     fence: u64,
-    pending: VecDeque<PendingCall>,
     fault: u64,
     sticky: u64,
     /// Last audited hook-program `recursion_misses` total. Any change the
@@ -246,24 +178,10 @@ pub(crate) struct InstanceRouter {
     /// a fresh scan would accept as a new incarnation — so the latch holds
     /// until a kernel fault raise re-coheres the era.
     miss_latched: bool,
-    next_id: u64,
-    minted: usize,
-    ranges: usize,
-    unknown: BTreeMap<UnknownReason, u64>,
-    counters: RouterCounters,
     /// Exact current partitions lost at the actual observation eviction.
     /// Nonempty entries contain unique minted IDs, so the lifetime bound is
     /// MAX_INSTANCES even when an adapter has not drained them yet.
     observation_losses: Vec<ObservationLoss>,
-    /// Current scan pass's `INSTANCE_COUNT.storage_null` snapshot, set by
-    /// the capture loop once per pass. `None` until the first snapshot
-    /// (legacy backends never set it) keeps the legacy continuity rule.
-    storage_snapshot: Option<u64>,
-    /// B17 W1: identities newly qualified by a global-only continuation,
-    /// drained by the owning adapter for the
-    /// [`RELOAD_NOT_EXCLUDED_LABEL`] disclosure. Each entry is pushed once
-    /// per identity, so the queue shares the retained-history bound.
-    reload_not_excluded: Vec<ReloadNotExcluded>,
     /// The next fault move was raised for a hook-program miss (set by
     /// [`Self::note_hook_miss_era`], consumed by the next audit).
     miss_era_pending: bool,
@@ -275,10 +193,9 @@ pub(crate) struct InstanceRouter {
     /// coverage failure, proven absence or retirement drops it.
     era_carry: BTreeMap<(ImageKey, u32), Observed>,
     carry_ranges: usize,
-    /// Test-only join work meter: pending rows visited plus the ranges
-    /// and partitions each routing decision compared.
-    #[cfg(test)]
-    join_units: std::sync::atomic::AtomicUsize,
+    retiring: retirement::RetirementState,
+    routing: route::RoutingState,
+    counters: RouterCounters,
     /// Test-only router visit meter: rows examined by
     /// router-map iterations (observed scans, retain sweeps,
     /// retirement clears) on any path. Atomic: the router is
@@ -296,8 +213,8 @@ impl fmt::Debug for InstanceRouter {
             .field("observed_keys", &self.observed.len())
             .field("faulted_keys", &self.faulted.len())
             .field("faulted_overflowed", &self.faulted_overflowed)
-            .field("retired_cookies", &self.retired.len())
-            .field("pending", &self.pending.len())
+            .field("retired_cookies", &self.retiring.named())
+            .field("pending", &self.routing.waiting())
             .field("sticky", &self.sticky)
             .field("absent_keys", &self.absent.len())
             .field("absence_overflowed", &self.absence_overflowed)
@@ -305,7 +222,7 @@ impl fmt::Debug for InstanceRouter {
             .field("miss_latched", &self.miss_latched)
             .field("minted", &self.minted)
             .field("ranges", &self.ranges)
-            .field("unknown", &self.unknown)
+            .field("unknown", self.routing.unknown())
             .field("counters", &self.counters)
             .finish_non_exhaustive()
     }
@@ -317,45 +234,30 @@ impl InstanceRouter {
             domain,
             limits,
             observed: BTreeMap::new(),
-            admitted_pending: BTreeSet::new(),
-            admitted_minted: BTreeSet::new(),
-            birth_retry: MeteredMap::new(),
-            retry_sweep_cursor: None,
-            retry_sweep_budget: RETRY_SWEEP_PER_PASS,
-            retry_arms: 0,
-            rearm_opened: BTreeMap::new(),
-            retry_unarmed_undisclosed: 0,
-            birth_reoffers: MeteredMap::new(),
-            reoffer_expiry: MeteredMap::new(),
-            reoffer_pass: 0,
-            birth_reoffer_cooldown: BTreeSet::new(),
-            absent: BTreeSet::new(),
-            absence_overflowed: false,
             faulted: BTreeSet::new(),
             faulted_overflowed: false,
-            retired: BTreeSet::new(),
-            retirement: RetirementLedger::new(),
+            next_id: 1,
+            minted: 0,
+            ranges: 0,
+            storage_snapshot: None,
+            reload_not_excluded: Vec::new(),
+            retries: birth_retry::BirthRetryState::new(),
+            absent: BTreeSet::new(),
+            absence_overflowed: false,
             authority_failed: false,
             image_failed: false,
             fence: 0,
-            pending: VecDeque::new(),
             fault: 0,
             sticky: 0,
             misses: 0,
             miss_latched: false,
-            next_id: 1,
-            minted: 0,
-            ranges: 0,
-            unknown: BTreeMap::new(),
-            counters: RouterCounters::default(),
             observation_losses: Vec::new(),
-            storage_snapshot: None,
-            reload_not_excluded: Vec::new(),
             miss_era_pending: false,
             era_carry: BTreeMap::new(),
             carry_ranges: 0,
-            #[cfg(test)]
-            join_units: std::sync::atomic::AtomicUsize::new(0),
+            retiring: retirement::RetirementState::new(),
+            routing: route::RoutingState::new(),
+            counters: RouterCounters::default(),
             #[cfg(test)]
             test_router_visits: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -365,12 +267,15 @@ impl InstanceRouter {
     /// and the ranges and partitions routing decisions compared.
     #[cfg(test)]
     pub(crate) fn join_units_for_test(&self) -> usize {
-        self.join_units.load(std::sync::atomic::Ordering::Relaxed)
+        self.routing
+            .join_units
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     #[cfg(test)]
     fn meter_join(&self, units: usize) {
-        self.join_units
+        self.routing
+            .join_units
             .fetch_add(units, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -386,9 +291,9 @@ impl InstanceRouter {
     pub(crate) fn router_visits_for_test(&self) -> usize {
         self.test_router_visits
             .load(std::sync::atomic::Ordering::Relaxed)
-            + self.birth_retry.visits_for_test()
-            + self.birth_reoffers.visits_for_test()
-            + self.reoffer_expiry.visits_for_test()
+            + self.retries.birth_retry.visits_for_test()
+            + self.retries.birth_reoffers.visits_for_test()
+            + self.retries.reoffer_expiry.visits_for_test()
     }
 
     /// Test-only router visit meter reset.
@@ -396,9 +301,9 @@ impl InstanceRouter {
     pub(crate) fn reset_router_visits_for_test(&self) {
         self.test_router_visits
             .store(0, std::sync::atomic::Ordering::Relaxed);
-        self.birth_retry.reset_visits_for_test();
-        self.birth_reoffers.reset_visits_for_test();
-        self.reoffer_expiry.reset_visits_for_test();
+        self.retries.birth_retry.reset_visits_for_test();
+        self.retries.birth_reoffers.reset_visits_for_test();
+        self.retries.reoffer_expiry.reset_visits_for_test();
     }
 
     pub(crate) fn instances_minted(&self) -> usize {

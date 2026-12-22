@@ -13,14 +13,14 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
     let folded = scene.caller;
     let coordinator = &mut scene.native.scene.coordinator;
     let key = coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .copied()
         .expect("the shared scene places one pair with a recovery");
     assert!(
         matches!(
-            coordinator.pair_targets.get(&key),
+            coordinator.pairs.pair_targets.get(&key),
             Some(
                 PairTarget::Bound { caller, .. }
                     | PairTarget::Pending { caller, .. }
@@ -29,7 +29,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
         ),
         "the placed pair targets the caller before the drop"
     );
-    let watermark = coordinator.recoveries[&key].watermark;
+    let watermark = coordinator.recovery.recoveries[&key].watermark;
     // A newer held absolute the recovery has not yet accounted: staged
     // only (no commit), so the watermark stays behind and the drop
     // base diverges from it — the realistic distinct-quantity case.
@@ -52,14 +52,14 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
     let coordinator = &scene.native.scene.coordinator;
     assert!(
         matches!(
-            coordinator.pair_targets.get(&key),
+            coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: dropped, .. }) if *dropped == base
         ),
         "the rejected row drops the pair with its staged absolute"
     );
     assert!(
         coordinator
-            .recoveries
+            .recovery.recoveries
             .get(&key)
             .is_some_and(|recovery| recovery.caller == folded),
         "the drop leaves the live recovery naming the caller"
@@ -74,7 +74,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .get_mut(&key)
         .expect("live recovery")
         .withheld_through = withheld.max(base);
@@ -129,14 +129,14 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
     let coordinator = &scene.native.scene.coordinator;
     assert!(
         coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(|recovery| recovery.caller != folded),
         "no stranded recovery names the folded caller"
     );
     assert!(
         coordinator
-            .pair_targets
+            .pairs.pair_targets
             .values()
             .all(|target| match target {
                 PairTarget::Suspended { caller, .. } => *caller != folded,
@@ -148,7 +148,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
     );
     assert!(
         matches!(
-            coordinator.pair_targets.get(&key),
+            coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: dropped, .. }) if *dropped == base
         ),
         "the dropped base survives the fold and servicing unchanged"
@@ -179,7 +179,7 @@ fn demotion_retirement_round6_dropped_pair_recovery_settles_at_fold() {
             .native
             .scene
             .coordinator
-            .pair_targets
+            .pairs.pair_targets
             .contains_key(&key),
         "the dropped pair prunes on schedule"
     );
@@ -228,15 +228,15 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
     let gone = scene.caller;
     let coordinator = &mut scene.native.scene.coordinator;
     let key = coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .copied()
         .expect("the shared scene places one pair with a recovery");
-    let watermark = coordinator.recoveries[&key].watermark;
-    let endpoint = coordinator.recoveries[&key].endpoint;
-    let carrier = coordinator.recoveries[&key].carrier;
-    let checkpoint = coordinator.recoveries[&key].ordinary_checkpoint;
+    let watermark = coordinator.recovery.recoveries[&key].watermark;
+    let endpoint = coordinator.recovery.recoveries[&key].endpoint;
+    let carrier = coordinator.recovery.recoveries[&key].carrier;
+    let checkpoint = coordinator.recovery.recoveries[&key].ordinary_checkpoint;
     scene
         .native
         .counts_read(Vec::new(), vec![(41, 1, 0, watermark.saturating_add(3))]);
@@ -298,7 +298,7 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
     // Ensure a Dropped target with the original base (fold may have
     // left Suspended→Dropped with a rewritten base pre-fix; restore
     // the exact base to isolate the choke point from the fold fix).
-    scene.native.scene.coordinator.pair_targets.insert(
+    scene.native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base,
@@ -307,15 +307,15 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
             owner_start: None,
         },
     );
-    scene.native.scene.coordinator.pair_counts.remove(&key);
-    scene.native.scene.coordinator.recoveries.remove(&key);
+    scene.native.scene.coordinator.pairs.pair_counts.remove(&key);
+    scene.native.scene.coordinator.recovery.recoveries.remove(&key);
     scene
         .native
         .scene
         .coordinator
-        .recovery_order
+        .recovery.recovery_order
         .retain(|ordered| *ordered != key);
-    scene.native.scene.coordinator.recoveries.insert(
+    scene.native.scene.coordinator.recovery.recoveries.insert(
         key,
         PairRecovery {
             caller: gone,
@@ -338,19 +338,19 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
             diagnostic: RecoveryDiagnostics::default(),
         },
     );
-    scene.native.scene.coordinator.recovery_order.push(key);
+    scene.native.scene.coordinator.recovery.recovery_order.push(key);
     round2_quiet_ownership(&mut scene);
     // Servicing stages gap mutations; commit applies them so the
     // disclosure is visible in gaps().
     scene.native.scene.coordinator.commit_batch(false).unwrap();
     let coordinator = &scene.native.scene.coordinator;
     assert!(
-        !coordinator.recoveries.contains_key(&key),
+        !coordinator.recovery.recoveries.contains_key(&key),
         "a gone caller's recovery is settled and removed, never retained"
     );
     assert!(
         coordinator
-            .pair_targets
+            .pairs.pair_targets
             .values()
             .all(|target| match target {
                 PairTarget::Suspended { caller, .. } => *caller != gone,
@@ -362,7 +362,7 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
     );
     assert!(
         matches!(
-            coordinator.pair_targets.get(&key),
+            coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: dropped, .. }) if *dropped == base
         ),
         "the dropped base survives choke-point servicing unchanged"
@@ -417,7 +417,7 @@ fn demotion_retirement_round6_fold_gate_pending_successor_blocks_fold() {
             .native
             .scene
             .coordinator
-            .pending_successors
+            .successor.pending_successors
             .contains_key(&old),
         "the handoff pins the exec-retired caller"
     );
@@ -440,7 +440,7 @@ fn demotion_retirement_round6_fold_gate_pending_successor_blocks_fold() {
         .native
         .scene
         .coordinator
-        .pending_successors
+        .successor.pending_successors
         .remove(&old);
     scene.native.scene.coordinator.note_rendered_callers(&[old]);
     let receipt = scene
@@ -505,7 +505,7 @@ fn demotion_retirement_round6_fold_gate_pending_count_blocks_fold() {
     assert!(!live_edges.is_empty(), "the scene stages an edge");
     let before = scene.native.scene.coordinator.registry.departed_totals();
     let domain = scene.native.domain;
-    scene.native.scene.coordinator.pending_ids.insert(
+    scene.native.scene.coordinator.placement.pending_ids.insert(
         999_999,
         PendingCountObservation {
             key: PairKey {
@@ -554,7 +554,7 @@ fn demotion_retirement_round6_fold_gate_pending_count_blocks_fold() {
             .is_some(),
         "the pinned row stays"
     );
-    scene.native.scene.coordinator.pending_ids.remove(&999_999);
+    scene.native.scene.coordinator.placement.pending_ids.remove(&999_999);
     scene
         .native
         .scene
@@ -711,7 +711,7 @@ fn demotion_retirement_round6_fold_gate_capture_bound_blocks_fold() {
         .native
         .scene
         .coordinator
-        .capture
+        .coverage.capture
         .as_mut()
         .expect("capture coverage")
         .bound = Some(caller);
@@ -734,7 +734,7 @@ fn demotion_retirement_round6_fold_gate_capture_bound_blocks_fold() {
         .native
         .scene
         .coordinator
-        .capture
+        .coverage.capture
         .as_mut()
         .expect("capture coverage")
         .bound = None;
@@ -785,7 +785,7 @@ fn demotion_retirement_round6_fold_gate_owner_blocks_fold() {
         .native
         .scene
         .coordinator
-        .owners
+        .native_owners.owners
         .insert(caller, crate::process::ProcessViewId(1));
     scene
         .native
@@ -802,7 +802,7 @@ fn demotion_retirement_round6_fold_gate_owner_blocks_fold() {
         0,
         "a caller holding an owner keeps its facts"
     );
-    scene.native.scene.coordinator.owners.remove(&caller);
+    scene.native.scene.coordinator.native_owners.owners.remove(&caller);
     scene
         .native
         .scene
@@ -844,7 +844,7 @@ fn demotion_retirement_round6_fold_gate_pending_leader_exit_blocks_fold() {
             .native
             .scene
             .coordinator
-            .pending_leader_exits
+            .leader_exit.pending_leader_exits
             .contains_key(&caller),
         "the leader exit pins the caller"
     );
@@ -874,7 +874,7 @@ fn demotion_retirement_round6_fold_gate_pending_leader_exit_blocks_fold() {
         .native
         .scene
         .coordinator
-        .pending_leader_exits
+        .leader_exit.pending_leader_exits
         .remove(&caller);
     scene
         .native

@@ -43,7 +43,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         let updates = late_b
             .iter()
             .map(|key| {
-                let caller = scene.native.scene.coordinator.recoveries[key].caller;
+                let caller = scene.native.scene.coordinator.recovery.recoveries[key].caller;
                 let ticket = members.iter().find(|member| member.1 == caller).unwrap().2;
                 (ticket, 1, 0, 7)
             })
@@ -52,7 +52,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         scene.native.counts_read(Vec::new(), updates);
         let coordinator = &scene.native.scene.coordinator;
         late_b.retain(|key| {
-            let recovery = &coordinator.recoveries[key];
+            let recovery = &coordinator.recovery.recoveries[key];
             recovery.epoch.is_none()
                 && !recovery.blocked
                 && recovery.deferred_count
@@ -62,7 +62,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
                     .flatten()
                     .any(|tag| tag.scan.started_ns() == 300 && tag.read.count == 7)
                 && !coordinator
-                    .pending_ids
+                    .placement.pending_ids
                     .values()
                     .any(|pending| pending.key == *key)
         });
@@ -80,12 +80,12 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
     for _ in 0..512 {
         returning = late_b.iter().copied().find(|key| {
             let coordinator = &scene.native.scene.coordinator;
-            let recovery = &coordinator.recoveries[key];
+            let recovery = &coordinator.recovery.recoveries[key];
             recovery.epoch.is_none()
                 && !recovery.blocked
                 && recovery.watermark == 5
                 && matches!(
-                    coordinator.pair_targets.get(key),
+                    coordinator.pairs.pair_targets.get(key),
                     Some(PairTarget::Bound { staged: 5, .. })
                 )
                 && round4_sole_is(&scene, recovery.caller, key.object, "a.so")
@@ -104,7 +104,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
     let key = returning.expect(
         "fixture must finish A while the same positively processed B transition is unserviced",
     );
-    let caller = scene.native.scene.coordinator.recoveries[&key].caller;
+    let caller = scene.native.scene.coordinator.recovery.recoveries[&key].caller;
     let &(pid, _, ticket) = members.iter().find(|member| member.1 == caller).unwrap();
     assert_eq!(edge_count(&scene.native, caller, "a.so"), 5);
     assert_eq!(edge_count(&scene.native, caller, "b.so"), 0);
@@ -112,13 +112,13 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
     scene
         .native
         .counts_read(Vec::new(), vec![(ticket, 1, 0, 10)]);
-    let actual_ten = scene.native.scene.coordinator.pair_counts[&key];
+    let actual_ten = scene.native.scene.coordinator.pairs.pair_counts[&key];
     assert!(
         !scene
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .values()
             .any(|pending| pending.key == key && pending.observation.count == 10),
         "returning A's first read10 must enter the recovery interlock before generic staging"
@@ -140,7 +140,7 @@ fn round4_processed_return_requires_fence(intermediate_read: bool) {
         (5, 0),
         "a positively processed B interval must not become full ordinary A growth"
     );
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     let fence = recovery
         .fence
         .expect("returning A needs its actual first10 as a new fence");
@@ -212,20 +212,20 @@ fn round4_finish_sole(scene: &mut Scene, name: &str) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .supporting_scan(scene.caller)
             .map(|scan| (scan.started_ns(), scan.finished_ns())),
         scene
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .deferred(scene.caller, object),
         scene
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .retained_cells()
     );
 }
@@ -361,7 +361,7 @@ fn demotion_retirement_late_mapping_stages_withheld_growth() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .values()
         .next()
         .map(|recovery| recovery.ordinary_checkpoint)
@@ -373,8 +373,8 @@ fn demotion_retirement_late_mapping_stages_withheld_growth() {
     scene.apply(unmapped, 200);
     for _ in 0..128 {
         let coordinator = &scene.native.scene.coordinator;
-        if !coordinator.count_ownership.deferred(caller, object)
-            && coordinator.count_ownership.sole(caller, object).is_none()
+        if !coordinator.pairs.count_ownership.deferred(caller, object)
+            && coordinator.pairs.count_ownership.sole(caller, object).is_none()
         {
             break;
         }
@@ -386,7 +386,7 @@ fn demotion_retirement_late_mapping_stages_withheld_growth() {
         .native
         .scene
         .coordinator
-        .count_ownership
+        .pairs.count_ownership
         .ordinary_view(caller, object)
         .sequence;
     assert_ne!(
@@ -421,8 +421,8 @@ fn demotion_retirement_late_mapping_stages_withheld_growth() {
     scene.apply(unmapped, 2400);
     for _ in 0..128 {
         let coordinator = &scene.native.scene.coordinator;
-        if !coordinator.count_ownership.deferred(caller, object)
-            && coordinator.count_ownership.sole(caller, object).is_none()
+        if !coordinator.pairs.count_ownership.deferred(caller, object)
+            && coordinator.pairs.count_ownership.sole(caller, object).is_none()
         {
             break;
         }
@@ -580,14 +580,14 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .newest_accepted_post(caller)
             == 101
             && !scene
                 .native
                 .scene
                 .coordinator
-                .count_ownership
+                .pairs.count_ownership
                 .deferred(caller, object)
         {
             break;
@@ -599,20 +599,20 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .newest_accepted_post(caller),
         101
     );
     round4_finish_sole(&mut scene, "a.so");
     assert_eq!(scene.counts(), (5, 0));
-    let checkpoint = scene.native.scene.coordinator.recoveries[&key].ordinary_checkpoint;
+    let checkpoint = scene.native.scene.coordinator.recovery.recoveries[&key].ordinary_checkpoint;
     assert_ne!(checkpoint, 0);
     assert_eq!(
         scene
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .ordinary_sequence(caller, object),
         checkpoint
     );
@@ -640,7 +640,7 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .newest_accepted_post(caller),
         101,
         "five three-visit comparisons leave the middle receipt processing"
@@ -657,7 +657,7 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .newest_accepted_post(caller),
         301,
         "the competing/noncompeting middle observation actually completed acceptance"
@@ -667,14 +667,14 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .deferred(caller, object)
     );
     let retained = scene
         .native
         .scene
         .coordinator
-        .count_ownership
+        .pairs.count_ownership
         .receipt_view(caller)
         .receipts()
         .map(|scan| scan.started_ns())
@@ -690,11 +690,11 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .ordinary_sequence(caller, object)
     );
     scene.count(10);
-    let actual_ten = scene.native.scene.coordinator.pair_counts[&key];
+    let actual_ten = scene.native.scene.coordinator.pairs.pair_counts[&key];
     for _ in 0..128 {
         scene.horizons();
         receipts.assert_bounded();
@@ -710,7 +710,7 @@ fn round4_queued_accepted_interval(shared: bool, noncompeting: bool) {
             "proved noncompeting queued changes keep ordinary growth without a fresh query"
         );
     } else {
-        let fence = scene.native.scene.coordinator.recoveries[&key]
+        let fence = scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .expect("actual returning-A boundary");
         assert_eq!(

@@ -53,7 +53,7 @@ fn handle_table_prearm_pins_file_through_acquire_without_reopening() {
     )
     .unwrap();
     coordinator.set_prearm_pinning(proved);
-    let prearm = coordinator.prearm.as_ref().expect("pre-arm retained");
+    let prearm = coordinator.prearm_watch.prearm.as_ref().expect("pre-arm retained");
     assert_eq!(prearm.pins.pinned().count(), 2);
     assert_eq!(prearm.inputs.len(), 2);
     let held = prearm.pins.filed_fds_for_test();
@@ -367,7 +367,7 @@ fn prearm_beyond_run_budget_is_refused_whole_with_declared_watch() {
         .unwrap();
         coordinator.set_prearm_pinning(pinning);
         let object = coordinator
-            .prearm
+            .prearm_watch.prearm
             .as_ref()
             .expect("pre-arm retained")
             .pins
@@ -562,7 +562,7 @@ fn prearm_armed_watch_truncates_for_health_loss() {
         ReceiptKind::Pass,
     );
     {
-        let capture = coordinator.capture.as_mut().expect("native coverage");
+        let capture = coordinator.coverage.capture.as_mut().expect("native coverage");
         capture.last_clean_ns = Some(4_000);
         capture.health_unproven = Some("scripted witness health loss".to_string());
     }
@@ -608,7 +608,7 @@ fn prearm_armed_watch_truncates_for_scope_uncertain() {
         ReceiptKind::Pass,
     );
     {
-        let capture = coordinator.capture.as_mut().expect("native coverage");
+        let capture = coordinator.coverage.capture.as_mut().expect("native coverage");
         capture.last_clean_ns = Some(4_000);
         capture.unproven = Some("scripted custody loss".to_string());
     }
@@ -717,7 +717,7 @@ fn prearm_mapped_rows_emit_pre_attach_and_undeclared_windows() {
     let mut coordinator = coordinator();
     coordinator.set_prearm_pinning(pinning);
     let summary = coordinator
-        .prearm
+        .prearm_watch.prearm
         .as_ref()
         .expect("pre-arm retained")
         .pins
@@ -802,7 +802,7 @@ fn prearm_mapped_rows_emit_pre_attach_and_undeclared_windows() {
         .expect("the declared set stands");
     let extra_offset = declared.iter().map(|key| key.file_offset).max().unwrap() + 0x1000;
     let path = coordinator
-        .prearm
+        .prearm_watch.prearm
         .as_ref()
         .expect("retained pinning")
         .inputs[0]
@@ -840,7 +840,7 @@ fn prearm_mapped_rows_emit_pre_attach_and_undeclared_windows() {
         admission_class: None,
     });
     let pins = coordinator
-        .prearm
+        .prearm_watch.prearm
         .as_ref()
         .expect("retained pinning")
         .pins

@@ -4,6 +4,90 @@
 
 use super::*;
 
+owned_state! {
+    /// Exact bases of dropped pairs that left the target table.
+    pub(crate) struct PrunedPairs {
+        /// Dropped pair bases pruned out of `pair_targets`, bounded. A late
+        /// row for one of these pairs still rebases past this exact base,
+        /// so pruning never double-counts it. Past the bound a due row is
+        /// folded into `pair_dropped_totals` and `pair_prune_overflow`
+        /// counts it once, so neither the map nor the counters grow.
+        /// Tombstones past the keep window drain on the same pass only
+        /// for gone tasks whose base is past the window too (counted in
+        /// the same overflow); a live task's tombstone stays for its
+        /// late revival, and the stop-time domain finish stays as the
+        /// backstop.
+        pair_dropped_tombstones: HashMap<PairKey, PrunedPairBase>,
+        /// Resume cursors for the two victim sweeps (tombstone
+        /// eviction, folded-memory eviction): same
+        /// `((stamp, pid), tie-skip)` rotation as the age drain, so a
+        /// sweep that cannot finish in one pass resumes instead of
+        /// re-scanning its head forever.
+        pair_evict_cursor: Option<((u64, u32), usize)>,
+        /// Exact aggregate of pruned dropped-pair bases per key class
+        /// (domain and object): rows and saturating base total. Counts stay
+        /// exact when the per-pair rows leave the map.
+        pair_dropped_totals: HashMap<PairKeyClass, DroppedPairTotal>,
+        /// Dropped rows folded into `pair_dropped_totals` because the
+        /// tombstone bound was full (sticky, saturating; counted once).
+        pair_prune_overflow: u64,
+        pair_prune_cap: usize,
+        /// Resume position of the age-drain rotation: the last drain-order
+        /// position visited (`(pruned_since, pid)`) plus how many entries
+        /// at that position were consumed. `None` starts (or restarts)
+        /// from the oldest. Expired tombstones past the per-pass visit
+        /// bound wait for later passes instead of stalling this one.
+        pair_drain_cursor: Option<((u64, u32), usize)>,
+    }
+}
+
+impl PrunedPairs {
+    pub(crate) fn new() -> Self {
+        Self {
+            pair_dropped_tombstones: HashMap::new(),
+            pair_evict_cursor: None,
+            pair_dropped_totals: HashMap::new(),
+            pair_prune_overflow: 0,
+            pair_prune_cap: MAX_PRUNED_PAIR_TOMBSTONES,
+            pair_drain_cursor: None,
+        }
+    }
+
+    /// How many pruned pairs may be remembered.
+    pub(crate) fn cap(&self) -> usize {
+        self.pair_prune_cap
+    }
+
+    /// The exact base a pruned pair resumes from, if it is remembered.
+    pub(crate) fn base_of(&self, key: &PairKey) -> Option<&PrunedPairBase> {
+        self.pair_dropped_tombstones.get(key)
+    }
+
+    /// The domain sends no more rows: none of its pairs can come back.
+    pub(crate) fn domain_finished(&mut self, domain: NativeDomainId) {
+        self.pair_dropped_tombstones
+            .retain(|key, _| key.image.domain() != domain);
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 2] {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        [
+            counter_row(
+                self.pair_dropped_tombstones.len(),
+                size_of::<(PairKey, PrunedPairBase)>(),
+                0,
+            ),
+            counter_row(
+                self.pair_dropped_totals.len(),
+                size_of::<(PairKeyClass, DroppedPairTotal)>(),
+                0,
+            ),
+        ]
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Take one pruned dropped-pair tombstone back into the live map
     /// (revival or re-drop): the base is about to be represented by the
@@ -19,19 +103,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // fold inserts only without a tombstone), so a taken
         // tombstone implies absent memory, and an absent tombstone
         // must leave the memory for the revival staging to consume.
-        let pruned = self.pair_dropped_tombstones.remove(key)?;
+        let pruned = self.pruned_pairs.pair_dropped_tombstones.remove(key)?;
         let class = PairKeyClass {
             domain: key.image.domain(),
             object: key.object,
         };
         let mut empty = false;
-        if let Some(total) = self.pair_dropped_totals.get_mut(&class) {
+        if let Some(total) = self.pruned_pairs.pair_dropped_totals.get_mut(&class) {
             total.rows = total.rows.saturating_sub(1);
             total.base = total.base.saturating_sub(pruned.base);
             empty = total.rows == 0;
         }
         if empty {
-            self.pair_dropped_totals.remove(&class);
+            self.pruned_pairs.pair_dropped_totals.remove(&class);
         }
         Some(pruned)
     }
@@ -40,7 +124,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// bases, folded per key class (published as evidence that pruning
     /// never forgets a base).
     pub(crate) fn pruned_pair_totals(&self) -> (u64, u64) {
-        self.pair_dropped_totals
+        self.pruned_pairs
+            .pair_dropped_totals
             .values()
             .fold((0u64, 0u64), |(rows, base), total| {
                 (
@@ -54,13 +139,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// past the tombstone bound, or past the keep window for a gone
     /// task (each counted once, when it leaves the map).
     pub(crate) fn pair_prune_overflow(&self) -> u64 {
-        self.pair_prune_overflow
+        self.pruned_pairs.pair_prune_overflow
     }
 
     /// Test-only: summed bases in the departed dropped-pair aggregate.
     #[cfg(test)]
     pub(crate) fn dropped_pair_base_total_for_test(&self) -> u64 {
-        self.pair_dropped_totals
+        self.pruned_pairs
+            .pair_dropped_totals
             .values()
             .map(|total| total.base)
             .sum()
@@ -69,19 +155,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test-only: pruned dropped-pair tombstones remembered.
     #[cfg(test)]
     pub(crate) fn dropped_pair_tombstones_for_test(&self) -> usize {
-        self.pair_dropped_tombstones.len()
+        self.pruned_pairs.pair_dropped_tombstones.len()
     }
 
     /// Test-only: dropped rows the tombstone bound kept in the map.
     #[cfg(test)]
     pub(crate) fn pair_prune_overflow_for_test(&self) -> u64 {
-        self.pair_prune_overflow
+        self.pruned_pairs.pair_prune_overflow
     }
 
     /// Test-only: shrink the pruned dropped-pair tombstone bound.
     #[cfg(test)]
     pub(crate) fn set_pair_prune_cap_for_test(&mut self, cap: usize) {
-        self.pair_prune_cap = cap;
+        self.pruned_pairs.pair_prune_cap = cap;
     }
 
     /// Drops one pair's counts (C7 C4): binder-unbound, or no module at
@@ -96,15 +182,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
         key: &PairKey,
     ) -> (u64, u64) {
-        self.pair_counts
+        self.pairs
+            .pair_counts
             .get(key)
             .map(|count| (count.count, count.anchor_ns))
             .or_else(|| {
-                self.pair_dropped_tombstones
+                self.pruned_pairs
+                    .pair_dropped_tombstones
                     .get(key)
                     .map(|pruned| (pruned.base, pruned.base_since))
             })
-            .or_else(|| match self.pair_targets.get(key) {
+            .or_else(|| match self.pairs.pair_targets.get(key) {
                 Some(
                     PairTarget::Pending {
                         base, base_since, ..
@@ -131,8 +219,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> u64 {
         let key = PairKey::of(row);
         let (base, base_since) = self.pair_drop_base(&key);
-        if let Some(recorder) = &mut self.diagnostics {
-            let held = self.pair_counts.get(&key).map(|held| held.read);
+        if let Some(recorder) = self.diag.recorder() {
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
             let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision)
                 .with_pair(key.diagnostic_key());
             record.pid = Some(row.host_tgid);
@@ -153,7 +241,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Row-based drops name no caller (the row never bound one), so
         // the owning generation is unknown: reuse keeps today's delay.
         let pid = row.host_tgid;
-        self.pair_targets.insert(
+        self.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base,
@@ -162,7 +250,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 owner_start: None,
             },
         );
-        self.pair_counts.remove(&key);
+        self.pairs.pair_counts.remove(&key);
         base
     }
 
@@ -241,18 +329,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // rows keep exact tombstones instead of folding. One sweep
         // bound of tombstones per pass, oldest first, resuming past
         // the cursor; each eviction counts like any fold.
-        if self.pair_dropped_tombstones.len() >= self.pair_prune_cap {
+        if self.pruned_pairs.pair_dropped_tombstones.len() >= self.pruned_pairs.pair_prune_cap {
             let mut candidates: Vec<(PairKey, u64, u32)> = self
+                .pruned_pairs
                 .pair_dropped_tombstones
                 .iter()
                 .map(|(key, tomb)| (*key, tomb.pruned_since, tomb.pid))
                 .collect();
-            let (start, end) =
-                Self::rotate_sweep_window(&mut candidates, &mut self.pair_evict_cursor);
+            let (start, end) = Self::rotate_sweep_window(
+                &mut candidates,
+                &mut self.pruned_pairs.pair_evict_cursor,
+            );
             let source = self.adapter.source();
             let mut victims = Vec::new();
             for (key, _, pid) in &candidates[start..end] {
                 let owner_start = self
+                    .pruned_pairs
                     .pair_dropped_tombstones
                     .get(key)
                     .and_then(|tomb| tomb.owner_start);
@@ -261,11 +353,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
             for key in victims {
-                self.pair_dropped_tombstones.remove(&key);
-                self.pair_prune_overflow = self.pair_prune_overflow.saturating_add(1);
+                self.pruned_pairs.pair_dropped_tombstones.remove(&key);
+                self.pruned_pairs.pair_prune_overflow =
+                    self.pruned_pairs.pair_prune_overflow.saturating_add(1);
             }
         }
         let due: Vec<PairKey> = self
+            .pairs
             .pair_targets
             .iter()
             .filter_map(|(key, target)| match target {
@@ -281,8 +375,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // fold, so pre-evict for exactly those (plus any overhang)
         // with one window of probes; the due loop then only inserts.
         let folds_expected = due.len().saturating_sub(
-            self.pair_prune_cap
-                .saturating_sub(self.pair_dropped_tombstones.len()),
+            self.pruned_pairs
+                .pair_prune_cap
+                .saturating_sub(self.pruned_pairs.pair_dropped_tombstones.len()),
         );
         self.preevict_folded_room(folds_expected, gone_memo, start_memo);
         for key in due {
@@ -291,17 +386,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 base_since,
                 pid,
                 owner_start,
-            }) = self.pair_targets.get(&key)
+            }) = self.pairs.pair_targets.get(&key)
             else {
                 continue;
             };
             let (base, base_since, pid, owner_start) = (*base, *base_since, *pid, *owner_start);
-            self.pair_targets.remove(&key);
+            self.pairs.pair_targets.remove(&key);
             let class = PairKeyClass {
                 domain: key.image.domain(),
                 object: key.object,
             };
-            let total = self.pair_dropped_totals.entry(class).or_default();
+            let total = self
+                .pruned_pairs
+                .pair_dropped_totals
+                .entry(class)
+                .or_default();
             total.rows = total.rows.saturating_add(1);
             total.base = total.base.saturating_add(base);
             // One due row leaves the map here exactly once: the
@@ -309,9 +408,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // otherwise the row is aggregate-only and counted, and its
             // key is remembered so a later revival files a disclosed
             // gap instead of re-crediting.
-            if self.pair_dropped_tombstones.len() < self.pair_prune_cap {
-                self.pair_folded.remove(&key);
-                self.pair_dropped_tombstones.insert(
+            if self.pruned_pairs.pair_dropped_tombstones.len() < self.pruned_pairs.pair_prune_cap {
+                self.folded_pairs.forget(&key);
+                self.pruned_pairs.pair_dropped_tombstones.insert(
                     key,
                     PrunedPairBase {
                         base,
@@ -322,7 +421,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     },
                 );
             } else {
-                self.pair_prune_overflow = self.pair_prune_overflow.saturating_add(1);
+                self.pruned_pairs.pair_prune_overflow =
+                    self.pruned_pairs.pair_prune_overflow.saturating_add(1);
                 self.remember_folded_pair(key, pid, owner_start, base, now_ns);
             }
         }
@@ -333,6 +433,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // through the pass memo shared with the binder and EXEC
         // stash; rotation matches both victim sweeps.
         let mut expired: Vec<(PairKey, u64, u32)> = self
+            .pruned_pairs
             .pair_dropped_tombstones
             .iter()
             .filter(|(_, tomb)| {
@@ -341,11 +442,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             })
             .map(|(key, tomb)| (*key, tomb.pruned_since, tomb.pid))
             .collect();
-        let (start, end) = Self::rotate_sweep_window(&mut expired, &mut self.pair_drain_cursor);
+        let (start, end) =
+            Self::rotate_sweep_window(&mut expired, &mut self.pruned_pairs.pair_drain_cursor);
         let source = self.adapter.source();
         let mut victims = Vec::new();
         for (key, _, pid) in &expired[start..end] {
             let owner_start = self
+                .pruned_pairs
                 .pair_dropped_tombstones
                 .get(key)
                 .and_then(|tomb| tomb.owner_start);
@@ -355,10 +458,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut drained = 0u64;
         for key in victims {
-            self.pair_dropped_tombstones.remove(&key);
+            self.pruned_pairs.pair_dropped_tombstones.remove(&key);
             drained = drained.saturating_add(1);
         }
-        self.pair_prune_overflow = self.pair_prune_overflow.saturating_add(drained);
+        self.pruned_pairs.pair_prune_overflow = self
+            .pruned_pairs
+            .pair_prune_overflow
+            .saturating_add(drained);
     }
 
     /// One rotation step over a drain-ordered `(key, stamp, pid)`

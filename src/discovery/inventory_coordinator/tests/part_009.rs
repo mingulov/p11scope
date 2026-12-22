@@ -27,7 +27,7 @@ impl CaptureScene {
         // binder sees it too, so binder-direct drivers (which
         // bypass the stage_native sync) observe the same scripted
         // clock.
-        coordinator.exit_clocks_comparable = true;
+        coordinator.leader_exit.exit_clocks_comparable = true;
         coordinator.binder.set_exit_clocks_comparable(true);
         let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
         let absorbed = coordinator.attach_set.absorb(
@@ -518,7 +518,7 @@ fn mint_os_handoff(
     );
     coordinator.commit_batch(false).unwrap();
     assert!(
-        coordinator.pending_successors.contains_key(&caller),
+        coordinator.successor.pending_successors.contains_key(&caller),
         "{leg}: the native proof holds its handoff"
     );
     assert_eq!(coordinator.adapter.live_id(pid), None, "{leg}");

@@ -98,7 +98,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         generation: crate::inspect_system::MemberGeneration,
         acquisition: &mut dyn ImageAcquisition,
     ) -> Option<StagedNativeOwner> {
-        if self.owners.contains_key(&caller) {
+        if self.native_owners.owners.contains_key(&caller) {
             // Already active: the refresh preparation owns it.
             return None;
         }
@@ -161,8 +161,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // deadline rides here (u64::MAX): the pass deadline bounds the
         // whole commit from outside, and the collection control's
         // deadline has no reader on this path yet (packet 2 seam note).
-        let window_id = self.next_window;
-        self.next_window = self.next_window.saturating_add(1);
+        let window_id = self.native_owners.next_window;
+        self.native_owners.next_window = self.native_owners.next_window.saturating_add(1);
         let window_token = match self
             .engine
             .budget
@@ -344,7 +344,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .activate_staged_owner(owner, preflighted, &lease, &proof, &mut replay)
         {
             Ok(commit) => {
-                self.owners.insert(caller, owner);
+                self.native_owners.owners.insert(caller, owner);
                 // The same caller incarnation now holds its native
                 // owner: its pending retry-by-design delays resolve to
                 // typed notes (a non-retained row stays as it is).
@@ -356,7 +356,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 self.project_native_commit(caller, owner, &commit, verdicts, now_ns);
                 if commit.complete {
-                    self.complete_scanned.insert(caller);
+                    self.semantic_tail.scanned_completely(caller);
                 }
             }
             Err(error) => {

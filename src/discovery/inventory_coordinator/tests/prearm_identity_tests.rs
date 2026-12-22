@@ -43,8 +43,11 @@ fn armed_prearm_coordinator(
         },
         ReceiptKind::Pass,
     );
-    assert_eq!(coordinator.prearm_state.watches().len(), names.len());
-    for watch in coordinator.prearm_state.watches().values() {
+    assert_eq!(
+        coordinator.prearm_watch.prearm_state.watches().len(),
+        names.len()
+    );
+    for watch in coordinator.prearm_watch.prearm_state.watches().values() {
         assert_eq!(watch.render().state, crate::render::PrearmWatchState::Armed);
     }
     coordinator.end_capture_coverage(5_000);
@@ -79,7 +82,13 @@ fn prearm_armed_watch_unproven_identity_truncates() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut coordinator = armed_prearm_coordinator(dir.path(), &["identity"]);
-        let object = *coordinator.prearm_state.watches().keys().next().unwrap();
+        let object = *coordinator
+            .prearm_watch
+            .prearm_state
+            .watches()
+            .keys()
+            .next()
+            .unwrap();
         with_faults([(object, faults)], || {
             coordinator.finish_prearm_watches(crate::render::PrearmWatchEnd::ScopeEnd, Some(9_000))
         });
@@ -98,16 +107,32 @@ fn prearm_unproven_identity_is_scoped_to_its_object() {
     use crate::discovery::identity::pin_check_fault_test::with_faults;
     let dir = tempfile::tempdir().unwrap();
     let mut coordinator = armed_prearm_coordinator(dir.path(), &["failing", "sibling"]);
-    let objects: Vec<_> = coordinator.prearm_state.watches().keys().copied().collect();
+    let objects: Vec<_> = coordinator
+        .prearm_watch
+        .prearm_state
+        .watches()
+        .keys()
+        .copied()
+        .collect();
     with_faults([(objects[0], u32::MAX)], || {
         coordinator.finish_prearm_watches(crate::render::PrearmWatchEnd::ScopeEnd, Some(9_000))
     });
     assert_eq!(
-        coordinator.prearm_state.get(objects[0]).unwrap().render(),
+        coordinator
+            .prearm_watch
+            .prearm_state
+            .get(objects[0])
+            .unwrap()
+            .render(),
         prearm_interval(3_000, crate::render::PrearmWatchEnd::ScopeUncertain)
     );
     assert_eq!(
-        coordinator.prearm_state.get(objects[1]).unwrap().render(),
+        coordinator
+            .prearm_watch
+            .prearm_state
+            .get(objects[1])
+            .unwrap()
+            .render(),
         prearm_interval(5_000, crate::render::PrearmWatchEnd::ScopeEnd)
     );
 }
@@ -132,11 +157,21 @@ fn prearm_unproven_identity_never_rides_a_health_bound() {
         let dir = tempfile::tempdir().unwrap();
         let mut coordinator = armed_prearm_coordinator(dir.path(), &["identity-health"]);
         {
-            let capture = coordinator.capture.as_mut().expect("native coverage");
+            let capture = coordinator
+                .coverage
+                .capture
+                .as_mut()
+                .expect("native coverage");
             capture.last_clean_ns = Some(4_000);
             capture.health_unproven = Some("scripted witness health loss".to_string());
         }
-        let object = *coordinator.prearm_state.watches().keys().next().unwrap();
+        let object = *coordinator
+            .prearm_watch
+            .prearm_state
+            .watches()
+            .keys()
+            .next()
+            .unwrap();
         with_faults([(object, faults)], || {
             coordinator.finish_prearm_watches(crate::render::PrearmWatchEnd::ScopeEnd, Some(5_000))
         });

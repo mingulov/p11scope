@@ -419,7 +419,7 @@ pub(super) fn suppressed_gap_memory_is_bounded_and_overflow_over_counts() {
         let expect = distinct + if round == 1 { extra } else { 0 };
         assert_eq!(registry.gaps_suppressed(), expect as u64, "round {round}");
     }
-    assert!(registry.suppressed_seen.len() <= MAX_SUPPRESSED_GAP_MEMORY);
+    assert!(registry.gap_log.suppressed_seen.len() <= MAX_SUPPRESSED_GAP_MEMORY);
 }
 
 #[test]

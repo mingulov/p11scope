@@ -4,6 +4,87 @@
 
 use super::*;
 
+owned_state! {
+    /// The cgroup scope's transaction and the facts carried between its passes.
+    pub(crate) struct CgroupPass {
+        cgroup_fence: CgroupFence,
+        pending_cgroup: Option<(CgroupCollection, u64)>,
+        completed_cgroup: Option<CgroupCompletion>,
+        /// File-derived scan facts carried between cgroup passes. Each entry
+        /// keeps the opened file's identity and pin, so an unchanged file is
+        /// not re-read on the next pass and a changed file is. Only the
+        /// cgroup serial collector installs and takes this bundle; the other
+        /// scopes keep their own budget lifetimes.
+        cgroup_file_facts: crate::discovery::scan::RetainedFileFacts,
+        /// The run's counted resume-history refusals, stashed from the
+        /// bundle at every take and accepted return (see
+        /// `stash_history_refusals`).
+        history_refusals: u64,
+        /// Accepted cgroup passes whose membership walk stopped on the
+        /// shared work limit while decode cursors were unfinished (the
+        /// "translated" passes that record no per-pass transaction row),
+        /// counted since the last complete walk. A complete walk resets
+        /// it; while it is nonzero the terminal view names it.
+        walk_incomplete_passes: u64,
+        /// Last valid scan-progress summary while the carried bundle is out
+        /// with the worker: the completed pass stashes it as it takes the
+        /// bundle back, and collecting the next job stashes the same
+        /// summary as the bundle leaves. The live terminal gap reads this
+        /// (never the moved bundle), so progress stays named across the
+        /// handoff; a discarded worker keeps the last valid summary.
+        last_scan_progress: Option<(usize, usize, usize)>,
+    }
+}
+
+impl CgroupPass {
+    pub(crate) fn new() -> Self {
+        Self {
+            cgroup_fence: CgroupFence::default(),
+            pending_cgroup: None,
+            completed_cgroup: None,
+            cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
+            history_refusals: 0,
+            walk_incomplete_passes: 0,
+            last_scan_progress: None,
+        }
+    }
+
+    /// The scope changed under a collection: it may not commit as it is.
+    pub(crate) fn invalidate_fence(&mut self) {
+        self.cgroup_fence.invalidate();
+    }
+
+    /// The process changed its image: a collection waiting to publish
+    /// must not use what it read of it.
+    pub(crate) fn invalidate_member(&mut self, pid: u32) {
+        if let Some((collection, _)) = &mut self.pending_cgroup {
+            collection.invalidate(pid);
+        }
+    }
+
+    pub(crate) fn take_pending(&mut self) -> Option<(CgroupCollection, u64)> {
+        self.pending_cgroup.take()
+    }
+
+    /// Whether the last walk was cut short but can go on: counted here,
+    /// and named until a complete walk follows.
+    pub(crate) fn count_resumable_walk(&mut self) {
+        self.walk_incomplete_passes = self.walk_incomplete_passes.saturating_add(1);
+    }
+
+    pub(crate) fn walk_completed(&mut self) {
+        self.walk_incomplete_passes = 0;
+    }
+
+    pub(crate) fn file_facts(&self) -> &crate::discovery::scan::RetainedFileFacts {
+        &self.cgroup_file_facts
+    }
+
+    pub(crate) fn pass_completed(&mut self, completion: CgroupCompletion) {
+        self.completed_cgroup = Some(completion);
+    }
+}
+
 /// Delivered after the actual publication boundary. Cg4 must service its
 /// newly available target delta and emit these delayed admission events.
 #[cfg_attr(not(test), allow(dead_code))] // Cg4 consumes completion after commit.
@@ -128,14 +209,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         facts: crate::discovery::scan::RetainedFileFacts,
     ) {
-        self.cgroup_file_facts = facts;
+        self.cgroup_pass.cgroup_file_facts = facts;
     }
 
     /// Pose one cgroup completion for a driver `finish_pass` twin: the
     /// transaction outcome posed, nothing admitted or scanned.
     #[cfg(test)]
     pub(crate) fn pose_cgroup_completion_for_test(&mut self, outcome: ScopedCollectionOutcome) {
-        self.completed_cgroup = Some(CgroupCompletion {
+        self.cgroup_pass.completed_cgroup = Some(CgroupCompletion {
             state: CgroupWalkState::default(),
             outcome,
             events: Vec::new(),
@@ -174,7 +255,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         work: &crate::inspect_system::inventory_cgroup::SharedCollectionWork,
     ) {
         use crate::discovery::scan_pass::HistoryPrune;
-        let extent = self.cgroup_file_facts.decode_prune_extent();
+        let extent = self.cgroup_pass.cgroup_file_facts.decode_prune_extent();
         if extent == 0 {
             return;
         }
@@ -186,16 +267,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 if !work.try_charge(extent.div_ceil(64).saturating_add(1)) {
                     return;
                 }
-                self.cgroup_file_facts.drop_departed_decode_generations(
-                    &mut |pid, start_time| departed_from_walk(pid, start_time),
-                    HistoryPrune::Departed,
-                )
+                self.cgroup_pass
+                    .cgroup_file_facts
+                    .drop_departed_decode_generations(
+                        &mut |pid, start_time| departed_from_walk(pid, start_time),
+                        HistoryPrune::Departed,
+                    )
             }
             ScopedCollectionOutcome::Cancelled(_) => return,
             ScopedCollectionOutcome::Incomplete(_) => {
                 // Absence proves nothing here: without an unfinished
                 // cursor there is nothing to probe or drop (`O(1)`).
-                if self.cgroup_file_facts.scan_progress_totals().is_none()
+                if self
+                    .cgroup_pass
+                    .cgroup_file_facts
+                    .scan_progress_totals()
+                    .is_none()
                     || !work.try_charge(extent.div_ceil(64).saturating_add(1))
                 {
                     return;
@@ -205,34 +292,36 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // probing for this pass (the rest wait for the next).
                 let mut proofs: BTreeMap<(u32, u64), bool> = BTreeMap::new();
                 let mut probing = true;
-                self.cgroup_file_facts.drop_departed_decode_generations(
-                    &mut |pid, start_time| {
-                        if !departed_from_walk(pid, start_time) {
-                            return false;
-                        }
-                        if let Some(gone) = proofs.get(&(pid, start_time)) {
-                            return *gone;
-                        }
-                        if !probing {
-                            return false;
-                        }
-                        let gone = match crate::process::metered_pid_generation(
-                            pid,
-                            start_time,
-                            &mut || work.try_charge(1),
-                        ) {
-                            Some(crate::process::GenerationProof::Changed) => true,
-                            Some(_) => false,
-                            None => {
-                                probing = false;
+                self.cgroup_pass
+                    .cgroup_file_facts
+                    .drop_departed_decode_generations(
+                        &mut |pid, start_time| {
+                            if !departed_from_walk(pid, start_time) {
                                 return false;
                             }
-                        };
-                        proofs.insert((pid, start_time), gone);
-                        gone
-                    },
-                    HistoryPrune::Dropped,
-                )
+                            if let Some(gone) = proofs.get(&(pid, start_time)) {
+                                return *gone;
+                            }
+                            if !probing {
+                                return false;
+                            }
+                            let gone = match crate::process::metered_pid_generation(
+                                pid,
+                                start_time,
+                                &mut || work.try_charge(1),
+                            ) {
+                                Some(crate::process::GenerationProof::Changed) => true,
+                                Some(_) => false,
+                                None => {
+                                    probing = false;
+                                    return false;
+                                }
+                            };
+                            proofs.insert((pid, start_time), gone);
+                            gone
+                        },
+                        HistoryPrune::Dropped,
+                    )
             }
         };
         debug_assert_eq!(
@@ -244,7 +333,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_cgroup_completion(&mut self) -> Option<CgroupCompletion> {
-        self.completed_cgroup.take()
+        self.cgroup_pass.completed_cgroup.take()
     }
 
     /// Prepare one bounded cgroup job over exactly the root retained by the
@@ -269,8 +358,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// was discarded; an accepted return replaces it outright (see
     /// [`Self::replace_scan_progress_stash`]).
     fn stash_scan_progress(&mut self) {
-        if self.cgroup_file_facts.has_decode_cursors() {
-            self.last_scan_progress = self.cgroup_file_facts.scan_progress_totals();
+        if self.cgroup_pass.cgroup_file_facts.has_decode_cursors() {
+            self.cgroup_pass.last_scan_progress =
+                self.cgroup_pass.cgroup_file_facts.scan_progress_totals();
         }
         self.stash_history_refusals();
     }
@@ -282,9 +372,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// unreturned refusals never count. The stash outlives worker
     /// custody and a discarded return.
     fn stash_history_refusals(&mut self) {
-        self.history_refusals = self
-            .history_refusals
-            .max(self.cgroup_file_facts.resume_observation().history_refused);
+        self.cgroup_pass.history_refusals = self.cgroup_pass.history_refusals.max(
+            self.cgroup_pass
+                .cgroup_file_facts
+                .resume_observation()
+                .history_refused,
+        );
     }
 
     /// Replace the stashed progress summary with the returned bundle's
@@ -295,7 +388,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// clear instead of projecting the old live progress as a pending
     /// resume.
     fn replace_scan_progress_stash(&mut self) {
-        self.last_scan_progress = self.cgroup_file_facts.scan_progress_totals();
+        self.cgroup_pass.last_scan_progress =
+            self.cgroup_pass.cgroup_file_facts.scan_progress_totals();
         self.stash_history_refusals();
     }
 
@@ -307,9 +401,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// converged terminal shows no stale gap. Reads the carried bundle
     /// first, the stashed summary while the worker owns the bundle.
     pub(crate) fn live_scan_progress_gap(&self) -> Option<crate::inventory_present::GapView> {
-        self.cgroup_file_facts
+        self.cgroup_pass
+            .cgroup_file_facts
             .scan_progress_totals()
-            .or(self.last_scan_progress)
+            .or(self.cgroup_pass.last_scan_progress)
             .map(|(done, total, tables)| crate::inventory_present::GapView {
                 caller: None,
                 module: None,
@@ -327,9 +422,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// and the coordinator's stash, so the count survives worker custody
     /// and a discarded return. `None` when nothing was refused.
     pub(crate) fn live_scan_history_gap(&self) -> Option<crate::inventory_present::GapView> {
-        let refused = self
-            .history_refusals
-            .max(self.cgroup_file_facts.resume_observation().history_refused);
+        let refused = self.cgroup_pass.history_refusals.max(
+            self.cgroup_pass
+                .cgroup_file_facts
+                .resume_observation()
+                .history_refused,
+        );
         (refused > 0).then(|| crate::inventory_present::GapView {
             caller: None,
             module: None,
@@ -347,7 +445,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// names them here until a complete walk follows. `None` when the
     /// latest walks were complete.
     pub(crate) fn live_walk_incomplete_gap(&self) -> Option<crate::inventory_present::GapView> {
-        let passes = self.walk_incomplete_passes;
+        let passes = self.cgroup_pass.walk_incomplete_passes;
         (passes > 0).then(|| crate::inventory_present::GapView {
             caller: None,
             module: None,
@@ -382,10 +480,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // stash and take borrow mutably.
         let root = Arc::clone(dir);
         self.stash_scan_progress();
-        let carried = std::mem::take(&mut self.cgroup_file_facts);
+        let carried = std::mem::take(&mut self.cgroup_pass.cgroup_file_facts);
         let request = CgroupCollectRequest {
             root,
-            fence: self.cgroup_fence.issue(),
+            fence: self.cgroup_pass.cgroup_fence.issue(),
             state,
             limits,
             control,
@@ -397,7 +495,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             ),
             observer,
             count_manifests: self.count_manifests.clone(),
-            prearm_prior: self.prearm_prior,
+            prearm_prior: self.prearm_watch.charged(),
             progress,
             #[cfg(test)]
             scripted_member_gaps: Vec::new(),
@@ -423,7 +521,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.publication_pending() {
             bail!("the previous Joint publication retains its cgroup continuation");
         }
-        if self.stopped {
+        if self.stop.is_stopped() {
             bail!(
                 "the coordinator stopped; the collection starts no new scan, attach, \
                  successor admission, or retry"
@@ -432,13 +530,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Scope::Cgroup { dir, .. } = &self.engine.scope else {
             bail!("scoped cgroup collection cannot apply to a PID/System coordinator");
         };
-        if !collection.issued_by(&self.cgroup_fence) {
+        if !collection.issued_by(&self.cgroup_pass.cgroup_fence) {
             bail!("cgroup collection was not issued by this coordinator");
         }
         if !Arc::ptr_eq(dir, collection.root()) {
             bail!("cgroup collection retained a different root from the coordinator");
         }
-        if self.pending_cgroup.is_some() || self.completed_cgroup.is_some() {
+        if self.cgroup_pass.pending_cgroup.is_some() || self.cgroup_pass.completed_cgroup.is_some()
+        {
             bail!(
                 "previous cgroup transaction must be committed and its continuation consumed first"
             );
@@ -452,7 +551,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // reusing anything stale. This accepted return replaces the stash
         // outright (an empty bundle clears it); only worker custody or a
         // discarded return keeps the older summary.
-        self.cgroup_file_facts = collection.take_retained_file_facts();
+        self.cgroup_pass.cgroup_file_facts = collection.take_retained_file_facts();
         let work = collection.work();
         self.drop_departed_decode_generations(&collection, &work);
         self.replace_scan_progress_stash();
@@ -470,12 +569,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // draw on — those passes need their markers most.
         for record in self.adapter.records() {
             if !record.retired {
-                self.pending_adjudication.insert(record.id, record.pid);
+                self.semantic_tail.adjudicate_later(record.id, record.pid);
             }
         }
         let scanned = collection.member_pids().count();
-        self.pending_cgroup = Some((collection, now_ns));
-        let pass = self.passes;
+        self.cgroup_pass.pending_cgroup = Some((collection, now_ns));
+        let pass = self.scan_pass.number();
         self.advance_pass_clock();
         Ok(PassReport {
             pass,

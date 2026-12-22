@@ -4,6 +4,149 @@
 
 use super::*;
 
+owned_state! {
+    /// How much of the semantic budget is in use.
+    pub(crate) struct SemanticBudget {
+        /// Live edges with materialized semantic state. The departed fold
+        /// releases it (dropping the reducer refunds its resource charges),
+        /// so freed budget admits new materializations; the folded claims
+        /// survive in the departed aggregate.
+        semantic_occupied: usize,
+        /// Semantic keys refused: materializations past
+        /// `max_semantic_states` plus per-edge keys past the S1 bounds.
+        semantic_refused: u64,
+    }
+}
+
+impl SemanticBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            semantic_occupied: 0,
+            semantic_refused: 0,
+        }
+    }
+
+    /// Edges that hold semantic state.
+    pub(crate) fn occupied(&self) -> usize {
+        self.semantic_occupied
+    }
+
+    /// An edge with semantic state was folded.
+    pub(crate) fn release(&mut self) {
+        debug_assert!(self.semantic_occupied > 0);
+        self.semantic_occupied = self.semantic_occupied.saturating_sub(1);
+    }
+}
+
+owned_state! {
+    /// What the capture receipts say per endpoint, and what is replayed at stop.
+    pub(crate) struct RegistryCoverage {
+        /// Detection instant of the last global health regression: a new
+        /// watch interval never starts before it.
+        last_health_regression_ns: Option<u64>,
+        /// The producer stopped: every watch ended here and none starts.
+        watches_ended_ns: Option<u64>,
+        /// The capture scope went unproven (lifecycle evidence or scope
+        /// custody lost): bound-pair growth stages nothing more (pending
+        /// first-sight installs still land, now `lossy`), so every counted
+        /// column is a lower bound — set by `NoteCountedLoss`, sticky for
+        /// the capture, and honored by every later counted install and
+        /// `Counted` note, including edges born after the loss.
+        counted_loss: bool,
+        /// The sticky counted loss is (so far) a clean PID-target exit
+        /// only: set by `NoteCountedPidExit` when no loss of any kind came
+        /// before, cleared by any generic loss (counted, refresh, or
+        /// semantic). Honored alongside `counted_loss` for later installs.
+        counted_clean_exit: bool,
+        /// A generic counted loss (counted, refresh, or semantic) was ever
+        /// staged. Refresh and semantic losses leave `counted_loss` alone
+        /// (their scope is existing edges, not later installs), but they
+        /// still void any exit-only claim, past and future.
+        counted_generic_loss: bool,
+        /// Coverage-note gaps already recorded, once per (caller, module,
+        /// subject); bounded by the gap retention bound (past it the gap
+        /// list is full and further gaps only count as suppressed).
+        coverage_gap_memo: BTreeSet<(CallerId, ModuleKey, &'static str)>,
+        /// Live (mapped, uncertain) edge counts per module,
+        /// maintained at every edge insert, mapping transition and
+        /// remove: module currency reads these instead of scanning
+        /// all edges per touched module.
+        module_mapping_counts: HashMap<ModuleId, (u32, u32)>,
+        dirty_observe_pairs: BTreeSet<(CallerId, ModuleId)>,
+    }
+}
+
+impl RegistryCoverage {
+    pub(crate) fn new() -> Self {
+        Self {
+            last_health_regression_ns: None,
+            watches_ended_ns: None,
+            counted_loss: false,
+            counted_clean_exit: false,
+            counted_generic_loss: false,
+            coverage_gap_memo: BTreeSet::new(),
+            module_mapping_counts: HashMap::new(),
+            dirty_observe_pairs: BTreeSet::new(),
+        }
+    }
+
+    /// Something counted for the pair: its first-seen floor is settled
+    /// again at the end of the publication.
+    pub(crate) fn pair_changed(&mut self, caller: CallerId, module: ModuleId) {
+        self.dirty_observe_pairs.insert((caller, module));
+    }
+
+    pub(crate) fn take_changed_pairs(&mut self) -> Vec<(CallerId, ModuleId)> {
+        std::mem::take(&mut self.dirty_observe_pairs)
+            .into_iter()
+            .collect()
+    }
+
+    /// Records were lost for a reason other than the target's exit: no
+    /// counted column may blame the exit alone, now or later.
+    pub(crate) fn records_lost(&mut self) {
+        self.counted_generic_loss = true;
+        self.counted_clean_exit = false;
+    }
+
+    /// The counts themselves can no longer be proven complete.
+    pub(crate) fn counts_lost(&mut self) {
+        self.counted_loss = true;
+        self.records_lost();
+    }
+
+    /// The counted process exited. That is the whole cause only while no
+    /// other loss came first.
+    pub(crate) fn counted_process_exited(&mut self) {
+        if !self.counted_generic_loss && !self.counted_loss {
+            self.counted_clean_exit = true;
+        }
+        self.counted_loss = true;
+    }
+
+    /// Whether counts are lower bounds, and whether a clean exit is why.
+    pub(crate) fn count_loss(&self) -> (bool, bool) {
+        (self.counted_loss, self.counted_clean_exit)
+    }
+
+    /// End every watch; false when they already ended.
+    pub(crate) fn end_watches(&mut self, at_ns: u64) -> bool {
+        if self.watches_ended_ns.is_some() {
+            return false;
+        }
+        self.watches_ended_ns = Some(at_ns);
+        true
+    }
+
+    /// Health regressed: no watch starts before `restart_ns`.
+    pub(crate) fn health_regressed(&mut self, restart_ns: u64) {
+        self.last_health_regression_ns = Some(
+            self.last_health_regression_ns
+                .map_or(restart_ns, |last| last.max(restart_ns)),
+        );
+    }
+}
+
 impl CallerRegistry {
     pub(super) fn coverage_edge(
         &mut self,
@@ -38,11 +181,11 @@ impl CallerRegistry {
         reason: String,
     ) {
         let memo = (caller, key.clone(), subject);
-        if self.coverage_gap_memo.contains(&memo) {
+        if self.coverage.coverage_gap_memo.contains(&memo) {
             return;
         }
-        if self.coverage_gap_memo.len() < self.limits.max_gaps {
-            self.coverage_gap_memo.insert(memo);
+        if self.coverage.coverage_gap_memo.len() < self.limits.max_gaps {
+            self.coverage.coverage_gap_memo.insert(memo);
         }
         self.push_gap(RegistryGap {
             caller: Some(caller),
@@ -68,10 +211,10 @@ impl CallerRegistry {
             .and_then(|id| self.modules.get(id))
             .is_some_and(|record| record.admission == AdmissionState::Admitted);
         let module_id = self.modules_by_key.get(module).copied();
-        let regression = self.last_health_regression_ns;
-        let ended = self.watches_ended_ns.is_some();
-        let counted_loss = self.counted_loss;
-        let counted_clean_exit = self.counted_clean_exit;
+        let regression = self.coverage.last_health_regression_ns;
+        let ended = self.coverage.watches_ended_ns.is_some();
+        let counted_loss = self.coverage.counted_loss;
+        let counted_clean_exit = self.coverage.counted_clean_exit;
         let positive = matches!(
             note,
             CoverageNote::Counted { .. } | CoverageNote::Watched { .. }
@@ -265,9 +408,9 @@ impl CallerRegistry {
             });
             return EntryOutcome::UnknownEdge;
         };
-        self.dirty_observe_pairs.insert((caller, id));
-        let counted_loss = self.counted_loss;
-        let counted_clean_exit = self.counted_clean_exit;
+        self.coverage.dirty_observe_pairs.insert((caller, id));
+        let counted_loss = self.coverage.counted_loss;
+        let counted_clean_exit = self.coverage.counted_clean_exit;
         let Some(edge) = self.edges.get_mut(&(caller, id)) else {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
@@ -288,7 +431,7 @@ impl CallerRegistry {
         }
         let (count, overflowed) = edge.entry_count.overflowing_add(delta);
         if count > edge.entry_count {
-            edge.entry_rose_pass = self.entry_pass;
+            edge.entry_rose_pass = self.publication.entry_pass();
         }
         if count == MAX_EDGE_ENTRY_COUNT || overflowed {
             edge.entry_count = MAX_EDGE_ENTRY_COUNT;
@@ -348,14 +491,17 @@ impl CallerRegistry {
             .get(&(caller, id))
             .is_some_and(|edge| edge.semantics.is_none());
         if needs_materialize {
-            if self.semantic_occupied + self.instance_semantic_occupied()
+            if self.semantic_budget.semantic_occupied + self.instance_semantic_occupied()
                 >= self.limits.max_semantic_states
             {
-                self.semantic_refused = self.semantic_refused.saturating_add(1);
+                self.semantic_budget.semantic_refused =
+                    self.semantic_budget.semantic_refused.saturating_add(1);
                 let refusal = BudgetRefusal {
                     resource: "semantic_state",
                     limit: self.limits.max_semantic_states,
-                    requested: self.semantic_occupied + self.instance_semantic_occupied() + 1,
+                    requested: self.semantic_budget.semantic_occupied
+                        + self.instance_semantic_occupied()
+                        + 1,
                 };
                 self.push_gap(RegistryGap {
                     caller: Some(caller),
@@ -382,7 +528,8 @@ impl CallerRegistry {
                 .get_mut(&(caller, id))
                 .expect("edge resolved above")
                 .semantics = Some(reducer);
-            self.semantic_occupied = self.semantic_occupied.saturating_add(1);
+            self.semantic_budget.semantic_occupied =
+                self.semantic_budget.semantic_occupied.saturating_add(1);
         }
         let edge = self
             .edges
@@ -406,7 +553,12 @@ impl CallerRegistry {
             .expect("semantic state materialized above")
             .observe_with_resources(call);
         match refused {
-            Ok(refused) => self.semantic_refused = self.semantic_refused.saturating_add(refused),
+            Ok(refused) => {
+                self.semantic_budget.semantic_refused = self
+                    .semantic_budget
+                    .semantic_refused
+                    .saturating_add(refused)
+            }
             Err(refusal) => self.refuse_semantic_resource(caller, id, refusal),
         }
     }
@@ -417,7 +569,8 @@ impl CallerRegistry {
         module: ModuleId,
         refusal: crate::semantics_edge::resources::SemanticResourceRefusal,
     ) {
-        self.semantic_refused = self.semantic_refused.saturating_add(1);
+        self.semantic_budget.semantic_refused =
+            self.semantic_budget.semantic_refused.saturating_add(1);
         self.push_gap(RegistryGap {
             caller: Some(caller),
             module: Some(module),
@@ -485,7 +638,11 @@ impl CallerRegistry {
     /// currency; ended edges hold nothing.
     pub(super) fn note_edge_mapping_insert(&mut self, module: ModuleId, mapping: MappingState) {
         if matches!(mapping, MappingState::Mapped | MappingState::Uncertain) {
-            let counts = self.module_mapping_counts.entry(module).or_insert((0, 0));
+            let counts = self
+                .coverage
+                .module_mapping_counts
+                .entry(module)
+                .or_insert((0, 0));
             if mapping == MappingState::Mapped {
                 counts.0 = counts.0.saturating_add(1);
             } else {
@@ -500,7 +657,7 @@ impl CallerRegistry {
         if !matches!(mapping, MappingState::Mapped | MappingState::Uncertain) {
             return;
         }
-        let Some(counts) = self.module_mapping_counts.get_mut(&module) else {
+        let Some(counts) = self.coverage.module_mapping_counts.get_mut(&module) else {
             debug_assert!(false, "every counted edge was inserted counted");
             return;
         };
@@ -510,7 +667,7 @@ impl CallerRegistry {
             counts.1 = counts.1.saturating_sub(1);
         }
         if *counts == (0, 0) {
-            self.module_mapping_counts.remove(&module);
+            self.coverage.module_mapping_counts.remove(&module);
         }
     }
 
@@ -546,7 +703,7 @@ impl CallerRegistry {
                 MappingState::Ended => {}
             }
         }
-        rebuilt == self.module_mapping_counts
+        rebuilt == self.coverage.module_mapping_counts
     }
 
     /// Module mapping currency from its edges: mapped while any edge
@@ -556,6 +713,7 @@ impl CallerRegistry {
     /// currency counts replace the whole-map sweep; pure probes.
     pub(super) fn recompute_module(&mut self, module: ModuleId) {
         let (mapped, uncertain) = self
+            .coverage
             .module_mapping_counts
             .get(&module)
             .copied()
@@ -621,6 +779,7 @@ impl CallerRegistry {
         // always blocks here). The currency counts probe this; the
         // transition above already landed.
         let still_possible = self
+            .coverage
             .module_mapping_counts
             .get(&module)
             .is_some_and(|(mapped, uncertain)| *mapped > 0 || *uncertain > 0);
@@ -628,5 +787,19 @@ impl CallerRegistry {
             record.unloaded_observed = true;
         }
         self.recompute_module(module);
+    }
+}
+
+impl CallerRegistry {
+    /// Edges with materialized semantic state (the `semantic_state`
+    /// budget occupancy). Zero while capture stays withheld.
+    pub(crate) fn semantic_occupied(&self) -> usize {
+        self.semantic_budget.semantic_occupied
+    }
+
+    /// Semantic keys refused past budget (the `semantic_state` loss
+    /// counter — exact even when gap retention overflows).
+    pub(crate) fn semantic_refused(&self) -> u64 {
+        self.semantic_budget.semantic_refused
     }
 }

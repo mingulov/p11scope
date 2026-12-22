@@ -181,7 +181,7 @@ fn automatic_exec_invalidates_old_inventory_leases() {
         .engine
         .open_inventory_owner(pid, image2, &mut ExactImage(image2))
         .unwrap();
-    coordinator.owners.insert(successor, owner2);
+    coordinator.native_owners.owners.insert(successor, owner2);
     for cause in [RefreshCause::LoaderHint, RefreshCause::Periodic] {
         coordinator
             .engine

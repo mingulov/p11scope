@@ -38,7 +38,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         cookie: u64,
     ) -> Option<DepartedExe> {
         let key = DomainCookie::new(domain, cookie);
-        let stashed = self.exec_exe.get(&key)?;
+        let stashed = self.exec_stash.exec_of(&key)?;
         let (dev, ino) = (stashed.dev, stashed.ino);
         // The path resolves from a fresh walk over what tracked
         // callers still prove: no cache hit may name a file the

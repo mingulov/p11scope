@@ -182,8 +182,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let floor = floor
             .into_iter()
             .chain(
-                self.joint_publication
-                    .as_ref()
+                self.joint_commit
+                    .pending()
                     .and_then(|pending| pending.cut_barrier),
             )
             .max();
@@ -375,7 +375,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .as_mut()
             .and_then(|state| state.pending_semantic.as_mut())
         {
-            Self::note_disposed_births(&mut self.joint_birth_funnel, batch, cause);
+            Self::note_disposed_births(&mut self.joint_births.joint_birth_funnel, batch, cause);
             batch.dispose_claims_s1();
         }
     }
@@ -514,7 +514,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         // Diagnostic-only: the mark committed. A
                         // released-tainted disposition marks nothing and
                         // leaves the counter unchanged.
-                        self.joint_subject_marks = self.joint_subject_marks.saturating_add(1);
+                        self.joint_audit.subject_marked();
                     }
                 }
                 // An image taint that landed after the claim scan (a
@@ -563,7 +563,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         prepared: &mut PreparedSemanticBatch,
         cause: BirthDisposeCause,
     ) {
-        Self::note_disposed_births(&mut self.joint_birth_funnel, prepared, cause);
+        Self::note_disposed_births(&mut self.joint_births.joint_birth_funnel, prepared, cause);
         prepared.dispose_claims_s1();
         let state = self
             .semantic_finalizer

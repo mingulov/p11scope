@@ -136,14 +136,14 @@ fn a_previously_placed_ambiguous_count_suspends_without_retirement_authority() {
     // The rejection suspends the previously placed exact pair.
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Suspended { .. })
         ),
         "the previously placed pair suspends: {:?}",
-        native.scene.coordinator.pair_targets.get(&key)
+        native.scene.coordinator.pairs.pair_targets.get(&key)
     );
     assert!(
-        native.scene.coordinator.pair_counts.contains_key(&key),
+        native.scene.coordinator.pairs.pair_counts.contains_key(&key),
         "the recoverable exact pair keeps its bounded held maximum"
     );
     // Permanence: a later advance attributes nowhere.

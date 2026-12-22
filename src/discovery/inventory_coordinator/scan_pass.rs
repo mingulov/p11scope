@@ -4,6 +4,78 @@
 
 use super::*;
 
+owned_state! {
+    /// What the last applied scan pass left for the next one.
+    pub(crate) struct ScanPass {
+        /// This pass's attach-decision notes for the verbose per-pass
+        /// lines: replaced by every absorb, read by the progress
+        /// renderer. Empty passes (and old runs) render no lines.
+        last_pass_decisions: DecisionLog,
+        /// Endpoints and objects the attach set added since the capture facade
+        /// last took them. Bounded by the endpoint budget: every endpoint
+        /// enters exactly once.
+        pending_targets: TargetDelta,
+        /// Pass transients (the catalog, the lowering) awaiting their drop
+        /// on the long-lived reclaim worker; the handoff never waits (D3).
+        pass_reclaim: crate::inventory::PassReclaim,
+        /// Per-pid (generation start-time, maps digest) from the last
+        /// applied pass: the next collection's deep-scan skip priors.
+        /// Replaced wholesale per applied pass (a pid the pass never saw
+        /// carries no prior and scans); discarded passes record nothing.
+        maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
+        /// Watch-feeding (admitted or partial) object groups from the last
+        /// applied pass: prior catalog object index -> mapper pids. The next
+        /// collection re-decodes one live stable member per group as its
+        /// representative, so the group's object is pinned every pass and
+        /// its stable peers confirm as maps matches without a flap.
+        /// Dangling indices (impossible in production) file as per-pid
+        /// singletons, failing toward never-skip. Replaced wholesale with
+        /// the digests; discarded passes record nothing.
+        mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
+        passes: u64,
+    }
+}
+
+impl ScanPass {
+    pub(crate) fn new() -> Self {
+        Self {
+            last_pass_decisions: DecisionLog::default(),
+            pending_targets: TargetDelta::default(),
+            pass_reclaim: crate::inventory::PassReclaim::new(),
+            maps_prior: BTreeMap::new(),
+            mapper_groups_prior: BTreeMap::new(),
+            passes: 0,
+        }
+    }
+
+    /// How many passes were applied so far.
+    pub(crate) fn number(&self) -> u64 {
+        self.passes
+    }
+
+    /// The pass being applied is over; returns the next one's number.
+    pub(crate) fn advance(&mut self) -> u64 {
+        self.passes += 1;
+        self.passes
+    }
+
+    /// The worker that drops a pass's large leftovers.
+    pub(crate) fn reclaim(&mut self) -> &mut crate::inventory::PassReclaim {
+        &mut self.pass_reclaim
+    }
+
+    /// What the next scan may skip: digests per process, and the
+    /// processes that mapped each watched object.
+    pub(crate) fn leave_priors(
+        &mut self,
+        digests: BTreeMap<u32, (Option<u64>, u64)>,
+        mappers: BTreeMap<usize, BTreeSet<u32>>,
+    ) {
+        self.maps_prior = digests;
+        self.mapper_groups_prior = mappers;
+    }
+}
+
 /// What one inventory pass scans: one named process, or the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryScope {
@@ -111,19 +183,19 @@ pub(super) fn collapse_hint_misses(
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn passes(&self) -> u64 {
-        self.passes
+        self.scan_pass.passes
     }
 
     #[cfg(test)]
     pub(crate) fn maps_priors_for_test(&self) -> BTreeMap<u32, (Option<u64>, u64)> {
-        self.maps_prior.clone()
+        self.scan_pass.maps_prior.clone()
     }
 
     /// Typed pass-heap reclaim counts (N2): the terminal stall
     /// disclosure reads the worker-busy and held counts here instead
     /// of parsing gap text.
     pub(crate) fn reclaim_counts(&self) -> crate::inventory::ReclaimCounts {
-        self.pass_reclaim.counts()
+        self.scan_pass.pass_reclaim.counts()
     }
 
     /// Tests only: pose a stalled pass-heap reclaim (one held value, no
@@ -131,7 +203,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// disclosure exactly. Deterministic: no worker thread starts.
     #[cfg(test)]
     pub(crate) fn pose_reclaim_stall_for_test(&mut self) {
-        self.pass_reclaim.pose_stall_for_test();
+        self.scan_pass.pass_reclaim.pose_stall_for_test();
     }
 
     /// Takes what the attach set added since the last take: new endpoints
@@ -140,16 +212,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// lands only tests take.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_target_delta(&mut self) -> TargetDelta {
-        std::mem::take(&mut self.pending_targets)
+        std::mem::take(&mut self.scan_pass.pending_targets)
     }
 
     /// Whether a target delta pends (pre-arm proved offsets absorbed before
     /// passes): the lane's activation extend carries it instead of waiting
     /// for the first pass.
     pub(crate) fn has_pending_targets(&self) -> bool {
-        !self.pending_targets.endpoints.is_empty()
-            || !self.pending_targets.objects.is_empty()
-            || !self.pending_targets.info_revoked.is_empty()
+        !self.scan_pass.pending_targets.endpoints.is_empty()
+            || !self.scan_pass.pending_targets.objects.is_empty()
+            || !self.scan_pass.pending_targets.info_revoked.is_empty()
     }
 
     /// One scan pass: collect the scope, reconcile caller incarnations
@@ -223,7 +295,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         pid: u32,
         catalog: &crate::inspect_system::Catalog,
     ) -> bool {
-        match (self.maps_prior.get(&pid), catalog.sweep_digests.get(&pid)) {
+        match (
+            self.scan_pass.maps_prior.get(&pid),
+            catalog.sweep_digests.get(&pid),
+        ) {
             (Some(prior), Some(current)) => prior == current,
             _ => false,
         }
@@ -326,10 +401,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pins,
             modules,
         } = lowering;
-        if self.scan_mint_requested && !modules.is_empty() {
+        if self.scan_mint.wants_scan_sources() && !modules.is_empty() {
             self.stash_scan_mint_sources((modules, pins));
         } else {
-            if self.scan_mint_requested {
+            if self.scan_mint.wants_scan_sources() {
                 // A scan that reconciled no provider (complete or
                 // partial) replaces the stash too: a stale stash would
                 // let a provider that left count as present on the next
@@ -346,7 +421,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // resident on the main thread's heap. Its pinned module fds
             // close there too, so a close blocked on a wedged FUSE
             // daemon never stops the main loop (D3).
-            self.pass_reclaim.hand_off((plan, pins, modules));
+            self.scan_pass.pass_reclaim.hand_off((plan, pins, modules));
         }
         self.record_absorbed(absorbed)
     }
@@ -359,18 +434,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // `info_aliased_endpoint` gap rides the absorb outcome into
         // the join.
         for _ in 0..absorbed.info_aliased {
-            self.info_join.note_aliased_endpoint();
+            self.info.join_mut().note_aliased_endpoint();
         }
         // Revoked endpoints: their rows reject at ingest from now
         // on, and the capture clears their cells on the next extend.
         for id in &absorbed.info_revoked {
-            self.info_revoked.insert(id.0);
+            self.info.revoke(*id);
         }
-        self.pending_targets
+        self.scan_pass
+            .pending_targets
             .info_revoked
             .extend(absorbed.info_revoked);
-        self.pending_targets.append(absorbed.delta);
-        self.last_pass_decisions = absorbed.decisions;
+        self.scan_pass.pending_targets.append(absorbed.delta);
+        self.scan_pass.last_pass_decisions = absorbed.decisions;
         for gap in absorbed.gaps {
             self.registry.record_gap(RegistryGap {
                 caller: None,
@@ -515,20 +591,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         answers: std::collections::HashMap<String, (u64, u64)>,
     ) {
-        self.exe_resolver.set_scripted_maps_identities(answers);
+        self.exec_stash
+            .exe_resolver
+            .set_scripted_maps_identities(answers);
     }
 
     /// This pass's attach-decision notes, for the verbose per-pass
     /// lines. Replaced by every absorb.
     pub(crate) fn attach_decisions(&self) -> &DecisionLog {
-        &self.last_pass_decisions
+        &self.scan_pass.last_pass_decisions
     }
 
     /// Stages decision notes without an absorb, so the progress
     /// renderer test can pin the verbose lines directly.
     #[cfg(test)]
     pub(crate) fn stage_decisions_for_test(&mut self, decisions: DecisionLog) {
-        self.last_pass_decisions = decisions;
+        self.scan_pass.last_pass_decisions = decisions;
     }
 
     /// Test quiescence for FD-census tests: the reclaim worker drops
@@ -538,7 +616,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// never waits.
     #[cfg(test)]
     pub(crate) fn wait_reclaim_idle(&mut self, timeout: std::time::Duration) -> bool {
-        self.pass_reclaim.wait_reclaim_idle(timeout)
+        self.scan_pass.pass_reclaim.wait_reclaim_idle(timeout)
     }
 
     /// Refuse one scan pass after `stop` (H6 slice 2): no pass number is
@@ -557,7 +635,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             units: None,
         });
         PassReport {
-            pass: self.passes,
+            pass: self.scan_pass.passes,
             scanned: 0,
             maps_matched: 0,
             native_callers: 0,
@@ -588,7 +666,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Any live native owner may watch these retained files. This negative
         // snapshot includes changed/unproved targets that the positive mapped
         // identity cache deliberately refuses; it grants no proof authority.
-        let exclusions = if self.capture.is_some() || semantic_capture_live {
+        let exclusions = if self.coverage.capture().is_some() || semantic_capture_live {
             crate::discovery::kernel_identity::KernelAnchorExclusions::from_targets(
                 targets.iter().copied(),
             )
@@ -627,7 +705,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let hints = self.engine.module_hints.clone();
         let hooks = self.engine.hooks.clone();
         let manifests = self.count_manifests.clone();
-        let (prior_objects, prior_bytes) = self.prearm_prior;
+        let (prior_objects, prior_bytes) = self.prearm_watch.charged();
         let mut budget =
             self.collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), false);
         budget.set_progress(progress);
@@ -684,7 +762,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let hints = self.engine.module_hints.clone();
         let hooks = self.engine.hooks.clone();
         let manifests = self.count_manifests.clone();
-        let (prior_objects, prior_bytes) = self.prearm_prior;
+        let (prior_objects, prior_bytes) = self.prearm_watch.charged();
         let mut budget = self.collector_budget(
             crate::discovery::scan::CaptureWorkBudget::default(),
             semantic_capture_live,
@@ -739,13 +817,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         reason: &str,
         now_ns: u64,
     ) -> PassReport {
-        if self.stopped {
+        if self.stop.is_stopped() {
             return self.stopped_pass_report("an empty pass");
         }
-        self.count_ownership.begin_catalog_pass();
+        self.pairs.ownership_mut().begin_catalog_pass();
         let mut resolver = AuthorityResolver {
             engine: &mut self.engine,
-            pending: &mut self.pending_owners,
+            owners: &mut self.native_owners,
             guard,
             identity,
             native_failures: Vec::new(),
@@ -765,7 +843,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             )
         };
         if self.adapter.take_detection_clock_failed() {
-            Self::note_exit_clocks_incomparable(&mut self.exit_clocks_comparable, &mut self.binder);
+            self.leader_exit.clocks_diverged(&mut self.binder);
         }
         let (native_failures, scan_pinned) = resolver.finish();
         self.apply_reconcile_events(&events, now_ns);
@@ -779,7 +857,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         for caller in &live {
             self.registry.note_member_unscanned(*caller);
-            self.tail_uncertain.insert(*caller);
+            self.semantic_tail.physically_uncertain(*caller);
         }
         self.registry.record_gap(RegistryGap {
             caller: None,
@@ -793,9 +871,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
         let native_callers = live
             .iter()
-            .filter(|caller| self.owners.contains_key(caller))
+            .filter(|caller| self.native_owners.owner_of(**caller).is_some())
             .count();
-        let pass = self.passes;
+        let pass = self.scan_pass.passes;
         self.advance_pass_clock();
         PassReport {
             pass,
@@ -829,8 +907,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pass, so peers always confirm). Before the first pass both
     /// maps are empty and everything scans.
     pub(crate) fn priors_for_collection(&self) -> crate::inspect_system::ScanPriors {
-        let cohort = self.passes % SKIP_BACKSTOP_EVERY;
+        let cohort = self.scan_pass.passes % SKIP_BACKSTOP_EVERY;
         let digests: BTreeMap<u32, (Option<u64>, u64)> = self
+            .scan_pass
             .maps_prior
             .iter()
             .filter(|(pid, _)| u64::from(**pid) % SKIP_BACKSTOP_EVERY != cohort)
@@ -838,7 +917,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         crate::inspect_system::ScanPriors {
             digests,
-            mapper_groups: self.mapper_groups_prior.clone(),
+            mapper_groups: self.scan_pass.mapper_groups_prior.clone(),
         }
     }
 }

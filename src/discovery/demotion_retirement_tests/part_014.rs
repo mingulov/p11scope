@@ -38,7 +38,7 @@ fn demotion_retirement_round6_fold_gate_pending_adjudication_blocks_fold() {
         .native
         .scene
         .coordinator
-        .pending_adjudication
+        .semantic_tail.pending_adjudication
         .remove(&caller);
     scene
         .native
@@ -79,13 +79,13 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .expect("the ceremony leaves a recovery");
     assert_eq!(key.exec, 1, "the recovery keys the ceremony pair");
-    let watermark = scene.native.scene.coordinator.recoveries[&key].watermark;
-    let fence_anchor = scene.native.scene.coordinator.recoveries[&key]
+    let watermark = scene.native.scene.coordinator.recovery.recoveries[&key].watermark;
+    let fence_anchor = scene.native.scene.coordinator.recovery.recoveries[&key]
         .fence
         .expect("ceremony leaves a fence")
         .anchor_ns;
@@ -101,7 +101,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
             .native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .insert(
                 PairKey {
                     image: DomainCookie::scripted(scene.native.domain, ticket),
@@ -118,7 +118,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
             );
     }
     for (pass, exec) in [1u64, 2, 3].iter().enumerate() {
-        scene.native.scene.coordinator.pair_targets.insert(
+        scene.native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: key.image,
                 exec: *exec,
@@ -147,13 +147,13 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         "the ceremony key's fold drops with a counted overflow"
     );
     assert!(
-        scene.native.scene.coordinator.pair_fold_lost.contains(&key),
+        scene.native.scene.coordinator.folded_pairs.pair_fold_lost.contains(&key),
         "the evicted ceremony key latches"
     );
     // Suspend the evicted key with a fresh held read, then reconcile:
     // no Pending or Bound target exists, so only the recovery site
     // can stage it.
-    scene.native.scene.coordinator.pair_targets.insert(
+    scene.native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Suspended {
             caller: scene.caller,
@@ -178,7 +178,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
     // recovery site below can.
     assert!(
         matches!(
-            scene.native.scene.coordinator.pair_targets.get(&key),
+            scene.native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Suspended { .. })
         ),
         "only a suspended target exists at staging time"
@@ -206,7 +206,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         "the recovery gap names the outer-bound window"
     );
     assert!(
-        !scene.native.scene.coordinator.pair_fold_lost.contains(&key),
+        !scene.native.scene.coordinator.folded_pairs.pair_fold_lost.contains(&key),
         "the fired latch leaves the exact set"
     );
     assert_eq!(
@@ -216,7 +216,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
         "a refused revival stages no growth onto any edge"
     );
     assert_eq!(
-        scene.native.scene.coordinator.recoveries[&key].watermark, 12,
+        scene.native.scene.coordinator.recovery.recoveries[&key].watermark, 12,
         "the arm advances the watermark past the disclosed read"
     );
     // Advance past the consumed latch: normal growth stages through

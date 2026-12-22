@@ -4,6 +4,33 @@
 
 use super::*;
 
+owned_state! {
+    /// Native domains whose semantic authority ended for good.
+    pub(crate) struct JointDomains {
+        /// Detailed domains whose semantic authority ended permanently
+        /// (cut/writeback/counter failure): new batches refuse, broad
+        /// Inventory continues.
+        refused_semantic_domains: HashSet<NativeDomainId>,
+    }
+}
+
+impl JointDomains {
+    pub(crate) fn new() -> Self {
+        Self {
+            refused_semantic_domains: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn has_ended(&self, domain: NativeDomainId) -> bool {
+        self.refused_semantic_domains.contains(&domain)
+    }
+
+    /// The domain's semantic authority ended; it never comes back.
+    pub(crate) fn end(&mut self, domain: NativeDomainId) {
+        self.refused_semantic_domains.insert(domain);
+    }
+}
+
 /// Why a domain retire refused. Every variant leaves the live
 /// namespace untouched: pending work stays live, and a foreign
 /// completion retires nothing.
@@ -38,8 +65,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.semantic_finalizer.as_ref().is_some_and(|state| {
             state.domain == domain
                 && (state.pending_semantic.is_some()
-                    || (state.pending_drop.is_some()
-                        && !self.refused_semantic_domains.contains(&domain)))
+                    || (state.pending_drop.is_some() && !self.joint_domain.has_ended(domain)))
         })
     }
 
@@ -84,22 +110,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let quiescent = self.semantic_finalizer.as_ref().is_some_and(|state| {
             state.pending_semantic.is_none()
-                && (state.pending_drop.is_none() || self.refused_semantic_domains.contains(&domain))
+                && (state.pending_drop.is_none() || self.joint_domain.has_ended(domain))
         });
         if !quiescent {
             return Err((completion, JointRetireRefusal::PendingWork));
         }
         let removed = self.semantic_bindings.retire_domain(domain);
-        self.proven_images
-            .retain(|(image_domain, _), _| *image_domain != domain);
+        self.semantic_tail
+            .retain_image_proofs(|image_domain, _| image_domain != domain);
         for caller in &removed {
-            self.tail_uncertain.remove(caller);
-            self.complete_scanned.remove(caller);
-            self.pending_adjudication.remove(caller);
+            self.semantic_tail.forget_caller(*caller);
         }
         self.semantic_finalizer = None;
         self.forget_late_bindings(domain);
-        self.refused_semantic_domains.insert(domain);
+        self.joint_domain.end(domain);
         // Diagnostic-only (Task 0 plus the scope-round split): the
         // void counters are run-global and never reset, so the
         // replacement owner adopts them. The snapshot copies all
@@ -203,7 +227,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 binding.scope_current = false;
                 binding.suspension_cut = false;
                 self.registry.note_member_unscanned(binding.caller);
-                self.tail_uncertain.insert(binding.caller);
+                self.semantic_tail.physically_uncertain(binding.caller);
             }
         }
         if changed {

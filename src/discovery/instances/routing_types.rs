@@ -178,7 +178,7 @@ pub(super) struct EpochKey {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct ImageKey {
+pub(crate) struct ImageKey {
     pub(super) cookie: u64,
     pub(super) exec: u64,
 }

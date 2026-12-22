@@ -29,7 +29,7 @@ impl CallerRegistry {
         if !was_joint {
             return;
         }
-        self.joint_feeds = self.joint_feeds.saturating_sub(1);
+        self.joint_feed.feed_closed();
         let Some(image) = self
             .instance_state
             .records
@@ -38,7 +38,7 @@ impl CallerRegistry {
         else {
             return;
         };
-        if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
+        if self.grants.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
             self.push_joint_reseed(image);
         }
     }
@@ -80,7 +80,7 @@ impl CallerRegistry {
     /// level, where the ledger is available.
     #[cfg(test)]
     pub(crate) fn pose_session_unhealthy_for_test(&mut self) {
-        self.passes_since_session_abandon = 0;
+        self.disposal.session_abandoned();
     }
 
     /// Tests-only fallback segment pose for one applied key's feed.
@@ -357,7 +357,7 @@ impl CallerRegistry {
     /// Inspect accounting without granting publication authority.
     #[cfg(test)]
     pub(crate) fn keyuse_for_test(&self) -> &crate::semantics_key_use::KeyUseReducer {
-        &self.joint_keyuse
+        &self.joint_reduce.joint_keyuse
     }
 
     /// Tests-only: replace the capture-wide key reducer with a
@@ -365,12 +365,13 @@ impl CallerRegistry {
     /// `KEY_OP_ROW_CAPACITY`.
     #[cfg(test)]
     pub(crate) fn set_joint_keyuse_capacity_for_test(&mut self, capacity: usize) {
-        self.joint_keyuse = crate::semantics_key_use::KeyUseReducer::with_capacity(capacity);
+        self.joint_reduce.joint_keyuse =
+            crate::semantics_key_use::KeyUseReducer::with_capacity(capacity);
     }
 
     /// Joint calls reduced S1Only-direct for lack of H8 staging.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn joint_direct_fallback(&self) -> u64 {
-        self.joint_direct_fallback
+        self.joint_reduce.joint_direct_fallback
     }
 }

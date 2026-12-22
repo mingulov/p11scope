@@ -36,7 +36,7 @@ impl InstanceRouter {
     /// dropped rows; each retry drop is a point removal).
     fn clear_observations(&mut self) {
         for key in self.observed.keys() {
-            self.birth_retry.remove(key);
+            self.retries.disarm(key);
         }
         self.observed.clear();
     }
@@ -63,7 +63,7 @@ impl InstanceRouter {
             let Some(((owner, file_slot), evicted)) = self.observed.pop_first() else {
                 break;
             };
-            self.birth_retry.remove(&(owner, file_slot));
+            self.retries.disarm(&(owner, file_slot));
             let ids: Vec<_> = evicted
                 .back()
                 .into_iter()

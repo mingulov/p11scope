@@ -14,7 +14,7 @@ fn pass_transients_reach_the_reclaim_worker() {
     )()
     .unwrap();
     catalog.lowering = None;
-    assert_eq!(applied.pass_reclaim.counts(), empty);
+    assert_eq!(applied.scan_pass.pass_reclaim.counts(), empty);
     applied.apply_catalog(
         catalog,
         &mut UnavailableImageGuard,
@@ -23,7 +23,7 @@ fn pass_transients_reach_the_reclaim_worker() {
         crate::discovery::caller_registry::now_ns(),
     );
     assert_eq!(
-        applied.pass_reclaim.counts(),
+        applied.scan_pass.pass_reclaim.counts(),
         crate::inventory::ReclaimCounts { handed: 1, ..empty },
         "the applied catalog reaches the worker"
     );
@@ -34,7 +34,7 @@ fn pass_transients_reach_the_reclaim_worker() {
         modules: Vec::new(),
     }));
     assert_eq!(
-        lowered.pass_reclaim.counts(),
+        lowered.scan_pass.pass_reclaim.counts(),
         crate::inventory::ReclaimCounts { handed: 1, ..empty },
         "an unretained lowering reaches the worker"
     );
@@ -81,7 +81,7 @@ fn reclaim_stall_discloses_typed_counts_at_terminal_commit() {
     let (entered_tx, entered) = mpsc::channel();
     let (release_tx, release) = mpsc::channel();
     let mut coordinator = coordinator();
-    coordinator.pass_reclaim.hand_off(Blocking {
+    coordinator.scan_pass.pass_reclaim.hand_off(Blocking {
         entered: entered_tx,
         release,
         dropped: Arc::clone(&dropped),
@@ -94,7 +94,7 @@ fn reclaim_stall_discloses_typed_counts_at_terminal_commit() {
     // implementation detail).
     let mut hands = 0u64;
     for _ in 0..16 {
-        coordinator.pass_reclaim.hand_off(0u8);
+        coordinator.scan_pass.pass_reclaim.hand_off(0u8);
         hands += 1;
         if coordinator.reclaim_counts().worker_busy > 0 {
             break;

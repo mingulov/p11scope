@@ -257,7 +257,7 @@ pub(super) fn watched_native_blind_with_setup() -> (NativeScene, CallerId, usize
 /// all target states: the absolute count accounted so far.
 pub(super) fn pair_base(native: &NativeScene, row: &WitnessRow) -> u64 {
     let key = PairKey::of(row);
-    match native.scene.coordinator.pair_targets.get(&key) {
+    match native.scene.coordinator.pairs.pair_targets.get(&key) {
         Some(
             PairTarget::Pending { base, .. }
             | PairTarget::Bound { base, .. }
@@ -272,7 +272,7 @@ pub(super) fn pair_base(native: &NativeScene, row: &WitnessRow) -> u64 {
 /// carries one: the absolute count staged so far.
 pub(super) fn pair_staged(native: &NativeScene, row: &WitnessRow) -> Option<u64> {
     let key = PairKey::of(row);
-    match native.scene.coordinator.pair_targets.get(&key) {
+    match native.scene.coordinator.pairs.pair_targets.get(&key) {
         Some(PairTarget::Pending { staged, .. } | PairTarget::Bound { staged, .. }) => {
             Some(*staged)
         }
@@ -309,7 +309,7 @@ fn a_row_from_before_admission_with_an_exec_in_its_window_downgrades_the_watch_f
     // keeps BeforeAdmission. The hook predates the admission, so the
     // scan lane mints no successor for it.
     let (mut native, caller) = watched_native();
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let drain = exec_hook_drain(native.domain, at, 45);
     let receipt = native.stage(NativeBatch::Lifecycle(drain));
@@ -581,7 +581,7 @@ fn proven_system_native_shaped(
     native.scene.project(7, 120);
     native.scene.coordinator.commit_batch(false).unwrap();
     native.scene.coordinator.engine.scope = Scope::System;
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     (native, caller)
 }
 
@@ -682,7 +682,7 @@ fn hot_pid_system_native(generations: usize) -> (NativeScene, Vec<CallerId>) {
     let holders = admit_hot_pid(&mut native.scene, 7, generations);
     native.scene.coordinator.commit_batch(false).unwrap();
     native.scene.coordinator.engine.scope = Scope::System;
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     (native, holders)
 }
 

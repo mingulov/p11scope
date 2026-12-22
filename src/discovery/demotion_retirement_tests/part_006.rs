@@ -365,7 +365,7 @@ fn demotion_retirement_round4_rejected_first_placement_retains_bounded_summary()
         .native
         .scene
         .coordinator
-        .count_ownership
+        .pairs.count_ownership
         .retained_cells()
         .2;
     scene.native.answer(8, 508, 108);
@@ -375,18 +375,18 @@ fn demotion_retirement_round4_rejected_first_placement_retains_bounded_summary()
     scene.native.witness(vec![row]);
     assert!(
         matches!(
-            scene.native.scene.coordinator.pair_targets.get(&key),
+            scene.native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: 5, .. })
         ),
         "the real shared first request must reject"
     );
-    assert!(!scene.native.scene.coordinator.recoveries.contains_key(&key));
+    assert!(!scene.native.scene.coordinator.recovery.recoveries.contains_key(&key));
     assert_eq!(
         scene
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .retained_cells()
             .2,
         before + 1,
@@ -400,7 +400,7 @@ fn demotion_retirement_round4_rejected_first_placement_retains_bounded_summary()
             .native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .retained_cells()
             .2,
         before + 1
@@ -446,7 +446,7 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .any(|recovery| recovery
                 .pending_reads
@@ -477,7 +477,7 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
     // Dropping an unexamined waiting scan does not prove a competing epoch.
     // Depending on actual bounded comparison order, a retained S300/read8 or
     // the new S400/read10 may qualify; detached9 supplies neither boundary.
-    for recovery in scene.native.scene.coordinator.recoveries.values() {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         let read = recovery
             .fence
             .expect("actual full source/read survives classification");
@@ -502,7 +502,7 @@ fn demotion_retirement_round3_three_slot_movement_and_mixed_revocation_are_bound
         scene.horizons();
         receipts.assert_bounded();
     }
-    for recovery in scene.native.scene.coordinator.recoveries.values() {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         assert_eq!(edge_count(&scene.native, recovery.caller, "a.so"), 5);
         assert_eq!(
             edge_count(&scene.native, recovery.caller, "b.so"),
@@ -547,7 +547,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(|recovery| recovery.fence.is_some_and(|read| read.count == 8))
     );
@@ -555,7 +555,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| {
             (
@@ -583,7 +583,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter(|(_, recovery)| {
             recovery
@@ -613,7 +613,7 @@ fn demotion_retirement_round3_later_obsolete_read_keeps_selected_continuation() 
     }
     let mut preserved = 0;
     for key in waiting_reads {
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         let (epoch, fence, started) = original[&key];
         if recovery.epoch != epoch {
             continue;
@@ -664,7 +664,7 @@ fn demotion_retirement_round3_cancellation_preserves_historical_predecessor() {
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .keys()
             .next()
             .unwrap();
@@ -672,7 +672,7 @@ fn demotion_retirement_round3_cancellation_preserves_historical_predecessor() {
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .iter()
             .map(|(&id, pending)| (id, (pending.observation.count, pending.generation)))
             .collect::<HashMap<_, _>>();
@@ -706,7 +706,7 @@ fn demotion_retirement_round3_cancellation_preserves_historical_predecessor() {
                 .native
                 .scene
                 .coordinator
-                .pending_ids
+                .placement.pending_ids
                 .get(&id)
                 .expect("historical handle survives cancellation");
             assert_eq!(
@@ -720,7 +720,7 @@ fn demotion_retirement_round3_cancellation_preserves_historical_predecessor() {
             receipts.assert_bounded();
         }
         assert_eq!(scene.counts(), (5, 0));
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert!(
             recovery.fence.is_none()
                 && recovery.sighting.is_none()
@@ -750,7 +750,7 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .keys()
             .next()
             .unwrap();
@@ -758,7 +758,7 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .values()
             .map(|pending| pending.observation.count)
             .collect::<Vec<_>>();
@@ -767,9 +767,9 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
         let catalog = scene.catalog(false, true, 300);
         round3_apply_unpublished(&mut scene, catalog, 300);
         scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 8)]);
-        let eight = scene.native.scene.coordinator.pair_counts[&key];
+        let eight = scene.native.scene.coordinator.pairs.pair_counts[&key];
         scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 10)]);
-        assert_eq!(scene.native.scene.coordinator.pending_ids.len(), 2);
+        assert_eq!(scene.native.scene.coordinator.placement.pending_ids.len(), 2);
         scene.native.scene.coordinator.registry.publish();
         let mut decisions = scene
             .native
@@ -791,7 +791,7 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
             receipts.assert_bounded();
         }
         assert_eq!(scene.counts(), (5, 2));
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert_eq!(
             (
                 recovery.fence.unwrap().count,
@@ -810,7 +810,7 @@ fn demotion_retirement_round3_predecessor_decision_order_and_replay_are_immutabl
         scene.native.scene.coordinator.commit_batch(false).unwrap();
         assert_eq!(scene.counts(), (5, 2));
         assert_eq!(
-            scene.native.scene.coordinator.recoveries[&key].watermark,
+            scene.native.scene.coordinator.recovery.recoveries[&key].watermark,
             10
         );
         assert_eq!(scene.native.scene.coordinator.registry.gaps().len(), gaps);
@@ -846,7 +846,7 @@ fn demotion_retirement_round3_placed_predecessor_resumes_unchanged_carrier_growt
             .native
             .scene
             .coordinator
-            .pending_ids
+            .placement.pending_ids
             .values()
             .any(|pending| pending.observation.count == 7)
     );

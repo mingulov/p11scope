@@ -13,22 +13,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         budget: &mut RecoveryWorkBudget,
     ) {
         budget.limit_visits(64);
-        self.count_ownership
+        self.pairs
+            .count_ownership
             .advance(&self.attach_set, &self.registry, budget);
         budget.limit_visits(128);
         let mut serviced = 0;
-        while budget.remaining() >= 48 && serviced < self.recovery_order.len() {
-            let key = self.recovery_order[self.recovery_cursor];
-            self.recovery_cursor = (self.recovery_cursor + 1) % self.recovery_order.len();
+        while budget.remaining() >= 48 && serviced < self.recovery.recovery_order.len() {
+            let key = self.recovery.recovery_order[self.recovery.recovery_cursor];
+            self.recovery.recovery_cursor =
+                (self.recovery.recovery_cursor + 1) % self.recovery.recovery_order.len();
             serviced += 1;
             // 16 existing exact target/count/caller/pin/domain guards plus 32
             // fixed receipt resolution operations, including refused branches.
             // The allowance is reserved once, never refilled for another pair.
             budget.spend(48);
-            let Some(recovery) = self.recoveries.remove(&key) else {
+            let Some(recovery) = self.recovery.recoveries.remove(&key) else {
                 continue;
             };
-            let held = self.pair_counts.get(&key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
             // A recovery that can never suspend settles here instead of
             // cancelling into a live target: a Dropped or pruned pair
             // (never publishes), or any pair whose caller record is gone
@@ -37,7 +39,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // target naming a dead caller that never prunes, block a
             // fresh recovery, and clobber any revived pair every pass.
             let live = matches!(
-                self.pair_targets.get(&key),
+                self.pairs.pair_targets.get(&key),
                 Some(
                     PairTarget::Bound { .. }
                         | PairTarget::Pending { .. }
@@ -50,6 +52,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             let mut recovery = recovery;
             let ownership = self
+                .pairs
                 .count_ownership
                 .ordinary_view(recovery.caller, key.object);
             let candidate = ownership
@@ -78,12 +81,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             work.spend(3); // ordinary source/checkpoint guards within the fixed reservation
             let was_refused = recovery.receipt_refused;
             recovery.normalize_reads(
-                &self.count_ownership.receipt_view(recovery.caller),
+                &self.pairs.count_ownership.receipt_view(recovery.caller),
                 continuing || ordinary,
                 &mut work,
             );
             if !was_refused && recovery.receipt_refused {
-                if let Some(recorder) = &mut self.diagnostics {
+                if let Some(recorder) = self.diag.recorder() {
                     record_recovery_refusal(
                         recorder,
                         &self.adapter,
@@ -123,7 +126,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // and grants no current-image proof. Stop and every independent
             // refusal below still cancel, even before another catalog pass.
             let classification_pending = live.is_none()
-                && !self.stopped
+                && !self.stop.is_stopped()
                 && recovery.ordinary_checkpoint != 0
                 && !recovery.blocked
                 && !Self::retirement_armed(&recovery)
@@ -137,7 +140,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let canceled = recovery.receipt_refused
                 || (live.is_none() && !exit_clean && !classification_pending)
                 || !self.binder.domain_active(key.image.domain())
-                || self.capture.as_ref().is_some_and(|capture| {
+                || self.coverage.capture().is_some_and(|capture| {
                     capture.stopped
                         || (capture.unproven.is_some() && !original_exit_history)
                         || self
@@ -151,11 +154,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if canceled {
                 let reason = if recovery.receipt_refused {
                     DiagnosticReason::CountInvalid
-                } else if self.capture.as_ref().is_some_and(|capture| capture.stopped) {
+                } else if self
+                    .coverage
+                    .capture()
+                    .is_some_and(|capture| capture.stopped)
+                {
                     DiagnosticReason::CaptureStopped
                 } else if self
-                    .capture
-                    .as_ref()
+                    .coverage
+                    .capture()
                     .is_some_and(|capture| capture.unproven.is_some())
                 {
                     DiagnosticReason::CaptureLoss
@@ -163,7 +170,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     DiagnosticReason::IdentityChanged
                 };
                 self.cancel_retirement_candidate(key, &mut recovery, held, reason);
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
             if classification_pending {
@@ -173,7 +180,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     DiagnosticReason::IdentityChanged,
                     held,
                 );
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
             let predecessor = self.generic_predecessor(key, &recovery);
@@ -183,7 +190,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 scan,
             } = candidate
             else {
-                let deferred = self.count_ownership.deferred(recovery.caller, key.object);
+                let deferred = self
+                    .pairs
+                    .count_ownership
+                    .deferred(recovery.caller, key.object);
                 let reason = if deferred {
                     DiagnosticReason::ScanIncomplete
                 } else if matches!(candidate, CurrentCandidates::Shared) {
@@ -198,19 +208,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // genuine recovery (epoch, block, refusal) still cancels
                 // above; an unprovable terminal read simply does not place.
                 if !exit_clean
-                    && !self.count_ownership.deferred(recovery.caller, key.object)
+                    && !self
+                        .pairs
+                        .count_ownership
+                        .deferred(recovery.caller, key.object)
                     && (recovery.blocked || recovery.deferred_count || recovery.epoch.is_some())
                 {
                     self.cancel_retirement_candidate(key, &mut recovery, held, reason);
                 } else {
                     self.diagnostic_recovery_wait(key, &mut recovery, reason, held);
                 }
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             };
             if ordinary {
                 if predecessor {
-                    self.recoveries.insert(key, recovery);
+                    self.recovery.recoveries.insert(key, recovery);
                     continue;
                 }
                 if recovery.deferred_count || recovery.epoch_pending {
@@ -218,7 +231,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 } else {
                     recovery.clear_reads();
                 }
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
             if recovery.epoch != Some(epoch) {
@@ -260,7 +273,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     held,
                 );
                 self.diagnostic_recovery_selection(key, &mut recovery, false);
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
             // Same-carrier resolution with withheld growth no fence can
@@ -314,7 +327,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 && proof_pending
                 && self.registry.module_id_for(&module) == Some(recovery.carrier);
             if resumable {
-                let base_since = match self.pair_targets.get(&key) {
+                let base_since = match self.pairs.pair_targets.get(&key) {
                     Some(
                         PairTarget::Bound { base_since, .. }
                         | PairTarget::Pending { base_since, .. }
@@ -392,7 +405,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         split_since,
                         split_base,
                     ) {
-                        self.pair_targets.insert(
+                        self.pairs.pair_targets.insert(
                             key,
                             PairTarget::Pending {
                                 caller,
@@ -411,12 +424,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         | PairTarget::Pending {
                             staged, staged_ns, ..
                         },
-                    ) = self.pair_targets.get_mut(&key)
+                    ) = self.pairs.pair_targets.get_mut(&key)
                     {
                         *staged = (*staged).max(top.count);
                         *staged_ns = top.anchor_ns;
                     }
-                    self.recoveries.insert(key, recovery);
+                    self.recovery.recoveries.insert(key, recovery);
                     continue;
                 }
             }
@@ -480,12 +493,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     held,
                     DiagnosticReason::IdentityChanged,
                 );
-                self.recoveries.insert(key, recovery);
+                self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
             if recovery.sighting.is_none() {
                 if !budget.query() {
-                    self.recoveries.insert(key, recovery);
+                    self.recovery.recoveries.insert(key, recovery);
                     continue;
                 }
                 let request = CurrentBindingRequest {
@@ -522,7 +535,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 held,
                                 diagnostic_binding_reason(reason),
                             );
-                            self.recoveries.insert(key, recovery);
+                            self.recovery.recoveries.insert(key, recovery);
                             continue;
                         }
                     },
@@ -589,10 +602,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 };
                 self.diagnostic_recovery_wait(key, &mut recovery, reason, held);
             }
-            self.recoveries.insert(key, recovery);
+            self.recovery.recoveries.insert(key, recovery);
             if stage && self.recovery_is_current(key, epoch) {
                 let held = held.expect("stage has held observation");
-                let recovery = self.recoveries.get(&key).expect("retained recovery");
+                let recovery = self
+                    .recovery
+                    .recoveries
+                    .get(&key)
+                    .expect("retained recovery");
                 let caller = recovery.caller;
                 let base = recovery.watermark;
                 let since = recovery.fence.expect("stage has fence").anchor_ns;
@@ -604,7 +621,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     since,
                     base,
                 ) {
-                    self.recoveries
+                    self.recovery
+                        .recoveries
                         .get_mut(&key)
                         .expect("retained recovery")
                         .watermark = held.count;

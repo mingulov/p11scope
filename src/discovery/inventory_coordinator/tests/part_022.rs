@@ -447,7 +447,7 @@ fn exec_newcomer_overflow_counts_untracked_beside_the_confirmed_total() {
         native
             .scene
             .coordinator
-            .pending_exec_newcomers
+            .newcomers.pending_exec_newcomers
             .insert(pid, 0);
     }
     let at = native.stamps.tick();
@@ -458,11 +458,11 @@ fn exec_newcomer_overflow_counts_untracked_beside_the_confirmed_total() {
         at,
     )));
     assert_eq!(
-        native.scene.coordinator.pending_exec_newcomers.len(),
+        native.scene.coordinator.newcomers.pending_exec_newcomers.len(),
         MAX_PENDING_EXEC_NEWCOMERS,
         "a full map does not grow"
     );
-    assert_eq!(native.scene.coordinator.short_lived_untracked, 1);
+    assert_eq!(native.scene.coordinator.newcomers.short_lived_untracked, 1);
     // Two passes miss every pending pid, so all of them count.
     for _ in 0..2 {
         let generation = native
@@ -596,12 +596,12 @@ fn short_lived_extractor_stages_only_the_counted_gap() {
         late,
         late,
     )));
-    assert_eq!(native.scene.coordinator.short_lived_never_scanned, 1);
+    assert_eq!(native.scene.coordinator.newcomers.short_lived_never_scanned, 1);
     assert!(
         native
             .scene
             .coordinator
-            .pending_exec_newcomers
+            .newcomers.pending_exec_newcomers
             .contains_key(&10),
         "the late hook is still pending at the terminal call"
     );
@@ -624,11 +624,11 @@ fn short_lived_extractor_stages_only_the_counted_gap() {
         native
             .scene
             .coordinator
-            .pending_exec_newcomers
+            .newcomers.pending_exec_newcomers
             .contains_key(&10),
         "the pending map stays for the stop-diff disclosure"
     );
-    assert_eq!(native.scene.coordinator.short_lived_never_scanned, 0);
+    assert_eq!(native.scene.coordinator.newcomers.short_lived_never_scanned, 0);
     assert!(!native.scene.coordinator.note_short_lived_never_scanned());
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
@@ -657,7 +657,7 @@ fn an_exec_hook_mints_while_the_leader_holds_no_ticket_yet() {
     // the caller and left the pid to a later scalar-PID re-admission.
     let (mut native, caller) = NativeScene::new();
     native.query_answer(7, 500, CookieQuery::NoCookie);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let drain = exec_hook_drain(native.domain, at, at);
     let receipt = native.stage(NativeBatch::Lifecycle(drain));
@@ -715,7 +715,7 @@ fn an_exec_hook_for_an_exited_process_mints_no_successor() {
     // exit.
     let (mut native, caller) = NativeScene::new();
     native.query_answer(7, 500, CookieQuery::Exited);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let drain = exec_hook_drain(native.domain, at, at);
     let receipt = native.stage(NativeBatch::Lifecycle(drain));
@@ -784,8 +784,8 @@ fn an_ordered_exec_hook_for_a_held_caller_mints_no_successor() {
     // Preconditions for the pin: comparable clocks, the live pin
     // held, and an ordered hook (stamped after the successor's
     // admission, so the stale skip cannot engage).
-    native.scene.coordinator.exit_clocks_comparable = true;
-    assert!(native.scene.coordinator.exit_clocks_comparable);
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
+    assert!(native.scene.coordinator.leader_exit.exit_clocks_comparable);
     assert!(native.scene.coordinator.adapter.live_pin(7).is_some());
     let admitted_ns = native
         .scene
@@ -857,7 +857,7 @@ fn an_exec_hook_under_a_mismatched_numbering_mints_no_successor() {
         let label = numbering.observer.label();
         let (mut native, caller) = NativeScene::new();
         native.answer(7, 500, 41);
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // NO rows: gen-0 never binds, so this is the unheld lost race
         // the hook would mint under an agreeing numbering.
         let at = native.stamps.tick();

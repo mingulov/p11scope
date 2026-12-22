@@ -287,7 +287,7 @@ impl InstanceRouter {
             .saturating_add(sort(carried.saturating_add(fresh)))
             .saturating_add(fresh.saturating_mul(2));
         let route = LOOKUPS.saturating_add(entries).saturating_add(widest);
-        observation.saturating_add(self.pending.len().saturating_mul(route))
+        observation.saturating_add(self.routing.waiting().saturating_mul(route))
     }
 
     #[cfg(test)]
@@ -440,7 +440,7 @@ impl InstanceRouter {
                     }
                     self.faulted.insert(key);
                     self.absent.remove(&key);
-                    self.birth_retry.remove(&key);
+                    self.retries.disarm(&key);
                     if let Some(list) = self.observed.remove(&key) {
                         self.ranges -= list.iter().map(|o| o.ranges.len()).sum::<usize>();
                     }

@@ -8,11 +8,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test-only: recovery-order entries examined by order removals.
     #[cfg(test)]
     pub(crate) fn recovery_order_search_visits_for_test(&self) -> u64 {
-        self.recovery_order_search_visits
+        self.recovery.recovery_order_search_visits
     }
 
     pub(super) fn recovery_is_current(&self, key: PairKey, epoch: OwnershipEpoch) -> bool {
-        let Some(recovery) = self.recoveries.get(&key) else {
+        let Some(recovery) = self.recovery.recoveries.get(&key) else {
             return false;
         };
         if recovery.epoch != Some(epoch) || recovery.epoch_pending || recovery.receipt_refused {
@@ -40,7 +40,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return false;
         }
-        if self.capture.as_ref().is_some_and(|capture| {
+        if self.coverage.capture().is_some_and(|capture| {
             capture.stopped
                 || capture.unproven.is_some()
                 || self
@@ -53,7 +53,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }) {
             return false;
         }
-        matches!(self.count_ownership.candidates(recovery.caller, key.object), CurrentCandidates::Sole { epoch: current, module, .. }
+        matches!(self.pairs.count_ownership.candidates(recovery.caller, key.object), CurrentCandidates::Sole { epoch: current, module, .. }
             if current == epoch && self.registry.module_id_for(&module)
                 .and_then(|id| self.registry.module(id).zip(self.registry.edge(recovery.caller, id)))
                 .is_some_and(|(module, edge)| module.admission == AdmissionState::Admitted
@@ -84,7 +84,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         recovery.fence = None;
         let Some(PairTarget::Bound {
             staged, staged_ns, ..
-        }) = self.pair_targets.get(&key)
+        }) = self.pairs.pair_targets.get(&key)
         else {
             return;
         };
@@ -107,7 +107,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             staged_ns,
             base_since,
             ..
-        }) = self.pair_targets.get_mut(&key)
+        }) = self.pairs.pair_targets.get_mut(&key)
         {
             *base = count.count;
             *staged = count.count;
@@ -137,7 +137,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         fold_order: Option<&mut PairFoldWork>,
     ) {
         let live_same_caller = matches!(
-            self.pair_targets.get(&key),
+            self.pairs.pair_targets.get(&key),
             Some(
                 PairTarget::Bound { caller, .. }
                     | PairTarget::Pending { caller, .. }
@@ -148,7 +148,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // caller, not to this recovery: never gap it here.
         let gap_held = if live_same_caller
             || !matches!(
-                self.pair_targets.get(&key),
+                self.pairs.pair_targets.get(&key),
                 Some(
                     PairTarget::Bound { .. }
                         | PairTarget::Pending { .. }
@@ -192,7 +192,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let base = base.max(recovery.watermark);
             let _ = self.take_pruned_pair_base(&key);
             let (pid, owner_start) = self.record_pid_and_start_or_unknown(recovery.caller);
-            self.pair_targets.insert(
+            self.pairs.pair_targets.insert(
                 key,
                 PairTarget::Dropped {
                     base,
@@ -201,30 +201,37 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     owner_start,
                 },
             );
-            self.pair_counts.remove(&key);
-            self.placement_generations.remove(&key);
+            self.pairs.pair_counts.remove(&key);
+            self.placement.forget(&key);
         }
         match fold_order {
             Some(pairs) => self.remove_fold_order_key(pairs, &key),
             None => {
-                if let Some(pos) = self.recovery_order.iter().position(|keyed| *keyed == key) {
+                if let Some(pos) = self
+                    .recovery
+                    .recovery_order
+                    .iter()
+                    .position(|keyed| *keyed == key)
+                {
                     #[cfg(test)]
                     {
-                        self.recovery_order_search_visits = self
+                        self.recovery.recovery_order_search_visits = self
+                            .recovery
                             .recovery_order_search_visits
                             .saturating_add(pos as u64 + 1);
                     }
-                    self.recovery_order.swap_remove(pos);
-                    if self.recovery_cursor > pos {
-                        self.recovery_cursor -= 1;
+                    self.recovery.recovery_order.swap_remove(pos);
+                    if self.recovery.recovery_cursor > pos {
+                        self.recovery.recovery_cursor -= 1;
                     }
-                    self.recovery_cursor %= self.recovery_order.len().max(1);
+                    self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
                 } else {
                     #[cfg(test)]
                     {
-                        self.recovery_order_search_visits = self
+                        self.recovery.recovery_order_search_visits = self
+                            .recovery
                             .recovery_order_search_visits
-                            .saturating_add(self.recovery_order.len() as u64);
+                            .saturating_add(self.recovery.recovery_order.len() as u64);
                     }
                 }
             }
@@ -238,7 +245,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         recovery.blocked = true;
         recovery.recovered = false;
-        self.pair_targets.insert(
+        self.pairs.pair_targets.insert(
             key,
             PairTarget::Suspended {
                 caller: recovery.caller,

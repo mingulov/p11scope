@@ -15,7 +15,7 @@ fn a_system_scope_zero_holder_drain_visit_charges_one_unit() {
         let doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // Fifty-nine hot hooks spend the pool; pid 9's hook
         // queues behind them.
         let hot: Vec<u64> = (0..59).map(|i| 200_000 + i).collect();
@@ -25,7 +25,7 @@ fn a_system_scope_zero_holder_drain_visit_charges_one_unit() {
         storm.records.extend(small.records);
         native.stage(NativeBatch::Lifecycle(storm));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             1,
             "pid 9's hook queues past the spent pool"
         );
@@ -53,12 +53,12 @@ fn a_system_scope_zero_holder_drain_visit_charges_one_unit() {
         );
         native.drain();
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             0,
             "the zero-holder hook drains"
         );
         assert_eq!(
-            native.scene.coordinator.holder_pool.spent_for_test(),
+            native.scene.coordinator.leader_exit.holder_pool.spent_for_test(),
             1,
             "the zero-holder visit costs exactly one unit"
         );
@@ -81,7 +81,7 @@ fn a_system_scope_fold_remainder_stays_carried_for_the_next_pass() {
         let doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         native.scene.coordinator.note_rendered_callers(&doomed);
         let first = native.scene.coordinator.retire_rendered_callers(600, None);
         assert!(
@@ -137,16 +137,16 @@ fn a_system_scope_witness_staging_drains_queued_exit_hooks() {
             &hooks,
         )));
         assert_eq!(
-            native.scene.coordinator.leader_exit_witness.len(),
+            native.scene.coordinator.leader_exit.leader_exit_witness.len(),
             59,
             "the storm stamps exactly the hooks inside the pool"
         );
         // Terminal refresh: witness-only from here on.
-        native.scene.coordinator.stopped = true;
+        native.scene.coordinator.stop.stopped = true;
         let row = hot_rows(&native, 65, 1).pop().unwrap();
         native.read(vec![row]);
         assert_eq!(
-            native.scene.coordinator.leader_exit_witness.len(),
+            native.scene.coordinator.leader_exit.leader_exit_witness.len(),
             70,
             "the witness staging drains the queued hooks"
         );
@@ -224,7 +224,7 @@ fn a_pid_retained_row_with_incomparable_exit_clocks_stays_unbound() {
     // Without comparable exit clocks the exec/loss horizons cannot be
     // ordered against the admission, so the fallback stays off.
     let (mut native, _) = watched_native();
-    native.scene.coordinator.exit_clocks_comparable = false;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     native.scene.source.kill(7);
     let observed: BTreeSet<u32> = BTreeSet::new();
     let events = native.scene.coordinator.adapter.reconcile(

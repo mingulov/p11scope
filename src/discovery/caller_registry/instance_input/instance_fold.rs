@@ -6,13 +6,13 @@ use super::*;
 
 impl CallerRegistry {
     pub(crate) fn observe_instance_semantic(&mut self, input: AdmittedInstanceCall) {
-        self.staged.push(Mutation::ObserveInstanceSemantic(input));
+        self.intake.stage(Mutation::ObserveInstanceSemantic(input));
     }
     pub(crate) fn note_instance_semantic_loss(&mut self, input: InstanceSemanticLoss) {
-        self.staged.push(Mutation::InstanceSemanticLoss(input));
+        self.intake.stage(Mutation::InstanceSemanticLoss(input));
     }
     pub(crate) fn retire_instance(&mut self, input: InstanceRetirement) {
-        self.staged.push(Mutation::RetireInstance(input));
+        self.intake.stage(Mutation::RetireInstance(input));
     }
 
     /// Take one instance row plus its semantic row for the departed
@@ -50,7 +50,7 @@ impl CallerRegistry {
         // with a counted gap; the fold retries after the disposal.
         // The coordinator's per-caller veto (see `retire_inner`) keeps
         // callers whole; this backstop covers direct takes.
-        if self.staged_disposal.is_some() {
+        if self.disposal.is_draining() {
             let (caller, module) = self
                 .instance_state
                 .records
@@ -110,14 +110,14 @@ impl CallerRegistry {
                 // floor; the emptied pair drops below.
                 debug_assert!(min.is_some(), "pair members hold their records");
                 if let Some(first) = min {
-                    self.instance_first_observed.insert(pair, first);
+                    self.publication.settle_first_observed(pair, Some(first));
                 }
             }
             None => {
-                self.instance_first_observed.remove(&pair);
+                self.publication.settle_first_observed(pair, None);
             }
         }
-        self.dirty_observe_pairs.insert(pair);
+        self.coverage.pair_changed(pair.0, pair.1);
         let semantic = self.instance_state.semantics.remove(&id);
         if semantic.as_ref().is_some_and(|row| row.semantics.is_some()) {
             debug_assert!(self.instance_state.occupied > 0);
@@ -132,7 +132,7 @@ impl CallerRegistry {
             let was_joint = taken.feed.mode() == FeedMode::Joint;
             self.instance_state.folded_joint.fold_feed(&taken.feed);
             if was_joint {
-                self.joint_feeds = self.joint_feeds.saturating_sub(1);
+                self.joint_feed.feed_closed();
             }
         }
         if let Some(refused) = self

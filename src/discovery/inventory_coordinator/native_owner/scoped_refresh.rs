@@ -48,13 +48,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         acquisition: &mut dyn ImageAcquisition,
         invalidated: &mut BTreeSet<CallerId>,
     ) -> Option<StagedNativeOwner> {
-        let Some(owner) = self.owners.get(&caller).copied() else {
+        let Some(owner) = self.native_owners.owners.get(&caller).copied() else {
             // Not owning: the activation preparation owns it.
             return None;
         };
-        let cause = if !self.scanned_owners.contains(&owner) {
+        let cause = if !self.native_owners.scanned_owners.contains(&owner) {
             RefreshCause::ScopeRecheck
-        } else if self.churned_owners.remove(&owner) {
+        } else if self.native_owners.churned_owners.remove(&owner) {
             RefreshCause::LoaderHint
         } else {
             RefreshCause::Periodic
@@ -116,8 +116,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return None;
             }
         };
-        let window_id = self.next_window;
-        self.next_window = self.next_window.saturating_add(1);
+        let window_id = self.native_owners.next_window;
+        self.native_owners.next_window = self.native_owners.next_window.saturating_add(1);
         let window_token = match self
             .engine
             .budget
@@ -366,9 +366,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             Ok(commit) => {
                 self.project_native_commit(caller, owner, &commit, verdicts, now_ns);
                 if commit.complete {
-                    self.complete_scanned.insert(caller);
+                    self.semantic_tail.scanned_completely(caller);
                 }
-                self.scanned_owners.insert(owner);
+                self.native_owners.scanned_owners.insert(owner);
                 false
             }
             Err(error) => {

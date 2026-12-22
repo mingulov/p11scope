@@ -9,6 +9,7 @@ impl CallerRegistry {
     /// maps summed over materialized edges. Read-only; O(edges) on
     /// the emit path, never on the hot path.
     pub(crate) fn memory_lens(&self) -> crate::memory_counters::RegistryLens {
+        let [unbound_images, unbound_folded, unbound_fold_ring] = self.unidentified.retained_rows();
         use crate::memory_counters::{
             HEAP_EDGE_RECORD, HEAP_MAP_ENTRY, HEAP_MODULE_KEY, HEAP_MODULE_RECORD, counter_row,
         };
@@ -69,7 +70,7 @@ impl CallerRegistry {
             // Unidentified caller-image sets (capped, saturation
             // disclosed): the run-wide union and the per-module sums.
             unbound_images: counter_row(
-                self.unidentified_images.len(),
+                unbound_images,
                 size_of::<(DomainCookie, UnboundPid)>(),
                 HEAP_MODULE_KEY,
             ),
@@ -86,7 +87,7 @@ impl CallerRegistry {
             // pid samples); the retained map above plus these bound
             // the same data the live stream view clones.
             unbound_folded: counter_row(
-                self.unidentified_folded.len(),
+                unbound_folded,
                 size_of::<(UnboundFoldKey, UnboundExeGroup)>(),
                 crate::memory_counters::HEAP_UNBOUND_FOLD,
             ),
@@ -94,7 +95,7 @@ impl CallerRegistry {
             // bounded re-witness ring plus its FIFO order queue):
             // fixed cost under the ring bound.
             unbound_fold_ring: counter_row(
-                self.unidentified_fold_ring.len(),
+                unbound_fold_ring,
                 size_of::<(DomainCookie, UnboundFoldKey)>()
                     .saturating_add(size_of::<DomainCookie>()),
                 crate::memory_counters::HEAP_UNBOUND_FOLD_RING,
@@ -121,7 +122,7 @@ impl CallerRegistry {
                 HEAP_MODULE_KEY,
             ),
             gap_index: counter_row(
-                self.gap_index.len(),
+                self.gap_log.rows().len(),
                 size_of::<(RegistryGap, usize)>(),
                 HEAP_MODULE_KEY,
             ),
@@ -172,7 +173,7 @@ impl CallerRegistry {
     #[cfg(test)]
     pub(crate) fn reference_semantic_resource_limit(&mut self, limit: usize) {
         assert_eq!(
-            self.semantic_occupied + self.instance_semantic_occupied(),
+            self.semantic_budget.semantic_occupied + self.instance_semantic_occupied(),
             0
         );
         self.semantic_resources.reference_set_limit(limit);
@@ -189,96 +190,31 @@ impl CallerRegistry {
             limits,
             next_module: 0,
             callers: BTreeSet::new(),
-            retired: RetiredCallers::default(),
             modules: BTreeMap::new(),
             modules_by_key: BTreeMap::new(),
             edges: BTreeMap::new(),
-            gaps: Vec::new(),
-            gap_repeats: Vec::new(),
-            gap_classes: Vec::new(),
-            notes_suppressed: 0,
-            gap_index: HashMap::new(),
-            suppressed_seen: HashMap::new(),
-            suppressed_hasher: std::hash::RandomState::new(),
-            gaps_suppressed: 0,
-            unrouted_aggregates: BTreeMap::new(),
-            shed_aggregates: BTreeMap::new(),
-            terminal_aggregate_retained: 0,
-            exhaustion_aggregate: None,
-            demoted_placed_aggregates: BTreeMap::new(),
-            unproven_seed_excluded_aggregates: BTreeMap::new(),
-            info_lane_pending: None,
-            terminal_phase: false,
-            staged: Vec::new(),
-            joint_publication: None,
-            quantum_touched_feeds: BTreeSet::new(),
-            passes_since_session_abandon: crate::semantics_key_use::RESEED_HEALTH_CLEAN_PASSES,
-            uncovered_reason: UnknownReason::ScanOnly,
-            last_health_regression_ns: None,
-            watches_ended_ns: None,
-            counted_loss: false,
-            counted_clean_exit: false,
-            counted_generic_loss: false,
-            coverage_gap_memo: BTreeSet::new(),
-            witness_gap_memo: BTreeSet::new(),
-            witness_placement: WitnessPlacement::default(),
-            unbound_image_limits: UnboundImageLimits::default(),
-            unidentified_images: HashMap::new(),
-            unidentified_images_saturated: false,
-            unidentified_pids_dropped: 0,
-            unidentified_folded: HashMap::new(),
-            unidentified_fold_overflow_images: 0,
-            unidentified_fold_overflow_calls: 0,
-            unidentified_folded_total: 0,
-            unidentified_fold_ring: HashMap::new(),
-            unidentified_fold_ring_order: VecDeque::new(),
-            folded_mechs_global: 0,
-            folded_identities_global: 0,
-            folded_instances_global: 0,
-            pending_count_decisions: Vec::new(),
-            demoted_place_growth: HashMap::new(),
-            witness_census: BindingCensus::default(),
-            facts_revision: 1,
-            published_revision: 0,
             endpoints_total: 0,
             callers_refused: 0,
             retired_mapping_refusals: 0,
             modules_refused: 0,
             edges_refused: 0,
             endpoints_refused: 0,
-            semantic_occupied: 0,
-            semantic_refused: 0,
-            joint_grants: HashMap::new(),
-            origin_grant_keys: HashSet::new(),
-            validate_epoch: 0,
-            grant_by_image_router: HashMap::new(),
-            joint_grant_allocation: instance_input::JointGrantTableAllocation::for_entries(0)
-                .expect("empty grant table has no allocation"),
-            joint_grant_storage: None,
-            joint_keyuse: crate::semantics_key_use::KeyUseReducer::new(),
-            assoc_fallback,
-            staged_disposal: None,
-            #[cfg(test)]
-            test_disposal_reads: std::cell::Cell::new(0),
+            retired: RetiredCallers::default(),
+            gap_log: registry_gaps::GapLog::new(),
+            intake: registry_intake::RegistryIntake::new(),
+            publication: registry_publish::RegistryPublication::new(),
+            disposal: instance_input::StagedDisposalState::new(),
+            coverage: registry_coverage::RegistryCoverage::new(),
+            unidentified: registry_unbound::UnidentifiedImages::new(),
+            witness: registry_apply_edges::WitnessCounts::new(),
+            folded: registry_views::FoldedGlobals::new(),
+            semantic_budget: registry_coverage::SemanticBudget::new(),
+            grants: instance_input::JointGrants::new(),
+            joint_reduce: instance_input::JointReduceState::new(assoc_fallback),
             #[cfg(test)]
             test_registry_visits: std::cell::Cell::new(0),
-            joint_feeds: 0,
+            joint_feed: instance_input::JointFeedState::new(),
             joint_accounting: false,
-            key_projection: None,
-            joint_direct_fallback: 0,
-            joint_reseed_queue: VecDeque::new(),
-            joint_reseed_queued: HashMap::new(),
-            module_mapping_counts: HashMap::new(),
-            entry_pass: 0,
-            tick_queue: VecDeque::new(),
-            tick_queued: HashSet::new(),
-            release_queue: VecDeque::new(),
-            release_queued: HashSet::new(),
-            instance_first_observed: BTreeMap::new(),
-            dirty_observe_pairs: BTreeSet::new(),
-            reseed_queue: VecDeque::new(),
-            reseed_queued: HashSet::new(),
-            joint_take_reseed_spent: BTreeMap::new(),
             foreign_unrouted_calls: 0,
             settlement_latency: None,
             module_init: BTreeMap::new(),
@@ -367,8 +303,8 @@ impl CallerRegistry {
     /// proof read unknown then.
     pub(crate) fn semantic_events_lossy(&self) -> bool {
         #[cfg(test)]
-        self.note_registry_visits(self.gaps.len());
-        self.gaps.iter().any(|gap| {
+        self.note_registry_visits(self.gap_log.rows().len());
+        self.gap_log.rows().iter().any(|gap| {
             gap.subject == module_init::NATIVE_EVENTS_LOST
                 || gap.subject == module_init::NATIVE_EVENTS_LOSS_UNKNOWN
         })
@@ -394,18 +330,10 @@ impl CallerRegistry {
             .map(SettlementLatencyHist::summary)
     }
 
-    /// Why edges no producer covered read unknown. The scan lane leaves
-    /// `ScanOnly`; the native lane (Task 6 C5) sets `NotAttached`. This
-    /// only names the reason — it never makes a zero read observed.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 native lane.
-    pub(crate) fn set_uncovered_reason(&mut self, reason: UnknownReason) {
-        self.uncovered_reason = reason;
-    }
-
     /// Pose the run's `--key-sizes` request on the Joint key-use
     /// reducer, so off-mode lengths drop with `size_inference_off`.
     pub(crate) fn set_joint_key_sizes(&mut self, requested: bool) {
-        self.joint_keyuse.set_key_sizes(requested);
+        self.joint_reduce.request_key_sizes(requested);
     }
 
     /// Keymeta Task 7 (spec §17.5): read the admitted module for
@@ -420,7 +348,7 @@ impl CallerRegistry {
     /// reducer: the flag was on but the sizes lane failed to start,
     /// so lengths drop with `key_sizes_unavailable`.
     pub(crate) fn set_joint_key_sizes_unavailable(&mut self) {
-        self.joint_keyuse.set_key_sizes_unavailable();
+        self.joint_reduce.key_sizes_unavailable();
     }
 
     /// Tests-only reference wiring (N1): bind one module key to one
@@ -491,14 +419,17 @@ impl CallerRegistry {
     /// advance at each publication's start expires stale marks,
     /// so no clearing sweep walks the edges per pass.
     pub(crate) fn entry_rose_this_pass(&self, edge: &EdgeRecord) -> bool {
-        edge.entry_rose_pass == self.entry_pass
+        edge.entry_rose_pass == self.publication.entry_pass()
     }
 
     /// The pair's observed floor from the incremental minima map
     /// (tests only): `None` once the pair holds no instances.
     #[cfg(test)]
     pub(crate) fn observe_floor_for_test(&self, caller: CallerId, module: ModuleId) -> Option<u64> {
-        self.instance_first_observed.get(&(caller, module)).copied()
+        self.publication
+            .instance_first_observed
+            .get(&(caller, module))
+            .copied()
     }
 
     /// Whether any edge currently maps uncertain (tests only):

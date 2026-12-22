@@ -56,7 +56,7 @@ impl CallerRegistry {
                 .resume_joint();
             if resumed {
                 joint = true;
-                self.joint_feeds = self.joint_feeds.saturating_add(1);
+                self.joint_feed.feed_opened();
             } else {
                 let (caller, deferred) = {
                     let state = self
@@ -173,7 +173,8 @@ impl CallerRegistry {
                         );
                     }
                     StageAction::FallbackCounted => {
-                        self.joint_direct_fallback = self.joint_direct_fallback.saturating_add(1);
+                        self.joint_reduce.joint_direct_fallback =
+                            self.joint_reduce.joint_direct_fallback.saturating_add(1);
                         fallback_refused = self.fallback_joint_for_order(
                             id,
                             input.caller,
@@ -182,7 +183,8 @@ impl CallerRegistry {
                         );
                     }
                     StageAction::Drop => {
-                        self.joint_direct_fallback = self.joint_direct_fallback.saturating_add(1);
+                        self.joint_reduce.joint_direct_fallback =
+                            self.joint_reduce.joint_direct_fallback.saturating_add(1);
                         self.note_feed_changed(id);
                         return Ok(0);
                     }
@@ -192,7 +194,8 @@ impl CallerRegistry {
                 // Joint evidence absent for this call. With queued
                 // calls, fall back in order first (C4, releases
                 // pend until the next ledger contact).
-                self.joint_direct_fallback = self.joint_direct_fallback.saturating_add(1);
+                self.joint_reduce.joint_direct_fallback =
+                    self.joint_reduce.joint_direct_fallback.saturating_add(1);
                 let queued = self
                     .instance_state
                     .semantics
@@ -212,7 +215,8 @@ impl CallerRegistry {
             // evidence. A later plain-S1 call must not overtake calls
             // still awaiting their seals: fall back in order first
             // (counted and named), then reduce this call direct below.
-            self.joint_direct_fallback = self.joint_direct_fallback.saturating_add(1);
+            self.joint_reduce.joint_direct_fallback =
+                self.joint_reduce.joint_direct_fallback.saturating_add(1);
             let queued = self
                 .instance_state
                 .semantics
@@ -259,10 +263,10 @@ impl CallerRegistry {
         let mut outer = NoSink;
         let mut tee = KeyUseTee::new(
             &mut outer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             ledger,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
         );
         let refused =
             reducer.observe_with_resources_and_effects(&input.facts, &origin, &mut tee)?;
@@ -297,14 +301,14 @@ impl CallerRegistry {
         let reducer = reducer_slot.as_mut().expect("materialized above");
         let (_, refused) = feed.ordered_fallback(
             reducer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             &mut outer,
             ledger,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
         );
         debug_assert_eq!(feed.mode(), FeedMode::S1Only);
-        self.joint_feeds = self.joint_feeds.saturating_sub(1);
+        self.joint_feed.feed_closed();
         self.record_gap(joint_ended_gap(caller, format!("joint_fallback_{cause}")));
         // The replay releases each drained head, and without a ledger
         // (the no-owner and stashed-admission callers) the releases

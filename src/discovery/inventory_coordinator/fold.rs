@@ -11,6 +11,76 @@ mod retirement;
 
 pub(in crate::discovery::engine::inventory_coordinator) use self::edges::*;
 
+owned_state! {
+    /// Exited callers on their way into the counted aggregate.
+    pub(crate) struct CallerFold {
+        /// Departed-identity count-map entries rebuilt outside the shared
+        /// stop stride (test count): the paced derivation leaves this at
+        /// zero — every per-caller count lands inside the stop-paced edge
+        /// and instance scans, with no second pass over the touched map.
+        #[cfg(test)]
+        fold_identity_unpaced_writes: std::cell::Cell<u64>,
+        /// Declared-layer matcher visits at the fold-planning call site
+        /// (test count): every declaration, stat, comparison and ordered
+        /// visit the coordinator's stride callback observes.
+        #[cfg(test)]
+        forwarding_match_visits: std::cell::Cell<u64>,
+        /// Caller rows a published presentation has rendered; retirement of
+        /// a proven-exited row waits until it has appeared at least once.
+        rendered_callers: BTreeSet<CallerId>,
+        /// Released pidfd custody awaiting its close: folds hand their
+        /// pins here instead of dropping them, and the paced drain
+        /// closes them one per stop check, at most one stride per fold
+        /// credit (D5). A stop or a spent budget defers the remainder
+        /// under coordinator custody for the next pass; the drain closes
+        /// at least what each pass's folds release, so steady state piles
+        /// nothing up. The terminal path
+        /// moves the queue out before the drop (see
+        /// [`Self::drain_pending_closes_for_exit`]), so a latched stop
+        /// never leaves it to the teardown batch.
+        pending_close_queue: Vec<Arc<PidPin>>,
+        /// Proven-exited caller rows retired into the counted aggregate
+        /// (monotonic, saturating).
+        retired_caller_rows: u64,
+        /// Of those, rows that folded attributed calls (edges with
+        /// entries or semantic claims). Each caller counts once no
+        /// matter how many modules its edges folded into.
+        retired_with_calls: u64,
+        /// Retirements already staged in the registry (H6 slice 2): held
+        /// handoffs report the old incarnation at mint and again at commit;
+        /// the second report binds owners without restaging the retirement.
+        /// One entry per retired caller at most, never cleared.
+        staged_retirements: BTreeSet<CallerId>,
+    }
+}
+
+impl CallerFold {
+    pub(crate) fn new() -> Self {
+        Self {
+            #[cfg(test)]
+            fold_identity_unpaced_writes: std::cell::Cell::new(0),
+            #[cfg(test)]
+            forwarding_match_visits: std::cell::Cell::new(0),
+            rendered_callers: BTreeSet::new(),
+            pending_close_queue: Vec::new(),
+            retired_caller_rows: 0,
+            retired_with_calls: 0,
+            staged_retirements: BTreeSet::new(),
+        }
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        counter_row(
+            self.rendered_callers.len(),
+            size_of::<CallerId>(),
+            HEAP_MAP_ENTRY,
+        )
+    }
+}
+
 /// Per-call departed-fold indexes: instance owners, edges with claimed
 /// instance children, forwarding-layer modules, per-caller edge layer
 /// flags, per-caller departed-identity units, and the terminal subset
@@ -78,8 +148,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     fn count_forwarding_match_visit(&self) {
         #[cfg(test)]
         {
-            self.forwarding_match_visits
-                .set(self.forwarding_match_visits.get().saturating_add(1));
+            self.fold
+                .forwarding_match_visits
+                .set(self.fold.forwarding_match_visits.get().saturating_add(1));
         }
     }
 
@@ -89,34 +160,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// [`Self::set_rendered_callers`]).
     #[cfg(test)]
     pub(crate) fn note_rendered_callers(&mut self, ids: &[CallerId]) {
-        self.rendered_callers.extend(ids.iter().copied());
+        self.fold.rendered_callers.extend(ids.iter().copied());
     }
 
     /// Queue one pin for the paced close drain (test seam for the
     /// terminal-drain twins).
     #[cfg(test)]
     pub(crate) fn queue_close_for_test(&mut self, pin: Arc<PidPin>) {
-        self.pending_close_queue.push(pin);
+        self.fold.pending_close_queue.push(pin);
     }
 
     /// Test-only: departed-identity count-map entries rebuilt outside
     /// the shared stop stride.
     #[cfg(test)]
     pub(crate) fn fold_identity_unpaced_writes_for_test(&self) -> u64 {
-        self.fold_identity_unpaced_writes.get()
+        self.fold.fold_identity_unpaced_writes.get()
     }
 
     /// Test-only: declared-layer matcher visits at the fold-planning
     /// call site.
     #[cfg(test)]
     pub(crate) fn forwarding_match_visits_for_test(&self) -> u64 {
-        self.forwarding_match_visits.get()
+        self.fold.forwarding_match_visits.get()
     }
 
     /// Test-only: caller rows currently carried for retirement.
     #[cfg(test)]
     pub(crate) fn rendered_len_for_test(&self) -> usize {
-        self.rendered_callers.len()
+        self.fold.rendered_callers.len()
     }
 
     /// Replace the carried rows with the freshly certified set. A
@@ -129,7 +200,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// are re-noted every pass, so replacing them only defers them
     /// until their revision lands.
     pub(crate) fn set_rendered_callers(&mut self, certified: BTreeSet<CallerId>) {
-        self.rendered_callers = certified;
+        self.fold.rendered_callers = certified;
     }
 
     /// Retire rendered caller rows whose process is proven ended into the
@@ -198,9 +269,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // nothing new rendered — so a single caller can never stall
         // a pass. Folds complete over subsequent calls. Past the
         // stop gate above: a stopped retirement folds nothing.
-        self.info_join
+        self.info
+            .join_mut()
             .fold_step(crate::inventory_provider_info::INFO_FOLD_ROWS_PER_CALL);
-        if self.rendered_callers.is_empty() {
+        if self.fold.rendered_callers.is_empty() {
             // No rows wait, but a stopped or credit-bounded drain may
             // have left closes queued: service one credit while quiet.
             self.drain_close_queue(stop, 0);
@@ -213,7 +285,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut handoff: Vec<Arc<PidPin>> = Vec::new();
         let mut spent = 0;
         let receipt = self.retire_inner(now_ns, subset, stop, &mut handoff, &mut spent);
-        self.pending_close_queue.append(&mut handoff);
+        self.fold.pending_close_queue.append(&mut handoff);
         self.drain_close_queue(stop, spent);
         receipt
     }
@@ -241,7 +313,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // decides leave the set as decided — the unprocessed suffix
         // is never rebuilt, it is simply never taken.
         let mut rendered = Vec::new();
-        for id in self.rendered_callers.iter().copied() {
+        for id in self.fold.rendered_callers.iter().copied() {
             if stride.unit(stop) {
                 return FoldReceipt::default();
             }
@@ -281,7 +353,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if stride.unit(stop) {
                 return FoldReceipt::default();
             }
-            self.rendered_callers.remove(&id);
+            self.fold.rendered_callers.remove(&id);
         }
         // Phase 2: the release plan, member sizes and fold indexes,
         // built once when candidates exist (skipped when empty: most
@@ -321,7 +393,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // pure check runs before any clearing, so a deferred row
             // keeps all of its evidence.
             if !self.semantic_bindings.foldable(id) {
-                self.rendered_callers.remove(&id);
+                self.fold.rendered_callers.remove(&id);
                 continue;
             }
             // The stop and credit gate stays pure: a waiting row
@@ -334,7 +406,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // keep the record until that row decides.
             let plan = release.as_ref().expect("a candidate implies a plan");
             if plan.vetoes(id) {
-                self.rendered_callers.remove(&id);
+                self.fold.rendered_callers.remove(&id);
                 continue;
             }
             // A staged disposal in flight vetoes callers that own
@@ -423,7 +495,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             credits = credits.saturating_sub(cost);
             if !self.binder.apply_retired_release(plan, id) {
-                self.rendered_callers.remove(&id);
+                self.fold.rendered_callers.remove(&id);
                 continue;
             }
             let folded_caller = self.fold_caller_rendered_state(
@@ -436,21 +508,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             // The row is decided: it leaves the carry whether the
             // adapter still held it or not, as before.
-            self.rendered_callers.remove(&id);
+            self.fold.rendered_callers.remove(&id);
             if self.adapter.forget_caller(id) {
                 self.admission.forget_caller(id);
                 self.semantic_bindings.release_folded_caller(id, handoff);
-                self.count_ownership.forget_caller_header(id);
+                self.pairs.ownership_mut().forget_caller_header(id);
                 if let Some(metadata) = self.caller_metadata.as_mut() {
                     metadata.forget(id);
                 }
                 self.registry.compact_folded_caller(id);
-                self.leader_link_loss_noted.remove(&id);
-                self.leader_exit_witness.remove(&id);
-                self.staged_retirements.remove(&id);
-                self.retired_caller_rows = self.retired_caller_rows.saturating_add(1);
+                self.leader_exit.caller_folded(id);
+                self.fold.staged_retirements.remove(&id);
+                self.fold.retired_caller_rows = self.fold.retired_caller_rows.saturating_add(1);
                 if folded_caller.with_calls {
-                    self.retired_with_calls = self.retired_with_calls.saturating_add(1);
+                    self.fold.retired_with_calls = self.fold.retired_with_calls.saturating_add(1);
                 }
                 receipt.retired += 1;
                 receipt.folded_edges.extend(folded_caller.edges);
@@ -471,7 +542,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// calls (folded edges with entries or claims, counted once per
     /// caller no matter how many modules its edges folded into).
     pub(crate) fn retired_with_calls(&self) -> u64 {
-        self.retired_with_calls
+        self.fold.retired_with_calls
     }
 
     /// Per-call fold indexes, built lazily on the first foldable
@@ -657,7 +728,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // callers fold nothing and count nothing, so this runs
         // unconditionally, ahead of the context-gated edge fold;
         // the bounded fold steps run in `retire_rendered_callers`.
-        self.info_join.enqueue_fold(id);
+        self.info.join_mut().enqueue_fold(id);
         let (Some(ctx), Some(pairs), Some(sizes)) = (folded, pairs, sizes) else {
             return FoldedCaller::default();
         };
@@ -734,7 +805,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // site once they are all gone.
         if let Some(summary_keys) = sizes.summaries.get(&id) {
             for key in summary_keys {
-                self.count_ownership.remove_summary(key);
+                self.pairs.ownership_mut().remove_summary(key);
             }
         }
         // Joint-terminal contributions, evaluated under the seated
@@ -766,36 +837,36 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         mut unit: impl FnMut() -> bool,
     ) -> Option<BTreeSet<CallerId>> {
         let mut referenced = BTreeSet::new();
-        if let Some(capture) = self.capture.as_ref()
+        if let Some(capture) = self.coverage.capture()
             && let Some(bound) = capture.bound
         {
             referenced.insert(bound);
         }
-        for id in self.owners.keys().copied() {
+        for id in self.native_owners.bound().map(|(caller, _)| caller) {
             referenced.insert(id);
             if unit() {
                 return None;
             }
         }
-        for id in self.pending_successors.keys().copied() {
+        for id in self.successor.held().keys().copied() {
             referenced.insert(id);
             if unit() {
                 return None;
             }
         }
-        for id in self.pending_leader_exits.keys().copied() {
+        for id in self.leader_exit.unsettled() {
             referenced.insert(id);
             if unit() {
                 return None;
             }
         }
-        for id in self.pending_adjudication.keys().copied() {
+        for id in self.semantic_tail.undecided() {
             referenced.insert(id);
             if unit() {
                 return None;
             }
         }
-        for pending in self.pending_ids.values() {
+        for pending in self.placement.pending() {
             referenced.insert(pending.caller);
             if unit() {
                 return None;
@@ -806,13 +877,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Caller rows retired into the counted aggregate.
     pub(crate) fn retired_callers(&self) -> u64 {
-        self.retired_caller_rows
+        self.fold.retired_caller_rows
     }
 
     /// Test-only: caller rows retired into the counted aggregates.
     #[cfg(test)]
     pub(crate) fn retired_caller_rows_for_test(&self) -> u64 {
-        self.retired_caller_rows
+        self.fold.retired_caller_rows
     }
 
     /// Service the deferred close queue one pin per stop check, at most
@@ -829,11 +900,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .unwrap_or(u64::MAX)
             .saturating_mul(FOLD_PLAN_STRIDE);
         let mut stride = scopekit_credit::Stride::new();
-        while !self.pending_close_queue.is_empty() {
+        while !self.fold.pending_close_queue.is_empty() {
             if stop() || !stride.spend_within(budget) {
                 break;
             }
-            drop(self.pending_close_queue.pop());
+            drop(self.fold.pending_close_queue.pop());
         }
     }
 
@@ -852,7 +923,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         further_stop: &dyn Fn() -> bool,
     ) -> Vec<Arc<PidPin>> {
-        let mut owned = std::mem::take(&mut self.pending_close_queue);
+        let mut owned = std::mem::take(&mut self.fold.pending_close_queue);
         while !owned.is_empty() {
             if further_stop() {
                 break;

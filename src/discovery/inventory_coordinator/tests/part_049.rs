@@ -20,7 +20,7 @@ fn complete_collection_below_the_prune_cost_stays_complete() {
             departed_test_cursor(false)
         ));
     }
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -42,7 +42,7 @@ fn complete_collection_below_the_prune_cost_stays_complete() {
     // extent is the post-collect one; its cost still exceeds the
     // 200 units left, so the refusal is genuine.
     let cost = coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .decode_prune_extent()
         .div_ceil(64)
         + 1;
@@ -96,7 +96,7 @@ fn incomplete_collections_own_stop_survives_a_refused_prune_charge() {
             departed_test_cursor(false)
         ));
     }
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let mut collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -124,7 +124,7 @@ fn incomplete_collections_own_stop_survives_a_refused_prune_charge() {
     // the charged pass), so it faces all 200 units against a
     // 251-unit cost — a genuine refusal (199 bounds it either way).
     let cost = coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .decode_prune_extent()
         .div_ceil(64)
         + 1;
@@ -210,7 +210,7 @@ fn direct_prune_fixture(
             departed_test_cursor(complete)
         ));
     }
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let mut collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -224,7 +224,7 @@ fn direct_prune_fixture(
         collection.preparation_incomplete();
     }
     let work = collection.work();
-    coordinator.cgroup_file_facts = collection.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = collection.take_retained_file_facts();
     (dir, child, coordinator, collection, work)
 }
 
@@ -264,7 +264,7 @@ fn successful_complete_prune_consumes_exactly_its_charge_and_counts_each_generat
         false,
     );
     assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
-    let extent = coordinator.cgroup_file_facts.decode_prune_extent();
+    let extent = coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent();
     assert!(
         extent >= 6,
         "setup: six cursors plus their history, {extent}"
@@ -330,7 +330,7 @@ fn successful_incomplete_prune_consumes_its_charge_plus_one_proof() {
         Some(crate::process::GenerationProof::Changed),
         "setup: the fixture pid is provably gone"
     );
-    let extent = coordinator.cgroup_file_facts.decode_prune_extent();
+    let extent = coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent();
     let before = work.remaining_work_for_test();
     coordinator.drop_departed_decode_generations(&collection, &work);
     assert_eq!(
@@ -344,7 +344,7 @@ fn successful_incomplete_prune_consumes_its_charge_plus_one_proof() {
         "only the probed generation's unfinished cursors drop"
     );
     let mut history = coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .resume_history_pairs_for_test();
     history.retain(|(pid, _)| [DEPARTED_TEST_PID, OTHER].contains(pid));
     history.dedup();
@@ -372,9 +372,9 @@ fn refused_proof_after_a_paid_incomplete_prune_drops_nothing() {
     let (_dir, _child, mut coordinator, collection, work) =
         direct_prune_fixture(&[(DEPARTED_TEST_PID, 9, 11, false)], true);
     let history = coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .resume_history_pairs_for_test();
-    let extent = coordinator.cgroup_file_facts.decode_prune_extent();
+    let extent = coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent();
     let cost = extent.div_ceil(64) + 1;
     let left = work.remaining_work_for_test();
     assert!(
@@ -400,7 +400,7 @@ fn refused_proof_after_a_paid_incomplete_prune_drops_nothing() {
     );
     assert_eq!(
         coordinator
-            .cgroup_file_facts
+            .cgroup_pass.cgroup_file_facts
             .resume_history_pairs_for_test(),
         history,
         "no history pair is forgotten"
@@ -416,7 +416,7 @@ fn refused_proof_after_a_paid_incomplete_prune_drops_nothing() {
 fn incomplete_prune_without_unfinished_cursors_charges_nothing() {
     let (_dir, _child, mut coordinator, collection, work) =
         direct_prune_fixture(&[(DEPARTED_TEST_PID, 9, 11, true)], true);
-    assert!(coordinator.cgroup_file_facts.decode_prune_extent() > 0);
+    assert!(coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent() > 0);
     let before = work.remaining_work_for_test();
     coordinator.drop_departed_decode_generations(&collection, &work);
     assert_eq!(work.remaining_work_for_test(), before);
@@ -456,7 +456,7 @@ fn cancelled_walk_prunes_no_cursors() {
         departed_test_key(DEPARTED_TEST_PID, 9, 11),
         departed_test_cursor(false)
     ));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let control = CollectionControl::new(None);
     let collection = coordinator
         .cgroup_collector(
@@ -534,9 +534,9 @@ fn walk_generation_departure_table() {
 #[test]
 fn complete_walk_forgets_departed_resume_history_pairs() {
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
-    coordinator.cgroup_file_facts =
+    coordinator.cgroup_pass.cgroup_file_facts =
         crate::discovery::scan::RetainedFileFacts::saturated_resume_history_for_test();
-    let before = coordinator.cgroup_file_facts.decode_prune_extent();
+    let before = coordinator.cgroup_pass.cgroup_file_facts.decode_prune_extent();
     assert!(
         before > crate::discovery::scan_pass::MAX_DECODE_CURSORS,
         "setup: {before}"
@@ -544,7 +544,7 @@ fn complete_walk_forgets_departed_resume_history_pairs() {
     let completion = one_cgroup_pass(&mut coordinator, false);
     assert_eq!(completion.outcome, ScopedCollectionOutcome::Complete);
     let fake: Vec<_> = coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .decode_cursors_for_test()
         .into_iter()
         // The fixture's fake generations all start at 9; a real
@@ -558,7 +558,7 @@ fn complete_walk_forgets_departed_resume_history_pairs() {
     );
     assert!(
         coordinator
-            .cgroup_file_facts
+            .cgroup_pass.cgroup_file_facts
             .resume_history_pairs_for_test()
             .iter()
             .all(|(pid, start_time)| *pid < 4_000_000 || *start_time != 9),
@@ -767,7 +767,7 @@ fn cgroup_history_refusal_survives_worker_custody_and_discard() {
         );
     };
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
-    coordinator.cgroup_file_facts =
+    coordinator.cgroup_pass.cgroup_file_facts =
         crate::discovery::scan::RetainedFileFacts::saturated_resume_history_for_test();
     expect(refused(&coordinator), "home");
     // Worker custody, then a discarded return.
@@ -786,7 +786,7 @@ fn cgroup_history_refusal_survives_worker_custody_and_discard() {
     // Accepted return: the bundle comes home with its total; the
     // stashed count is not added again.
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
-    coordinator.cgroup_file_facts =
+    coordinator.cgroup_pass.cgroup_file_facts =
         crate::discovery::scan::RetainedFileFacts::saturated_resume_history_for_test();
     let collection = coordinator
         .cgroup_collector(
@@ -861,7 +861,7 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
         };
         assert!(budget.record_decode_cursor(key, cursor));
     }
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -883,13 +883,13 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
         0,
         "publication must not re-summarize the {} carried cursors",
         coordinator
-            .cgroup_file_facts
+            .cgroup_pass.cgroup_file_facts
             .decode_cursors_for_test()
             .len()
     );
     assert!(
         coordinator
-            .cgroup_file_facts
+            .cgroup_pass.cgroup_file_facts
             .decode_cursors_for_test()
             .len()
             >= 65,

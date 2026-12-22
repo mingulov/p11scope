@@ -161,7 +161,7 @@ fn demand_exec_rule_follows_hook_order() {
     let domain = lane.domain();
     let entry = entry_for(50, 11, 0, 1);
     assert!(!coordinator.exec_moved_after_call(domain, &entry));
-    coordinator.exec_exe.insert(
+    coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(domain, 11),
         super::super::StashedExec {
             dev: 8,
@@ -172,7 +172,7 @@ fn demand_exec_rule_follows_hook_order() {
         },
     );
     assert!(!coordinator.exec_moved_after_call(domain, &entry));
-    coordinator.exec_exe.insert(
+    coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(domain, 11),
         super::super::StashedExec {
             dev: 8,

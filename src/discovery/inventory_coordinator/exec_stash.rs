@@ -4,6 +4,139 @@
 
 use super::*;
 
+owned_state! {
+    /// Executable identities taken from EXEC records, and the paths learned for them.
+    pub(crate) struct ExecStash {
+        /// Latest EXEC exe identity per domain-tagged ticket: the join
+        /// table for unidentified caller images. Never keyed by bare
+        /// PID; bounded, latest wins on re-exec.
+        exec_exe: HashMap<DomainCookie, StashedExec>,
+        exec_exe_cap: usize,
+        /// EXEC records shed past the stash cap (sticky): the shed
+        /// record may be an image's EXEC, so the domain latches loss.
+        exec_exe_shed: u64,
+        /// EXEC stashes pruned after their process departed, bounded, each
+        /// with its prune instant: a later row for the image reads
+        /// `exec_record_lost` (the record existed and the observer
+        /// discarded it), never `no_exec_record`. Past the bound the
+        /// domain latches loss and `exec_pruned_overflow` counts it. A
+        /// completed gap-free sweep expires only the tombstones pruned
+        /// before the sweep began (no older row can still arrive; a sweep
+        /// with gaps proves nothing).
+        exec_pruned: HashMap<DomainCookie, u64>,
+        exec_pruned_cap: usize,
+        exec_pruned_overflow: u64,
+        /// Domains with EXEC evidence loss (binder loss or stash shed):
+        /// their still-unjoined images read `exec_record_lost`.
+        exec_loss_domains: HashSet<NativeDomainId>,
+        /// Userspace executable resolution (system-index cache).
+        exe_resolver: ExeResolver,
+        /// Scan-learned exe-probe answers by caller path, pair or
+        /// refusal: each distinct path probes once per capture, so
+        /// backfills and staging batches rebuild the learned map without
+        /// re-probing. Bounded; a full cache stops retaining.
+        exe_probe_cache: HashMap<String, Option<(u64, u64)>>,
+        /// Cached observer-timems boottime gate for live-process reads
+        /// (the observer's time namespace never changes mid-process).
+        timens_boottime_ok: Option<bool>,
+    }
+}
+
+impl ExecStash {
+    pub(crate) fn new() -> Self {
+        Self {
+            exec_exe: HashMap::new(),
+            exec_exe_cap: DEFAULT_MAX_EXEC_EXE_STASH,
+            exec_exe_shed: 0,
+            exec_pruned: HashMap::new(),
+            exec_pruned_cap: MAX_PRUNED_EXEC_TOMBSTONES,
+            exec_pruned_overflow: 0,
+            exec_loss_domains: HashSet::new(),
+            exe_resolver: ExeResolver::new(),
+            exe_probe_cache: HashMap::new(),
+            timens_boottime_ok: None,
+        }
+    }
+
+    /// The domain sends no more records: its pruned stashes and its loss
+    /// latch have nothing left to explain.
+    pub(crate) fn domain_finished(&mut self, domain: NativeDomainId) {
+        self.exec_pruned
+            .retain(|cookie, _| cookie.domain() != domain);
+        self.exec_loss_domains.remove(&domain);
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 4] {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        [
+            counter_row(
+                self.exec_exe.len(),
+                size_of::<(DomainCookie, StashedExec)>(),
+                0,
+            ),
+            counter_row(
+                self.exec_pruned.len(),
+                size_of::<(DomainCookie, u64)>(),
+                HEAP_MAP_ENTRY,
+            ),
+            counter_row(
+                self.exec_loss_domains.len(),
+                size_of::<NativeDomainId>(),
+                HEAP_MAP_ENTRY,
+            ),
+            counter_row(
+                self.exe_probe_cache.len(),
+                size_of::<(String, Option<(u64, u64)>)>(),
+                crate::memory_counters::HEAP_MODULE_KEY,
+            ),
+        ]
+    }
+
+    /// The latest EXEC identity seen for the image, if one is held.
+    pub(crate) fn exec_of(&self, cookie: &DomainCookie) -> Option<&StashedExec> {
+        self.exec_exe.get(cookie)
+    }
+
+    /// Whether the image's EXEC record was held and then let go.
+    pub(crate) fn exec_was_pruned(&self, cookie: &DomainCookie) -> bool {
+        self.exec_pruned.contains_key(cookie)
+    }
+
+    /// Learned executable identities by path.
+    pub(crate) fn probe_cache_mut(&mut self) -> &mut HashMap<String, Option<(u64, u64)>> {
+        &mut self.exe_probe_cache
+    }
+
+    /// Let go of the records whose process is gone past the grace, and
+    /// name them.
+    pub(crate) fn take_departed(
+        &mut self,
+        retained: impl Fn(u32) -> bool,
+        mut gone: impl FnMut(u32) -> bool,
+        now_ns: u64,
+    ) -> Vec<DomainCookie> {
+        let mut departed = Vec::new();
+        self.exec_exe.retain(|cookie, exec| {
+            if retained(exec.pid_host) {
+                return true;
+            }
+            if !gone(exec.pid_host) {
+                exec.gone_since = None;
+                return true;
+            }
+            let since = *exec.gone_since.get_or_insert(now_ns);
+            let keep = now_ns.saturating_sub(since) < EXEC_STATE_GRACE_NS;
+            if !keep {
+                departed.push(*cookie);
+            }
+            keep
+        });
+        departed
+    }
+}
+
 /// LIM-1: the EXEC exe-identity stash never holds more entries
 /// than this. It mirrors the per-domain ticket budget (1..=16384):
 /// distinct joinable EXECs per domain cannot exceed minted tickets,
@@ -60,19 +193,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// resolution (production always indexes the fixed system list).
     #[cfg(test)]
     pub(crate) fn set_exe_index_dirs(&mut self, dirs: Vec<std::path::PathBuf>) {
-        self.exe_resolver.set_index_dirs(dirs);
+        self.exec_stash.exe_resolver.set_index_dirs(dirs);
     }
 
     /// Test-only EXEC-stash entry cap.
     #[cfg(test)]
     pub(crate) fn set_exec_stash_cap(&mut self, cap: usize) {
-        self.exec_exe_cap = cap;
+        self.exec_stash.exec_exe_cap = cap;
     }
 
     /// EXEC records shed past the stash cap (sticky).
     #[cfg(test)]
     pub(crate) fn exec_exe_shed(&self) -> u64 {
-        self.exec_exe_shed
+        self.exec_stash.exec_exe_shed
     }
 
     /// Scan-learned exe identities visible to resolution:
@@ -85,7 +218,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn scan_learned_exe_map(&mut self) -> std::collections::HashMap<(u64, u64), String> {
         Self::scan_exe_identities_cached(
             &self.adapter,
-            &mut self.exe_probe_cache,
+            &mut self.exec_stash.exe_probe_cache,
             crate::discovery::unbound_exe::real_maps_identity,
         )
     }
@@ -111,13 +244,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 pid_host: (record.pid_tgid >> 32) as u32,
                 gone_since: None,
             };
-            if !self.exec_exe.contains_key(&cookie) && self.exec_exe.len() >= self.exec_exe_cap {
-                self.exec_exe_shed = self.exec_exe_shed.saturating_add(1);
-                self.exec_loss_domains.insert(batch.domain);
+            if !self.exec_stash.exec_exe.contains_key(&cookie)
+                && self.exec_stash.exec_exe.len() >= self.exec_stash.exec_exe_cap
+            {
+                self.exec_stash.exec_exe_shed = self.exec_stash.exec_exe_shed.saturating_add(1);
+                self.exec_stash.exec_loss_domains.insert(batch.domain);
                 self.registry.flip_unbound_exec_loss(batch.domain);
                 continue;
             }
-            self.exec_exe.insert(cookie, exec);
+            self.exec_stash.exec_exe.insert(cookie, exec);
             self.backfill_unbound_exe(cookie, exec);
         }
     }
@@ -131,7 +266,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let (learned, all_learned) = Self::scan_exe_candidates_cached(
             &self.adapter,
-            &mut self.exe_probe_cache,
+            &mut self.exec_stash.exe_probe_cache,
             crate::discovery::unbound_exe::real_maps_identity,
         );
         let exe = self.resolve_unbound_exe(exec, &learned, &all_learned);
@@ -167,7 +302,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             verify: Box::new(crate::discovery::unbound_exe::real_maps_identity),
             all_by_identity: Some(all_learned),
         };
-        self.exe_resolver.resolve(
+        self.exec_stash.exe_resolver.resolve(
             exec.pid_host,
             exec.dev,
             exec.ino,
@@ -182,19 +317,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// clocks (else the EXEC cannot be ordered), and an unskewed
     /// observer boottime (else the start-time bridge is wrong).
     pub(super) fn proc_reads_trusted(&mut self) -> bool {
-        if self.timens_boottime_ok.is_none() {
-            self.timens_boottime_ok =
+        if self.exec_stash.timens_boottime_ok.is_none() {
+            self.exec_stash.timens_boottime_ok =
                 Some(!crate::scope::reader_timens_skews_boottime().unwrap_or(true));
         }
         crate::pidns::numbering().agrees()
-            && self.exit_clocks_comparable
-            && self.timens_boottime_ok.is_some_and(|ok| ok)
+            && self.leader_exit.clocks_comparable()
+            && self.exec_stash.timens_boottime_ok.is_some_and(|ok| ok)
     }
 
     /// EXEC evidence is lost for `domain` when the binder noted
     /// lifecycle loss or the stash shed there.
     pub(super) fn exec_evidence_lost(&self, domain: NativeDomainId) -> bool {
-        self.exec_loss_domains.contains(&domain) || self.binder.lifecycle_loss_noted(domain)
+        self.exec_stash.exec_loss_domains.contains(&domain)
+            || self.binder.lifecycle_loss_noted(domain)
     }
 
     /// Scan-learned exe identities with the probe cache (the
@@ -257,37 +393,37 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Pruned EXEC stashes discarded past the tombstone bound (each
     /// counted once; the domain latches EXEC loss).
     pub(crate) fn exec_prune_overflow(&self) -> u64 {
-        self.exec_pruned_overflow
+        self.exec_stash.exec_pruned_overflow
     }
 
     /// Test-only: the retained EXEC exe stash size.
     #[cfg(test)]
     pub(crate) fn exec_exe_len_for_test(&self) -> usize {
-        self.exec_exe.len()
+        self.exec_stash.exec_exe.len()
     }
 
     /// Test-only: pruned EXEC-stash tombstones remembered.
     #[cfg(test)]
     pub(crate) fn exec_pruned_for_test(&self) -> usize {
-        self.exec_pruned.len()
+        self.exec_stash.exec_pruned.len()
     }
 
     /// Test-only: tombstone-overflow prunes counted (sticky).
     #[cfg(test)]
     pub(crate) fn exec_pruned_overflow_for_test(&self) -> u64 {
-        self.exec_pruned_overflow
+        self.exec_stash.exec_pruned_overflow
     }
 
     /// Test-only: domains that latched EXEC loss.
     #[cfg(test)]
     pub(crate) fn exec_loss_domains_for_test(&self) -> usize {
-        self.exec_loss_domains.len()
+        self.exec_stash.exec_loss_domains.len()
     }
 
     /// Test-only: shrink the pruned EXEC tombstone bound.
     #[cfg(test)]
     pub(crate) fn set_exec_pruned_cap_for_test(&mut self, cap: usize) {
-        self.exec_pruned_cap = cap;
+        self.exec_stash.exec_pruned_cap = cap;
     }
 
     /// No row older than a completed sweep began can still arrive: EXEC
@@ -304,11 +440,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // A sweep with gaps proves nothing about the rows it skipped
         // (see `WitnessBatch.sweep_gaps`); only a gap-free sweep
         // expires, and only tombstones pruned before it began.
-        if !gap_free || self.exec_pruned.is_empty() {
+        if !gap_free || self.exec_stash.exec_pruned.is_empty() {
             return;
         }
         let pending = self.binder.pending_cookies(domain);
-        self.exec_pruned.retain(|cookie, pruned_ns| {
+        self.exec_stash.exec_pruned.retain(|cookie, pruned_ns| {
             cookie.domain() != domain || pending.contains(cookie) || *pruned_ns >= began_ns
         });
     }
@@ -356,7 +492,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // terminal disclosure names. Cgroup scope stays out
             // (transaction coverage, not scan passes).
             if !matches!(self.engine.scope, Scope::Cgroup { .. }) {
-                self.post_pass_exec_newcomers.insert((pid, original_ticket));
+                self.newcomers.started_after_pass(pid, original_ticket);
                 self.track_exec_newcomer(pid);
             }
             return Vec::new();
@@ -365,16 +501,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Vec::new();
         }
         if matches!(self.engine.scope, Scope::Cgroup { .. }) {
-            self.cgroup_fence.invalidate();
+            self.cgroup_pass.invalidate_fence();
         }
-        if let Some((collection, _)) = &mut self.pending_cgroup {
-            collection.invalidate(pid);
-        }
+        self.cgroup_pass.invalidate_member(pid);
         // The stale-hook guard is the exit guard's: without comparable
         // clocks a hook cannot be ordered against the admission, and
         // minting could retire a live caller for a stale hook. Unlike
         // exits (safe unfiltered), a mint is fail-closed here.
-        if !self.exit_clocks_comparable {
+        if !self.leader_exit.clocks_comparable() {
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -506,7 +640,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
-        if self.stopped {
+        if self.stop.is_stopped() {
             // Stop wins before successor admission: the old incarnation
             // still retires on the proven image end, but no handoff is
             // minted and no retry is scheduled.
@@ -539,7 +673,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut resolver = AuthorityResolver {
             engine: &mut self.engine,
-            pending: &mut self.pending_owners,
+            owners: &mut self.native_owners,
             guard: &mut super::inventory::UnavailableImageGuard,
             identity,
             native_failures: Vec::new(),
@@ -566,17 +700,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if due.is_empty() {
             return Vec::new();
         }
-        self.holder_pool.reset();
+        self.leader_exit.refill_holder_pool();
         for (domain, coverage_start) in due {
             let revalidated = self.adapter.revalidate_admitted_before(coverage_start);
-            let gate = RetainedGate {
-                adapter: &self.adapter,
-                allowed: false,
-                exit_witness: &self.leader_exit_witness,
-                exit_allowed: false,
-                pool: &self.holder_pool,
-                hooks: &self.deferred_hooks,
-            };
+            let gate = self.leader_exit.gate(&self.adapter, false, false);
             self.binder.note_revalidation_with_validator(
                 domain,
                 pass_start_ns,
@@ -605,11 +732,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let caller = transition.caller();
         let transition_pid = transition.pid();
         if matches!(self.engine.scope, Scope::Cgroup { .. }) {
-            self.cgroup_fence.invalidate();
+            self.cgroup_pass.invalidate_fence();
         }
-        if let Some((collection, _)) = &mut self.pending_cgroup {
-            collection.invalidate(transition_pid);
-        }
+        self.cgroup_pass.invalidate_member(transition_pid);
         // The binder emits a transition only for the live incarnation that
         // held the row's tgid, so the pid matches by construction; whether
         // that incarnation is still live is what may have changed since.
@@ -620,7 +745,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !live {
             return Vec::new();
         }
-        if let Some(owner) = self.owners.get(&caller).copied()
+        if let Some(owner) = self.native_owners.owner_of(caller)
             && let Err(error) = self.engine.request_inventory_refresh(
                 owner,
                 RefreshCause::ValidatedExec(ExecProof::from_transition(owner, transition)),
@@ -639,7 +764,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // old incarnation retires) but no successor is minted for it.
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
-        if self.stopped {
+        if self.stop.is_stopped() {
             // Stop wins before successor admission: the old incarnation
             // still retires on the proven image end, but no handoff is
             // minted and no retry is scheduled.
@@ -669,7 +794,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut resolver = AuthorityResolver {
             engine: &mut self.engine,
-            pending: &mut self.pending_owners,
+            owners: &mut self.native_owners,
             guard: &mut super::inventory::UnavailableImageGuard,
             identity,
             native_failures: Vec::new(),
@@ -687,11 +812,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// domain: the flip only touches `no_exec_record` verdicts, so
     /// repeat calls change nothing.
     pub(super) fn note_exec_loss_from_binder(&mut self, domain: NativeDomainId) {
-        if self.exec_loss_domains.contains(&domain) {
+        if self.exec_stash.exec_loss_domains.contains(&domain) {
             return;
         }
         if self.binder.lifecycle_loss_noted(domain) {
-            self.exec_loss_domains.insert(domain);
+            self.exec_stash.exec_loss_domains.insert(domain);
             self.registry.flip_unbound_exec_loss(domain);
         }
     }
@@ -702,13 +827,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// bound the domain latches EXEC loss (conservative for every
     /// unjoined image there) and the overflow is counted.
     pub(super) fn note_exec_pruned(&mut self, cookie: DomainCookie, now_ns: u64) {
-        if self.exec_pruned.len() < self.exec_pruned_cap {
-            self.exec_pruned.insert(cookie, now_ns);
+        if self.exec_stash.exec_pruned.len() < self.exec_stash.exec_pruned_cap {
+            self.exec_stash.exec_pruned.insert(cookie, now_ns);
             return;
         }
-        self.exec_pruned_overflow = self.exec_pruned_overflow.saturating_add(1);
+        self.exec_stash.exec_pruned_overflow =
+            self.exec_stash.exec_pruned_overflow.saturating_add(1);
         let domain = cookie.domain();
-        if self.exec_loss_domains.insert(domain) {
+        if self.exec_stash.exec_loss_domains.insert(domain) {
             self.registry.flip_unbound_exec_loss(domain);
         }
     }

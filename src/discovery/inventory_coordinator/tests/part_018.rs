@@ -10,7 +10,7 @@ fn purge_keeps_recovery_for_servicing_settle() {
     let (mut native, live) = NativeScene::new();
     let domain = native.domain;
     let key = PairKey::scripted(domain, 600, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 10,
@@ -23,8 +23,8 @@ fn purge_keeps_recovery_for_servicing_settle() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     let mut gone_memo = std::collections::HashMap::new();
     let mut start_memo = std::collections::HashMap::new();
     native.scene.coordinator.prune_dropped_pair_targets(
@@ -33,18 +33,18 @@ fn purge_keeps_recovery_for_servicing_settle() {
         &mut start_memo,
     );
     assert!(
-        !native.scene.coordinator.pair_targets.contains_key(&key),
+        !native.scene.coordinator.pairs.pair_targets.contains_key(&key),
         "the due Dropped row leaves the live map"
     );
     let tomb = native
         .scene
         .coordinator
-        .pair_dropped_tombstones
+        .pruned_pairs.pair_dropped_tombstones
         .get(&key)
         .expect("the exact base survives in a tombstone");
     assert_eq!((tomb.base, tomb.base_since), (10, 0));
     assert!(
-        native.scene.coordinator.recoveries.contains_key(&key),
+        native.scene.coordinator.recovery.recoveries.contains_key(&key),
         "the recovery stays for servicing"
     );
     native
@@ -72,11 +72,11 @@ fn purge_keeps_recovery_for_servicing_settle() {
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "the settled recovery leaves the map"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
 }
@@ -91,7 +91,7 @@ fn stop_keeps_recoveries_for_later_settle() {
     let domain = native.domain;
     let id = stage_exited_caller(&mut native, 5080, 100);
     let key = PairKey::scripted(domain, 610, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Suspended {
             caller: id,
@@ -104,8 +104,8 @@ fn stop_keeps_recoveries_for_later_settle() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.stop();
     native.scene.coordinator.note_rendered_callers(&[id]);
     let receipt = native.scene.coordinator.retire_rendered_callers(300, None);
@@ -113,7 +113,7 @@ fn stop_keeps_recoveries_for_later_settle() {
     let kept = native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .get(&key)
         .expect("the recovery survives stop");
     assert_eq!(
@@ -127,7 +127,7 @@ fn stop_keeps_recoveries_for_later_settle() {
         "the withheld prefix stays intact"
     );
     assert_eq!(
-        native.scene.coordinator.recovery_order,
+        native.scene.coordinator.recovery.recovery_order,
         vec![key],
         "its order slot survives exactly"
     );
@@ -205,7 +205,7 @@ fn stopped_retirement_folds_nothing_and_resumes() {
         ids.push(id);
     }
     native.scene.coordinator.note_rendered_callers(&ids);
-    native.scene.coordinator.stopped = true;
+    native.scene.coordinator.stop.stopped = true;
     assert_eq!(
         native
             .scene
@@ -235,7 +235,7 @@ fn stopped_retirement_folds_nothing_and_resumes() {
         owners, waiting,
         "every waiting row keeps its cookie binding"
     );
-    native.scene.coordinator.stopped = false;
+    native.scene.coordinator.stop.stopped = false;
     assert_eq!(
         native
             .scene
@@ -357,7 +357,7 @@ fn stopped_retirement_skips_all_planning_before_folding_nothing() {
         ids.push(id);
     }
     native.scene.coordinator.note_rendered_callers(&ids);
-    native.scene.coordinator.stopped = true;
+    native.scene.coordinator.stop.stopped = true;
     assert_eq!(
         native
             .scene
@@ -407,11 +407,11 @@ fn stopped_retirement_skips_all_planning_before_folding_nothing() {
         "no order position is indexed while stopped"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         8,
         "every row waits out the stop in the carry"
     );
-    native.scene.coordinator.stopped = false;
+    native.scene.coordinator.stop.stopped = false;
     assert_eq!(
         native
             .scene
@@ -448,7 +448,7 @@ fn fold_high_fanout_caller_consumes_extra_credits_and_resumes() {
         );
     }
     let target = PairKey::scripted(domain, 500, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         target,
         PairTarget::scripted_bound(
             heavy,
@@ -462,10 +462,10 @@ fn fold_high_fanout_caller_consumes_extra_credits_and_resumes() {
     native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .insert(stalled, PairRecovery::scripted(heavy, 0, ModuleId(3)));
-    native.scene.coordinator.recovery_order.push(target);
-    native.scene.coordinator.recovery_order.push(stalled);
+    native.scene.coordinator.recovery.recovery_order.push(target);
+    native.scene.coordinator.recovery.recovery_order.push(stalled);
     let mut ids = vec![heavy];
     for caller in 0..SIBLINGS {
         let id = stage_exited_caller(&mut native, 5030 + caller, 100);
@@ -525,7 +525,7 @@ fn fold_high_fanout_caller_consumes_extra_credits_and_resumes() {
     let dropped_base: u64 = native
         .scene
         .coordinator
-        .pair_targets
+        .pairs.pair_targets
         .values()
         .map(|target| match target {
             PairTarget::Dropped { base, .. } => *base,
@@ -545,7 +545,7 @@ fn fold_high_fanout_caller_consumes_extra_credits_and_resumes() {
         "no cookie names a folded caller"
     );
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no stalled recovery survives its caller"
     );
 }
@@ -593,10 +593,10 @@ fn fold_plan_aborts_mid_stride_on_stop_and_resumes_exact() {
     native
         .scene
         .coordinator
-        .pending_adjudication
+        .semantic_tail.pending_adjudication
         .insert(CallerId(999_998), 5020);
     let target = PairKey::scripted(domain, 500, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         target,
         PairTarget::scripted_bound(
             ids[0],
@@ -657,7 +657,7 @@ fn fold_plan_aborts_mid_stride_on_stop_and_resumes_exact() {
         "the cookie scan aborts at the exact strided position: {cookies} of 308"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         8,
         "every row waits out the stop in the carry"
     );
@@ -746,7 +746,7 @@ fn fold_stop_query_observes_the_wired_signal_counter() {
         "a set counter stops the pass"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         2,
         "every row waits out the stop in the carry"
     );
@@ -804,7 +804,7 @@ fn fold_plan_checks_stop_between_index_build_and_first_mutation() {
         "no row folds on the aborted pass"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         1,
         "the row waits out the stop in the carry"
     );

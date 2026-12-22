@@ -369,7 +369,7 @@ fn automatic_exec_successor_keeps_original_custody() {
         assert!(
             held.scene
                 .coordinator
-                .pending_successors
+                .successor.pending_successors
                 .contains_key(&caller),
             "the handoff is held, not committed"
         );
@@ -386,7 +386,7 @@ fn automatic_exec_successor_keeps_original_custody() {
         };
         assert!(reason.contains("custody lost"), "{reason}");
         assert!(
-            held.scene.coordinator.pending_successors.is_empty(),
+            held.scene.coordinator.successor.pending_successors.is_empty(),
             "a refused handoff is consumed"
         );
         assert_eq!(held.scene.coordinator.adapter.live_id(7), None);
@@ -441,7 +441,7 @@ fn automatic_exec_successor_keeps_original_custody() {
         };
         assert_eq!(*old, caller);
         assert_eq!(manual.scene.coordinator.adapter.live_id(7), Some(*new));
-        assert!(manual.scene.coordinator.pending_successors.is_empty());
+        assert!(manual.scene.coordinator.successor.pending_successors.is_empty());
         assert!(
             manual
                 .scene
@@ -540,7 +540,7 @@ fn automatic_exec_successor_keeps_original_custody() {
             .test_open_native_owner(pid, fixture_image(pid).unwrap(), &mut FixtureImages, now)
             .unwrap();
         let owner = stale_owner.owner_of(caller).unwrap();
-        stale_owner.owners.insert(caller, ProcessViewId(999_999));
+        stale_owner.native_owners.owners.insert(caller, ProcessViewId(999_999));
         let domain = NativeDomainId::mint();
         let mut identity = OneTicket { domain, ticket: 41 };
         let object = crate::discovery::inventory_attach_set::AttachObjectId::scripted(0);
@@ -707,7 +707,7 @@ fn automatic_exec_successor_keeps_original_custody() {
             .unwrap();
         held_stop.scene.coordinator.stop();
         assert!(
-            held_stop.scene.coordinator.pending_successors.is_empty(),
+            held_stop.scene.coordinator.successor.pending_successors.is_empty(),
             "stop releases held handoffs"
         );
         assert!(

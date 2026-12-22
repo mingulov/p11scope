@@ -11,6 +11,56 @@ mod scoped_refresh;
 
 pub(in crate::discovery::engine::inventory_coordinator) use self::scoped_owner::*;
 
+owned_state! {
+    /// Which process view owns each caller.
+    pub(crate) struct NativeOwners {
+        owners: BTreeMap<CallerId, ProcessViewId>,
+        pending_owners: BTreeMap<u32, ProcessViewId>,
+        scanned_owners: BTreeSet<ProcessViewId>,
+        churned_owners: BTreeSet<ProcessViewId>,
+        next_window: u64,
+    }
+}
+
+impl NativeOwners {
+    pub(crate) fn new() -> Self {
+        Self {
+            owners: BTreeMap::new(),
+            pending_owners: BTreeMap::new(),
+            scanned_owners: BTreeSet::new(),
+            churned_owners: BTreeSet::new(),
+            next_window: 0,
+        }
+    }
+
+    /// An owner opened for a process that has no caller yet.
+    pub(crate) fn opened(&mut self, pid: u32, owner: ProcessViewId) {
+        self.pending_owners.insert(pid, owner);
+    }
+
+    pub(crate) fn take_opened(&mut self, pid: u32) -> Option<ProcessViewId> {
+        self.pending_owners.remove(&pid)
+    }
+
+    pub(crate) fn bind(&mut self, caller: CallerId, owner: ProcessViewId) {
+        self.owners.insert(caller, owner);
+    }
+
+    pub(crate) fn owner_of(&self, caller: CallerId) -> Option<ProcessViewId> {
+        self.owners.get(&caller).copied()
+    }
+
+    /// Every caller with a native owner.
+    pub(crate) fn bound(&self) -> impl Iterator<Item = (CallerId, ProcessViewId)> + '_ {
+        self.owners.iter().map(|(caller, owner)| (*caller, *owner))
+    }
+
+    /// The caller lost a mapping: its owner needs a fresh read.
+    pub(crate) fn mappings_changed(&mut self, owner: ProcessViewId) {
+        self.churned_owners.insert(owner);
+    }
+}
+
 /// The scoped native activation refusal subject.
 pub(crate) const ACTIVATION_REFUSED_SUBJECT: &str = "native owner activation refused";
 
@@ -96,7 +146,7 @@ const NATIVE_OWNER_SUSPENDED_LOST_REASON: &str = "the caller failed its final pe
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn owner_of(&self, caller: CallerId) -> Option<ProcessViewId> {
-        self.owners.get(&caller).copied()
+        self.native_owners.owners.get(&caller).copied()
     }
 
     /// Owned-fixture growth path: open one native owner through the real
@@ -117,7 +167,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let authority = ImageAuthority::NativeExact { image };
         match self.adapter.admit(pid, authority, now_ns) {
             Ok(caller) => {
-                self.owners.insert(caller, owner);
+                self.native_owners.owners.insert(caller, owner);
                 Ok(caller)
             }
             Err(error) => Err(anyhow::anyhow!(
@@ -206,11 +256,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         deadline_ns: u64,
         now_ns: u64,
     ) -> Result<InventoryCommit> {
-        let cause = if !self.scanned_owners.contains(&owner) {
+        let cause = if !self.native_owners.scanned_owners.contains(&owner) {
             // Admission scan: scope membership was verified at open;
             // re-verify it at the first scan boundary.
             RefreshCause::ScopeRecheck
-        } else if self.churned_owners.remove(&owner) {
+        } else if self.native_owners.churned_owners.remove(&owner) {
             // The previous pass observed mapping churn for this owner:
             // a post-hoc loader hint, honestly labeled.
             RefreshCause::LoaderHint
@@ -233,8 +283,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let lease = self.engine.acquire_inventory_scan(owner)?;
         let result = (|| {
-            let id = self.next_window;
-            self.next_window = self.next_window.saturating_add(1);
+            let id = self.native_owners.next_window;
+            self.native_owners.next_window = self.native_owners.next_window.saturating_add(1);
             let window = self
                 .engine
                 .budget
@@ -264,7 +314,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let release = self.engine.release_inventory_scan(&lease);
         match (result, release) {
             (Ok(commit), Ok(())) => {
-                self.scanned_owners.insert(owner);
+                self.native_owners.scanned_owners.insert(owner);
                 Ok(commit)
             }
             (Err(error), _) => Err(error),
@@ -351,7 +401,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // not --system), so their absences are taken at their word.
                 self.note_absent_mapping(caller, edge.0, commit.complete, now_ns, None);
                 if !commit.complete {
-                    self.tail_uncertain.insert(caller);
+                    self.semantic_tail.physically_uncertain(caller);
                 }
                 absent = commit.complete && edge.1 == MappingState::Mapped;
             }
@@ -359,7 +409,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if absent {
             // Mapping churn observed: the next pass scans this owner
             // under a loader hint.
-            self.churned_owners.insert(owner);
+            self.native_owners.churned_owners.insert(owner);
         }
     }
 
@@ -379,6 +429,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
     ) {
         let suspend: Vec<(CallerId, ProcessViewId)> = self
+            .native_owners
             .owners
             .iter()
             .filter(|(caller, _)| {
@@ -459,10 +510,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         match self.engine.release_scoped_owner(owner) {
             Ok(()) => {
-                self.owners.remove(&caller);
-                self.complete_scanned.remove(&caller);
-                self.scanned_owners.remove(&owner);
-                self.churned_owners.remove(&owner);
+                self.native_owners.owners.remove(&caller);
+                self.semantic_tail.owner_lost(caller);
+                self.native_owners.scanned_owners.remove(&owner);
+                self.native_owners.churned_owners.remove(&owner);
                 self.registry.record_gap(RegistryGap {
                     caller: Some(caller),
                     module: None,

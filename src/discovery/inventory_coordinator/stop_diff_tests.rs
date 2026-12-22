@@ -23,7 +23,10 @@ fn stop_diff_coordinator(scope: Scope) -> InventoryCoordinator<OsProcessSource> 
 
 fn seed(scope: Scope, tasks: &[(u32, Option<u64>)]) -> InventoryCoordinator<OsProcessSource> {
     let mut coordinator = stop_diff_coordinator(scope);
-    coordinator.ever_enumerated.extend(tasks.iter().copied());
+    coordinator
+        .newcomers
+        .ever_enumerated
+        .extend(tasks.iter().copied());
     coordinator
 }
 

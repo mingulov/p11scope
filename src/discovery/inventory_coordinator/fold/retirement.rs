@@ -10,16 +10,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         id: CallerId,
         now_ns: u64,
     ) {
-        self.pending_leader_exits.remove(&id);
+        self.leader_exit.caller_retired(id);
         self.adapter.mark_leader_exit_pending(id, false);
         self.semantic_bindings.release_successor(id);
         // Each retirement stages once: held handoffs report the old
         // incarnation at mint and again at commit, and the second report
         // is a no-op here (owner binding rides the normal event path).
-        if !self.staged_retirements.insert(id) {
+        if !self.fold.staged_retirements.insert(id) {
             return;
         }
-        self.count_ownership.forget_live(id);
+        self.pairs.ownership_mut().forget_live(id);
         let reason = self
             .adapter
             .record(id)
@@ -56,7 +56,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return false;
         }
         let ownership = self
-            .count_ownership
+            .pairs
+            .ownership()
             .ordinary_view(recovery.caller, key.object);
         let changed = matches!(
             ownership.candidate,
@@ -92,17 +93,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         count: PairCount,
         advanced: bool,
     ) {
-        let Some(recovery) = self.recoveries.get(&key) else {
+        let Some(recovery) = self.recovery.of(&key) else {
             return;
         };
         let ownership = self
-            .count_ownership
+            .pairs
+            .ownership()
             .ordinary_view(recovery.caller, key.object);
         let sole = match ownership.candidate {
             Some(CurrentCandidates::Sole { module, epoch, .. }) => Some((module, *epoch)),
             _ => None,
         };
-        let deferred = self.count_ownership.deferred(recovery.caller, key.object);
+        let deferred = self.pairs.ownership().deferred(recovery.caller, key.object);
         let changed = sole.is_some_and(|(module, _)| {
             self.registry.module_id_for(module) != Some(recovery.carrier)
         });
@@ -115,13 +117,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && !recovery.recovered
             && continuity
             && (recovery.epoch.is_none() || recovery.epoch_pending && continuing);
-        let view = self.count_ownership.receipt_view(recovery.caller);
+        let view = self.pairs.ownership().receipt_view(recovery.caller);
         let scan = if continuing {
             recovery.scan.clone()
         } else {
-            self.count_ownership.supporting_scan(recovery.caller)
+            self.pairs.ownership().supporting_scan(recovery.caller)
         };
-        let recovery = self.recoveries.get_mut(&key).expect("checked exact pair");
+        let recovery = self.recovery.of_mut(&key).expect("checked exact pair");
         let mut work = ReceiptWork::new();
         // Candidate lookup already visits the caller, index and summary. Charge
         // the additional failure, checkpoint and publication-interlock guards.
@@ -130,7 +132,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let was_refused = recovery.receipt_refused;
         recovery.normalize_reads(&view, continuing || ordinary, &mut work);
         if !was_refused && recovery.receipt_refused {
-            if let Some(recorder) = &mut self.diagnostics {
+            if let Some(recorder) = self.diag.recorder() {
                 record_recovery_refusal(
                     recorder,
                     &self.adapter,
@@ -186,7 +188,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             recovery.epoch = None;
             recovery.scan = None;
             recovery.sighting = None;
-            if let Some(recorder) = &mut self.diagnostics {
+            if let Some(recorder) = self.diag.recorder() {
                 record_recovery_refusal(
                     recorder,
                     &self.adapter,
@@ -266,12 +268,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         caller: CallerId,
     ) {
-        if self.diagnostics.is_some() {
+        if self.diag.is_on() {
             let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition);
             self.diagnostic_identity(&mut record, caller);
             record.reason = Some(DiagnosticReason::BudgetRefused);
             record.context_unavailable = true;
-            if let Some(recorder) = &mut self.diagnostics {
+            if let Some(recorder) = self.diag.recorder() {
                 recorder.record(record);
             }
         }

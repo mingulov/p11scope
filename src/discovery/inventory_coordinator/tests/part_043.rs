@@ -18,7 +18,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     for i in 0..cap {
         let pid = 700_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 90),
                 exec: 1,
@@ -38,7 +38,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     for i in 0..cap {
         let pid = 800_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_folded.insert(
+        native.scene.coordinator.folded_pairs.pair_folded.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -54,7 +54,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     }
     for (pass, ticket_base) in [0u64, 1].iter().map(|p| (*p, 100 + p * 10)) {
         for t in 0..ROWS {
-            native.scene.coordinator.pair_targets.insert(
+            native.scene.coordinator.pairs.pair_targets.insert(
                 PairKey {
                     image: DomainCookie::scripted(native.domain, ticket_base + t as u64),
                     exec: 1,
@@ -87,7 +87,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
             "pass {pass}: every fold evicts oldest-live counted"
         );
         assert!(
-            native.scene.coordinator.pair_fold_evict_cursor.is_some(),
+            native.scene.coordinator.folded_pairs.pair_fold_evict_cursor.is_some(),
             "pass {pass}: the sweep is mid-rotation, resuming next pass"
         );
     }
@@ -96,7 +96,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     // unvisited entries between them wait for the wrap.
     for object in [0u32, 1, 2, 3] {
         assert!(
-            !native.scene.coordinator.pair_folded.contains_key(&PairKey {
+            !native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
                 object,
@@ -107,7 +107,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     for object in 0u32..ROWS as u32 {
         let object = EVER_ENUMERATED_SWEEP as u32 + object;
         assert!(
-            !native.scene.coordinator.pair_folded.contains_key(&PairKey {
+            !native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
                 object,
@@ -117,7 +117,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     }
     for object in [4u32, 8, EVER_ENUMERATED_SWEEP as u32 + ROWS as u32] {
         assert!(
-            native.scene.coordinator.pair_folded.contains_key(&PairKey {
+            native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
                 object,
@@ -138,7 +138,7 @@ fn gone_task_tombstone_keeps_its_full_window() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -334,7 +334,7 @@ fn settled_recovery_captures_the_live_caller_generation() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Bound {
             caller,
@@ -347,14 +347,14 @@ fn settled_recovery_captures_the_live_caller_generation() {
         },
     );
     let recovery = PairRecovery::scripted(caller, 0, ModuleId(3));
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native
         .scene
         .coordinator
         .settle_pair_recovery(key, recovery, None, None);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 5,
                 pid: 7,
@@ -372,7 +372,7 @@ fn settled_recovery_captures_the_live_caller_generation() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .get(&key)
             .map(|tomb| tomb.owner_start),
         Some(Some(500)),
@@ -392,7 +392,7 @@ fn caller_fold_captures_the_record_generation() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Bound {
             caller,
@@ -415,7 +415,7 @@ fn caller_fold_captures_the_record_generation() {
         .drop_caller_pairs_for_fold(caller, &mut work);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 5,
                 pid: 7,
@@ -433,7 +433,7 @@ fn caller_fold_captures_the_record_generation() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .get(&key)
             .map(|tomb| tomb.owner_start),
         Some(Some(500)),
@@ -453,7 +453,7 @@ fn rejected_pending_count_captures_the_caller_generation() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Pending {
             caller,
@@ -468,9 +468,9 @@ fn rejected_pending_count_captures_the_caller_generation() {
     native
         .scene
         .coordinator
-        .placement_generations
+        .placement.placement_generations
         .insert(key, Some(0));
-    native.scene.coordinator.pending_ids.insert(
+    native.scene.coordinator.placement.pending_ids.insert(
         41,
         PendingCountObservation {
             key,
@@ -502,7 +502,7 @@ fn rejected_pending_count_captures_the_caller_generation() {
     native.scene.coordinator.finalize_pending_counts();
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 7,
                 pid: 7,
@@ -523,7 +523,7 @@ fn pruned_tombstone_and_fold_carry_the_owner_start() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(1);
     for object in [0u32, 1] {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -544,7 +544,7 @@ fn pruned_tombstone_and_fold_carry_the_owner_start() {
     let tomb_starts: Vec<_> = native
         .scene
         .coordinator
-        .pair_dropped_tombstones
+        .pruned_pairs.pair_dropped_tombstones
         .values()
         .map(|tomb| tomb.owner_start)
         .collect();
@@ -556,7 +556,7 @@ fn pruned_tombstone_and_fold_carry_the_owner_start() {
     let fold_starts: Vec<_> = native
         .scene
         .coordinator
-        .pair_folded
+        .folded_pairs.pair_folded
         .values()
         .map(|fold| fold.owner_start)
         .collect();
@@ -582,7 +582,7 @@ fn reused_pid_evicts_only_its_own_gone_tombstone() {
         (new_key, Some(999u64)),
         (unknown_key, None),
     ] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             moved,
             PrunedPairBase {
                 base: 5,
@@ -599,16 +599,16 @@ fn reused_pid_evicts_only_its_own_gone_tombstone() {
     native.scene.coordinator.prune_departed_native_state(at + 1);
     let coordinator = &native.scene.coordinator;
     assert!(
-        !coordinator.pair_dropped_tombstones.contains_key(&old_key),
+        !coordinator.pruned_pairs.pair_dropped_tombstones.contains_key(&old_key),
         "the dead owner's tombstone evicts"
     );
     assert!(
-        coordinator.pair_dropped_tombstones.contains_key(&new_key),
+        coordinator.pruned_pairs.pair_dropped_tombstones.contains_key(&new_key),
         "the successor's own tombstone stays"
     );
     assert!(
         coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&unknown_key),
         "an unknown owner keeps its tombstone"
     );
@@ -632,7 +632,7 @@ fn expired_tombstone_of_a_reused_pid_drains() {
     };
     let (old_key, live_key) = (key(0), key(1));
     for (moved, start) in [(old_key, Some(500u64)), (live_key, Some(999u64))] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             moved,
             PrunedPairBase {
                 base: 5,
@@ -651,11 +651,11 @@ fn expired_tombstone_of_a_reused_pid_drains() {
         .prune_departed_native_state(at + PAIR_TOMBSTONE_KEEP_NS + 1);
     let coordinator = &native.scene.coordinator;
     assert!(
-        !coordinator.pair_dropped_tombstones.contains_key(&old_key),
+        !coordinator.pruned_pairs.pair_dropped_tombstones.contains_key(&old_key),
         "the dead owner's expired tombstone drains"
     );
     assert!(
-        coordinator.pair_dropped_tombstones.contains_key(&live_key),
+        coordinator.pruned_pairs.pair_dropped_tombstones.contains_key(&live_key),
         "the live owner's expired tombstone stays"
     );
     assert_eq!(
@@ -678,7 +678,7 @@ fn folded_preevict_reads_reuse_as_gone() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_folded.insert(
+    native.scene.coordinator.folded_pairs.pair_folded.insert(
         key,
         FoldedPair {
             pid: 7,
@@ -696,7 +696,7 @@ fn folded_preevict_reads_reuse_as_gone() {
         .coordinator
         .preevict_folded_room(1, &mut memo, &mut starts);
     assert!(
-        native.scene.coordinator.pair_folded.is_empty(),
+        native.scene.coordinator.folded_pairs.pair_folded.is_empty(),
         "the dead fold leaves"
     );
     assert_eq!(
@@ -722,7 +722,7 @@ fn rejected_publication_drops_with_the_pending_caller_pid() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Pending {
             caller,
@@ -737,9 +737,9 @@ fn rejected_publication_drops_with_the_pending_caller_pid() {
     native
         .scene
         .coordinator
-        .placement_generations
+        .placement.placement_generations
         .insert(key, Some(0));
-    native.scene.coordinator.pending_ids.insert(
+    native.scene.coordinator.placement.pending_ids.insert(
         41,
         PendingCountObservation {
             key,
@@ -771,7 +771,7 @@ fn rejected_publication_drops_with_the_pending_caller_pid() {
     native.scene.coordinator.finalize_pending_counts();
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 7,
                 pid: 7,
@@ -811,7 +811,7 @@ fn demotion_without_metadata_drops_with_the_bound_caller_pid() {
         object: 0,
     };
     let endpoint = native.scene.delta.endpoints[0].id;
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Bound {
             caller,
@@ -827,7 +827,7 @@ fn demotion_without_metadata_drops_with_the_bound_caller_pid() {
     native.counts_read(Vec::new(), vec![(41, 1, 0, 7)]);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 7,
                 pid: 7,
@@ -836,7 +836,7 @@ fn demotion_without_metadata_drops_with_the_bound_caller_pid() {
         ),
         "the demotion drops with the bound caller's pid"
     );
-    let since = match native.scene.coordinator.pair_targets.get(&key) {
+    let since = match native.scene.coordinator.pairs.pair_targets.get(&key) {
         Some(PairTarget::Dropped { base_since, .. }) => *base_since,
         _ => unreachable!("the demotion just dropped"),
     };

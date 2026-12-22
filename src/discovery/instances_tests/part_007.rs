@@ -54,7 +54,7 @@ mod births_tables_meter {
                 observe_file(&mut r, key, FILE);
                 r.note_routed_call(key, FILE, Some(Q::scripted(1)));
             }
-            assert_eq!(r.birth_retry.len(), n, "the retry table is full at {n}");
+            assert_eq!(r.retries.birth_retry.len(), n, "the retry table is full at {n}");
             r.reset_router_visits_for_test();
             for k in 0..STRIDE as u64 {
                 r.note_routed_call(image(1 + k, 2), FILE, Some(Q::scripted(2)));
@@ -64,7 +64,7 @@ mod births_tables_meter {
                 visits <= STRIDE,
                 "64 arms at the cap visit {visits} retry rows over {n} live entries"
             );
-            assert_eq!(r.birth_retry.len(), n, "live entries are never swept out");
+            assert_eq!(r.retries.birth_retry.len(), n, "live entries are never swept out");
             seen.push(visits);
         }
         assert!(
@@ -92,7 +92,7 @@ mod births_tables_meter {
         for k in 0..10u64 {
             r.note_routed_call(image(1 + k, 2), FILE, Some(Q::scripted(2)));
         }
-        assert_eq!(r.birth_retry.len(), STRIDE, "every live retry stays");
+        assert_eq!(r.retries.birth_retry.len(), STRIDE, "every live retry stays");
         assert_eq!(
             r.counters().retry_unarmed_at_cap,
             10,
@@ -127,7 +127,7 @@ mod births_tables_meter {
                     assert!(r.evict_for_birth_reoffer(key, FILE), "spend {k} of {n}");
                 }
             }
-            assert_eq!(r.birth_reoffers.len(), n, "{n} spent keys are tabled");
+            assert_eq!(r.retries.birth_reoffers.len(), n, "{n} spent keys are tabled");
             for quiet in 0..2 {
                 r.reset_router_visits_for_test();
                 r.resume_reoffer_budgets();
@@ -136,7 +136,7 @@ mod births_tables_meter {
                     0,
                     "quiet pass {quiet} visits no budget rows over {n} entries"
                 );
-                assert_eq!(r.birth_reoffers.len(), n, "nothing repaid in full yet");
+                assert_eq!(r.retries.birth_reoffers.len(), n, "nothing repaid in full yet");
             }
             r.reset_router_visits_for_test();
             r.resume_reoffer_budgets();
@@ -145,7 +145,7 @@ mod births_tables_meter {
                 n,
                 "the due pass visits each repaid entry once"
             );
-            assert_eq!(r.birth_reoffers.len(), 0, "every entry repaid out");
+            assert_eq!(r.retries.birth_reoffers.len(), 0, "every entry repaid out");
         }
     }
 
@@ -164,38 +164,38 @@ mod births_tables_meter {
         for cookie in [3u64, 4] {
             r.note_routed_call(image(cookie, 1), FILE, Some(Q::scripted(1)));
         }
-        assert_eq!(r.birth_retry.len(), 4);
+        assert_eq!(r.retries.birth_retry.len(), 4);
         let key = |cookie: u64| (ImageKey::from(image(cookie, 1)), FILE);
         r.reset_router_visits_for_test();
         r.note_routed_call(image(5, 1), FILE, Some(Q::scripted(2)));
         assert_eq!(r.router_visits_for_test(), 3, "examines 1, 2, then drops 3");
         assert!(
-            !r.birth_retry.contains_key(&key(3)),
+            !r.retries.birth_retry.contains_key(&key(3)),
             "the first corpse goes"
         );
-        assert!(r.birth_retry.contains_key(&key(5)), "the new key arms");
-        assert_eq!(r.retry_sweep_cursor, Some(key(3)));
+        assert!(r.retries.birth_retry.contains_key(&key(5)), "the new key arms");
+        assert_eq!(r.retries.retry_sweep_cursor, Some(key(3)));
         r.reset_router_visits_for_test();
         r.note_routed_call(image(6, 1), FILE, Some(Q::scripted(2)));
         assert_eq!(r.router_visits_for_test(), 1, "resumes after 3: drops 4");
-        assert!(!r.birth_retry.contains_key(&key(4)));
-        assert!(r.birth_retry.contains_key(&key(6)));
+        assert!(!r.retries.birth_retry.contains_key(&key(4)));
+        assert!(r.retries.birth_retry.contains_key(&key(6)));
         assert!(
-            r.birth_retry.contains_key(&key(1)) && r.birth_retry.contains_key(&key(2)),
+            r.retries.birth_retry.contains_key(&key(1)) && r.retries.birth_retry.contains_key(&key(2)),
             "live retries are never dropped"
         );
-        assert_eq!(r.retry_sweep_budget, RETRY_SWEEP_PER_PASS - 4);
+        assert_eq!(r.retries.retry_sweep_budget, RETRY_SWEEP_PER_PASS - 4);
         // Leave one row of budget: the table holds live 1 and 2 and
         // the corpses 5 and 6 (first calls, never scanned).
-        r.retry_sweep_budget = 1;
+        r.retries.retry_sweep_budget = 1;
         r.reset_router_visits_for_test();
         r.note_routed_call(image(7, 1), FILE, Some(Q::scripted(2)));
         assert_eq!(r.router_visits_for_test(), 1, "one row left to examine");
         assert!(
-            !r.birth_retry.contains_key(&key(5)),
+            !r.retries.birth_retry.contains_key(&key(5)),
             "the next row after 4 is the corpse 5"
         );
-        assert!(r.birth_retry.contains_key(&key(7)));
+        assert!(r.retries.birth_retry.contains_key(&key(7)));
         r.reset_router_visits_for_test();
         r.note_routed_call(image(8, 1), FILE, Some(Q::scripted(2)));
         assert_eq!(
@@ -203,15 +203,15 @@ mod births_tables_meter {
             0,
             "a spent budget examines nothing"
         );
-        assert!(!r.birth_retry.contains_key(&key(8)), "the arm fails closed");
+        assert!(!r.retries.birth_retry.contains_key(&key(8)), "the arm fails closed");
         r.begin_scan_pass();
         assert_eq!(
-            r.retry_sweep_budget, RETRY_SWEEP_PER_PASS,
+            r.retries.retry_sweep_budget, RETRY_SWEEP_PER_PASS,
             "the pass refills"
         );
         r.note_routed_call(image(8, 1), FILE, Some(Q::scripted(3)));
         assert!(
-            r.birth_retry.contains_key(&key(8)),
+            r.retries.birth_retry.contains_key(&key(8)),
             "the refilled sweep frees a slot"
         );
     }
@@ -258,12 +258,12 @@ mod births_tables_meter {
                 );
             }
             assert_eq!(
-                r.birth_reoffers.len(),
+                r.retries.birth_reoffers.len(),
                 model.len(),
                 "step {step}: table size"
             );
             assert_eq!(
-                r.reoffer_expiry.len(),
+                r.retries.reoffer_expiry.len(),
                 model.len(),
                 "step {step}: index size"
             );
@@ -291,16 +291,16 @@ mod births_tables_meter {
             observe_file(&mut r, image(cookie, 1), FILE);
             assert!(r.evict_for_birth_reoffer(image(cookie, 1), FILE));
         }
-        assert_eq!(r.reoffer_expiry.len(), 3);
+        assert_eq!(r.retries.reoffer_expiry.len(), 3);
         r.retire_image(image(1, 1));
         assert_eq!(
-            (r.birth_reoffers.len(), r.reoffer_expiry.len()),
+            (r.retries.birth_reoffers.len(), r.retries.reoffer_expiry.len()),
             (2, 2),
             "image retirement drops both rows"
         );
         let _ = r.retire_process(2);
         assert_eq!(
-            (r.birth_reoffers.len(), r.reoffer_expiry.len()),
+            (r.retries.birth_reoffers.len(), r.retries.reoffer_expiry.len()),
             (1, 1),
             "task retirement drops both rows"
         );
@@ -536,18 +536,18 @@ mod births_tables_meter {
             // A call before any sighting keeps its pre-armed retry.
             r.note_routed_call(image(9, 1), FILE, Some(Q::scripted(9)));
             assert_eq!(
-                r.birth_retry.len(),
+                r.retries.birth_retry.len(),
                 4,
                 "{path}: three sighted, one pre-armed"
             );
             drop_observations(&mut r);
             assert_eq!(
-                r.birth_retry.len(),
+                r.retries.birth_retry.len(),
                 1,
                 "{path}: only the pre-armed retry (never observed) stays"
             );
             assert!(
-                r.birth_retry
+                r.retries.birth_retry
                     .contains_key(&(ImageKey::from(image(9, 1)), FILE))
             );
         }

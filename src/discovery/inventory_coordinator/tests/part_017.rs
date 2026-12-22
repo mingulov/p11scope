@@ -32,7 +32,7 @@ fn fold_churn_scans_tables_once_per_publication() {
             );
         }
         let target = PairKey::scripted(domain, 500 + caller, caller, caller as u32);
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             target,
             PairTarget::scripted_bound(
                 id,
@@ -43,12 +43,12 @@ fn fold_churn_scans_tables_once_per_publication() {
             ),
         );
         let stalled = PairKey::scripted(domain, 1500 + caller, caller, caller as u32);
-        native.scene.coordinator.recoveries.insert(
+        native.scene.coordinator.recovery.recoveries.insert(
             stalled,
             PairRecovery::scripted(id, caller as u32, ModuleId(3)),
         );
-        native.scene.coordinator.recovery_order.push(target);
-        native.scene.coordinator.recovery_order.push(stalled);
+        native.scene.coordinator.recovery.recovery_order.push(target);
+        native.scene.coordinator.recovery.recovery_order.push(stalled);
         ids.push(id);
     }
     native.scene.coordinator.note_rendered_callers(&ids);
@@ -61,7 +61,7 @@ fn fold_churn_scans_tables_once_per_publication() {
     let dropped_base: u64 = native
         .scene
         .coordinator
-        .pair_targets
+        .pairs.pair_targets
         .values()
         .map(|target| match target {
             PairTarget::Dropped { base, .. } => *base,
@@ -90,7 +90,7 @@ fn fold_churn_scans_tables_once_per_publication() {
         native
             .scene
             .coordinator
-            .pair_targets
+            .pairs.pair_targets
             .values()
             .all(|target| {
                 !matches!(
@@ -104,7 +104,7 @@ fn fold_churn_scans_tables_once_per_publication() {
         "no live target names a folded caller"
     );
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no stalled recovery survives its caller"
     );
     // Bounded visits: one batch scan per table per publication
@@ -162,7 +162,7 @@ fn fold_discloses_withheld_prefix_when_target_and_recovery_share_a_key() {
     let domain = native.domain;
     let id = stage_exited_caller(&mut native, 5000, 100);
     let key = PairKey::scripted(domain, 500, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Suspended {
             caller: id,
@@ -175,8 +175,8 @@ fn fold_discloses_withheld_prefix_when_target_and_recovery_share_a_key() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.note_rendered_callers(&[id]);
     let receipt = native.scene.coordinator.retire_rendered_callers(300, None);
     assert_eq!(receipt.retired, 1, "the exited caller folds");
@@ -211,7 +211,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
     let domain = native.domain;
     let bound_id = stage_exited_caller(&mut native, 5010, 100);
     let bound_key = PairKey::scripted(domain, 510, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         bound_key,
         PairTarget::scripted_bound(
             bound_id,
@@ -228,12 +228,12 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
     native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .insert(bound_key, bound_recovery);
-    native.scene.coordinator.recovery_order.push(bound_key);
+    native.scene.coordinator.recovery.recovery_order.push(bound_key);
     let pending_id = stage_exited_caller(&mut native, 5020, 100);
     let pending_key = PairKey::scripted(domain, 520, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         pending_key,
         PairTarget::Pending {
             caller: pending_id,
@@ -252,9 +252,9 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
     native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .insert(pending_key, pending_recovery);
-    native.scene.coordinator.recovery_order.push(pending_key);
+    native.scene.coordinator.recovery.recovery_order.push(pending_key);
     native
         .scene
         .coordinator
@@ -284,17 +284,17 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
         assert_eq!(gaps, vec![expected], "one exact typed gap for {id:?}");
     }
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no recovery survives its caller"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
     for key in [bound_key, pending_key] {
         assert!(
             matches!(
-                native.scene.coordinator.pair_targets.get(&key),
+                native.scene.coordinator.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { base: 16, .. })
             ),
             "the dropped base covers the disclosed range for {key:?}"
@@ -335,7 +335,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
     };
     let bound_id = stage_exited_caller(&mut native, 5110, 100);
     let bound_key = PairKey::scripted(domain, 611, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         bound_key,
         PairTarget::scripted_bound(
             bound_id,
@@ -347,7 +347,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
     );
     let pending_id = stage_exited_caller(&mut native, 5120, 100);
     let pending_key = PairKey::scripted(domain, 612, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         pending_key,
         PairTarget::Pending {
             caller: pending_id,
@@ -366,9 +366,9 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
         },
     );
     for (id, key) in [(bound_id, bound_key), (pending_id, pending_key)] {
-        native.scene.coordinator.recoveries.insert(key, stalled(id));
-        native.scene.coordinator.recovery_order.push(key);
-        native.scene.coordinator.pair_counts.insert(key, held());
+        native.scene.coordinator.recovery.recoveries.insert(key, stalled(id));
+        native.scene.coordinator.recovery.recovery_order.push(key);
+        native.scene.coordinator.pairs.pair_counts.insert(key, held());
     }
     native
         .scene
@@ -403,22 +403,22 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
         );
         assert!(
             matches!(
-                native.scene.coordinator.pair_targets.get(&key),
+                native.scene.coordinator.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { base: 20, .. })
             ),
             "the dropped base lands at the held absolute for {key:?}"
         );
         assert!(
-            !native.scene.coordinator.pair_counts.contains_key(&key),
+            !native.scene.coordinator.pairs.pair_counts.contains_key(&key),
             "the held read leaves with the target for {key:?}"
         );
     }
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no recovery survives its caller"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
 }
@@ -436,7 +436,7 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
     let domain = native.domain;
     let id = stage_exited_caller(&mut native, 5030, 100);
     let key = PairKey::scripted(domain, 530, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Suspended {
             caller: id,
@@ -449,9 +449,9 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
-    native.scene.coordinator.pair_counts.insert(
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
+    native.scene.coordinator.pairs.pair_counts.insert(
         key,
         HeldPairCount::new(PairCount {
             count: 20,
@@ -491,16 +491,16 @@ fn fold_gaps_held_read_with_shared_withheld_prefix() {
         "the held read joins the prefix in one exact gap"
     );
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no recovery survives its caller"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: 20, .. })
         ),
         "the dropped base lands at the held absolute"
@@ -523,11 +523,11 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
     bare.watermark = 10;
     bare.withheld_through = 16;
     bare.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(bare_key, bare);
-    native.scene.coordinator.recovery_order.push(bare_key);
+    native.scene.coordinator.recovery.recoveries.insert(bare_key, bare);
+    native.scene.coordinator.recovery.recovery_order.push(bare_key);
     let dropped_id = stage_exited_caller(&mut native, 5050, 100);
     let dropped_key = PairKey::scripted(domain, 550, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         dropped_key,
         PairTarget::Dropped {
             base: 10,
@@ -543,9 +543,9 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
     native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .insert(dropped_key, dropped);
-    native.scene.coordinator.recovery_order.push(dropped_key);
+    native.scene.coordinator.recovery.recovery_order.push(dropped_key);
     native
         .scene
         .coordinator
@@ -575,11 +575,11 @@ fn fold_discloses_stranded_withheld_prefix_on_disjoint_keys() {
         assert_eq!(gaps, vec![expected], "one exact typed gap for {id:?}");
     }
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no stranded recovery survives its caller"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
 }
@@ -599,7 +599,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
     let old = stage_exited_caller(&mut native, 5060, 100);
     let new = stage_exited_caller(&mut native, 5070, 100);
     let key = PairKey::scripted(domain, 560, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::scripted_bound(
             new,
@@ -613,18 +613,18 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
     stuck.watermark = 10;
     stuck.withheld_through = 16;
     stuck.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, stuck);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, stuck);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native.scene.coordinator.note_rendered_callers(&[new]);
     let first = native.scene.coordinator.retire_rendered_callers(300, None);
     assert_eq!(first.retired, 1, "the new caller folds first");
     native.scene.coordinator.registry.publish();
     assert!(
-        native.scene.coordinator.recoveries.contains_key(&key),
+        native.scene.coordinator.recovery.recoveries.contains_key(&key),
         "the old recovery survives the new caller's fold"
     );
     assert_eq!(
-        native.scene.coordinator.recovery_order,
+        native.scene.coordinator.recovery.recovery_order,
         vec![key],
         "its order slot survives exactly"
     );
@@ -640,7 +640,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
     );
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: 10, .. })
         ),
         "only the new target drops"
@@ -669,11 +669,11 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
         .collect();
     assert_eq!(gaps, vec![expected], "the old fold discloses exactly");
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no recovery survives both folds"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
 }
@@ -689,7 +689,7 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
     let (mut native, live) = NativeScene::new();
     let domain = native.domain;
     let key = PairKey::scripted(domain, 570, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 10,
@@ -702,8 +702,8 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native
         .scene
         .coordinator
@@ -729,16 +729,16 @@ fn servicing_settles_dropped_recovery_with_exact_gap() {
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "the settled recovery leaves the map"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 10,
                 base_since: 100,
@@ -765,7 +765,7 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
         "the scripted caller has no record"
     );
     let key = PairKey::scripted(domain, 580, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Suspended {
             caller: gone,
@@ -778,8 +778,8 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
     recovery.watermark = 10;
     recovery.withheld_through = 16;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native
         .scene
         .coordinator
@@ -805,16 +805,16 @@ fn servicing_settles_record_gone_recovery_and_drops_its_target() {
         .collect();
     assert_eq!(gaps, vec![expected], "servicing discloses exactly");
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "the settled recovery leaves the map"
     );
     assert!(
-        native.scene.coordinator.recovery_order.is_empty(),
+        native.scene.coordinator.recovery.recovery_order.is_empty(),
         "the service order is exact"
     );
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped { base: 16, .. })
         ),
         "the dead caller's target drops past the disclosed range"
@@ -830,7 +830,7 @@ fn servicing_retains_live_recovery() {
     let (mut native, live) = NativeScene::new();
     let domain = native.domain;
     let key = PairKey::scripted(domain, 590, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::scripted_bound(
             live,
@@ -844,18 +844,18 @@ fn servicing_retains_live_recovery() {
     recovery.watermark = 10;
     recovery.withheld_through = 10;
     recovery.discarded_through = 10;
-    native.scene.coordinator.recoveries.insert(key, recovery);
-    native.scene.coordinator.recovery_order.push(key);
+    native.scene.coordinator.recovery.recoveries.insert(key, recovery);
+    native.scene.coordinator.recovery.recovery_order.push(key);
     native
         .scene
         .coordinator
         .reconcile_count_eligibility(&mut native.cookies, &mut RecoveryWorkBudget::new());
     assert!(
-        native.scene.coordinator.recoveries.contains_key(&key),
+        native.scene.coordinator.recovery.recoveries.contains_key(&key),
         "the live recovery survives servicing"
     );
     assert_eq!(
-        native.scene.coordinator.recovery_order,
+        native.scene.coordinator.recovery.recovery_order,
         vec![key],
         "its order slot survives exactly"
     );

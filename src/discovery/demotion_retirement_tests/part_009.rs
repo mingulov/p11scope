@@ -594,7 +594,7 @@ fn demotion_retirement_round4_lifetime_callers_exceed_the_retained_budget() {
         "more lifetime callers than the retained budget"
     );
     assert_eq!(
-        native.scene.coordinator.count_ownership.caller_headers(),
+        native.scene.coordinator.pairs.count_ownership.caller_headers(),
         0,
         "each forgotten caller released its ownership header"
     );

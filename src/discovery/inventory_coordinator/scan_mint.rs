@@ -4,6 +4,74 @@
 
 use super::*;
 
+owned_state! {
+    /// The scan's modules and pins kept for a seal that runs without a manifest.
+    pub(crate) struct ScanMint {
+        /// Semantic preparation remains independent of broad count admission.
+        semantic_inputs: semantics::SemanticInputs,
+        /// Whether a no-manifest scan seal will be attempted for this
+        /// run (the driver's deferred-seal condition). The mint stash
+        /// below retains a whole pass's aggregate pins, so it is only
+        /// kept when an attempt will actually consume it: an ordinary
+        /// inventory run must not retain pins for providers its broad
+        /// admission never took (e.g. an uninitialized table's object).
+        scan_mint_requested: bool,
+        /// DEMO-4: the latest catalog lowering's reconciled scan
+        /// modules and aggregate pins, stashed at absorb time for
+        /// no-manifest scan-seal attempts (cloned by
+        /// `prepare_scan_semantic_subset`; the next absorb replaces it).
+        scan_mint_sources: Option<(
+            Vec<crate::discovery::identity::ReconciledModule>,
+            crate::discovery::identity::PinnedObjects,
+        )>,
+        /// Whether a scan was stashed since the settle last peeked. A pass
+        /// whose scan failed or never reached the absorb leaves the older
+        /// stash in place; it must never count as a new sighting.
+        scan_mint_fresh: bool,
+        /// The scan seal's admission for its start mints (see
+        /// `set_scan_mint_admission`); `None` mints every complete provider.
+        scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
+        /// Admitted providers the last restricted start mint did not find
+        /// (the file changed between the settle peek and the mint).
+        scan_mint_missing: BTreeSet<crate::discovery::identity::PinnedContentKey>,
+    }
+}
+
+impl ScanMint {
+    pub(crate) fn new() -> Self {
+        Self {
+            semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
+            scan_mint_requested: false,
+            scan_mint_sources: None,
+            scan_mint_fresh: false,
+            scan_mint_admission: None,
+            scan_mint_missing: BTreeSet::new(),
+        }
+    }
+
+    /// Whether this run will try a seal from scanned modules alone, so a
+    /// pass has to keep them.
+    pub(crate) fn wants_scan_sources(&self) -> bool {
+        self.scan_mint_requested
+    }
+
+    /// The manifests a semantic lane is prepared from.
+    pub(crate) fn inputs_mut(&mut self) -> &mut semantics::SemanticInputs {
+        &mut self.semantic_inputs
+    }
+
+    /// Replace the manifests, keeping `reserved` handle rows for them.
+    pub(crate) fn replace_inputs(&mut self, manifests: Vec<PathBuf>, reserved: usize) {
+        self.semantic_inputs = semantics::SemanticInputs::new(manifests);
+        self.semantic_inputs.set_reserved_rows(reserved);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> &semantics::SemanticInputs {
+        &self.semantic_inputs
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn set_semantic_manifests(&mut self, manifests: Vec<PathBuf>) {
@@ -11,7 +79,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(crate) fn prepare_semantic_subset(&mut self) -> semantics::SubsetPreparation {
-        self.semantic_inputs.prepare(&mut self.engine)
+        self.scan_mint.semantic_inputs.prepare(&mut self.engine)
     }
 
     /// Stash scan-mint sources directly (test seam for the start mint).
@@ -31,7 +99,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn scan_mint_admission_for_test(
         &self,
     ) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
-        self.scan_mint_admission.clone()
+        self.scan_mint.scan_mint_admission.clone()
     }
 
     /// Restrict the following scan mints to `admitted` providers (pin
@@ -44,9 +112,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         admitted: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
     ) {
         if admitted.is_some() {
-            self.scan_mint_missing.clear();
+            self.scan_mint.scan_mint_missing.clear();
         }
-        self.scan_mint_admission = admitted;
+        self.scan_mint.scan_mint_admission = admitted;
     }
 
     /// Admitted providers the last restricted start mint did not find,
@@ -54,21 +122,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn take_scan_mint_missing(
         &mut self,
     ) -> BTreeSet<crate::discovery::identity::PinnedContentKey> {
-        std::mem::take(&mut self.scan_mint_missing)
+        std::mem::take(&mut self.scan_mint.scan_mint_missing)
     }
 
     /// Whether a scan was stashed since the last call (taken once): the
     /// settle peek counts a stash only once, so a pass without a new
     /// scan never re-counts the older scan's providers.
     pub(crate) fn take_scan_mint_fresh(&mut self) -> bool {
-        std::mem::take(&mut self.scan_mint_fresh)
+        std::mem::take(&mut self.scan_mint.scan_mint_fresh)
     }
 
     /// Whether the latest stashed scan found no provider module (test
     /// witness: the settle peek then mints no subset, a failed peek).
     #[cfg(test)]
     pub(crate) fn scan_mint_scan_is_empty(&self) -> bool {
-        matches!(&self.scan_mint_sources, Some((modules, _)) if modules.is_empty())
+        matches!(&self.scan_mint.scan_mint_sources, Some((modules, _)) if modules.is_empty())
     }
 
     /// Absorb a completed scan that found no provider, through the
@@ -87,13 +155,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// the attempt consumes. Called by the driver when it arms
     /// its deferred scan seal, before the first pass.
     pub(crate) fn note_scan_mint_requested(&mut self) {
-        self.scan_mint_requested = true;
+        self.scan_mint.scan_mint_requested = true;
     }
 
     /// Whether absorb stashes scan-mint sources for this run (every
     /// production run whose scan seal is armed).
     pub(crate) fn scan_mint_requested(&self) -> bool {
-        self.scan_mint_requested
+        self.scan_mint.scan_mint_requested
     }
 
     /// The no-manifest scan mint (DEMO-4), over the same retained
@@ -103,14 +171,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // (attach + convert subsets must agree), and a refused
         // start retries on a later pass whose absorb refills the
         // stash with fresher tables anyway.
-        let sources = self.scan_mint_sources.clone();
-        match self.scan_mint_admission.clone() {
+        let sources = self.scan_mint.scan_mint_sources.clone();
+        match self.scan_mint.scan_mint_admission.clone() {
             Some(admitted) => {
-                let (preparation, displaced) = self.semantic_inputs.prepare_scan_admitting(
-                    &mut self.engine,
-                    sources,
-                    &admitted,
-                );
+                let (preparation, displaced) = self
+                    .scan_mint
+                    .semantic_inputs
+                    .prepare_scan_admitting(&mut self.engine, sources, &admitted);
                 self.reclaim_displaced_pins(displaced);
                 let minted: BTreeSet<_> = preparation
                     .subset
@@ -123,11 +190,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.scan_mint_missing = admitted.difference(&minted).cloned().collect();
+                self.scan_mint.scan_mint_missing = admitted.difference(&minted).cloned().collect();
                 preparation
             }
             None => {
                 let (preparation, displaced) = self
+                    .scan_mint
                     .semantic_inputs
                     .prepare_scan_start(&mut self.engine, sources);
                 self.reclaim_displaced_pins(displaced);
@@ -143,15 +211,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         displaced: Option<crate::discovery::identity::DisplacedPins>,
     ) {
         if let Some(displaced) = displaced.filter(|displaced| !displaced.is_empty()) {
-            self.pass_reclaim.hand_off(displaced);
+            self.scan_pass.reclaim().hand_off(displaced);
         }
     }
 
     /// The unrestricted scan mint the scan seal's settle peeks at: every
     /// complete provider in the current scan, whatever the admission.
     pub(crate) fn peek_scan_semantic_subset(&mut self) -> semantics::SubsetPreparation {
-        let sources = self.scan_mint_sources.clone();
-        self.semantic_inputs.prepare_scan(&mut self.engine, sources)
+        let sources = self.scan_mint.scan_mint_sources.clone();
+        self.scan_mint
+            .semantic_inputs
+            .prepare_scan(&mut self.engine, sources)
     }
 
     /// Replace the scan-mint stash with this scan's sources and mark it
@@ -165,9 +235,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::discovery::identity::PinnedObjects,
         ),
     ) {
-        if let Some(replaced) = self.scan_mint_sources.replace(sources) {
-            self.pass_reclaim.hand_off(replaced);
+        if let Some(replaced) = self.scan_mint.scan_mint_sources.replace(sources) {
+            self.scan_pass.reclaim().hand_off(replaced);
         }
-        self.scan_mint_fresh = true;
+        self.scan_mint.scan_mint_fresh = true;
     }
 }

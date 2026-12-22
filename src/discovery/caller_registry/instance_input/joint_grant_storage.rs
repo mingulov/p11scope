@@ -70,7 +70,7 @@ impl JointReceiptReservation<'_> {
         {
             return Err((self, JointReceiptInstallRefusal::AlreadySelected));
         }
-        if self.registry.joint_grants.contains_key(&input.key) {
+        if self.registry.grants.joint_grants.contains_key(&input.key) {
             return Err((self, JointReceiptInstallRefusal::AlreadyReserved));
         }
         let key = self.key.take().expect("one original reserved key");
@@ -86,8 +86,14 @@ impl JointReceiptReservation<'_> {
                 .expect("key storage reserved before New"),
         };
         let triple = crate::discovery::caller_registry::CallerRegistry::image_router_triple(&key);
-        self.registry.origin_grant_keys.insert(key.clone());
-        assert!(self.registry.joint_grants.insert(key, grant).is_none());
+        self.registry.grants.origin_grant_keys.insert(key.clone());
+        assert!(
+            self.registry
+                .grants
+                .joint_grants
+                .insert(key, grant)
+                .is_none()
+        );
         self.registry.index_grant_insert(triple);
         Ok(())
     }
@@ -105,7 +111,7 @@ impl JointReceiptReservation<'_> {
 /// HashMap::capacity() can fall after removals without freeing any buckets.
 /// This layout computes storage only; it installs no grant or receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::discovery::caller_registry) struct JointGrantTableAllocation {
+pub(crate) struct JointGrantTableAllocation {
     pub(super) buckets: usize,
     pub(super) capacity: usize,
     pub(super) requested_bytes: usize,

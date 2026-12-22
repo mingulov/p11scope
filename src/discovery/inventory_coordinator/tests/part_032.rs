@@ -33,7 +33,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             report.events
         );
         assert!(
-            native.scene.coordinator.pending_successors.is_empty(),
+            native.scene.coordinator.successor.pending_successors.is_empty(),
             "scoped reconcile holds no handoff"
         );
         assert_eq!(native.scene.coordinator.adapter.live_id(7), None);
@@ -54,7 +54,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             native
                 .scene
                 .coordinator
-                .pending_successors
+                .successor.pending_successors
                 .contains_key(&caller),
             "the native proof holds its handoff for re-entry"
         );
@@ -218,7 +218,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         );
         coordinator.commit_batch(false).unwrap();
         assert!(
-            coordinator.pending_successors.contains_key(&old),
+            coordinator.successor.pending_successors.contains_key(&old),
             "the stale transaction holds the handoff without committing"
         );
         assert_eq!(coordinator.adapter.live_id(pid), None);
@@ -435,7 +435,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             native
                 .scene
                 .coordinator
-                .pending_successors
+                .successor.pending_successors
                 .contains_key(&caller),
             "the native proof holds its handoff"
         );
@@ -470,7 +470,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             native
                 .scene
                 .coordinator
-                .pending_successors
+                .successor.pending_successors
                 .contains_key(&caller),
             "the refused collection holds the handoff for the original root"
         );
@@ -514,7 +514,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             .unwrap()();
         native.scene.coordinator.stop();
         assert!(
-            native.scene.coordinator.pending_successors.is_empty(),
+            native.scene.coordinator.successor.pending_successors.is_empty(),
             "stop releases the held handoff"
         );
         native.scene.coordinator.commit_batch(false).unwrap();
@@ -584,7 +584,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             native
                 .scene
                 .coordinator
-                .pending_successors
+                .successor.pending_successors
                 .contains_key(&caller),
             "the cancelled transaction holds the handoff"
         );
@@ -737,7 +737,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         assert_ne!(moved.outcome, ScopedCollectionOutcome::Complete);
         assert_eq!(moved.admitted, 0);
         assert!(
-            coordinator.pending_successors.contains_key(&caller),
+            coordinator.successor.pending_successors.contains_key(&caller),
             "the replaced leaf holds the handoff"
         );
         assert_eq!(coordinator.adapter.live_id(pid), None);
@@ -794,7 +794,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         assert_eq!(stale.admitted, 0);
         assert_ne!(stale.outcome, ScopedCollectionOutcome::Complete);
         assert!(
-            coordinator.pending_successors.contains_key(&caller),
+            coordinator.successor.pending_successors.contains_key(&caller),
             "the invalidated transaction holds the handoff"
         );
         assert_eq!(coordinator.adapter.live_id(pid), None);
@@ -854,7 +854,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             if pass == 0 {
                 assert_eq!(coordinator.adapter.live_id(pid), None);
                 assert!(
-                    coordinator.pending_successors.contains_key(&caller),
+                    coordinator.successor.pending_successors.contains_key(&caller),
                     "the first slice holds the handoff"
                 );
             }

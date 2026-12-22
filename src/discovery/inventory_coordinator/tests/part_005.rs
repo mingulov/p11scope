@@ -442,11 +442,11 @@ fn gapped_rescan_keeps_edge_uncertain_without_absence_authority() {
     // without a receipt (a `--module` hinted scan mints none)
     // still proves the member.
     assert!(
-        coordinator.complete_scanned.contains(&caller),
+        coordinator.semantic_tail.complete_scanned.contains(&caller),
         "a receipt-less complete deep scan proves the member"
     );
     // A commit clears the per-pass proof set.
-    coordinator.complete_scanned.clear();
+    coordinator.semantic_tail.complete_scanned.clear();
     let replaced_gap = crate::inspect_system::PidGap {
         pid: Some(pid),
         subject: "/opt/a.so (deleted)".into(),
@@ -460,7 +460,7 @@ fn gapped_rescan_keeps_edge_uncertain_without_absence_authority() {
     coordinator.project_catalog(&cut_short, &verdicts, 65);
     coordinator.registry.publish();
     assert!(
-        !coordinator.complete_scanned.contains(&caller),
+        !coordinator.semantic_tail.complete_scanned.contains(&caller),
         "a member cut short by a replaced-file gap is not proven"
     );
     // The replacement rescans Scanned with a truncating gap: no
@@ -488,11 +488,11 @@ fn gapped_rescan_keeps_edge_uncertain_without_absence_authority() {
         "a gapped rescan never reports the module unloaded"
     );
     assert!(
-        coordinator.tail_uncertain.contains(&caller),
+        coordinator.semantic_tail.tail_uncertain.contains(&caller),
         "the caller carries the named gap"
     );
     assert!(
-        !coordinator.complete_scanned.contains(&caller),
+        !coordinator.semantic_tail.complete_scanned.contains(&caller),
         "a gapped rescan proves no absence authority"
     );
 }

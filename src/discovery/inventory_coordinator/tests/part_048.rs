@@ -124,7 +124,7 @@ fn stop_time_failure_beside_saturated_detail_keeps_every_info_aggregate() {
         .find(|record| record.key == keys[0])
         .map(|record| record.id)
         .expect("projected module");
-    native.scene.coordinator.info_join.ingest(
+    native.scene.coordinator.info.info_join.ingest(
         &InfoRecord {
             endpoint,
             kind: INFO_KIND_TOKEN,
@@ -142,7 +142,7 @@ fn stop_time_failure_beside_saturated_detail_keeps_every_info_aggregate() {
         Some(caller),
         None,
     );
-    native.scene.coordinator.info_join.enqueue_fold(caller);
+    native.scene.coordinator.info.info_join.enqueue_fold(caller);
     let domain = native.domain;
     let quantum = |delta: [u64; 6], loss: u64, terminal: bool| crate::attach::capture::InfoBatch {
         domain,
@@ -243,7 +243,7 @@ fn present_fills_provider_observations_from_the_join() {
     provider_payload[42..52].copy_from_slice(b"SoftHSM v2");
     provider_payload[52..74].fill(b' ');
     provider_payload[74..76].copy_from_slice(&[2, 6]);
-    native.scene.coordinator.info_join.ingest(
+    native.scene.coordinator.info.info_join.ingest(
         &InfoRecord {
             endpoint,
             kind: INFO_KIND_PROVIDER,
@@ -261,7 +261,7 @@ fn present_fills_provider_observations_from_the_join() {
         Some(caller),
         None,
     );
-    native.scene.coordinator.info_join.ingest(
+    native.scene.coordinator.info.info_join.ingest(
         &InfoRecord {
             endpoint,
             kind: INFO_KIND_TOKEN,
@@ -380,7 +380,7 @@ fn info_attribution_scales_with_batch_not_registry() {
     native.stage(NativeBatch::Info(batch));
     native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(
-        native.scene.coordinator.info_attribution_probes, 256,
+        native.scene.coordinator.info.info_attribution_probes, 256,
         "256 rows probe once each over 4096 distractors"
     );
     let (_, observations) = native.scene.coordinator.provider_info_snapshot();
@@ -431,7 +431,7 @@ fn ingest_info_batch_probes_pairs_without_registry_scans() {
     native.stage(NativeBatch::Info(batch));
     native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(
-        native.scene.coordinator.info_attribution_probes, 0,
+        native.scene.coordinator.info.info_attribution_probes, 0,
         "provider-only batches probe nothing"
     );
     // Each token row probes the pair map exactly once.
@@ -474,7 +474,7 @@ fn ingest_info_batch_probes_pairs_without_registry_scans() {
     native.stage(NativeBatch::Info(batch));
     native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(
-        native.scene.coordinator.info_attribution_probes, 2,
+        native.scene.coordinator.info.info_attribution_probes, 2,
         "two token rows probe twice"
     );
 }
@@ -526,7 +526,7 @@ fn accepted_empty_bundle_return_clears_the_stashed_scan_progress() {
     let mut budget = crate::discovery::scan::CaptureWorkBudget::default()
         .with_retained_file_facts(crate::discovery::scan::RetainedFileFacts::default());
     assert!(budget.record_decode_cursor(key, cursor));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     // The issue path stashes while the bundle leaves for the worker.
     let collect = coordinator
         .cgroup_collector(
@@ -609,7 +609,7 @@ fn carried_cursor_table(
     pids: &[u32],
 ) -> Vec<(u32, u64, u64, bool)> {
     coordinator
-        .cgroup_file_facts
+        .cgroup_pass.cgroup_file_facts
         .decode_cursors_for_test()
         .into_iter()
         .filter(|(key, _)| pids.contains(&key.pid))
@@ -665,7 +665,7 @@ fn complete_walk_drops_a_departed_members_unfinished_cursor() {
         departed_test_key(DEPARTED_TEST_PID, 9, 12),
         departed_test_cursor(true)
     ));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     assert!(
         coordinator.live_scan_progress_gap().is_some(),
         "setup: in progress"
@@ -678,7 +678,7 @@ fn complete_walk_drops_a_departed_members_unfinished_cursor() {
         "the departed member's unfinished cursor is dropped, its completed one kept"
     );
     assert!(
-        coordinator.cgroup_file_facts.bytes_match_entries_for_test(),
+        coordinator.cgroup_pass.cgroup_file_facts.bytes_match_entries_for_test(),
         "the retained byte counter releases the dropped cursor's bytes"
     );
     assert!(
@@ -735,7 +735,7 @@ fn incomplete_walk_drops_only_proven_dead_unfinished_cursors() {
         departed_test_key(me, my_start, 11),
         departed_test_cursor(false)
     ));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let completion = one_cgroup_pass(&mut coordinator, true);
     assert_ne!(
         completion.outcome,
@@ -748,7 +748,7 @@ fn incomplete_walk_drops_only_proven_dead_unfinished_cursors() {
         "the proven-dead generation drops; the live one stays"
     );
     assert!(
-        coordinator.cgroup_file_facts.bytes_match_entries_for_test(),
+        coordinator.cgroup_pass.cgroup_file_facts.bytes_match_entries_for_test(),
         "the retained byte counter releases the dropped cursor's bytes"
     );
     assert!(
@@ -787,7 +787,7 @@ fn refused_prune_charge_leaves_a_complete_collection_complete() {
         departed_test_key(DEPARTED_TEST_PID, 9, 12),
         departed_test_cursor(true)
     ));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let mut collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -803,7 +803,7 @@ fn refused_prune_charge_leaves_a_complete_collection_complete() {
     assert!(work.charge(left), "setup: drain to zero");
     assert_eq!(work.remaining_work_for_test(), 0);
     // Mimic apply's handoff: the prune runs on the returned bundle.
-    coordinator.cgroup_file_facts = collection.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = collection.take_retained_file_facts();
     coordinator.drop_departed_decode_generations(&collection, &work);
     assert_eq!(
         collection.outcome(),
@@ -836,7 +836,7 @@ fn refused_probe_charge_keeps_an_incomplete_collections_witness() {
         departed_test_key(DEPARTED_TEST_PID, 9, 11),
         departed_test_cursor(false)
     ));
-    coordinator.cgroup_file_facts = budget.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = budget.take_retained_file_facts();
     let mut collection = coordinator
         .cgroup_collector(
             CgroupWalkState::default(),
@@ -857,7 +857,7 @@ fn refused_probe_charge_keeps_an_incomplete_collections_witness() {
     let left = work.remaining_work_for_test();
     assert!(work.charge(left), "setup: drain to zero");
     // Mimic apply's handoff: the prune runs on the returned bundle.
-    coordinator.cgroup_file_facts = collection.take_retained_file_facts();
+    coordinator.cgroup_pass.cgroup_file_facts = collection.take_retained_file_facts();
     coordinator.drop_departed_decode_generations(&collection, &work);
     assert_eq!(
         collection.outcome(),

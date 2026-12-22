@@ -14,7 +14,7 @@ fn registry_sources() -> &'static str {
 
 /// The published-gap-row lint as a pure check over source text: no
 /// forbidden mutation primitive anywhere, and exactly one retention
-/// site inside `push_gap_classified`. Spelling halves keep this
+/// site inside `retain_row`. Spelling halves keep this
 /// function's own literals from matching themselves.
 fn check_published_gap_rows(source: &str) -> Result<(), String> {
     // Each forbidden primitive is spelled in two halves so this
@@ -24,6 +24,8 @@ fn check_published_gap_rows(source: &str) -> Result<(), String> {
         ("mem::replace(&mut self.ga", "ps"),
         ("mem::take(&mut self.ga", "ps"),
         ("&mut self.ga", "ps"),
+        ("&mut self.gap_log.ga", "ps"),
+        ("mem::take(&mut self.gap_log.ga", "ps"),
         (".gaps.get", "_mut("),
         (".gaps.iter", "_mut("),
         (".gaps.first", "_mut("),
@@ -51,6 +53,7 @@ fn check_published_gap_rows(source: &str) -> Result<(), String> {
         (".gaps.spare_capacity", "_mut("),
         ("mem::sw", "ap("),
         ("self.ga", "ps["),
+        ("gap_log.ga", "ps["),
     ] {
         let forbidden = format!("{left}{right}");
         if source.contains(&forbidden) {
@@ -79,7 +82,7 @@ fn check_published_gap_rows(source: &str) -> Result<(), String> {
         }) else {
             return Err(format!("{retained} has no enclosing function"));
         };
-        if enclosing != "push_gap_classified" {
+        if enclosing != "retain_row" {
             return Err(format!("{retained} lives outside the one retention point"));
         }
     }
@@ -96,6 +99,7 @@ fn check_published_gap_rows(source: &str) -> Result<(), String> {
 /// retained at exactly one site. Allowed constructors (the
 /// documented funnel — every gap row is born here, never edited
 /// after): `push_gap` / `push_gap_as` / `push_gap_classified`,
+/// which alone calls `retain_row`,
 /// with the settle disclosure the one emitter for every
 /// aggregated gap. (`gap_repeats` bumps and `gap_classes`
 /// updates are parallel-vector state, not row identity: the

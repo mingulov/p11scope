@@ -179,7 +179,7 @@ fn stage_ended_domain_drop_records_take_refresh_shed() {
     // as the loss filing and stale interests as the note filing.
     let (mut coordinator, _lane, domain) = drop_test_lanes();
     coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
-    coordinator.refused_semantic_domains.insert(domain);
+    coordinator.joint_domain.refused_semantic_domains.insert(domain);
     coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
     assert_eq!(
         staged_shed_filings(&coordinator),
@@ -279,7 +279,7 @@ fn prepare_ended_domain_drop_keeps_recorded_take_shed() {
     // one note row, neither doubled nor lost.
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
-    coordinator.refused_semantic_domains.insert(domain);
+    coordinator.joint_domain.refused_semantic_domains.insert(domain);
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();
@@ -408,7 +408,7 @@ fn prepare_ended_domain_drop_counts_unjoined_calls_into_shed() {
         ],
     );
     coordinator.stage_semantic_batch(batch);
-    coordinator.refused_semantic_domains.insert(domain);
+    coordinator.joint_domain.refused_semantic_domains.insert(domain);
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();

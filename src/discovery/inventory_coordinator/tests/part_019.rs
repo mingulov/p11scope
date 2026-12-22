@@ -72,7 +72,7 @@ fn fold_forwarding_match_aborts_on_stop_and_resumes_exact() {
         "no row folds on the aborted pass"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         1,
         "the row waits out the stop in the carry"
     );
@@ -227,7 +227,7 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
         );
     }
     let target = PairKey::scripted(domain, 500, 0, 0);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         target,
         PairTarget::scripted_bound(
             heavy,
@@ -241,10 +241,10 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
     native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .insert(stalled, PairRecovery::scripted(heavy, 0, ModuleId(3)));
-    native.scene.coordinator.recovery_order.push(target);
-    native.scene.coordinator.recovery_order.push(stalled);
+    native.scene.coordinator.recovery.recovery_order.push(target);
+    native.scene.coordinator.recovery.recovery_order.push(stalled);
     ids.push(heavy);
     assert_eq!(
         ids.iter().max(),
@@ -278,7 +278,7 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
         "the waiting row keeps its cookie bindings"
     );
     assert_eq!(
-        native.scene.coordinator.rendered_callers.len(),
+        native.scene.coordinator.fold.rendered_callers.len(),
         1,
         "exactly one row waits past the cap"
     );
@@ -303,7 +303,7 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
     let dropped_base: u64 = native
         .scene
         .coordinator
-        .pair_targets
+        .pairs.pair_targets
         .values()
         .map(|target| match target {
             PairTarget::Dropped { base, .. } => *base,
@@ -323,7 +323,7 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
         "no cookie names a folded caller"
     );
     assert!(
-        native.scene.coordinator.recoveries.is_empty(),
+        native.scene.coordinator.recovery.recoveries.is_empty(),
         "no stalled recovery survives its caller"
     );
 }
@@ -657,7 +657,7 @@ fn stage_close_backlog(
         native
             .scene
             .coordinator
-            .pending_close_queue
+            .fold.pending_close_queue
             .push(std::sync::Arc::clone(&shared));
     }
     let mut ids = Vec::new();
@@ -712,7 +712,7 @@ fn close_drain_state(
 ) -> CloseDrain {
     CloseDrain {
         retired,
-        queued: native.scene.coordinator.pending_close_queue.len(),
+        queued: native.scene.coordinator.fold.pending_close_queue.len(),
         backlog_queued: std::sync::Arc::strong_count(shared) - 1,
         owned_closed: owned.iter().filter(|pin| pin.upgrade().is_none()).count(),
     }

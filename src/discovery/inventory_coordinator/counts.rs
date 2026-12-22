@@ -19,6 +19,7 @@ mod pair_recovery;
 mod placement;
 #[path = "counts/pruned_pairs.rs"]
 mod pruned_pairs;
+pub(crate) use self::pruned_pairs::PrunedPairs;
 #[path = "counts/recovery.rs"]
 mod recovery;
 
@@ -26,6 +27,139 @@ pub(in crate::discovery::engine::inventory_coordinator) use self::folded_pairs::
 pub(in crate::discovery::engine::inventory_coordinator) use self::pair::*;
 pub(in crate::discovery::engine::inventory_coordinator) use self::pair_recovery::*;
 pub(in crate::discovery::engine::inventory_coordinator) use self::placement::*;
+
+owned_state! {
+    /// Counts and decisions per witnessed caller and endpoint pair.
+    pub(crate) struct PairCounts {
+        /// Endpoints whose plan slot names are all function-table hooks
+        /// (the run's [`HookRegistry`]): a pair's first recorded entry
+        /// through one of these is provably a setup call, never a counted
+        /// call. Populated by [`Self::note_setup_endpoints`] at every plan
+        /// absorb; a matched endpoint's membership follows its latest
+        /// evidence, so a later ordinary alias removes a stale mark.
+        /// Absent (unknown, unauthorized, or aliased names) means no
+        /// setup evidence: counted entries are preserved.
+        setup_endpoints: BTreeSet<EndpointId>,
+        /// The latest known count per witnessed pair (C7 C4): first-sight
+        /// and refresh counts merge here (the maximum wins, with its
+        /// observing read) and stage to the edge once the pair binds. One
+        /// entry per CALLER_USE row at most.
+        pair_counts: HashMap<PairKey, HeldPairCount>,
+        /// Decided pairs (C7 C4): bound pairs stage their counts to one
+        /// edge, dropped pairs (binder-unbound, ambiguous, or edgeless)
+        /// never publish — DR-C51-PREADMIT stays out. One entry per
+        /// decided row at most. Departed dropped rows move to
+        /// `pair_dropped_tombstones` once their base is older than the
+        /// grace, keeping the exact base for a late revival.
+        pair_targets: HashMap<PairKey, PairTarget>,
+        count_ownership: CountOwnership,
+        /// Initial-attach cutover in clock ticks since boot (`/proc/uptime`,
+        /// rounded up), stamped by the lane start after the initial attach.
+        /// A caller whose `/proc` start time is strictly later provably
+        /// spawned after the attach, so its first observed call is its seed
+        /// (same rule as the semantic lane's retention cutover). `None`
+        /// (unstamped, or an unreadable clock) disables the seed base,
+        /// keeping base 0.
+        attach_ticks: Option<u64>,
+    }
+}
+
+impl PairCounts {
+    pub(crate) fn new(registry_limits: RegistryLimits) -> Self {
+        Self {
+            setup_endpoints: BTreeSet::new(),
+            pair_counts: HashMap::new(),
+            pair_targets: HashMap::new(),
+            count_ownership: CountOwnership::new(registry_limits),
+            attach_ticks: None,
+        }
+    }
+
+    /// Which caller a count may be credited to.
+    pub(crate) fn ownership(&self) -> &CountOwnership {
+        &self.count_ownership
+    }
+
+    pub(crate) fn ownership_mut(&mut self) -> &mut CountOwnership {
+        &mut self.count_ownership
+    }
+
+    /// The latest count read for the pair.
+    pub(crate) fn held(&self, key: &PairKey) -> Option<&HeldPairCount> {
+        self.pair_counts.get(key)
+    }
+
+    pub(crate) fn held_mut(&mut self, key: &PairKey) -> Option<&mut HeldPairCount> {
+        self.pair_counts.get_mut(key)
+    }
+
+    /// Where the pair's count goes, once decided.
+    pub(crate) fn target(&self, key: &PairKey) -> Option<&PairTarget> {
+        self.pair_targets.get(key)
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 2] {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        [
+            counter_row(
+                self.pair_targets.len(),
+                size_of::<(PairKey, PairTarget)>(),
+                HEAP_MAP_ENTRY,
+            ),
+            counter_row(
+                self.pair_counts.len(),
+                size_of::<(PairKey, HeldPairCount)>(),
+                0,
+            ),
+        ]
+    }
+}
+
+owned_state! {
+    /// Pairs whose counts are being recovered, in service order.
+    pub(crate) struct PairRecoveries {
+        recoveries: HashMap<PairKey, PairRecovery>,
+        recovery_order: Vec<PairKey>,
+        recovery_cursor: usize,
+        /// Recovery-order entries examined by order removals (test count;
+        /// fold and servicing removals share it).
+        #[cfg(test)]
+        recovery_order_search_visits: u64,
+    }
+}
+
+impl PairRecoveries {
+    pub(crate) fn new() -> Self {
+        Self {
+            recoveries: HashMap::new(),
+            recovery_order: Vec::new(),
+            recovery_cursor: 0,
+            #[cfg(test)]
+            recovery_order_search_visits: 0,
+        }
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        counter_row(
+            self.recoveries.len(),
+            size_of::<(PairKey, PairRecovery)>(),
+            HEAP_MAP_ENTRY,
+        )
+    }
+
+    pub(crate) fn of(&self, key: &PairKey) -> Option<&PairRecovery> {
+        self.recoveries.get(key)
+    }
+
+    pub(crate) fn of_mut(&mut self, key: &PairKey) -> Option<&mut PairRecovery> {
+        self.recoveries.get_mut(key)
+    }
+}
 
 /// Dropped pair bases kept as exact revival tombstones. Never lowered:
 /// each entry is ~56 B, so the full bound is a few MiB. Past it a due
@@ -54,8 +188,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// lane's initial attach completes (the lane start calls this once;
     /// later extends must not move the cutover).
     pub(crate) fn note_attach_ticks(&mut self) {
-        if self.attach_ticks.is_none() {
-            self.attach_ticks = crate::semantic_capture::current_uptime_ticks();
+        if self.pairs.attach_ticks.is_none() {
+            self.pairs.attach_ticks = crate::semantic_capture::current_uptime_ticks();
         }
     }
 
@@ -113,9 +247,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
             if setup {
-                self.setup_endpoints.insert(*endpoint);
+                self.pairs.setup_endpoints.insert(*endpoint);
             } else {
-                self.setup_endpoints.remove(endpoint);
+                self.pairs.setup_endpoints.remove(endpoint);
             }
         }
     }
@@ -132,11 +266,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for row in &batch.rows {
             let key = PairKey::of(row);
             let dropped = matches!(
-                self.pair_targets.get(&key),
+                self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { .. })
-            ) || self.pair_dropped_tombstones.contains_key(&key);
+            ) || self.pruned_pairs.base_of(&key).is_some();
             if !dropped {
-                self.pair_counts
+                self.pairs
+                    .pair_counts
                     .entry(key)
                     .or_insert(HeldPairCount::new(PairCount {
                         count: 0,
@@ -148,7 +283,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         diagnostic_transition: 0,
                     }));
             }
-            if self.diagnostics.is_some() {
+            if self.diag.is_on() {
                 self.diagnostic_raw_count(
                     key,
                     Some(row.host_tgid),
@@ -163,7 +298,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if dropped {
                 continue;
             }
-            let held = self.pair_counts.get_mut(&key).expect("inserted row count");
+            let held = self
+                .pairs
+                .pair_counts
+                .get_mut(&key)
+                .expect("inserted row count");
             // The row sets its first record whatever arrived before: a
             // refresh can only precede it in a scripted batch.
             held.first_ns = row.recorded_at_ns;
@@ -179,14 +318,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for update in &batch.counts {
             let key = PairKey::of_update(batch.domain, update);
             let dropped = matches!(
-                self.pair_targets.get(&key),
+                self.pairs.pair_targets.get(&key),
                 Some(PairTarget::Dropped { .. })
-            ) || self.pair_dropped_tombstones.contains_key(&key);
+            ) || self.pruned_pairs.base_of(&key).is_some();
             // Keep the refresh PRE bound for future base coverage and
             // the common POST bound for this count's observation. Neither
             // claims exactly when this particular pair was looked up.
             if !dropped {
-                self.pair_counts
+                self.pairs
+                    .pair_counts
                     .entry(key)
                     .or_insert(HeldPairCount::new(PairCount {
                         count: 0,
@@ -198,7 +338,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         diagnostic_transition: 0,
                     }));
             }
-            if self.diagnostics.is_some() {
+            if self.diag.is_on() {
                 self.diagnostic_raw_count(
                     key,
                     None,
@@ -213,6 +353,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             let (held, advanced) = {
                 let held = self
+                    .pairs
                     .pair_counts
                     .get_mut(&key)
                     .expect("inserted refresh count");
@@ -229,7 +370,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // read. Preserve its first eligible actual advance at this accounting
             // boundary, before a later held maximum can replace the read bracket.
             self.remember_retirement_advance(key, held, advanced);
-            match self.pair_targets.get(&key) {
+            match self.pairs.pair_targets.get(&key) {
                 Some(PairTarget::Bound {
                     caller,
                     module,
@@ -273,7 +414,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // advance past what is staged re-stages pending; the publication
         // decides, and its decisions finalize the target.
         for (key, caller, modules, count, staged, base, base_since) in retry {
-            if self.recoveries.get(&key).is_some_and(|recovery| {
+            if self.recovery.recoveries.get(&key).is_some_and(|recovery| {
                 recovery.deferred_count || (recovery.blocked && recovery.epoch.is_some())
             }) {
                 continue;
@@ -284,7 +425,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     staged: was,
                     staged_ns: was_ns,
                     ..
-                }) = self.pair_targets.get_mut(&key)
+                }) = self.pairs.pair_targets.get_mut(&key)
                 {
                     *was = count.count;
                     *was_ns = count.anchor_ns;
@@ -326,10 +467,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // Retaining a proved exit before adapter classification is
                 // pending work, not permission for this earlier staging arm.
                 if self
-                    .capture
-                    .as_ref()
+                    .coverage
+                    .capture()
                     .is_some_and(|capture| capture.unproven.is_some())
-                    && !self.recoveries.get(&key).is_some_and(|recovery| {
+                    && !self.recovery.recoveries.get(&key).is_some_and(|recovery| {
                         self.retirement_exit_clean(key, recovery)
                             && self.original_pid_exit_matches(key, recovery)
                     })
@@ -347,7 +488,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // present-tense proof for a current pair — otherwise every
                 // rowless refresh stalls and later discloses as
                 // owner-unproven. A genuine block still skips.
-                let held = match self.recoveries.get(&key) {
+                let held = match self.recovery.recoveries.get(&key) {
                     Some(recovery) if recovery.blocked => true,
                     Some(recovery) if !recovery.deferred_count => false,
                     Some(recovery) if self.retirement_exit_clean(key, recovery) => {
@@ -360,7 +501,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         false
                     }
                     Some(recovery) => {
-                        let ownership = self.count_ownership.ordinary_view(caller, key.object);
+                        let ownership =
+                            self.pairs.count_ownership.ordinary_view(caller, key.object);
                         let changed = matches!(
                             ownership.candidate,
                             Some(CurrentCandidates::Sole { module, .. })
@@ -394,7 +536,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         staged_abs,
                         Some((key, count.count)),
                     );
-                    if let Some(recovery) = self.recoveries.get_mut(&key) {
+                    if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                         recovery.watermark = recovery.watermark.max(count.count);
                     }
                     if let Some(PairTarget::Bound {
@@ -403,7 +545,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         staged_ns,
                         base_since,
                         ..
-                    }) = self.pair_targets.get_mut(&key)
+                    }) = self.pairs.pair_targets.get_mut(&key)
                     {
                         *base = count.count;
                         *staged = count.count;
@@ -417,6 +559,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // deferring it: an early demote would bypass the fence that
             // keeps the first advance for the transition owner.
             if self
+                .recovery
                 .recoveries
                 .get(&key)
                 .is_some_and(|recovery| recovery.blocked || recovery.deferred_count)
@@ -431,25 +574,25 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // growth executed after the staged read, so it windows
             // from there (round 4, window anchor).
             let new_base = staged_abs;
-            if !self.recoveries.contains_key(&key) {
+            if !self.recovery.recoveries.contains_key(&key) {
                 // A successful ordinary placement may have no optional retirement
                 // metadata. It keeps counting while confirmed above; a changed
                 // carrier cannot recover without that bounded state.
                 self.note_retirement_metadata_refusal(caller);
-                if self.diagnostics.is_some() {
+                if self.diag.is_on() {
                     let mut record = self.diagnostic_count_record(
                         key, caller, count, new_base, staged_abs, staged_ns,
                     );
                     record.decision = Some(DiagnosticDecision::Withheld);
                     record.reason = Some(DiagnosticReason::BudgetRefused);
-                    if let Some(recorder) = &mut self.diagnostics {
+                    if let Some(recorder) = self.diag.recorder() {
                         recorder.record(record);
                     }
                 }
                 self.registry
                     .note_retirement_count_gap(caller, new_base, count.count);
                 let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
-                self.pair_targets.insert(
+                self.pairs.pair_targets.insert(
                     key,
                     PairTarget::Dropped {
                         base: count.count,
@@ -458,14 +601,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         owner_start,
                     },
                 );
-                self.pair_counts.remove(&key);
+                self.pairs.pair_counts.remove(&key);
                 continue;
             }
             self.bump_placement_generation(key);
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
+            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.blocked = modules.len() != 1;
             }
-            self.pair_targets.insert(
+            self.pairs.pair_targets.insert(
                 key,
                 PairTarget::Pending {
                     caller,
@@ -483,7 +626,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     staged: was,
                     staged_ns: was_ns,
                     ..
-                }) = self.pair_targets.get_mut(&key)
+                }) = self.pairs.pair_targets.get_mut(&key)
                 {
                     *was = count.count;
                     *was_ns = count.anchor_ns;
@@ -493,7 +636,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(super) fn original_pid_exit_matches(&self, key: PairKey, recovery: &PairRecovery) -> bool {
-        let Some(capture) = self.capture.as_ref().filter(|capture| !capture.stopped) else {
+        let Some(capture) = self.coverage.capture().filter(|capture| !capture.stopped) else {
             return false;
         };
         let Some(proof) = capture.original_pid_exit else {
@@ -513,7 +656,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return false;
         }
-        matches!(self.pair_targets.get(&key), Some(PairTarget::Bound {
+        matches!(self.pairs.pair_targets.get(&key), Some(PairTarget::Bound {
             caller, module, endpoint, ..
         }) if *caller == recovery.caller
             && self.registry.module_id_for(module) == Some(recovery.carrier)
@@ -548,7 +691,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .module_id_for(module)
             .and_then(|id| self.registry.module(id))
             .is_some_and(|record| record.admission == AdmissionState::Admitted);
-        if let Some(recorder) = &mut self.diagnostics {
+        if let Some(recorder) = self.diag.recorder() {
             let mut record = DiagnosticRecord::new(DiagnosticKind::CountDecision);
             record.caller = Some(caller.0);
             if let Some(caller) = self.adapter.record(caller) {
@@ -616,11 +759,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         let key = PairKey::of(row);
         let held_first = self
+            .pairs
             .pair_counts
             .get(&key)
             .map(|count| count.first_ns)
             .unwrap_or(row.recorded_at_ns);
-        let (base, staged, staged_ns, base_since) = match self.pair_targets.get(&key) {
+        let (base, staged, staged_ns, base_since) = match self.pairs.pair_targets.get(&key) {
             Some(PairTarget::Pending {
                 base,
                 staged,
@@ -646,7 +790,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // A re-dropped pair rebases past its exact live base;
                 // any stale fold memory from an earlier fold-and-revive
                 // cycle no longer describes this incarnation.
-                self.pair_folded.remove(&key);
+                self.folded_pairs.forget(&key);
                 (*base, *base, *base_since, *base_since)
             }
             // A pruned dropped pair keeps its exact base as a tombstone:
@@ -672,45 +816,49 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // drops at most the unproven seed and never a proven
                 // call. A tombstone revival keeps its exact drop
                 // lineage instead and files no exclusion.
-                let unproven_single =
-                    !seeded && row.entry_count == 1 && self.setup_endpoints.contains(&row.endpoint);
+                let unproven_single = !seeded
+                    && row.entry_count == 1
+                    && self.pairs.setup_endpoints.contains(&row.endpoint);
                 let fresh = if seeded || unproven_single {
                     (1, 1, held_first, held_first)
                 } else {
                     (0, 0, 0, held_first)
                 };
-                let revived = self.pair_dropped_tombstones.contains_key(&key);
+                let revived = self.pruned_pairs.base_of(&key).is_some();
                 if unproven_single && !revived {
                     self.note_unproven_seed_excluded(caller, modules);
                 }
-                self.pair_dropped_tombstones
-                    .get(&key)
-                    .map_or(fresh, |pruned| {
-                        (
-                            pruned.base,
-                            pruned.base,
-                            pruned.base_since,
-                            pruned.base_since,
-                        )
-                    })
+                self.pruned_pairs.base_of(&key).map_or(fresh, |pruned| {
+                    (
+                        pruned.base,
+                        pruned.base,
+                        pruned.base_since,
+                        pruned.base_since,
+                    )
+                })
             }
         };
-        if self.diagnostics.is_some() {
-            let mut record = if let Some(count) = self.pair_counts.get(&key).map(|held| held.read) {
-                self.diagnostic_count_record(key, caller, count, base, staged, base_since)
-            } else {
-                let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition)
-                    .with_pair(key.diagnostic_key());
-                self.diagnostic_identity(&mut record, caller);
-                record.context_unavailable = true;
-                record
-            };
+        if self.diag.is_on() {
+            let mut record =
+                if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read) {
+                    self.diagnostic_count_record(key, caller, count, base, staged, base_since)
+                } else {
+                    let mut record = DiagnosticRecord::new(DiagnosticKind::OwnershipTransition)
+                        .with_pair(key.diagnostic_key());
+                    self.diagnostic_identity(&mut record, caller);
+                    record.context_unavailable = true;
+                    record
+                };
             record.kind = DiagnosticKind::OwnershipTransition;
-            record.prior_eligibility = self.pair_targets.get(&key).map(|target| match target {
-                PairTarget::Bound { .. } => Eligibility::SoleOwner,
-                PairTarget::Pending { .. } => Eligibility::Unproven,
-                _ => Eligibility::Unknown,
-            });
+            record.prior_eligibility =
+                self.pairs
+                    .pair_targets
+                    .get(&key)
+                    .map(|target| match target {
+                        PairTarget::Bound { .. } => Eligibility::SoleOwner,
+                        PairTarget::Pending { .. } => Eligibility::Unproven,
+                        _ => Eligibility::Unknown,
+                    });
             record.new_eligibility = Some(Eligibility::Unproven);
             record.reason = Some(DiagnosticReason::PendingPublication);
             record.module = (modules.len() == 1)
@@ -721,14 +869,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 })
                 .flatten();
             let seq = self
-                .diagnostics
-                .as_mut()
+                .diag
+                .recorder()
                 .and_then(|recorder| recorder.record(record))
                 .unwrap_or(0);
-            if let Some(count) = self.pair_counts.get_mut(&key) {
+            if let Some(count) = self.pairs.pair_counts.get_mut(&key) {
                 count.diagnostic_transition = seq;
             }
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
+            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.diagnostic.transition_ref = seq;
             }
         }
@@ -736,6 +884,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // placement. It does not borrow or discharge an armed retirement proof.
         if modules.len() == 1
             && let Some(recovery) = self
+                .recovery
                 .recoveries
                 .get_mut(&key)
                 .filter(|recovery| recovery.epoch.is_none())
@@ -744,7 +893,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.bump_placement_generation(key);
         let _ = self.take_pruned_pair_base(&key);
-        self.pair_targets.insert(
+        self.pairs.pair_targets.insert(
             key,
             PairTarget::Pending {
                 caller,
@@ -756,13 +905,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 base_since,
             },
         );
-        if let Some(count) = self.pair_counts.get(&key).map(|held| held.read)
+        if let Some(count) = self.pairs.pair_counts.get(&key).map(|held| held.read)
             && count.count > staged
         {
             self.stage_pending_count(key, caller, modules, count, base_since, base);
             if let Some(PairTarget::Pending {
                 staged, staged_ns, ..
-            }) = self.pair_targets.get_mut(&key)
+            }) = self.pairs.pair_targets.get_mut(&key)
             {
                 *staged = count.count;
                 *staged_ns = count.anchor_ns;
@@ -772,7 +921,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     pub(super) fn generic_predecessor(&self, key: PairKey, recovery: &PairRecovery) -> bool {
         (recovery.epoch.is_none() || recovery.epoch_pending)
-            && matches!(self.pair_targets.get(&key), Some(PairTarget::Pending { base, staged, .. }) if staged > base)
+            && matches!(self.pairs.pair_targets.get(&key), Some(PairTarget::Pending { base, staged, .. }) if staged > base)
     }
 
     pub(super) fn downgrade(&mut self, caller: CallerId, module: Option<ModuleKey>, loss: bool) {
@@ -797,10 +946,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// and unproven endpoints all keep base 0: the seed base applies
     /// only when every proof holds.
     fn seeded_first_sight(&self, row: &WitnessRow, caller: CallerId) -> bool {
-        if !self.setup_endpoints.contains(&row.endpoint) {
+        if !self.pairs.setup_endpoints.contains(&row.endpoint) {
             return false;
         }
-        let Some(attach) = self.attach_ticks else {
+        let Some(attach) = self.pairs.attach_ticks else {
             return false;
         };
         let Some(started) = self
@@ -813,8 +962,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if started <= attach {
             return false;
         }
-        self.capture
-            .as_ref()
+        self.coverage
+            .capture()
             .and_then(|capture| capture.attached_ticks.get(&row.endpoint))
             .is_some_and(|live| *live < started)
     }

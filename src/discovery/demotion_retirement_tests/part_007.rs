@@ -98,7 +98,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .values()
         .filter(|pending| pending.observation.count == 7)
         .map(|pending| pending.caller)
@@ -114,7 +114,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .find(|recovery| recovery.caller == caller)
             .unwrap();
@@ -160,7 +160,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original = scene.native.scene.coordinator.pair_counts.clone();
+    let original = scene.native.scene.coordinator.pairs.pair_counts.clone();
     scene.native.counts_read(
         Vec::new(),
         members
@@ -172,7 +172,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
         scene.horizons();
         receipts.assert_bounded();
     }
-    for recovery in scene.native.scene.coordinator.recoveries.values() {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         assert_eq!(
             recovery.watermark, 7,
             "selection/failing fresh query cannot authenticate8"
@@ -190,7 +190,7 @@ fn demotion_retirement_round3_old_prefix_finishes_before_unproven_first_read() {
         scene.horizons();
         receipts.assert_bounded();
     }
-    for (key, recovery) in &scene.native.scene.coordinator.recoveries {
+    for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
         assert_eq!(
             (
                 edge_count(&scene.native, recovery.caller, "a.so"),
@@ -249,7 +249,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .iter()
         .map(|(&id, pending)| (id, (pending.observation.count, pending.generation)))
         .collect::<HashMap<_, _>>();
@@ -268,7 +268,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original = scene.native.scene.coordinator.pair_counts.clone();
+    let original = scene.native.scene.coordinator.pairs.pair_counts.clone();
     // Real lifecycle/read service with publication withheld; historical7 keeps
     // its original handle/generation while source ownership selects8.
     for _ in 0..80 {
@@ -281,7 +281,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(
                 |recovery| recovery.fence.is_some_and(|read| read.count == 8)
@@ -293,7 +293,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| (key, recovery.epoch))
         .collect::<HashMap<_, _>>();
@@ -312,7 +312,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter(|(_, recovery)| {
             recovery
@@ -334,14 +334,14 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
             .collect(),
     );
     for (&id, &(count, generation)) in &history {
-        let pending = &scene.native.scene.coordinator.pending_ids[&id];
+        let pending = &scene.native.scene.coordinator.placement.pending_ids[&id];
         assert_eq!(
             (pending.observation.count, pending.generation),
             (count, generation)
         );
     }
     assert_eq!(
-        scene.native.scene.coordinator.pending_ids.len(),
+        scene.native.scene.coordinator.placement.pending_ids.len(),
         history.len()
     );
     scene.native.scene.coordinator.commit_batch(false).unwrap();
@@ -359,7 +359,7 @@ fn demotion_retirement_round3_delayed_predecessor_and_later_discard_keep_origina
     }
     let mut continued = 0;
     for key in waiting {
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         if recovery.epoch != epochs[&key] {
             continue;
         }
@@ -450,7 +450,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| (key, recovery.epoch))
         .collect::<HashMap<_, _>>();
@@ -459,7 +459,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .all(
                 |recovery| recovery.fence.is_some_and(|read| read.count == 8)
@@ -480,7 +480,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| {
             assert!(recovery.epoch != old_epochs[&key]);
@@ -507,7 +507,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter(|(_, recovery)| {
             recovery
@@ -529,14 +529,14 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
     }
     let continuing = waiting
         .into_iter()
-        .filter(|key| scene.native.scene.coordinator.recoveries[key].epoch == original[key].0)
+        .filter(|key| scene.native.scene.coordinator.recovery.recoveries[key].epoch == original[key].0)
         .collect::<Vec<_>>();
     assert!(
         !continuing.is_empty(),
         "sampled new-epoch continuation must actually occur"
     );
     for key in &continuing {
-        let recovery = &scene.native.scene.coordinator.recoveries[key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[key];
         let (_, full_read, started) = original[key];
         assert_eq!(
             recovery.watermark, 8,
@@ -558,7 +558,7 @@ fn demotion_retirement_round3_rollover_classifies_new_candidate_before_later_dis
         receipts.assert_bounded();
     }
     for key in continuing {
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert_eq!(
             (
                 edge_count(&scene.native, recovery.caller, "a.so"),
@@ -596,24 +596,24 @@ fn demotion_retirement_round3_failed_authority_invalidates_then_requires_actual_
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
     assert_eq!(
-        scene.native.scene.coordinator.recoveries[&key]
+        scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .unwrap()
             .count,
         8
     );
-    assert_eq!(scene.native.scene.coordinator.recoveries[&key].watermark, 7);
+    assert_eq!(scene.native.scene.coordinator.recovery.recoveries[&key].watermark, 7);
     scene.observe(false, false, 400);
     for _ in 0..20 {
         scene.horizons();
         receipts.assert_bounded();
     }
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert!(recovery.fence.is_none() && recovery.sighting.is_none() && recovery.epoch.is_none());
     assert_eq!(recovery.watermark, 10);
     assert_eq!(scene.counts(), (5, 0));
@@ -624,20 +624,20 @@ fn demotion_retirement_round3_failed_authority_invalidates_then_requires_actual_
         receipts.assert_bounded();
     }
     assert!(
-        scene.native.scene.coordinator.recoveries[&key]
+        scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .is_none(),
         "equal held maximum is not a new fence"
     );
     scene.count(12);
-    let actual = scene.native.scene.coordinator.pair_counts[&key];
+    let actual = scene.native.scene.coordinator.pairs.pair_counts[&key];
     scene.native.answer(7, 500, 41);
     for _ in 0..20 {
         scene.horizons();
         receipts.assert_bounded();
     }
     assert_eq!(scene.counts(), (5, 0));
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert_eq!(
         (
             recovery.fence.unwrap().count,
@@ -697,14 +697,14 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
     }
     round3_member_read(&mut scene, &members, 7);
     assert_eq!(
-        scene.native.scene.coordinator.pending_ids.len(),
+        scene.native.scene.coordinator.placement.pending_ids.len(),
         members.len()
     );
     let history = scene
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .iter()
         .map(|(&id, pending)| (id, (pending.observation.count, pending.generation)))
         .collect::<HashMap<_, _>>();
@@ -721,7 +721,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .map(|(&key, recovery)| {
             assert_eq!(recovery.fence.unwrap().count, 8);
@@ -749,7 +749,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
                     .native
                     .scene
                     .coordinator
-                    .count_ownership
+                    .pairs.count_ownership
                     .newest_accepted_post(*caller)
                     >= 501
             })
@@ -769,7 +769,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
                 .native
                 .scene
                 .coordinator
-                .count_ownership
+                .pairs.count_ownership
                 .newest_accepted_post(*caller)
                 >= 501)
             .count()
@@ -786,7 +786,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter(|(_, recovery)| {
             let mut counts = recovery
@@ -805,20 +805,20 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
         "actual active/processing/waiting tags10/11/12 exercise the reported collision"
     );
     for key in &collisions {
-        let recovery = &scene.native.scene.coordinator.recoveries[key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[key];
         assert_eq!((recovery.fence.unwrap().count, recovery.watermark), (8, 5));
         assert!(recovery.discarded_through >= 9 && recovery.sighting.is_none());
         assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
     }
     for (&id, &(count, generation)) in &history {
-        let pending = scene.native.scene.coordinator.pending_ids.get(&id).unwrap();
+        let pending = scene.native.scene.coordinator.placement.pending_ids.get(&id).unwrap();
         assert_eq!(
             (pending.observation.count, pending.generation),
             (count, generation)
         );
     }
     assert_eq!(
-        scene.native.scene.coordinator.pending_ids.len(),
+        scene.native.scene.coordinator.placement.pending_ids.len(),
         history.len()
     );
     round3_assert_slots(&scene);
@@ -837,7 +837,7 @@ fn demotion_retirement_round3_historical7_selected8_discard9_and_three_live_tags
     }
     let mut preserved = 0;
     for key in collisions {
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         if recovery.epoch != original[&key].0 {
             continue;
         }

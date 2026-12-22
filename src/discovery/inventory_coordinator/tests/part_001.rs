@@ -326,8 +326,8 @@ fn coordinator_memory_snapshot_carries_owned_rows() {
     // Set it explicitly to pin the wire shape with a baseline
     // present (the gating itself is pinned by the helper twin in
     // `memory_counters`).
-    coordinator.memory_baseline_rss_kb = crate::memory_counters::baseline_rss_if_diagnostics(true);
-    assert!(coordinator.memory_baseline_rss_kb.is_some());
+    coordinator.memory_line.memory_baseline_rss_kb = crate::memory_counters::baseline_rss_if_diagnostics(true);
+    assert!(coordinator.memory_line.memory_baseline_rss_kb.is_some());
     // One adapter admission with the live test process moves R1.
     let pid = std::process::id();
     coordinator
@@ -842,14 +842,14 @@ fn set_prearm_pinning_records_combined_budget_usage() {
         }
         let usage = (
             coordinator
-                .prearm
+                .prearm_watch.prearm
                 .as_ref()
                 .expect("pre-arm retained")
                 .pins
                 .pinned()
                 .count(),
             coordinator
-                .prearm
+                .prearm_watch.prearm
                 .as_ref()
                 .expect("pre-arm retained")
                 .pins

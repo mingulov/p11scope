@@ -427,7 +427,7 @@ fn same_pass_reuse_admission_refuses_the_old_exit() {
         "the same-pass old exit stays silent"
     );
     assert!(
-        !reused.scene.coordinator.tail_uncertain.contains(&fresh),
+        !reused.scene.coordinator.semantic_tail.tail_uncertain.contains(&fresh),
         "no false semantic cut fences the successor"
     );
     // Control: a fresh exit for the successor still records.
@@ -598,7 +598,7 @@ fn detection_clock_failure_takes_the_gap_fallback_explicitly() {
         "the failure flag is set for the coordinator"
     );
     // Production takes the gap fallback explicitly here.
-    scene.scene.coordinator.exit_clocks_comparable = false;
+    scene.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     scene
         .scene
         .coordinator
@@ -692,7 +692,7 @@ fn exec_successor_admission_refuses_the_pre_transition_exit() {
         "the pre-transition exit stays silent"
     );
     assert!(
-        !native.scene.coordinator.tail_uncertain.contains(&fresh),
+        !native.scene.coordinator.semantic_tail.tail_uncertain.contains(&fresh),
         "no false semantic cut fences the successor"
     );
     // Control: a fresh exit for the successor still records.
@@ -787,7 +787,7 @@ fn native_successor_admission_samples_detection_after_validation() {
         "clock failure stamps zero, never the silent pass-start 1200"
     );
     assert!(
-        !failed.scene.coordinator.exit_clocks_comparable,
+        !failed.scene.coordinator.leader_exit.exit_clocks_comparable,
         "the commit path propagates the failure into the gap fallback"
     );
     failed

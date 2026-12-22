@@ -20,11 +20,12 @@ fn counts_for_a_setup_endpoint_attached_after_the_spawn_exclude_the_single_call(
     // 43 with exactly one exclusion gap; the staged growth demotes
     // once at fold like any rebased seed.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -72,11 +73,12 @@ fn counts_for_a_setup_first_row_with_same_tick_birth_exclude_the_single_call() {
     // so refresh to 44 reads 43 with exactly one exclusion gap; the
     // staged growth demotes once at fold like any rebased seed.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(500);
+    native.scene.coordinator.pairs.attach_ticks = Some(500);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -125,11 +127,12 @@ fn counts_for_a_setup_first_row_with_same_tick_activation_exclude_the_single_cal
     // exactly one exclusion gap; the staged growth demotes once at
     // fold like any rebased seed.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -189,11 +192,12 @@ fn counts_for_a_setup_first_row_with_unknown_start_exclude_the_single_call() {
             .start_time,
         None
     );
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -252,11 +256,12 @@ fn counts_for_a_setup_first_row_with_delayed_receipt_exclude_the_single_call() {
     // unobservable to the gate; the exclusion names it instead of
     // staging the call.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -305,11 +310,12 @@ fn counts_for_a_setup_revival_past_a_zero_tombstone_disclose_no_second_exclusion
     // to 44 reads 44) and files no exclusion — the base was decided
     // by lineage, not by fresh weak evidence.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -369,11 +375,12 @@ fn counts_for_a_setup_first_row_with_missing_attach_cutover_exclude_the_single_c
     // exactly one exclusion gap; the staged growth demotes once at
     // fold like any rebased seed.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    assert_eq!(native.scene.coordinator.attach_ticks, None);
+    assert_eq!(native.scene.coordinator.pairs.attach_ticks, None);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -419,11 +426,12 @@ fn counts_for_a_weak_setup_first_row_with_many_calls_keep_base_zero() {
     // and stages whole: refresh to 44 reads 44 with no exclusion.
     // The +1 risk on this shape is explicit and undisclosed.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -467,11 +475,12 @@ fn counts_for_a_weak_setup_first_row_without_modules_disclose_immediately() {
     // and still discloses — immediately, module-less — never
     // silently.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")

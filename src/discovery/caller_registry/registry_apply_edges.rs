@@ -4,6 +4,40 @@
 
 use super::*;
 
+owned_state! {
+    /// Where witness counts are placed, and the decisions waiting for publication.
+    pub(crate) struct WitnessCounts {
+        /// Where decided witness rows went (published with the batch).
+        witness_placement: WitnessPlacement,
+        /// Pending-count placements the last publication decided, in apply
+        /// order (P3): drained by the coordinator after each publish.
+        pending_count_decisions: Vec<PendingCountDecision>,
+    }
+}
+
+impl WitnessCounts {
+    pub(crate) fn new() -> Self {
+        Self {
+            witness_placement: WitnessPlacement::default(),
+            pending_count_decisions: Vec::new(),
+        }
+    }
+
+    pub(crate) fn placement(&self) -> WitnessPlacement {
+        self.witness_placement
+    }
+
+    /// A witness row named no module.
+    pub(crate) fn note_unresolved(&mut self) {
+        self.witness_placement.unresolved += 1;
+    }
+
+    /// The last publication's count placements, in apply order.
+    pub(crate) fn take_decisions(&mut self) -> Vec<PendingCountDecision> {
+        std::mem::take(&mut self.pending_count_decisions)
+    }
+}
+
 impl CallerRegistry {
     /// Same-file double-load evidence (F7b/F7c): the mapping note's
     /// scan evidence shows this object loaded twice in the caller's
@@ -98,8 +132,8 @@ impl CallerRegistry {
                     .witnessed_first_ns
                     .map_or(first_ns, |was| was.min(first_ns));
                 edge.coverage.witnessed_first_ns = Some(first);
-                self.witness_placement.edge += 1;
-                self.dirty_observe_pairs.insert((caller, id));
+                self.witness.witness_placement.edge += 1;
+                self.coverage.pair_changed(caller, id);
             }
             RowPlacement::NoMapping { key } => {
                 // The caller is identified; only its mapping is missing.
@@ -128,7 +162,7 @@ impl CallerRegistry {
                     None,
                 );
             }
-            RowPlacement::Unresolved => self.witness_placement.unresolved += 1,
+            RowPlacement::Unresolved => self.witness.witness_placement.unresolved += 1,
             RowPlacement::Shared => {
                 self.apply_shared_endpoint(modules, "bound to a caller incarnation");
             }
@@ -203,10 +237,12 @@ impl CallerRegistry {
         {
             self.disclose_demoted_rejection(caller, modules, count, *reason);
         }
-        self.pending_count_decisions.push(PendingCountDecision {
-            pending_id,
-            outcome,
-        });
+        self.witness
+            .pending_count_decisions
+            .push(PendingCountDecision {
+                pending_id,
+                outcome,
+            });
     }
 
     /// One demoted count's rejection disclosure (F3-02): the pair's
@@ -338,7 +374,7 @@ impl CallerRegistry {
     /// single module (or single caller edge) to carry it: a gap per module,
     /// no edge, no module-level use.
     pub(super) fn apply_shared_endpoint(&mut self, modules: &[ModuleKey], text: &str) {
-        self.witness_placement.ambiguous += 1;
+        self.witness.witness_placement.ambiguous += 1;
         for key in modules {
             let id = self.modules_by_key.get(key).copied();
             self.push_witness_gap(
@@ -373,7 +409,7 @@ impl CallerRegistry {
         image: Option<UnboundImage>,
     ) {
         let Some(id) = self.modules_by_key.get(key).copied() else {
-            self.witness_placement.unresolved += 1;
+            self.witness.witness_placement.unresolved += 1;
             self.push_witness_gap(
                 key,
                 None,
@@ -385,8 +421,8 @@ impl CallerRegistry {
             );
             return;
         };
-        self.witness_placement.module += 1;
-        let limits = self.unbound_image_limits;
+        self.witness.witness_placement.module += 1;
+        let limits = self.unidentified.limits();
         let module_refresh: bool;
         {
             let module = self.modules.get_mut(&id).expect("indexed module");
@@ -438,82 +474,5 @@ impl CallerRegistry {
                 ),
             );
         }
-    }
-
-    /// Insert `image` into the run-wide slice-1 image set: a
-    /// retained image refreshes in place (earliest call kept, calls
-    /// accumulated, first executable kept); a folded image inside
-    /// the re-witness ring refreshes its bucket exactly (images
-    /// unchanged — never a new image); a folded image past the ring
-    /// window but still held by this row's module (which never
-    /// folds) refreshes into the counted overflow (images
-    /// unchanged, calls exact); anything else inserts new or, past
-    /// the bound, saturates and counts as dropped. `module_refresh`
-    /// is the row module's pre-insert membership: only a refresh
-    /// the module already holds may take the overflow path, so a
-    /// genuinely new cookie always inserts. Residual: a refresh on
-    /// a module the cookie never touched, past the ring window
-    /// (4096+ folds between touches), re-inserts as new — bounded
-    /// by the run-wide cap and disclosed, never silent saturation.
-    pub(super) fn insert_run_wide_unbound_image(
-        &mut self,
-        limit: usize,
-        module_refresh: bool,
-        image: UnboundImage,
-    ) {
-        if let Some(known) = self.unidentified_images.get_mut(&image.cookie) {
-            known.first_call_ns = known.first_call_ns.min(image.first_call_ns);
-            known.calls_at_least = known.calls_at_least.saturating_add(image.calls);
-            return;
-        }
-        if self.unidentified_fold_ring.contains_key(&image.cookie) {
-            self.refresh_folded_unbound_image(image);
-            return;
-        }
-        if module_refresh {
-            self.unidentified_fold_overflow_calls = self
-                .unidentified_fold_overflow_calls
-                .saturating_add(image.calls);
-            return;
-        }
-        if self.unidentified_images_saturated || self.unidentified_images() >= limit as u64 {
-            // The run-wide bound is lifetime, not retained: retention
-            // folding drains the map after every apply while decisions
-            // stagger across applies, so the map alone may never fill.
-            // A genuinely new cookie past the total drops disclosed
-            // instead of growing the count past the bound.
-            self.unidentified_images_saturated = true;
-            self.unidentified_pids_dropped = self.unidentified_pids_dropped.saturating_add(1);
-            return;
-        }
-        Self::insert_unbound_image(
-            &mut self.unidentified_images,
-            &mut self.unidentified_images_saturated,
-            &mut self.unidentified_pids_dropped,
-            limit,
-            image,
-        );
-    }
-
-    /// Refresh one folded run-wide image inside the re-witness ring:
-    /// the bucket's calls grow by the refresh and its first call
-    /// stays minimal, while images, the pid sample and the
-    /// representative executable stay untouched (the image is
-    /// already counted once, already sampled, and resolve-once).
-    /// When the ring remembers an overflowed group instead of a
-    /// bucket — or the bucket is gone for any reason — the calls
-    /// join the counted overflow instead. Images never move here.
-    pub(super) fn refresh_folded_unbound_image(&mut self, image: UnboundImage) {
-        let key = self.unidentified_fold_ring.get(&image.cookie).cloned();
-        if let Some(key) = key
-            && let Some(bucket) = self.unidentified_folded.get_mut(&key)
-        {
-            bucket.calls = bucket.calls.saturating_add(image.calls);
-            bucket.first_ns = bucket.first_ns.min(image.first_call_ns);
-            return;
-        }
-        self.unidentified_fold_overflow_calls = self
-            .unidentified_fold_overflow_calls
-            .saturating_add(image.calls);
     }
 }

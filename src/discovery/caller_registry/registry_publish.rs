@@ -4,6 +4,91 @@
 
 use super::*;
 
+owned_state! {
+    /// Revisions, and first sightings of instances.
+    pub(crate) struct RegistryPublication {
+        /// One retained phase over the existing staging vector, never a second
+        /// queue. New staged inputs belong to the next publication.
+        joint_publication: Option<AppliedJointPublication>,
+        /// Demoted growth staged per edge this publication (round 4,
+        /// re-place): cleared at every `publish`.
+        demoted_place_growth: HashMap<(CallerId, ModuleId), DemotedGrowth>,
+        facts_revision: u64,
+        published_revision: u64,
+        /// Publication-pass clock for the per-edge rose marks: each
+        /// publication advances it once, expiring every stale mark
+        /// without a clearing sweep.
+        entry_pass: u64,
+        /// Min first-seen per (caller, module) pair over retained
+        /// instances, with the dirty pairs awaiting coverage
+        /// reconciliation. Maintained at instance insert/fold and at
+        /// edge entry/coverage writes; the reconcile drains the dirty
+        /// set instead of walking all instances per publish.
+        instance_first_observed: BTreeMap<(CallerId, ModuleId), u64>,
+    }
+}
+
+impl RegistryPublication {
+    pub(crate) fn new() -> Self {
+        Self {
+            joint_publication: None,
+            demoted_place_growth: HashMap::new(),
+            facts_revision: 1,
+            published_revision: 0,
+            entry_pass: 0,
+            instance_first_observed: BTreeMap::new(),
+        }
+    }
+
+    /// The joint publication under way, if there is one.
+    pub(crate) fn joint(&self) -> Option<&AppliedJointPublication> {
+        self.joint_publication.as_ref()
+    }
+
+    pub(crate) fn facts_revision(&self) -> u64 {
+        self.facts_revision
+    }
+
+    /// The pass whose entry counts are being applied.
+    pub(crate) fn entry_pass(&self) -> u64 {
+        self.entry_pass
+    }
+
+    /// An instance of the pair was seen at `at_ns`.
+    pub(crate) fn instance_observed(&mut self, caller: CallerId, module: ModuleId, at_ns: u64) {
+        self.instance_first_observed
+            .entry((caller, module))
+            .and_modify(|first| *first = (*first).min(at_ns))
+            .or_insert(at_ns);
+    }
+
+    /// Replace the pair's first sighting after one of its instances left.
+    pub(crate) fn settle_first_observed(
+        &mut self,
+        pair: (CallerId, ModuleId),
+        first_ns: Option<u64>,
+    ) {
+        match first_ns {
+            Some(first) => self.instance_first_observed.insert(pair, first),
+            None => self.instance_first_observed.remove(&pair),
+        };
+    }
+
+    /// The growth a demoted pair placed on one edge, by segment.
+    pub(crate) fn demoted_growth(
+        &mut self,
+        pair: (CallerId, ModuleId),
+        base_edge: u64,
+    ) -> &mut DemotedGrowth {
+        self.demoted_place_growth
+            .entry(pair)
+            .or_insert(DemotedGrowth {
+                base_edge,
+                segments: Vec::new(),
+            })
+    }
+}
+
 impl CallerRegistry {
     /// Apply every staged mutation in order and publish the snapshot.
     /// Returns the number of applied mutations. Ledger-less: Joint
@@ -38,7 +123,7 @@ impl CallerRegistry {
     }
 
     pub(crate) fn publication_pending(&self) -> bool {
-        self.joint_publication.is_some()
+        self.publication.joint_publication.is_some()
     }
 
     /// Check the actual original before any preparation/apply. The stamp only
@@ -52,12 +137,12 @@ impl CallerRegistry {
         frame
             .validate_owner(owner, producers)
             .map_err(|reason| anyhow!("Joint publication original refused: {reason:?}"))?;
-        if let Some(phase) = &self.joint_publication
+        if let Some(phase) = &self.publication.joint_publication
             && (phase.identity != frame.identity()
                 || phase
                     .frontier
                     .is_some_and(|frontier| frontier != frame.frontier())
-                || phase.base_revision != self.facts_revision)
+                || phase.base_revision != self.publication.facts_revision)
         {
             bail!("Joint publication must resume its exact original frame and revision");
         }
@@ -72,17 +157,17 @@ impl CallerRegistry {
     ) -> Result<()> {
         raw.validate_preparation(owner.adapter(), producers)
             .map_err(|reason| anyhow!("Joint preparation original refused: {reason:?}"))?;
-        if self.joint_publication.is_some() {
+        if self.publication.joint_publication.is_some() {
             bail!("Joint publication is already retained");
         }
         let storage = self
             .semantic_resources
             .reserve(std::mem::size_of::<AppliedJointPublication>())
             .map_err(|reason| anyhow!("Joint publication storage refused: {reason:?}"))?;
-        self.joint_publication = Some(AppliedJointPublication {
+        self.publication.joint_publication = Some(AppliedJointPublication {
             identity: raw.h0_identity(),
             frontier: None,
-            base_revision: self.facts_revision,
+            base_revision: self.publication.facts_revision,
             physical_prefix_end: None,
             applied: None,
             targets_bound: false,
@@ -93,13 +178,14 @@ impl CallerRegistry {
 
     pub(crate) fn validate_joint_preparation(&self, raw: &RawJointQuantum) -> Result<()> {
         let phase = self
+            .publication
             .joint_publication
             .as_ref()
             .ok_or_else(|| anyhow!("no original Joint preparation"))?;
         if phase.identity != raw.h0_identity()
             || phase.frontier.is_some()
             || phase.applied.is_some()
-            || phase.base_revision != self.facts_revision
+            || phase.base_revision != self.publication.facts_revision
         {
             bail!("Joint preparation must retain its original raw allocation and base revision");
         }
@@ -111,17 +197,20 @@ impl CallerRegistry {
     pub(crate) fn freeze_joint_physical_prefix(&mut self, raw: &RawJointQuantum) -> Result<()> {
         self.validate_joint_preparation(raw)?;
         let phase = self
+            .publication
             .joint_publication
             .as_mut()
             .ok_or_else(|| anyhow!("no original Joint preparation"))?;
         if phase.targets_bound
             || phase
                 .physical_prefix_end
-                .is_some_and(|end| end > self.staged.len())
+                .is_some_and(|end| end > self.intake.staged().len())
         {
             bail!("Joint physical inputs no longer retain their original prefix");
         }
-        phase.physical_prefix_end.get_or_insert(self.staged.len());
+        phase
+            .physical_prefix_end
+            .get_or_insert(self.intake.staged().len());
         Ok(())
     }
 
@@ -133,6 +222,7 @@ impl CallerRegistry {
     ) -> Result<()> {
         self.validate_joint_publication(frame, owner, producers)?;
         let phase = self
+            .publication
             .joint_publication
             .as_mut()
             .ok_or_else(|| anyhow!("Joint physical preparation has not run"))?;
@@ -146,11 +236,12 @@ impl CallerRegistry {
     /// this new phase. An applied phase always retains its original frame.
     pub(crate) fn cancel_unapplied_joint_publication(&mut self) {
         assert!(
-            self.joint_publication
+            self.publication
+                .joint_publication
                 .as_ref()
                 .is_some_and(|phase| phase.applied.is_none())
         );
-        self.joint_publication = None;
+        self.publication.joint_publication = None;
     }
 
     pub(crate) fn apply_joint_publication(
@@ -162,6 +253,7 @@ impl CallerRegistry {
     ) -> Result<usize> {
         self.validate_joint_publication(frame, owner, producers)?;
         if !self
+            .publication
             .joint_publication
             .as_ref()
             .is_some_and(|phase| phase.frontier == Some(frame.frontier()))
@@ -169,12 +261,14 @@ impl CallerRegistry {
             bail!("Joint inputs require their original bound frame before apply");
         }
         assert!(
-            self.joint_publication
+            self.publication
+                .joint_publication
                 .as_ref()
                 .is_some_and(|phase| phase.applied.is_none())
         );
         let applied = self.apply_staged(observer, Some(owner.ledger_mut()));
-        self.joint_publication
+        self.publication
+            .joint_publication
             .as_mut()
             .expect("retained original phase")
             .applied = Some(applied);
@@ -182,13 +276,15 @@ impl CallerRegistry {
     }
 
     pub(crate) fn joint_publication_applied(&self) -> bool {
-        self.joint_publication
+        self.publication
+            .joint_publication
             .as_ref()
             .is_some_and(|phase| phase.applied.is_some())
     }
 
     pub(crate) fn joint_publication_targets_bound(&self) -> bool {
-        self.joint_publication
+        self.publication
+            .joint_publication
             .as_ref()
             .expect("retained phase")
             .targets_bound
@@ -198,6 +294,7 @@ impl CallerRegistry {
     /// apply and target-binding flags.
     pub(crate) fn joint_phase(&self) -> RegistryJointPhase {
         match self
+            .publication
             .joint_publication
             .as_ref()
             .map(|phase| (phase.applied.is_some(), phase.targets_bound))
@@ -213,9 +310,12 @@ impl CallerRegistry {
     /// Whether `frame` is the retained phase's own original: same
     /// identity and frontier. No retained phase matches no frame.
     pub(crate) fn joint_frame_matches(&self, frame: &IngestedJointQuantum) -> bool {
-        self.joint_publication.as_ref().is_some_and(|phase| {
-            phase.identity == frame.identity() && phase.frontier == Some(frame.frontier())
-        })
+        self.publication
+            .joint_publication
+            .as_ref()
+            .is_some_and(|phase| {
+                phase.identity == frame.identity() && phase.frontier == Some(frame.frontier())
+            })
     }
 
     /// Abandonment-only completion of an applied phase. The applied
@@ -231,12 +331,13 @@ impl CallerRegistry {
         owner: &mut JointCaptureOwner,
     ) -> usize {
         let applied = self
+            .publication
             .joint_publication
             .as_ref()
             .and_then(|phase| phase.applied)
             .expect("an abandoned applied phase");
         self.complete_publication(Some(owner.ledger_mut()));
-        self.joint_publication = None;
+        self.publication.joint_publication = None;
         applied
     }
 
@@ -249,10 +350,10 @@ impl CallerRegistry {
             .semantic_resources
             .reserve(std::mem::size_of::<AppliedJointPublication>())
             .expect("the posed phase lease fits its budget");
-        self.joint_publication = Some(AppliedJointPublication {
+        self.publication.joint_publication = Some(AppliedJointPublication {
             identity: RawQuantumIdentity::for_test(u64::MAX),
             frontier: None,
-            base_revision: self.facts_revision,
+            base_revision: self.publication.facts_revision,
             physical_prefix_end: None,
             applied: applied.then_some(0),
             targets_bound,
@@ -261,7 +362,8 @@ impl CallerRegistry {
     }
 
     pub(crate) fn mark_joint_publication_targets_bound(&mut self) {
-        self.joint_publication
+        self.publication
+            .joint_publication
             .as_mut()
             .expect("retained phase")
             .targets_bound = true;
@@ -275,12 +377,13 @@ impl CallerRegistry {
         disposed: &DisposedJointQuantum,
     ) -> Result<usize> {
         let phase = self
+            .publication
             .joint_publication
             .as_ref()
             .ok_or_else(|| anyhow!("no retained Joint publication"))?;
         if phase.identity != disposed.identity()
             || phase.frontier != Some(disposed.frontier())
-            || phase.base_revision != self.facts_revision
+            || phase.base_revision != self.publication.facts_revision
             || !phase.targets_bound
         {
             bail!("Joint completion does not name the retained original publication");
@@ -289,7 +392,7 @@ impl CallerRegistry {
             .applied
             .ok_or_else(|| anyhow!("Joint inputs have not applied"))?;
         self.complete_publication(Some(owner.ledger_mut()));
-        self.joint_publication = None;
+        self.publication.joint_publication = None;
         Ok(applied)
     }
 
@@ -319,13 +422,13 @@ impl CallerRegistry {
             self.flush_joint_releases(ledger);
         }
         self.validate_joint_grants_staged();
-        let staged = std::mem::take(&mut self.staged);
+        let staged = self.intake.take_staged();
         let applied = staged.len();
         // Per-pass activity starts quiet: the clock advance
         // expires every stale rose mark at once, and advances
         // below stamp the new ones.
-        self.entry_pass = self.entry_pass.saturating_add(1);
-        self.demoted_place_growth.clear();
+        self.publication.entry_pass = self.publication.entry_pass.saturating_add(1);
+        self.publication.demoted_place_growth.clear();
         #[cfg(test)]
         self.note_registry_visits(staged.len());
         for (position, mutation) in staged.into_iter().enumerate() {
@@ -380,8 +483,8 @@ impl CallerRegistry {
             self.flush_joint_releases(ledger);
         }
         self.reconcile_initial_semantic_coverage();
-        self.facts_revision = self.facts_revision.saturating_add(1);
-        self.published_revision = self.facts_revision;
+        self.publication.facts_revision = self.publication.facts_revision.saturating_add(1);
+        self.publication.published_revision = self.publication.facts_revision;
     }
 
     /// Disclose the initial observation interval after physical and semantic
@@ -403,24 +506,25 @@ impl CallerRegistry {
         // is maintained at instance insert/fold. Retained instances bound
         // this drain; direct edge lookups avoid scanning every edge for
         // each registration or replacement.
-        let dirty: Vec<(CallerId, ModuleId)> = std::mem::take(&mut self.dirty_observe_pairs)
-            .into_iter()
-            .collect();
+        let dirty: Vec<(CallerId, ModuleId)> = self.coverage.take_changed_pairs();
         #[cfg(test)]
         self.note_instance_visits(dirty.len());
         #[cfg(test)]
         if let Some(full) = witness {
             for pair in &dirty {
                 debug_assert_eq!(
-                    self.instance_first_observed.get(pair).copied(),
+                    self.publication.instance_first_observed.get(pair).copied(),
                     full.get(pair).copied(),
                     "dirty-pair first-observed mismatch for {pair:?}"
                 );
             }
         }
         for (caller, module) in dirty {
-            let Some(first_observed_ns) =
-                self.instance_first_observed.get(&(caller, module)).copied()
+            let Some(first_observed_ns) = self
+                .publication
+                .instance_first_observed
+                .get(&(caller, module))
+                .copied()
             else {
                 continue;
             };
@@ -452,9 +556,19 @@ impl CallerRegistry {
             };
             // Reconciliation is not a new occurrence each pass. Suppressed
             // identities retain the existing bounded fingerprint policy.
-            if !self.gap_index.contains_key(&gap) {
+            if !self.gap_log.holds(&gap) {
                 self.push_gap(gap);
             }
         }
+    }
+}
+
+impl CallerRegistry {
+    pub(crate) fn facts_revision(&self) -> u64 {
+        self.publication.facts_revision
+    }
+
+    pub(crate) fn published_revision(&self) -> u64 {
+        self.publication.published_revision
     }
 }

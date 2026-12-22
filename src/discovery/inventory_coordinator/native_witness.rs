@@ -4,6 +4,35 @@
 
 use super::*;
 
+owned_state! {
+    /// Health readings of the native witness.
+    pub(crate) struct NativeWitness {
+        /// COOKIE_CTL identity refusals latched from witness health (slice
+        /// 1, issue 9): cumulative per capture, so the maximum stands. A
+        /// nonzero count means caller images that never got an identity —
+        /// the unidentified-caller count misses them.
+        identity_unavailable_refused: u64,
+        /// The identity ticket budget spent itself (sticky).
+        identity_budget_exhausted: bool,
+        /// The run's lifecycle-ring high-water: the maximum fill any staged
+        /// drain reported. Timings telemetry only (the stage-timings pass
+        /// lines), never schema.
+        lifecycle_high_water_bytes: Option<u64>,
+        diagnostic_health: Option<u16>,
+    }
+}
+
+impl NativeWitness {
+    pub(crate) fn new() -> Self {
+        Self {
+            identity_unavailable_refused: 0,
+            identity_budget_exhausted: false,
+            lifecycle_high_water_bytes: None,
+            diagnostic_health: None,
+        }
+    }
+}
+
 /// The binder's caller lookup with the retained-identity fallback
 /// gated: live incarnations always resolve; retained history resolves
 /// only while the fallback is allowed (PID scope, held custody or a
@@ -180,17 +209,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The run's lifecycle-ring high-water so far, for the stage-timings
     /// pass lines. `None` until a native drain stages (the scan lane).
     pub(crate) fn lifecycle_high_water_bytes(&self) -> Option<u64> {
-        self.lifecycle_high_water_bytes
+        self.native_witness.lifecycle_high_water_bytes
     }
 
     /// COOKIE_CTL identity refusals latched from witness health.
     pub(crate) fn identity_unavailable_refused(&self) -> u64 {
-        self.identity_unavailable_refused
+        self.native_witness.identity_unavailable_refused
     }
 
     /// Whether the identity ticket budget spent itself.
     pub(crate) fn identity_budget_exhausted(&self) -> bool {
-        self.identity_budget_exhausted
+        self.native_witness.identity_budget_exhausted
     }
 
     /// One witness read's integrity rows: never bound, never dropped
@@ -232,7 +261,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // incarnation for it is retained (the coordinator cannot tell a
         // per-domain cookie, so pid is the conservative key).
         let retained_pids: HashSet<u32> = self.adapter.records().map(|record| record.pid).collect();
-        if let Some(capture) = self.capture.as_mut() {
+        if let Some(capture) = self.coverage.capture_mut() {
             // Existing bounded stash: entries for gone pids (or a pid
             // reused by another process) can never matter again.
             capture.preadmission.prune(source);
@@ -251,22 +280,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             now_ns,
             EXEC_STATE_GRACE_NS,
         );
-        let mut pruned = Vec::new();
-        self.exec_exe.retain(|cookie, exec| {
-            if retained_pids.contains(&exec.pid_host) {
-                return true;
-            }
-            if !gone(exec.pid_host) {
-                exec.gone_since = None;
-                return true;
-            }
-            let since = *exec.gone_since.get_or_insert(now_ns);
-            let keep = now_ns.saturating_sub(since) < EXEC_STATE_GRACE_NS;
-            if !keep {
-                pruned.push(*cookie);
-            }
-            keep
-        });
+        let pruned =
+            self.exec_stash
+                .take_departed(|pid| retained_pids.contains(&pid), &mut gone, now_ns);
         for cookie in pruned {
             self.note_exec_pruned(cookie, now_ns);
         }
@@ -274,8 +290,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // dropping proofs whose ticket no longer has a binding keeps the
         // map bounded by live tickets instead of every scanned image.
         let bindings = &self.semantic_bindings;
-        self.proven_images
-            .retain(|(domain, cookie), _| bindings.has_ticket(*domain, *cookie));
+        self.semantic_tail
+            .retain_image_proofs(|domain, cookie| bindings.has_ticket(domain, cookie));
         self.prune_dropped_pair_targets(now_ns, &mut gone_memo, &mut start_memo);
     }
 
@@ -296,12 +312,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !matches!(self.engine.scope, Scope::Pid(_)) {
             return false;
         }
-        if !self.exit_clocks_comparable {
+        if !self.leader_exit.clocks_comparable() {
             return false;
         }
         match &batch.custody {
             ScopeCustody::PidHeld => true,
-            ScopeCustody::PidExited { proof, .. } => self.capture.as_ref().is_some_and(|capture| {
+            ScopeCustody::PidExited { proof, .. } => self.coverage.capture().is_some_and(|capture| {
                 matches!(capture.scope, CaptureScopeCoverage::Pid(scope) if scope == proof.scope())
                     || capture.original_pid_exit.is_some()
             }),
@@ -328,7 +344,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // so absorption and every decision it triggers see the current
         // value.
         self.binder
-            .set_exit_clocks_comparable(self.exit_clocks_comparable);
+            .set_exit_clocks_comparable(self.leader_exit.clocks_comparable());
         // A completed witness sweep proves no older row for its domain is
         // still in flight; a Finish means no later evidence at all. Both
         // release departed tombstones only after this batch's decisions
@@ -339,8 +355,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             NativeBatch::Witness(batch) if batch.sweep_completed => Some((
                 batch.domain,
                 false,
-                self.capture
-                    .as_ref()
+                self.coverage
+                    .capture()
                     .and_then(|capture| capture.sweep_began_ns)
                     .unwrap_or(batch.health_read_ns),
                 !batch.sweep_gaps,
@@ -368,24 +384,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // rows (a stamped pending row withholds the proven-clean
                 // instant). Absorption stages no registry mutation, so
                 // staging order is unchanged.
-                self.holder_pool.reset();
+                self.leader_exit.refill_holder_pool();
                 self.reserve_held_front(batch.domain);
                 // Terminal refreshes are witness-only: drain the queued
                 // hooks here once stopped, or no lifecycle staging
                 // remains to stamp them. Active capture drains on its
                 // lifecycle batches instead, leaving witness stagings
                 // to their rows.
-                if self.stopped {
+                if self.stop.is_stopped() {
                     self.drain_deferred_hooks();
                 }
-                let gate = RetainedGate {
-                    adapter: &self.adapter,
-                    allowed: self.retained_fallback_allowed(&batch),
-                    exit_witness: &self.leader_exit_witness,
-                    exit_allowed: self.exit_witness_allowed(&batch),
-                    pool: &self.holder_pool,
-                    hooks: &self.deferred_hooks,
-                };
+                let gate = self.leader_exit.gate(
+                    &self.adapter,
+                    self.retained_fallback_allowed(&batch),
+                    self.exit_witness_allowed(&batch),
+                );
                 // An incomplete re-sight pass resumes on the next
                 // witness batch (the owed attempts persist in the
                 // binder); the receipt below reports whether any
@@ -415,7 +428,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // engine's budget otherwise depletes monotonically
                 // across the capture.
                 self.engine.begin_teardown_pass();
-                self.lifecycle_high_water_bytes = self
+                self.native_witness.lifecycle_high_water_bytes = self
+                    .native_witness
                     .lifecycle_high_water_bytes
                     .max(batch.drain_high_water_bytes);
                 // Leader exits note before absorption: the decisions
@@ -427,19 +441,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // holder pool, the deferred hooks draining first. The
                 // held front's scan is reserved before the drain so it
                 // progresses even while the drain stays busy.
-                self.holder_pool.reset();
+                self.leader_exit.refill_holder_pool();
                 self.reserve_held_front(batch.domain);
                 self.note_leader_exits(&batch);
-                let gate = RetainedGate {
-                    adapter: &self.adapter,
-                    allowed: false,
-                    exit_witness: &self.leader_exit_witness,
-                    // Resolve runs on witness batches only; the
-                    // validator below ignores this health gate.
-                    exit_allowed: false,
-                    pool: &self.holder_pool,
-                    hooks: &self.deferred_hooks,
-                };
+                let gate = self.leader_exit.gate(&self.adapter, false, false);
                 self.binder
                     .absorb_lifecycle_with_validator(&batch, Some(&gate));
                 self.record_holder_pool_exhaustion();
@@ -504,24 +509,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// and its EXEC-loss latch. Pair totals stay: they are the exact
     /// counted aggregate, not per-pair revival state.
     fn finish_native_domain(&mut self, domain: NativeDomainId) {
-        self.exec_pruned
-            .retain(|cookie, _| cookie.domain() != domain);
-        self.exec_loss_domains.remove(&domain);
-        self.pair_dropped_tombstones
-            .retain(|key, _| key.image.domain() != domain);
-        // Fold memory, the fold-loss latch, its overflow tier and the
-        // class poison are per-domain departed state like the
-        // tombstones: a finished domain's revivals are impossible, so
-        // its folds and latches leave with it instead of misfiring on
-        // a later domain's same-class keys.
-        self.pair_folded
-            .retain(|key, _| key.image.domain() != domain);
-        self.pair_fold_lost
-            .retain(|key| key.image.domain() != domain);
-        self.pair_fold_lost_overflow
-            .retain(|key| key.image.domain() != domain);
-        self.pair_fold_lost_poisoned
-            .retain(|class| class.domain != domain);
+        self.exec_stash.domain_finished(domain);
+        self.pruned_pairs.domain_finished(domain);
+        self.folded_pairs.domain_finished(domain);
     }
 
     /// Whether this witness batch may resolve rows through a witnessed
@@ -530,7 +520,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// so an unhealthy capture cannot prove a hook was not missed).
     fn exit_witness_allowed(&self, batch: &WitnessBatch) -> bool {
         matches!(self.engine.scope, Scope::System)
-            && self.exit_clocks_comparable
+            && self.leader_exit.clocks_comparable()
             && batch.health.failures.is_empty()
             && batch.health_unproven.is_none()
             && batch.health_regression.is_none()
@@ -545,7 +535,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .covered_exit_retry_pid(domain)
             .map(|pid| self.adapter.proven_count(pid))
             .unwrap_or(0);
-        self.holder_pool.set_reservation(units);
+        self.leader_exit.reserve_holder_scans(units);
     }
 
     pub(super) fn stage_binder_output(
@@ -639,18 +629,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // one, latched domain loss reads lost, else the
                 // image stays provisionally unjoined (a later EXEC
                 // backfills it, later loss flips it).
-                let exe = match self.exec_exe.get(&cookie).copied() {
+                let exe = match self.exec_stash.exec_of(&cookie).copied() {
                     Some(stashed) => {
                         let (learned, all_learned) = learned.get_or_insert_with(|| {
                             Self::scan_exe_candidates_cached(
                                 &self.adapter,
-                                &mut self.exe_probe_cache,
+                                self.exec_stash.probe_cache_mut(),
                                 crate::discovery::unbound_exe::real_maps_identity,
                             )
                         });
                         self.resolve_unbound_exe(stashed, learned, all_learned)
                     }
-                    None if self.exec_pruned.contains_key(&cookie)
+                    None if self.exec_stash.exec_was_pruned(&cookie)
                         || self.exec_evidence_lost(cookie.domain()) =>
                     {
                         UnboundExe {
@@ -697,10 +687,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(control) = &batch.health.caller_control else {
             return;
         };
-        self.identity_unavailable_refused =
-            self.identity_unavailable_refused.max(control.unavailable);
+        self.native_witness.identity_unavailable_refused = self
+            .native_witness
+            .identity_unavailable_refused
+            .max(control.unavailable);
         if control.next_ticket >= control.limit.max(1) {
-            self.identity_budget_exhausted = true;
+            self.native_witness.identity_budget_exhausted = true;
         }
     }
 
@@ -731,7 +723,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// counts exactly like a live one (P1-5 terminal-first).
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards batches.
     pub(crate) fn note_witness_batch(&mut self, batch: &WitnessBatch) {
-        if let Some(recorder) = &mut self.diagnostics {
+        if let Some(recorder) = self.diag.recorder() {
             let health = u16::from(batch.health_unproven.is_some())
                 | (u16::from(batch.health_regression.is_some()) << 1)
                 | (u16::from(!batch.read_failures.is_empty()) << 2)
@@ -746,20 +738,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     counters[CallerEvidence::PairInsertFailure.counter_index() as usize] != 0
                 })) << 10)
                 | (u16::from(batch.sweep_gaps) << 11);
-            if self.diagnostic_health != Some(health) {
+            if self.native_witness.diagnostic_health != Some(health) {
                 let mut record = DiagnosticRecord::new(DiagnosticKind::CaptureHealth);
                 record.reason = (health != 0).then_some(DiagnosticReason::CaptureLoss);
                 record.pre = Some(batch.health_baseline_ns);
                 record.post = Some(batch.health_read_ns);
                 recorder.record(record);
-                self.diagnostic_health = Some(health);
+                self.native_witness.diagnostic_health = Some(health);
             } else if health != 0 {
                 recorder.note_reason(DiagnosticReason::CaptureLoss);
             }
         }
         self.note_count_freshness(batch);
         self.note_identity_unavailable(batch);
-        let Some(capture) = self.capture.as_mut().filter(|capture| !capture.stopped) else {
+        let Some(capture) = self
+            .coverage
+            .capture_mut()
+            .filter(|capture| !capture.stopped)
+        else {
             return;
         };
         // Sticky first loss for pre-arm truncation: the first batch carrying

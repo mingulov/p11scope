@@ -339,8 +339,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .record(caller)
             .ok_or(SemanticBindingRefusal::NoLiveCaller)?;
         let collection = &self
-            .joint_publication
-            .as_ref()
+            .joint_commit
+            .pending()
             .and_then(|pending| pending.completion.cgroup.as_ref())
             .ok_or(SemanticBindingRefusal::NoLiveCaller)?
             .0;
@@ -494,7 +494,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Err(PromotionRefusal::ProviderUnloaded);
         };
         let key = module.key.clone();
-        let retained = self.semantic_inputs.retained_or_load(&mut self.engine);
+        let retained = self
+            .scan_mint
+            .inputs_mut()
+            .retained_or_load(&mut self.engine);
         let accepted = accept_retained_inputs(&self.engine, retained, false, None);
         let object = provider_object_for_key(&accepted.pins, &key)
             .ok_or(PromotionRefusal::ManifestUnavailable)?;

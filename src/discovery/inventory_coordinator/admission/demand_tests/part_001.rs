@@ -456,7 +456,7 @@ fn demand_s3a_departed_exe_named() {
     let (dev, ino) = real_maps_identity(path).expect("the test binary probes");
     let cookie = 11u64;
     let dead = u32::MAX;
-    coordinator.exec_exe.insert(
+    coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(lane.domain(), cookie),
         StashedExec {
             dev,
@@ -498,7 +498,7 @@ fn demand_s3b_departed_exe_devino_only() {
     let (dev, ino) = (meta.dev(), meta.ino());
     let cookie = 13u64;
     let dead = u32::MAX - 1;
-    coordinator.exec_exe.insert(
+    coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(lane.domain(), cookie),
         StashedExec {
             dev,

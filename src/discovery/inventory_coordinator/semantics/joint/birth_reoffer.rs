@@ -4,6 +4,54 @@
 
 use super::*;
 
+owned_state! {
+    /// Declined births waiting to be offered again.
+    pub(crate) struct BirthReofferState {
+        /// Consecutive declined deferred-birth re-offers per observed
+        /// (image, file) key, as `(task_cookie, exec_id, file_slot)`:
+        /// a protected feed reaching MAX_BIRTH_DECLINES_PER_KEY (joint
+        /// birth module) never recovers on re-arm retries (the joint
+        /// wedge), so the lane evicts it like a stranded row when
+        /// eviction is structurally safe. Cleared when the key installs
+        /// (an evict that never installs fails fast to final exhausted
+        /// instead of re-earning grace). Only registered keys decline
+        /// (protection needs a record), so entries accrue only for
+        /// declining registered keys — bounded by the records limit,
+        /// tiny in practice (wedge callers). u32 (fix2): the streak
+        /// ordinals the ttl_exhausted row, so u8 saturated at 255 and
+        /// coalesced every later row of a forever wedge; u32 keeps rows
+        /// fresh past any run (saturation at 2^32-1 passes is
+        /// unreachable: one streak increment per Births pass).
+        birth_decline_streak: HashMap<(u64, u64, u32), u32>,
+        /// Deferred birth re-offers the Births tail has not executed
+        /// yet, in decision order: each pass executes a bounded share
+        /// (see [`semantics::BIRTHS_TAIL_UNITS_PER_PASS`]). Bounded by
+        /// the pending cap; past it a re-offer lands its original
+        /// refusal final, exactly like a lane that cannot re-offer.
+        births_reoffer_queue: VecDeque<semantics::BirthReoffer>,
+        /// The last Births tail pass's typed accounting (tests read it
+        /// instead of log text).
+        #[cfg(test)]
+        last_births_tail: Option<semantics::BirthsTailPass>,
+    }
+}
+
+impl BirthReofferState {
+    pub(crate) fn new() -> Self {
+        Self {
+            birth_decline_streak: HashMap::new(),
+            births_reoffer_queue: VecDeque::new(),
+            #[cfg(test)]
+            last_births_tail: None,
+        }
+    }
+
+    /// A birth installed for the key: its run of declines is over.
+    pub(crate) fn installed(&mut self, key: (u64, u64, u32)) {
+        self.birth_decline_streak.remove(&key);
+    }
+}
+
 /// One Births pass's loss-window accounting: the domain the
 /// sweep attributes to, installs, refused offers, and their
 /// cause tokens. Built by the Ok exits, observed once by the
@@ -155,8 +203,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// retained-S1 subject. Only the Joint machine calls this,
     /// once per disposition re-offer it failed to arm.
     pub(crate) fn disclose_birth_reoffer_exhausted(&mut self, reoffer: &BirthReoffer) {
-        self.joint_birth_funnel.reoffer_exhausted =
-            self.joint_birth_funnel.reoffer_exhausted.saturating_add(1);
+        self.joint_births.joint_birth_funnel.reoffer_exhausted = self
+            .joint_births
+            .joint_birth_funnel
+            .reoffer_exhausted
+            .saturating_add(1);
         disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
     }
 
@@ -164,8 +215,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// the Joint machine calls this, once per disposition re-offer
     /// the lane evicted and re-minted.
     pub(crate) fn note_birth_reoffer_armed(&mut self) {
-        self.joint_birth_funnel.reoffer_armed =
-            self.joint_birth_funnel.reoffer_armed.saturating_add(1);
+        self.joint_births.joint_birth_funnel.reoffer_armed = self
+            .joint_births
+            .joint_birth_funnel
+            .reoffer_armed
+            .saturating_add(1);
     }
 
     /// The Joint machine's Births tail, after the decision: queue
@@ -194,14 +248,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         use crate::discovery::caller_registry::instance_input::ReseedCursor;
         let mut pass = BirthsTailPass::default();
         for reoffer in reoffers {
-            if self.births_reoffer_queue.len() >= crate::discovery::instances::MAX_PENDING {
+            if self.birth_reoffer.births_reoffer_queue.len()
+                >= crate::discovery::instances::MAX_PENDING
+            {
                 // Past the pending cap the re-offer lands its
                 // original refusal final, counted, exactly once.
                 self.disclose_birth_reoffer_exhausted(&reoffer);
                 pass.reoffers_refused_full += 1;
                 continue;
             }
-            self.births_reoffer_queue.push_back(reoffer);
+            self.birth_reoffer.births_reoffer_queue.push_back(reoffer);
         }
         let mut units = BIRTHS_TAIL_UNITS_PER_PASS;
         // Arms the router left unarmed at its retry cap since the
@@ -213,7 +269,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // what is left waits at the front for the next pass.
         let share = units - usize::from(self.registry.joint_reseed_waiting() > 0);
         let mut spent = 0usize;
-        while let Some(next) = self.births_reoffer_queue.front() {
+        while let Some(next) = self.birth_reoffer.births_reoffer_queue.front() {
             let cost = birth_reoffer_units(capture.as_deref().map_or(0, |capture| {
                 capture.reoffer_partitions(next.image, next.file)
             }));
@@ -221,7 +277,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 if spent + 1 > share {
                     break;
                 }
-                if let Some(reoffer) = self.births_reoffer_queue.pop_front() {
+                if let Some(reoffer) = self.birth_reoffer.births_reoffer_queue.pop_front() {
                     self.disclose_birth_reoffer_oversized(&reoffer);
                 }
                 pass.reoffers_refused_oversized += 1;
@@ -231,7 +287,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if spent + cost > share {
                 break;
             }
-            let Some(reoffer) = self.births_reoffer_queue.pop_front() else {
+            let Some(reoffer) = self.birth_reoffer.births_reoffer_queue.pop_front() else {
                 break;
             };
             match capture.as_deref_mut() {
@@ -303,7 +359,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         // The rows the re-arm could not arm (table at
                         // its cap): counted here, and named through the
                         // router's unarmed-at-cap disclosure.
-                        self.joint_birth_funnel.rearm_unarmed = self
+                        self.joint_births.joint_birth_funnel.rearm_unarmed = self
+                            .joint_births
                             .joint_birth_funnel
                             .rearm_unarmed
                             .saturating_add((slice.rows - slice.rearmed) as u64);
@@ -329,11 +386,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             units -= self.disclose_retry_unarmed_at_cap(&mut capture, &mut pass);
         }
         pass.units = BIRTHS_TAIL_UNITS_PER_PASS - units;
-        pass.reoffers_waiting = self.births_reoffer_queue.len();
+        pass.reoffers_waiting = self.birth_reoffer.births_reoffer_queue.len();
         pass.reseed_waiting = self.registry.joint_reseed_waiting();
         #[cfg(test)]
         {
-            self.last_births_tail = Some(pass.clone());
+            self.birth_reoffer.last_births_tail = Some(pass.clone());
         }
         pass
     }
@@ -380,7 +437,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if unarmed == 0 {
             return false;
         }
-        self.joint_birth_funnel.retry_unarmed_at_cap = self
+        self.joint_births.joint_birth_funnel.retry_unarmed_at_cap = self
+            .joint_births
             .joint_birth_funnel
             .retry_unarmed_at_cap
             .saturating_add(unarmed);
@@ -404,8 +462,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// refusal here, final, counted and named. Only
     /// [`Self::run_births_tail`] calls this.
     fn disclose_birth_reoffer_oversized(&mut self, reoffer: &BirthReoffer) {
-        self.joint_birth_funnel.reoffer_oversized =
-            self.joint_birth_funnel.reoffer_oversized.saturating_add(1);
+        self.joint_births.joint_birth_funnel.reoffer_oversized = self
+            .joint_births
+            .joint_birth_funnel
+            .reoffer_oversized
+            .saturating_add(1);
         disclose_s1_birth_refusal(
             &mut self.registry,
             reoffer.caller,
@@ -416,7 +477,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The last Births tail pass's typed accounting (tests only).
     #[cfg(test)]
     pub(crate) fn last_births_tail_for_test(&self) -> Option<&BirthsTailPass> {
-        self.last_births_tail.as_ref()
+        self.birth_reoffer.last_births_tail.as_ref()
     }
 
     /// Execute one deferred birth re-offer on its live capture:
@@ -457,12 +518,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             reoffer.file,
         );
         let retry_count = self
+            .birth_reoffer
             .birth_decline_streak
             .get(&retry_key)
             .copied()
             .unwrap_or(0)
             .saturating_add(1);
-        self.birth_decline_streak.insert(retry_key, retry_count);
+        self.birth_reoffer
+            .birth_decline_streak
+            .insert(retry_key, retry_count);
         if retry_count > MAX_BIRTH_DECLINES_PER_KEY {
             self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count, &routers);
         }
@@ -543,8 +607,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// once, under the permanent retained-S1 subject. Only
     /// [`Self::execute_birth_reoffer`] calls this.
     pub(crate) fn disclose_birth_reoffer_declined(&mut self, reoffer: &BirthReoffer) {
-        self.joint_birth_funnel.reoffer_declined =
-            self.joint_birth_funnel.reoffer_declined.saturating_add(1);
+        self.joint_births.joint_birth_funnel.reoffer_declined = self
+            .joint_births
+            .joint_birth_funnel
+            .reoffer_declined
+            .saturating_add(1);
         disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
     }
 
@@ -567,7 +634,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         strikes: u32,
         routers: &[crate::discovery::instances::InstanceId],
     ) {
-        self.joint_birth_funnel.reoffer_ttl_exhausted = self
+        self.joint_births.joint_birth_funnel.reoffer_ttl_exhausted = self
+            .joint_births
             .joint_birth_funnel
             .reoffer_ttl_exhausted
             .saturating_add(1);

@@ -16,14 +16,14 @@ impl CallerRegistry {
         binding: &SemanticCallerBinding,
         subset: &AttestedSubset,
     ) -> Option<&'a ModuleKey> {
-        let phase = self.joint_publication.as_ref()?;
+        let phase = self.publication.joint()?;
         let end = phase.physical_prefix_end?;
         if current.birth_quantum() != Some(phase.identity)
-            || phase.base_revision != self.facts_revision
+            || phase.base_revision != self.publication.facts_revision()
             || phase.frontier.is_some()
             || phase.applied.is_some()
             || phase.targets_bound
-            || end > self.staged.len()
+            || end > self.intake.staged().len()
             || current.domain() != binding.domain()
             || current.image() != binding.image()
             || !std::sync::Arc::ptr_eq(current.original_pin(), &binding.pin())
@@ -58,7 +58,7 @@ impl CallerRegistry {
         }
         #[cfg(test)]
         self.note_registry_visits(end);
-        for row in &self.staged[..end] {
+        for row in &self.intake.staged()[..end] {
             match row {
                 Mutation::NoteMapping { admitted, info, .. }
                     if admitted.caller() == binding.caller() =>
@@ -105,7 +105,7 @@ impl CallerRegistry {
 /// The map and its allocation probe use this exact value, including the
 /// lease which owns the copied key's text. Removing a row refunds that key;
 /// the separately retained bucket allocation remains charged.
-pub(in crate::discovery::caller_registry) struct PendingJointGrant {
+pub(crate) struct PendingJointGrant {
     pub(super) receipt: crate::semantics_objects::journal::BootstrapReceipt,
     pub(super) origin: Option<CollectedCallOrigin>,
     pub(super) registration: Option<usize>,
@@ -161,7 +161,7 @@ impl JointRegistrationPlan<'_> {
         input: &AdmittedInstanceCall,
         window: &JointRegistrationWindow,
     ) -> Result<(usize, bool), JointReceiptInstallRefusal> {
-        if self.staged_len != self.registry.staged.len()
+        if self.staged_len != self.registry.intake.staged().len()
             || self.records != self.registry.instance_state.records.len()
             || self.limit != self.registry.instance_state.limit
             || window.start > window.end
@@ -169,7 +169,12 @@ impl JointRegistrationPlan<'_> {
         {
             return Err(JointReceiptInstallRefusal::SubjectMismatch);
         }
-        let hash = self.registry.joint_grants.hasher().hash_one(&input.key);
+        let hash = self
+            .registry
+            .grants
+            .joint_grants
+            .hasher()
+            .hash_one(&input.key);
         let at = self
             .rows
             .binary_search_by_key(&hash, |row| row.hash)
@@ -179,14 +184,17 @@ impl JointRegistrationPlan<'_> {
             .registration
             .filter(|at| *at >= window.start && *at < window.end)
             .ok_or(JointReceiptInstallRefusal::SubjectMismatch)?;
-        let Some(Mutation::NoteInstance(registration)) = self.registry.staged.get(position) else {
+        let Some(Mutation::NoteInstance(registration)) =
+            self.registry.intake.staged().get(position)
+        else {
             return Err(JointReceiptInstallRefusal::SubjectMismatch);
         };
         if registration.key != input.key || registration.caller != input.caller {
             return Err(JointReceiptInstallRefusal::SubjectMismatch);
         }
         if let Some(at) = row.first_call {
-            let Mutation::ObserveInstanceSemantic(first) = &self.registry.staged[at] else {
+            let Mutation::ObserveInstanceSemantic(first) = &self.registry.intake.staged()[at]
+            else {
                 unreachable!("the index borrows the original immutable staging rows");
             };
             if first.collected_origin() != input.collected_origin() || first.caller != input.caller
@@ -321,7 +329,7 @@ impl crate::discovery::caller_registry::CallerRegistry {
             self.instance_state.first_birth_capacity = Some(BirthCapacityLatch {
                 arm,
                 records: self.instance_state.records.len(),
-                grants: self.joint_grants.len(),
+                grants: self.grants.joint_grants.len(),
                 negatives: self.instance_state.negatives.len(),
             });
         }
@@ -354,7 +362,7 @@ impl CallerRegistry {
         &self,
         input: &AdmittedInstanceCall,
     ) -> Option<(usize, usize)> {
-        if !self.joint_grants.is_empty() || self.joint_grants.capacity() != 0 {
+        if !self.grants.joint_grants.is_empty() || self.grants.joint_grants.capacity() != 0 {
             return None;
         }
         let text_len = match &input.key.module {

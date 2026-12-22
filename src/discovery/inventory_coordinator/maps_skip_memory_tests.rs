@@ -84,7 +84,7 @@ fn rolling_backstop_withholds_one_cohort_each_pass() {
         .collect(),
     ));
     for (pass, withheld) in [(0u64, 12), (1, 13), (2, 10), (3, 11), (7, 11)] {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         let priors = coordinator.priors_for_collection().digests;
         assert!(
             !priors.contains_key(&withheld),
@@ -121,7 +121,7 @@ fn every_stable_pid_reproves_within_four_passes() {
         for pid in [10u32, 11, 12, 13] {
             let mut withheld = 0;
             for pass in start..start + 4 {
-                coordinator.passes = pass;
+                coordinator.scan_pass.passes = pass;
                 if !coordinator
                     .priors_for_collection()
                     .digests
@@ -179,7 +179,7 @@ fn rolling_spreads_reproofs_uniformly_across_passes() {
     };
     let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
     for pass in 0u64..4 {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         let priors = coordinator.priors_for_collection();
         let skip = unchanged_skip_set(&sweep, &priors, live, &scanned);
         assert_eq!(
@@ -234,7 +234,7 @@ fn rolling_backstop_cohort_rescans_through_the_skip_set() {
     };
     let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
     for (pass, reproving) in [(0u64, 12u32), (1, 13), (2, 10), (3, 11)] {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         let priors = coordinator.priors_for_collection();
         let skip = unchanged_skip_set(&sweep, &priors, live, &scanned);
         let expected: BTreeSet<u32> = [10, 11, 12, 13]
@@ -273,7 +273,7 @@ fn swapped_library_surfaces_within_four_rolling_passes() {
     let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
     let mut reproofs = 0;
     for pass in 0u64..4 {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         let priors = coordinator.priors_for_collection();
         if !unchanged_skip_set(&sweep, &priors, live, &scanned).contains(&42) {
             reproofs += 1;
@@ -316,7 +316,7 @@ fn new_library_scans_on_the_next_pass_under_rolling() {
     let live = |_: u32| Some(420);
     let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
     for pass in 0u64..4 {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         let priors = coordinator.priors_for_collection();
         assert!(
             !unchanged_skip_set(&sweep, &priors, live, &scanned).contains(&42),
@@ -358,7 +358,7 @@ fn applied_pass_records_pinned_mappers_and_rolling_keeps_them() {
     });
     coordinator.note_applied_scan_tasks(&catalog);
     for pass in [0u64, 3] {
-        coordinator.passes = pass;
+        coordinator.scan_pass.passes = pass;
         assert_eq!(
             coordinator.priors_for_collection().mapper_groups,
             [(12usize, BTreeSet::from([12]))].into_iter().collect(),
@@ -411,7 +411,7 @@ fn applied_pass_groups_co_mappers_of_one_object_together() {
     catalog.processes.push(record(12));
     catalog.processes.push(record(13));
     coordinator.note_applied_scan_tasks(&catalog);
-    coordinator.passes = 0;
+    coordinator.scan_pass.passes = 0;
     assert_eq!(
         coordinator.priors_for_collection().mapper_groups,
         [(0usize, BTreeSet::from([12, 13]))].into_iter().collect(),
@@ -443,7 +443,7 @@ fn dangling_mappers_never_share_a_group() {
     catalog.processes.push(record(12));
     catalog.processes.push(record(13));
     coordinator.note_applied_scan_tasks(&catalog);
-    coordinator.passes = 0;
+    coordinator.scan_pass.passes = 0;
     assert_eq!(
         coordinator.priors_for_collection().mapper_groups,
         [
@@ -518,7 +518,7 @@ fn only_admitted_object_mappers_join_the_never_skip_set() {
     catalog.processes.push(record(12, vec![0]));
     catalog.processes.push(record(13, vec![1]));
     coordinator.note_applied_scan_tasks(&catalog);
-    coordinator.passes = 0;
+    coordinator.scan_pass.passes = 0;
     assert_eq!(
         coordinator.priors_for_collection().mapper_groups,
         [(0usize, BTreeSet::from([12]))].into_iter().collect(),
@@ -591,7 +591,7 @@ fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
     // "fix" can make it valid without rewriting this test.
     catalog.processes.push(record(14, vec![9]));
     coordinator.note_applied_scan_tasks(&catalog);
-    coordinator.passes = 0;
+    coordinator.scan_pass.passes = 0;
     assert_eq!(
         coordinator.priors_for_collection().mapper_groups,
         [

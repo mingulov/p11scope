@@ -615,7 +615,7 @@ fn shared_cancel_cites_the_held_read_instead_of_an_unknown_prefix() {
     observation.pre = Some(100);
     observation.post = Some(110);
     let observed = coordinator
-        .diagnostics
+        .diag.diagnostics
         .as_mut()
         .unwrap()
         .record(observation)

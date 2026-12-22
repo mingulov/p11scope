@@ -15,6 +15,7 @@ fn attach_at(native: &mut NativeScene, member: usize, tick: u64) {
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -26,7 +27,7 @@ fn attach_at(native: &mut NativeScene, member: usize, tick: u64) {
 /// read" route) and maps the successor's image. Returns the
 /// successor caller and the hook tick.
 fn hook_mint_successor(native: &mut NativeScene, caller: CallerId) -> (CallerId, u64) {
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let admitted = native
         .scene
@@ -138,6 +139,7 @@ fn counts_for_a_successor_seeded_only_by_another_objects_setup_endpoint_keep_bas
         native
             .scene
             .coordinator
+            .pairs
             .setup_endpoints
             .contains(&setup_b_id),
         "B's setup endpoint is classified setup-class"
@@ -146,11 +148,12 @@ fn counts_for_a_successor_seeded_only_by_another_objects_setup_endpoint_keep_bas
         native
             .scene
             .coordinator
+            .pairs
             .setup_endpoints
             .contains(&setup_a_id),
         "A's setup endpoint is classified setup-class"
     );
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     attach_at(&mut native, ordinary_a, 300);
     attach_at(&mut native, setup_b, 300);
     attach_at(&mut native, setup_a, 600);
@@ -181,7 +184,7 @@ fn counts_for_an_ordinary_first_row_with_live_setup_endpoint_keep_base_zero() {
     // through the already-live gen-0 binding, so an ordinary first
     // entry is genuinely seedless: refresh to 44 reads 44.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     attach_at(&mut native, setup, 300);
     attach_at(&mut native, ordinary, 300);
     assert_eq!(
@@ -218,7 +221,7 @@ fn counts_for_a_successor_with_witnessed_setup_row_base_past_one_seed_only() {
     // through the setup endpoint bases past exactly one seed, so
     // refresh to 44 reads 43, never 42.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     attach_at(&mut native, setup, 300);
     attach_at(&mut native, ordinary, 300);
     native.answer(7, 500, 41);
@@ -246,7 +249,7 @@ fn counts_for_a_successor_whose_own_endpoint_attached_after_the_spawn_keep_base_
     // witnessed setup seed bounds the pair, so the bind keeps
     // base 0 and refresh to 44 reads 44.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     attach_at(&mut native, setup, 300);
     attach_at(&mut native, ordinary, 600);
     native.answer(7, 500, 41);

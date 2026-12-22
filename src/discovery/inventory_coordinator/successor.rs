@@ -4,6 +4,45 @@
 
 use super::*;
 
+owned_state! {
+    /// Exec handoffs held until they can commit.
+    pub(crate) struct ExecSuccessors<Pin> {
+        /// Held exec handoffs (H6 slice 2): at most one per ended caller, keyed
+        /// by it — no new unbounded table, one entry per retired caller
+        /// reservation at most. Unscoped handoffs commit immediately; scoped
+        /// ones wait for a fresh collection transaction.
+        pending_successors: BTreeMap<CallerId, PendingExecSuccessor<Pin>>,
+    }
+}
+
+impl<Pin> ExecSuccessors<Pin> {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending_successors: BTreeMap::new(),
+        }
+    }
+
+    /// The handoffs still held, by the caller that ended.
+    pub(crate) fn held(&self) -> &BTreeMap<CallerId, PendingExecSuccessor<Pin>> {
+        &self.pending_successors
+    }
+
+    pub(crate) fn take(&mut self, ended: CallerId) -> Option<PendingExecSuccessor<Pin>> {
+        self.pending_successors.remove(&ended)
+    }
+
+    pub(crate) fn hold(&mut self, ended: CallerId, handoff: PendingExecSuccessor<Pin>) {
+        self.pending_successors.insert(ended, handoff);
+    }
+
+    /// The run stopped: let every held handoff go, and say how many.
+    pub(crate) fn release_all(&mut self) -> usize {
+        let held = self.pending_successors.len();
+        self.pending_successors.clear();
+        held
+    }
+}
+
 /// One held exec handoff (H6 slice 2): the ended incarnation's identity
 /// and revision, its original held custody, and the native transition
 /// evidence. Minted only by the coordinator's ended-incarnation path
@@ -36,13 +75,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(super) fn release_dead_handoffs(&mut self) {
         self.semantic_bindings.release_dead_successors();
         let dead: Vec<CallerId> = self
+            .successor
             .pending_successors
             .iter()
             .filter(|(_, pending)| !self.adapter.source().still_the_same(&pending.custody))
             .map(|(old, _)| *old)
             .collect();
         for old in dead {
-            if let Some(pending) = self.pending_successors.remove(&old) {
+            if let Some(pending) = self.successor.pending_successors.remove(&old) {
                 self.registry.record_gap(RegistryGap {
                     caller: Some(old),
                     module: None,
@@ -82,6 +122,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             },
         );
         let pending_exact = self
+            .successor
             .pending_successors
             .values()
             .filter(|pending| {
@@ -115,7 +156,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
     ) -> Option<()> {
         let caller = transition.caller();
-        if self.pending_successors.contains_key(&caller) {
+        if self.successor.pending_successors.contains_key(&caller) {
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -142,6 +183,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.resolve_leader_exit_for_exec(caller);
         }
         let pending_exact = self
+            .successor
             .pending_successors
             .values()
             .filter(|pending| {
@@ -171,7 +213,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
             return None;
         };
-        self.pending_successors.insert(
+        self.successor.pending_successors.insert(
             caller,
             PendingExecSuccessor {
                 old: caller,
@@ -199,7 +241,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
         detected: &mut dyn FnMut() -> Option<u64>,
     ) -> Vec<CallerEvent> {
-        let Some(pending) = self.pending_successors.remove(&old) else {
+        let Some(pending) = self.successor.pending_successors.remove(&old) else {
             return Vec::new();
         };
         let pid = pending.pid;
@@ -235,10 +277,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // unfiltered with their gap, never against a silent
                 // pass-start stamp.
                 if self.adapter.take_detection_clock_failed() {
-                    Self::note_exit_clocks_incomparable(
-                        &mut self.exit_clocks_comparable,
-                        &mut self.binder,
-                    );
+                    self.leader_exit.clocks_diverged(&mut self.binder);
                 }
                 events
             }

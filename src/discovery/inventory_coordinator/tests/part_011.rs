@@ -107,7 +107,7 @@ fn cold_cgroup_provider_enters_after_resumption_with_offsets_and_counts() {
     let frontier_of = |scene: &CgroupTableScene| {
         scene
             .coordinator
-            .cgroup_file_facts
+            .cgroup_pass.cgroup_file_facts
             .decode_cursors_for_test()
             .into_iter()
             .find(|(key, _)| key.file.inode == provider_inode)
@@ -347,7 +347,7 @@ fn cgroup_passes_reclaim_a_full_carry_after_more_than_128_files() {
         first_ceiling.is_empty(),
         "the first pass fits its window while filling the carried cache: {first_ceiling:?}"
     );
-    let carried = scene.coordinator.cgroup_file_facts.counts();
+    let carried = scene.coordinator.cgroup_pass.cgroup_file_facts.counts();
     assert_eq!(
         carried.export, 128,
         "the first pass fills the carried export map to its 128-entry ceiling: {carried:?}"
@@ -407,7 +407,7 @@ fn cgroup_commit_stashes_scan_mint_sources_when_requested() {
     coordinator.commit_batch(false).unwrap();
     let _completion = coordinator.take_cgroup_completion().unwrap();
     assert!(
-        coordinator.scan_mint_sources.is_some(),
+        coordinator.scan_mint.scan_mint_sources.is_some(),
         "the cgroup commit stashes this pass's scan modules for the seal mint"
     );
 }
@@ -515,7 +515,7 @@ fn cgroup_commit_stashes_no_scan_mint_sources_without_request() {
     coordinator.commit_batch(false).unwrap();
     let _completion = coordinator.take_cgroup_completion().unwrap();
     assert!(
-        coordinator.scan_mint_sources.is_none(),
+        coordinator.scan_mint.scan_mint_sources.is_none(),
         "with no seal requested the cgroup commit stashes nothing"
     );
 }

@@ -83,7 +83,7 @@ fn cgroup_native_owner_missed_rollback_after_failed_activation_retires_caller() 
         "a landed rollback retires nothing"
     );
     assert!(
-        !scene.coordinator.staged_retirements.contains(&caller),
+        !scene.coordinator.fold.staged_retirements.contains(&caller),
         "a landed rollback stages no retirement"
     );
     assert!(
@@ -208,7 +208,7 @@ fn cgroup_native_owner_missed_rollback_after_failed_activation_retires_caller() 
         "the retired caller drops its pin"
     );
     assert!(
-        scene.coordinator.staged_retirements.contains(&caller),
+        scene.coordinator.fold.staged_retirements.contains(&caller),
         "the retirement stages in the registry"
     );
     assert!(

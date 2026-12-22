@@ -487,7 +487,7 @@ fn watched_scene(pid: u32, start: u64) -> (CaptureScene, CallerId) {
 }
 
 fn last_clean(scene: &CaptureScene) -> Option<u64> {
-    scene.coordinator.capture.as_ref().unwrap().last_clean_ns
+    scene.coordinator.coverage.capture.as_ref().unwrap().last_clean_ns
 }
 
 #[test]

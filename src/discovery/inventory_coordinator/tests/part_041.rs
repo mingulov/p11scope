@@ -8,7 +8,7 @@ fn folded_key_memory_evicts_a_gone_task_first() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -30,7 +30,7 @@ fn folded_key_memory_evicts_a_gone_task_first() {
             exec: 1,
             object: 0,
         };
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base: 3,
@@ -50,7 +50,7 @@ fn folded_key_memory_evicts_a_gone_task_first() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 3,
@@ -106,7 +106,7 @@ fn stale_fold_memory_clears_on_rebind_to_a_live_base() {
     let (mut native, caller) = NativeScene::new();
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(1);
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         PairKey {
             image: DomainCookie::scripted(native.domain, 99),
             exec: 1,
@@ -125,7 +125,7 @@ fn stale_fold_memory_clears_on_rebind_to_a_live_base() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 3,
@@ -140,7 +140,7 @@ fn stale_fold_memory_clears_on_rebind_to_a_live_base() {
         .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
     let row = native.row(41, 1, 7, at, 0);
     native.scene.coordinator.bind_pair_count(&row, caller, &[]);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -181,7 +181,7 @@ fn stale_fold_memory_clears_on_tombstone_insert() {
     let (mut native, caller) = NativeScene::new();
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         PairKey {
             image: DomainCookie::scripted(native.domain, 99),
             exec: 1,
@@ -200,7 +200,7 @@ fn stale_fold_memory_clears_on_tombstone_insert() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 3,
@@ -215,7 +215,7 @@ fn stale_fold_memory_clears_on_tombstone_insert() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         other,
         PrunedPairBase {
             base: 8,
@@ -231,7 +231,7 @@ fn stale_fold_memory_clears_on_tombstone_insert() {
         .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
     let row = native.row(41, 1, 7, at, 0);
     native.scene.coordinator.bind_pair_count(&row, caller, &[]);
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -243,7 +243,7 @@ fn stale_fold_memory_clears_on_tombstone_insert() {
     native
         .scene
         .coordinator
-        .pair_dropped_tombstones
+        .pruned_pairs.pair_dropped_tombstones
         .remove(&other);
     native
         .scene
@@ -282,7 +282,7 @@ fn revival_past_an_evicted_fold_files_a_gap_and_never_recredits() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -303,7 +303,7 @@ fn revival_past_an_evicted_fold_files_a_gap_and_never_recredits() {
             exec: 1,
             object: 0,
         };
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base: 3,
@@ -368,7 +368,7 @@ fn fresh_key_in_a_latched_class_stages_its_full_count() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -389,7 +389,7 @@ fn fresh_key_in_a_latched_class_stages_its_full_count() {
             exec: 1,
             object: 0,
         };
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base: 3,
@@ -445,7 +445,7 @@ fn advance_past_a_latched_gap_stages_its_growth() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -466,7 +466,7 @@ fn advance_past_a_latched_gap_stages_its_growth() {
             exec: 1,
             object: 0,
         };
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base: 3,
@@ -558,7 +558,7 @@ fn midlife_advance_under_a_latched_key_stages_and_keeps_the_latch() {
     // Evict a live fold of the same image: the latch keys
     // (domain, image 41, object 0).
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -574,7 +574,7 @@ fn midlife_advance_under_a_latched_key_stages_and_keeps_the_latch() {
         );
     }
     for (pass, exec) in [9u64, 10, 11].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -624,7 +624,7 @@ fn midlife_advance_under_a_latched_key_stages_and_keeps_the_latch() {
         "no fold-revival gap for a mid-life advance"
     );
     assert!(
-        native.scene.coordinator.pair_fold_lost.contains(&PairKey {
+        native.scene.coordinator.folded_pairs.pair_fold_lost.contains(&PairKey {
             image: DomainCookie::scripted(native.domain, 41),
             exec: 9,
             object: 0,
@@ -644,7 +644,7 @@ fn sibling_exec_with_tombstone_base_stages_past_it() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -661,7 +661,7 @@ fn sibling_exec_with_tombstone_base_stages_past_it() {
     }
     // Evict (41, exec 9): folded first, oldest, live.
     for (pass, exec) in [9u64, 10, 11].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -689,7 +689,7 @@ fn sibling_exec_with_tombstone_base_stages_past_it() {
     );
     // Sibling (41, exec 1) carries an exact tombstone base 9: it
     // stages +2 at 11 with no fold gap.
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         PairKey {
             image: DomainCookie::scripted(native.domain, 41),
             exec: 1,

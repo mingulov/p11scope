@@ -61,11 +61,11 @@ fn settled_aggregates_replay_byte_equal_to_the_snapshot() {
             },
             ReceiptKind::Pass,
         );
-        coordinator.holder_pool.reset();
-        assert!(coordinator.holder_pool.try_charge(60_000));
+        coordinator.leader_exit.holder_pool.reset();
+        assert!(coordinator.leader_exit.holder_pool.try_charge(60_000));
         assert!(
             !coordinator
-                .holder_pool
+                .leader_exit.holder_pool
                 .try_charge(5_000 + pass as usize * 1_000)
         );
         coordinator.record_holder_pool_exhaustion();
@@ -290,7 +290,7 @@ fn record_absorbed_forwards_info_aliased_endpoints() {
         info_aliased: 3,
         ..AbsorbOutcome::default()
     });
-    let (_, observations) = scene.coordinator.info_join.snapshot();
+    let (_, observations) = scene.coordinator.info.info_join.snapshot();
     assert_eq!(observations.gaps.aliased, 3);
 }
 
@@ -306,13 +306,13 @@ fn record_absorbed_forwards_info_revoked_endpoints() {
         info_revoked: vec![EndpointId(3)],
         ..AbsorbOutcome::default()
     });
-    assert!(scene.coordinator.info_revoked.contains(&3));
+    assert!(scene.coordinator.info.info_revoked.contains(&3));
     assert_eq!(
-        scene.coordinator.pending_targets.info_revoked,
+        scene.coordinator.scan_pass.pending_targets.info_revoked,
         vec![EndpointId(3)]
     );
     assert!(scene.coordinator.has_pending_targets());
-    let (_, observations) = scene.coordinator.info_join.snapshot();
+    let (_, observations) = scene.coordinator.info.info_join.snapshot();
     assert_eq!(observations.gaps.aliased, 1);
 }
 
@@ -328,7 +328,7 @@ fn ingest_info_batch_rejects_rows_from_revoked_endpoints() {
     let row = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row]);
     let endpoint = native.scene.delta.endpoints[0].id.0;
-    native.scene.coordinator.info_revoked.insert(endpoint);
+    native.scene.coordinator.info.info_revoked.insert(endpoint);
     let records = vec![
         info_record_bytes(
             INFO_KIND_PROVIDER,
@@ -367,7 +367,7 @@ fn ingest_info_batch_rejects_rows_from_revoked_endpoints() {
     };
     native.stage(NativeBatch::Info(batch));
     native.scene.coordinator.commit_batch(false).unwrap();
-    let (providers, observations) = native.scene.coordinator.info_join.snapshot();
+    let (providers, observations) = native.scene.coordinator.info.info_join.snapshot();
     assert!(providers.is_empty(), "revoked provider rows reject");
     assert!(observations.tokens.is_empty(), "revoked token rows reject");
     assert_eq!(
@@ -386,7 +386,7 @@ fn malformed_frame_from_a_revoked_endpoint_counts_malformed() {
     use p11scope_ebpf_common::inventory_info::INFO_KIND_TOKEN;
     let (mut native, _caller) = NativeScene::new();
     let endpoint = native.scene.delta.endpoints[0].id.0;
-    native.scene.coordinator.info_revoked.insert(endpoint);
+    native.scene.coordinator.info.info_revoked.insert(endpoint);
     let mut frame = info_record_bytes(
         INFO_KIND_TOKEN,
         &scripted_token_struct(),
@@ -422,7 +422,7 @@ fn malformed_frame_from_a_revoked_endpoint_counts_malformed() {
                 && gap.reason.contains("failed validation")),
         "a malformed revoked frame counts malformed: {gaps:?}"
     );
-    let (_, observations) = native.scene.coordinator.info_join.snapshot();
+    let (_, observations) = native.scene.coordinator.info.info_join.snapshot();
     assert!(
         observations.tokens.is_empty(),
         "no revoked row reaches the join"
@@ -494,7 +494,7 @@ fn fold_caller_retires_its_info_rows() {
     native
         .scene
         .coordinator
-        .info_join
+        .info.info_join
         .ingest(&record, module, Some(caller), None);
     let caller_record = native
         .scene
@@ -517,11 +517,11 @@ fn fold_caller_retires_its_info_rows() {
         !native
             .scene
             .coordinator
-            .info_join
+            .info.info_join
             .fold_step(crate::inventory_provider_info::INFO_FOLD_ROWS_PER_CALL),
         "one row folds in one step"
     );
-    let (_, observations) = native.scene.coordinator.info_join.snapshot();
+    let (_, observations) = native.scene.coordinator.info.info_join.snapshot();
     assert!(observations.tokens.is_empty(), "folded rows retire");
     assert_eq!(observations.gaps.tokens_departed, 1);
 }
@@ -560,7 +560,7 @@ fn caller_queued_by_the_final_pass_reads_departed_before_any_fold_slice() {
         .find(|record| record.key == keys[0])
         .map(|record| record.id)
         .expect("projected module");
-    native.scene.coordinator.info_join.ingest(
+    native.scene.coordinator.info.info_join.ingest(
         &InfoRecord {
             endpoint,
             kind: INFO_KIND_TOKEN,
@@ -639,7 +639,7 @@ fn stop_with_queued_folds_reports_the_deferred_fold() {
         .find(|record| record.key == keys[0])
         .map(|record| record.id)
         .expect("projected module");
-    native.scene.coordinator.info_join.ingest(
+    native.scene.coordinator.info.info_join.ingest(
         &InfoRecord {
             endpoint,
             kind: INFO_KIND_TOKEN,

@@ -9,17 +9,17 @@ fn a_system_scope_pool_exhaustion_aggregates_distinct_attempted_totals() {
     // the row.
     let mut scene = CaptureScene::new(2);
     let coordinator = &mut scene.coordinator;
-    coordinator.holder_pool.reset();
-    assert!(coordinator.holder_pool.try_charge(60_000));
-    assert!(!coordinator.holder_pool.try_charge(6_000));
+    coordinator.leader_exit.holder_pool.reset();
+    assert!(coordinator.leader_exit.holder_pool.try_charge(60_000));
+    assert!(!coordinator.leader_exit.holder_pool.try_charge(6_000));
     coordinator.record_holder_pool_exhaustion();
-    coordinator.holder_pool.reset();
-    assert!(coordinator.holder_pool.try_charge(60_000));
-    assert!(!coordinator.holder_pool.try_charge(7_000));
+    coordinator.leader_exit.holder_pool.reset();
+    assert!(coordinator.leader_exit.holder_pool.try_charge(60_000));
+    assert!(!coordinator.leader_exit.holder_pool.try_charge(7_000));
     coordinator.record_holder_pool_exhaustion();
-    coordinator.holder_pool.reset();
-    assert!(coordinator.holder_pool.try_charge(60_000));
-    assert!(!coordinator.holder_pool.try_charge(7_000));
+    coordinator.leader_exit.holder_pool.reset();
+    assert!(coordinator.leader_exit.holder_pool.try_charge(60_000));
+    assert!(!coordinator.leader_exit.holder_pool.try_charge(7_000));
     coordinator.record_holder_pool_exhaustion();
     coordinator.registry.publish();
     assert!(coordinator.registry.gaps().is_empty());
@@ -199,7 +199,7 @@ fn a_system_scope_sighted_retry_owed_row_holds_past_covering_decisions() {
             &storm,
         )));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             141,
             "the first storm batch queues 141 hooks past the pool"
         );
@@ -212,12 +212,12 @@ fn a_system_scope_sighted_retry_owed_row_holds_past_covering_decisions() {
             &storm2,
         )));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             182,
             "the second storm batch leaves 182 hooks queued"
         );
         // Terminal refresh: witness stagings drain from here on.
-        native.scene.coordinator.stopped = true;
+        native.scene.coordinator.stop.stopped = true;
         let row = hot_rows(&native, 59, 1).pop().unwrap();
         native.read(vec![row]);
         assert_eq!(
@@ -229,7 +229,7 @@ fn a_system_scope_sighted_retry_owed_row_holds_past_covering_decisions() {
         // still queued; the row stays undecided without horizons.
         native.drain();
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             64,
             "the drain stops intact with 64 hooks still queued"
         );
@@ -271,7 +271,7 @@ fn a_system_scope_queued_hook_hold_files_no_budget_payload() {
         let _gated = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps while its stamps are complete.
         let at = native.stamps.tick();
         native.stage(NativeBatch::Lifecycle(leader_exit_drain_many(
@@ -424,7 +424,7 @@ fn a_system_scope_validator_hold_on_queued_hooks_files_no_budget_payload() {
         let gated = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps while its stamps are
         // complete; the row snapshots the oldest holder.
         let at = native.stamps.tick();
@@ -575,10 +575,10 @@ fn a_system_scope_reservation_hold_files_no_pool_exhaustion_gap() {
     // attempted total passed the pool.
     let mut scene = CaptureScene::new(2);
     let coordinator = &mut scene.coordinator;
-    coordinator.holder_pool.reset();
-    coordinator.holder_pool.set_reservation(1_100);
-    assert!(coordinator.holder_pool.try_charge(64_436));
-    assert!(!coordinator.holder_pool.try_charge(1_100));
+    coordinator.leader_exit.holder_pool.reset();
+    coordinator.leader_exit.holder_pool.set_reservation(1_100);
+    assert!(coordinator.leader_exit.holder_pool.try_charge(64_436));
+    assert!(!coordinator.leader_exit.holder_pool.try_charge(1_100));
     let staged_before = coordinator.registry.staged_gaps_for_test().len();
     coordinator.record_holder_pool_exhaustion();
     let staged = coordinator.registry.staged_gaps_for_test();
@@ -598,7 +598,7 @@ fn a_system_scope_reservation_hold_files_no_pool_exhaustion_gap() {
     );
     // A later staging without holds files nothing: no stale wait
     // leaks past the pool reset.
-    coordinator.holder_pool.reset();
+    coordinator.leader_exit.holder_pool.reset();
     let staged_before = coordinator.registry.staged_gaps_for_test().len();
     coordinator.record_holder_pool_exhaustion();
     let staged = coordinator.registry.staged_gaps_for_test();
@@ -644,7 +644,7 @@ fn a_system_scope_blinded_hook_drain_visits_charge_the_pool() {
                 native
                     .scene
                     .coordinator
-                    .leader_exit_witness
+                    .leader_exit.leader_exit_witness
                     .contains_key(id)
             })
             .count();
@@ -670,7 +670,7 @@ fn a_system_scope_blind_drain_stops_intact_past_the_pool() {
         let _doomed = admit_hot_pid(&mut native.scene, 9, 1100);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // One batch queues 59 hot hooks, then 965 hooks of pid 9
         // before the queue overflows and blinds it.
         let at = native.stamps.tick();
@@ -683,7 +683,7 @@ fn a_system_scope_blind_drain_stops_intact_past_the_pool() {
         storm.records.extend(doomed.records);
         native.stage(NativeBatch::Lifecycle(storm));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             1_024,
             "59 hot hooks queue ahead of 965 hooks of the blinded pid"
         );
@@ -702,13 +702,13 @@ fn a_system_scope_blind_drain_stops_intact_past_the_pool() {
         // 577 blind visits before stopping intact.
         native.drain();
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             388,
             "the blind drain stops intact past the pool"
         );
         native.drain();
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             0,
             "the next drain completes the blind visits"
         );
@@ -733,7 +733,7 @@ fn a_system_scope_deferred_drain_stops_intact_past_the_pool() {
                 7,
                 &hooks,
             )));
-            queued.push(native.scene.coordinator.deferred_hooks.queue_len_for_test());
+            queued.push(native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test());
         }
         assert_eq!(queued, [11, 22, 33, 44, 55, 66, 77]);
     });
@@ -850,7 +850,7 @@ fn a_system_scope_drain_visit_cost_holds_one_more_hook() {
         storm.records.extend(small.records);
         native.stage(NativeBatch::Lifecycle(storm));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             465,
             "the storm queues one hot hook and 464 small hooks"
         );
@@ -865,7 +865,7 @@ fn a_system_scope_drain_visit_cost_holds_one_more_hook() {
             &fresh,
         )));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             3,
             "the drain's visit cost holds one more fresh hook"
         );

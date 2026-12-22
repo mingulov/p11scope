@@ -45,7 +45,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         mut batch: crate::inventory_semantics::SemanticBatch,
     ) {
-        if self.refused_semantic_domains.contains(&batch.domain()) {
+        if self.joint_domain.has_ended(batch.domain()) {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,
@@ -72,7 +72,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .get_or_insert_with(|| SessionFinalizerState::new(domain));
         if namespace.domain != domain {
             let births = Self::drained_batch_births(&batch);
-            self.joint_birth_funnel.dropped_foreign_session = self
+            self.joint_births.joint_birth_funnel.dropped_foreign_session = self
+                .joint_births
                 .joint_birth_funnel
                 .dropped_foreign_session
                 .saturating_add(births);
@@ -108,7 +109,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.record_take_refresh_shed(take_shed, take_stale);
         if backpressure {
             let births = Self::drained_batch_births(&batch);
-            self.joint_birth_funnel.dropped_backpressure = self
+            self.joint_births.joint_birth_funnel.dropped_backpressure = self
+                .joint_births
                 .joint_birth_funnel
                 .dropped_backpressure
                 .saturating_add(births);
@@ -327,7 +329,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         batch: crate::inventory_semantics::SemanticBatch,
     ) {
         let births = Self::drained_batch_births(&batch);
-        self.joint_birth_funnel.dropped_ended_domain = self
+        self.joint_births.joint_birth_funnel.dropped_ended_domain = self
+            .joint_births
             .joint_birth_funnel
             .dropped_ended_domain
             .saturating_add(births);
@@ -537,7 +540,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             None => {}
             Some(PendingSemanticBatch::Collected(batch)) => {
                 let births = Self::drained_batch_births(&batch);
-                self.joint_birth_funnel.dropped_abandoned = self
+                self.joint_births.joint_birth_funnel.dropped_abandoned = self
+                    .joint_births
                     .joint_birth_funnel
                     .dropped_abandoned
                     .saturating_add(births);

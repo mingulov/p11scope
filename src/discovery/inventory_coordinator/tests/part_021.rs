@@ -40,14 +40,14 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
     let staged_targets: Vec<PairKey> = native
         .scene
         .coordinator
-        .pair_targets
+        .pairs.pair_targets
         .keys()
         .copied()
         .collect();
     let staged_recoveries: Vec<PairKey> = native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .copied()
         .collect();
@@ -96,20 +96,20 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_count_for_test(heavy),
         2,
         "every deferred summary waits"
     );
     assert_eq!(
-        native.scene.coordinator.pair_targets.len(),
+        native.scene.coordinator.pairs.pair_targets.len(),
         3,
         "every deferred pair target waits"
     );
     for key in &staged_targets {
         assert!(
             matches!(
-                native.scene.coordinator.pair_targets.get(key),
+                native.scene.coordinator.pairs.pair_targets.get(key),
                 Some(PairTarget::Bound {
                     caller,
                     base: 10,
@@ -121,12 +121,12 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         );
     }
     assert_eq!(
-        native.scene.coordinator.recovery_order.len(),
+        native.scene.coordinator.recovery.recovery_order.len(),
         5,
         "every deferred pair key keeps its service order"
     );
     assert_eq!(
-        native.scene.coordinator.recoveries.len(),
+        native.scene.coordinator.recovery.recoveries.len(),
         2,
         "every deferred recovery waits"
     );
@@ -135,7 +135,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
             native
                 .scene
                 .coordinator
-                .recoveries
+                .recovery.recoveries
                 .get(key)
                 .map(|recovery| recovery.caller),
             Some(heavy),
@@ -236,14 +236,14 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         "every deferred edge stays live past two passes"
     );
     assert_eq!(
-        native.scene.coordinator.pair_targets.len(),
+        native.scene.coordinator.pairs.pair_targets.len(),
         3,
         "every deferred pair target waits past two passes"
     );
     for key in &staged_targets {
         assert!(
             matches!(
-                native.scene.coordinator.pair_targets.get(key),
+                native.scene.coordinator.pairs.pair_targets.get(key),
                 Some(PairTarget::Bound {
                     caller,
                     base: 10,
@@ -255,7 +255,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         );
     }
     assert_eq!(
-        native.scene.coordinator.recoveries.len(),
+        native.scene.coordinator.recovery.recoveries.len(),
         2,
         "every deferred recovery waits past two passes"
     );
@@ -264,7 +264,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
             native
                 .scene
                 .coordinator
-                .recoveries
+                .recovery.recoveries
                 .get(key)
                 .map(|recovery| recovery.caller),
             Some(heavy),
@@ -275,7 +275,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_count_for_test(heavy),
         2,
         "every deferred summary waits past two passes"
@@ -775,7 +775,7 @@ fn fold_admission_table_folds_waits_and_defers_oversized() {
                 native
                     .scene
                     .coordinator
-                    .count_ownership
+                    .pairs.count_ownership
                     .summary_count_for_test(heavy),
                 summaries as usize,
                 "{}: every deferred summary waits",

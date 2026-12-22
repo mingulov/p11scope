@@ -254,7 +254,7 @@ fn a_system_scope_tick_only_pin_proves_no_lifetime() {
         native.scene.project(7, 120);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         retire_then_exits(&mut native, &[450]);
         native.scene.source.spawn(7, 601);
         let row = native.row(41, 1, 7, 400, 0);
@@ -423,7 +423,7 @@ fn a_system_scope_resight_deferred_exit_scan_retries_before_the_late_live_query(
         storm.records.extend(tail.records);
         native.stage(NativeBatch::Lifecycle(storm));
         assert_eq!(
-            native.scene.coordinator.deferred_hooks.queue_len_for_test(),
+            native.scene.coordinator.leader_exit.deferred_hooks.queue_len_for_test(),
             1,
             "the storm queues exactly the tail hook"
         );
@@ -746,7 +746,7 @@ fn a_system_scope_readable_post_proof_image_observes_the_exec() {
         native.scene.project(7, 120);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let record = native.scene.coordinator.adapter.record(caller).unwrap();
         assert_eq!(
             record.exe.as_ref().and_then(|exe| exe.path.as_deref()),
@@ -850,7 +850,7 @@ fn a_system_scope_resight_live_row_spends_no_exit_scan() {
         native.drain();
         native.read(Vec::new());
         assert_eq!(
-            native.scene.coordinator.holder_pool.spent_for_test(),
+            native.scene.coordinator.leader_exit.holder_pool.spent_for_test(),
             0,
             "the live re-sight charges no exit scan"
         );
@@ -876,8 +876,8 @@ fn a_system_scope_clean_staging_files_no_exhaustion_aggregate() {
     // a clean run never carries an empty exhaustion row.
     let mut scene = CaptureScene::new(2);
     let coordinator = &mut scene.coordinator;
-    coordinator.holder_pool.reset();
-    assert!(coordinator.holder_pool.try_charge(1_000));
+    coordinator.leader_exit.holder_pool.reset();
+    assert!(coordinator.leader_exit.holder_pool.try_charge(1_000));
     coordinator.record_holder_pool_exhaustion();
     coordinator.registry.publish();
     assert!(

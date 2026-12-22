@@ -27,7 +27,15 @@ fn pending_exit_keeps_custody_then_accepts_a_later_worker_witness() {
         .coordinator
         .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
     assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-    assert_eq!(native.scene.coordinator.pending_leader_exits.len(), 1);
+    assert_eq!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .len(),
+        1
+    );
     assert_eq!(
         native.scene.coordinator.adapter.live_pin(7).unwrap().1,
         &(7, 500)
@@ -60,7 +68,14 @@ fn pending_exit_keeps_custody_then_accepts_a_later_worker_witness() {
         .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
     native.scene.coordinator.commit_batch(false).unwrap();
     assert!(!native.scene.coordinator.adapter.leader_exit_pending(caller));
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     assert_eq!(
         native
             .scene
@@ -112,7 +127,15 @@ fn pending_exit_scheduler_rotates_with_one_fixed_budget() {
         .coordinator
         .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(0));
     assert_eq!(native.scene.source.leader_exit_queries(), 0);
-    assert_eq!(native.scene.coordinator.pending_leader_exits.len(), 10);
+    assert_eq!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .len(),
+        10
+    );
     native
         .scene
         .coordinator
@@ -134,7 +157,12 @@ fn pending_exit_scheduler_rotates_with_one_fixed_budget() {
         .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
     assert_eq!(native.scene.source.leader_exit_queries(), 16);
     assert_eq!(
-        native.scene.coordinator.pending_leader_exits.len(),
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .len(),
         8,
         "later callers are served despite unresolved early callers"
     );
@@ -158,7 +186,14 @@ fn pending_exit_storage_refusal_and_stop_keep_semantic_fence() {
         .scene
         .coordinator
         .defer_leader_exit(caller, 7, 1_500, native.domain);
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
     native.scene.coordinator.stop();
     assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
@@ -191,7 +226,14 @@ fn validated_exec_resolves_pending_before_custody_renewal() {
     assert_eq!(*old, caller);
     assert!(!native.scene.coordinator.adapter.leader_exit_pending(caller));
     assert!(!native.scene.coordinator.adapter.leader_exit_pending(*new));
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     assert_eq!(
         native.scene.coordinator.adapter.live_pin(7).unwrap().1,
         &(7, 500)
@@ -244,7 +286,14 @@ fn stopped_exit_dispositions_share_one_budget_and_retain_no_retry_rows() {
         1,
         "the second record gets no fresh allowance"
     );
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     assert!(!native.scene.coordinator.adapter.leader_exit_pending(first));
     assert!(native.scene.coordinator.adapter.leader_exit_pending(second));
     let gaps = native.scene.coordinator.registry.gaps();
@@ -295,7 +344,14 @@ fn stopped_unknown_exit_is_disposed_once_without_later_retry() {
     );
     native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(native.scene.source.leader_exit_queries(), 1);
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
     assert!(
         !native
@@ -324,9 +380,23 @@ fn production_stop_gate_adjudicates_pending_leader_exits() {
         .scene
         .coordinator
         .defer_leader_exit(caller, 7, 1_500, native.domain);
-    assert!(!native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        !native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     LaneHost::stop_coordinator(&mut native.scene.coordinator);
-    assert!(native.scene.coordinator.pending_leader_exits.is_empty());
+    assert!(
+        native
+            .scene
+            .coordinator
+            .leader_exit
+            .pending_leader_exits
+            .is_empty()
+    );
     // The fence stays: unproved inputs remain refused, disclosed.
     assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
     // The final commit publishes the staged stop disclosure.

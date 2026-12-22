@@ -4,6 +4,56 @@
 
 use super::*;
 
+owned_state! {
+    /// Counts staged with a publication, waiting for its decision.
+    pub(crate) struct CountPlacement {
+        /// Outstanding publication-time count placements (P3): each staged
+        /// pending count's opaque handle back to its pair. Drained with the
+        /// publication's decisions; one entry per staged pending count.
+        pending_ids: HashMap<u64, PendingCountObservation>,
+        placement_generations: HashMap<PairKey, Option<u64>>,
+        /// The next pending-count handle (P3): minted in staging order.
+        next_pending_id: u64,
+    }
+}
+
+impl CountPlacement {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending_ids: HashMap::new(),
+            placement_generations: HashMap::new(),
+            next_pending_id: 0,
+        }
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 2] {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        [
+            counter_row(
+                self.pending_ids.len(),
+                size_of::<(u64, PendingCountObservation)>(),
+                0,
+            ),
+            counter_row(
+                self.placement_generations.len(),
+                size_of::<(PairKey, Option<u64>)>(),
+                0,
+            ),
+        ]
+    }
+
+    /// The pair left: a decision still under way must not place on it.
+    pub(crate) fn forget(&mut self, key: &PairKey) {
+        self.placement_generations.remove(key);
+    }
+
+    pub(crate) fn pending(&self) -> impl Iterator<Item = &PendingCountObservation> {
+        self.pending_ids.values()
+    }
+}
+
 /// One immutable publication request. A decision cannot borrow a newer held maximum.
 pub(in crate::discovery::engine::inventory_coordinator) struct PendingCountObservation {
     pub(in crate::discovery::engine::inventory_coordinator) key: PairKey,
@@ -54,48 +104,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // stages. Zero observations leave the memory for the first
         // nonzero staging. Exact memory first; the latch covers
         // forgotten folds.
-        let fold_window_base = (observation.count > 0).then(|| {
-            match self.pair_folded.remove(&key) {
-                Some(folded) => Some(folded.base),
-                None => {
-                    // Revival-shaped only: a target with staged
-                    // progress is a mid-life advance, not a revival —
-                    // firing here would gap healthy counts and burn
-                    // the evicted key's own gap. Fresh-bind (staged ==
-                    // base) and absent targets stage the gap once.
-                    let advanced = matches!(
-                        self.pair_targets.get(&key),
-                        Some(
-                            PairTarget::Pending { staged, base, .. }
-                            | PairTarget::Bound { staged, base, .. }
-                        ) if staged > base
-                    );
-                    if advanced {
-                        return None;
-                    }
-                    // Exact evicted key only, both tiers: a neighbor
-                    // generation shares the image but never this
-                    // latch. Past both tiers the class poison gaps
-                    // without consuming, so one key can never burn
-                    // another's protection.
-                    if self.pair_fold_lost.remove(&key) {
-                        return Some(0);
-                    }
-                    if self.pair_fold_lost_overflow.remove(&key) {
-                        return Some(0);
-                    }
-                    let class = PairKeyClass {
-                        domain: key.image.domain(),
-                        object: key.object,
-                    };
-                    if self.pair_fold_lost_poisoned.contains(&class) {
-                        return Some(0);
-                    }
-                    None
-                }
-            }
-        });
-        if let Some(Some(window_base)) = fold_window_base {
+        // Revival-shaped only: a target with staged progress is a mid-life
+        // advance, and firing here would gap healthy counts and burn the
+        // evicted key's own gap. Fresh-bind (staged == base) and absent
+        // targets stage the gap once.
+        let advanced = matches!(
+            self.pairs.pair_targets.get(&key),
+            Some(
+                PairTarget::Pending { staged, base, .. }
+                | PairTarget::Bound { staged, base, .. }
+            ) if staged > base
+        );
+        if observation.count > 0
+            && let Some(window_base) = self.folded_pairs.take_revival_base(&key, advanced)
+        {
             self.registry
                 .note_fold_revival_count_gap(caller, window_base, observation.count);
             if let Some(
@@ -109,12 +131,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     base_since: target_since,
                     ..
                 },
-            ) = self.pair_targets.get_mut(&key)
+            ) = self.pairs.pair_targets.get_mut(&key)
             {
                 *target_base = observation.count;
                 *target_since = observation.anchor_ns;
             }
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
+            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
             return false;
@@ -123,8 +145,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if count.count == 0 {
             return false;
         }
-        let generation = *self.placement_generations.entry(key).or_insert(Some(0));
-        let Some(next) = self.next_pending_id.checked_add(1) else {
+        let generation = *self
+            .placement
+            .placement_generations
+            .entry(key)
+            .or_insert(Some(0));
+        let Some(next) = self.placement.next_pending_id.checked_add(1) else {
             self.diagnostic_pending_refusal(
                 key,
                 caller,
@@ -135,13 +161,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             self.registry
                 .note_retirement_count_gap(caller, base, observation.count);
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
+            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
-            self.placement_generations.insert(key, None);
+            self.placement.placement_generations.insert(key, None);
             return false;
         };
-        if generation.is_none() || self.pending_ids.len() >= self.registry.limits().max_edges {
+        if generation.is_none()
+            || self.placement.pending_ids.len() >= self.registry.limits().max_edges
+        {
             self.diagnostic_pending_refusal(
                 key,
                 caller,
@@ -152,12 +180,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             self.registry
                 .note_retirement_count_gap(caller, base, observation.count);
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
+            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
             return false;
         }
-        let endpoint = match self.pair_targets.get(&key) {
+        let endpoint = match self.pairs.pair_targets.get(&key) {
             Some(
                 PairTarget::Pending {
                     caller: bound,
@@ -188,7 +216,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         };
         let mut work = ReceiptWork::new();
-        let origin = if let Some(recovery) = self.recoveries.get(&key) {
+        let origin = if let Some(recovery) = self.recovery.recoveries.get(&key) {
             work.visit();
             match recovery.epoch.filter(|_| recovery.blocked) {
                 Some(epoch) => PendingCountOrigin::Recovered(epoch),
@@ -198,8 +226,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Registration moves before the original immutable handle. Its
             // cell/tombstone remains charged even if placement later rejects.
             work.spend(7); // bounded registration/caller barrier and three origin lookups
-            if self.count_ownership.register_pair(caller, key.object) {
-                let ownership = self.count_ownership.ordinary_view(caller, key.object);
+            if self.pairs.count_ownership.register_pair(caller, key.object) {
+                let ownership = self.pairs.count_ownership.ordinary_view(caller, key.object);
                 if ownership.initial_metadata_refused {
                     // Optional index storage failed before any accepted source
                     // or completed result. Preserve generic physical admission;
@@ -212,9 +240,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 PendingCountOrigin::Untracked
             }
         };
-        let pending_id = self.next_pending_id;
-        self.next_pending_id = next;
-        let diagnostic = if self.diagnostics.is_some() {
+        let pending_id = self.placement.next_pending_id;
+        self.placement.next_pending_id = next;
+        let diagnostic = if self.diag.is_on() {
             // This is the exact rebased value queued below, not the prior
             // absolute watermark retained by PairTarget.
             let staged = count.count;
@@ -245,14 +273,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 fence: record.fence.unwrap_or(0),
                 transition_ref: record.transition_ref.unwrap_or(0),
             };
-            if let Some(recorder) = &mut self.diagnostics {
+            if let Some(recorder) = self.diag.recorder() {
                 recorder.record(record);
             }
             Some(diagnostic)
         } else {
             None
         };
-        self.pending_ids.insert(
+        self.placement.pending_ids.insert(
             pending_id,
             PendingCountObservation {
                 key,
@@ -278,7 +306,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(super) fn bump_placement_generation(&mut self, key: PairKey) {
-        let generation = self.placement_generations.entry(key).or_insert(Some(0));
+        let generation = self
+            .placement
+            .placement_generations
+            .entry(key)
+            .or_insert(Some(0));
         *generation = generation.and_then(|generation| generation.checked_add(1));
     }
 
@@ -286,13 +318,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Stale decisions may preserve registry history but never authorize newer growth.
     pub(in crate::discovery::engine::inventory_coordinator) fn finalize_pending_counts(&mut self) {
         for decision in self.registry.take_pending_count_decisions() {
-            let Some(pending) = self.pending_ids.remove(&decision.pending_id) else {
+            let Some(pending) = self.placement.pending_ids.remove(&decision.pending_id) else {
                 continue;
             };
             let key = pending.key;
             self.diagnostic_pending_result(decision.pending_id, &pending, Some(&decision.outcome));
             if pending.generation.is_none()
-                || self.placement_generations.get(&key).copied().flatten() != pending.generation
+                || self
+                    .placement
+                    .placement_generations
+                    .get(&key)
+                    .copied()
+                    .flatten()
+                    != pending.generation
             {
                 self.diagnostic_pending_result(decision.pending_id, &pending, None);
                 continue;
@@ -304,7 +342,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     continue;
                 }
             }
-            let accounted = match self.pair_targets.get(&key) {
+            let accounted = match self.pairs.pair_targets.get(&key) {
                 Some(
                     PairTarget::Bound { base, .. }
                     | PairTarget::Suspended { base, .. }
@@ -321,11 +359,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             match decision.outcome {
                 PendingCountOutcome::Placed { module } => {
-                    if !self.recoveries.contains_key(&key) {
-                        if self.recoveries.len() < self.registry.limits().max_edges
+                    if !self.recovery.recoveries.contains_key(&key) {
+                        if self.recovery.recoveries.len() < self.registry.limits().max_edges
                             && matches!(pending.origin, PendingCountOrigin::Ordinary(_))
                         {
-                            self.recoveries.insert(
+                            self.recovery.recoveries.insert(
                                 key,
                                 PairRecovery {
                                     caller: pending.caller,
@@ -357,14 +395,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     diagnostic: RecoveryDiagnostics::default(),
                                 },
                             );
-                            self.recovery_order.push(key);
+                            self.recovery.recovery_order.push(key);
                         } else {
                             // Retirement metadata is optional for this ordinary
                             // successful placement, not a physical-pair admission cap.
                             self.note_retirement_metadata_refusal(pending.caller);
                         }
                     }
-                    if let Some(recovery) = self.recoveries.get_mut(&key) {
+                    if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                         recovery.carrier = self
                             .registry
                             .module_id_for(&module)
@@ -375,7 +413,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         recovery.blocked =
                             matches!(pending.origin, PendingCountOrigin::Recovered(_));
                     }
-                    self.pair_targets.insert(
+                    self.pairs.pair_targets.insert(
                         key,
                         PairTarget::Bound {
                             caller: pending.caller,
@@ -389,11 +427,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     );
                 }
                 PendingCountOutcome::Rejected { .. } => {
-                    if let Some(recovery) = self.recoveries.get_mut(&key) {
+                    if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                         recovery.blocked = true;
                         recovery.recovered = false;
                         recovery.watermark = recovery.watermark.max(pending.observation.count);
-                        self.pair_targets.insert(
+                        self.pairs.pair_targets.insert(
                             key,
                             PairTarget::Suspended {
                                 caller: pending.caller,
@@ -405,7 +443,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     } else {
                         let (pid, owner_start) =
                             self.record_pid_and_start_or_unknown(pending.caller);
-                        self.pair_targets.insert(
+                        self.pairs.pair_targets.insert(
                             key,
                             PairTarget::Dropped {
                                 base: pending.observation.count,
@@ -414,7 +452,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 owner_start,
                             },
                         );
-                        self.pair_counts.remove(&key);
+                        self.pairs.pair_counts.remove(&key);
                     }
                 }
                 PendingCountOutcome::Unadmitted { .. } => {}

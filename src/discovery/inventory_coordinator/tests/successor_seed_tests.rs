@@ -18,11 +18,12 @@ fn counts_for_a_setup_first_row_base_past_the_seed() {
     // attach (start 500 > attach 400): the bind bases past exactly
     // the setup seed, and refresh to 44 reads 43.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -75,11 +76,12 @@ fn counts_for_an_ordinary_first_row_keep_base_zero_at_the_same_timing() {
     // endpoint: a real first entry, never the setup seed. The bind
     // keeps base 0 and refresh to 44 reads 44.
     let (mut native, caller, _setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[ordinary].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -111,11 +113,12 @@ fn counts_for_a_prepared_setup_first_row_base_past_the_seed() {
     // after the initial attach (start 500 > attach 400): refresh
     // to 44 reads 43 with exactly one rebase disclosure.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup_prepared();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -168,11 +171,12 @@ fn counts_for_a_prepared_ordinary_first_row_keep_base_zero() {
     // C_Initialize endpoint: a real first entry, never the setup
     // seed. The bind keeps base 0 and refresh to 44 reads 44.
     let (mut native, caller, _setup, ordinary) = watched_native_with_setup_prepared();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[ordinary].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -203,7 +207,7 @@ fn counts_for_a_minted_successor_with_dropped_setup_row_keep_base_zero() {
     // base 0 and refresh to 44 reads 44: the seed is never inferred
     // from spawn timing or a live setup endpoint.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     // Both endpoints attached at capture start (before the spawn):
     // the pair's counter and the setup seed are both observed.
     for member in [setup, ordinary] {
@@ -211,6 +215,7 @@ fn counts_for_a_minted_successor_with_dropped_setup_row_keep_base_zero() {
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -273,7 +278,7 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
     // `successor_seed_scope_tests`, whose setup-first row bases
     // past exactly one seed.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     // Both endpoints attached at capture start (before the spawn):
     // the pair's counter and the setup seed are both observed.
     for member in [setup, ordinary] {
@@ -281,6 +286,7 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -288,7 +294,7 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
             .insert(endpoint, 300);
     }
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     // No rows at all: the live pin, comparable clocks and an
     // ordered hook with an agreeing ticket mint the successor for
     // the never-bound predecessor.
@@ -349,12 +355,13 @@ fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
     // On a setup-less plan a successor's ordinary first row keeps
     // base 0 (there is no seed to base past).
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     for member in [setup, ordinary] {
         let endpoint = native.scene.delta.endpoints[member].id;
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -362,7 +369,7 @@ fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
             .insert(endpoint, 300);
     }
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let admitted = native
         .scene
@@ -381,7 +388,7 @@ fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
     let successor = *new;
     native.scene.coordinator.commit_batch(false).unwrap();
     // The plan names no setup endpoint for this bind.
-    native.scene.coordinator.setup_endpoints.clear();
+    native.scene.coordinator.pairs.setup_endpoints.clear();
     native.scene.project(7, at + 10);
     native.scene.coordinator.commit_batch(false).unwrap();
     let row = native.row(41, 1, 7, at + 20, ordinary);
@@ -404,11 +411,12 @@ fn counts_for_a_successor_with_late_setup_endpoint_keep_base_zero() {
     // pair's own endpoint was live: no setup witness row bounds
     // the pair, so no seed is taken.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[ordinary].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
@@ -418,13 +426,14 @@ fn counts_for_a_successor_with_late_setup_endpoint_keep_base_zero() {
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")
         .attached_ticks
         .insert(setup_endpoint, 600);
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let admitted = native
         .scene
@@ -466,12 +475,13 @@ fn counts_for_a_successor_reviving_past_a_zero_tombstone_keep_base_zero() {
     // carries no seed proof, so the revival keeps base 0 and
     // refresh to 44 reads 44.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     for member in [setup, ordinary] {
         let endpoint = native.scene.delta.endpoints[member].id;
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -521,12 +531,13 @@ fn counts_for_a_successor_rebinding_past_a_nonzero_drop_cover_no_seed() {
     // successor's rebind adds none: refresh to 44 past the drop of
     // 5 reads 39.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     for member in [setup, ordinary] {
         let endpoint = native.scene.delta.endpoints[member].id;
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -568,12 +579,13 @@ fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_cover_no_seed() {
     // no seed (the tombstoned prefix already covers it): refresh
     // to 44 reads 39.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     for member in [setup, ordinary] {
         let endpoint = native.scene.delta.endpoints[member].id;
         native
             .scene
             .coordinator
+            .coverage
             .capture
             .as_mut()
             .expect("capture began")
@@ -629,11 +641,12 @@ fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
     // on-time row: refresh to 44 reads 43 with one rebase
     // disclosure.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
-    native.scene.coordinator.attach_ticks = Some(400);
+    native.scene.coordinator.pairs.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
     native
         .scene
         .coordinator
+        .coverage
         .capture
         .as_mut()
         .expect("capture began")

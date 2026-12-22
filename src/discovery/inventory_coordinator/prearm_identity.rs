@@ -44,8 +44,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(in crate::discovery::engine::inventory_coordinator) fn recheck_prearm_identity(
         &self,
     ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
-        let prearm = self.prearm.as_ref();
-        self.prearm_state
+        let prearm = self.prearm_watch.pinning();
+        self.prearm_watch
+            .state()
             .watches()
             .keys()
             .map(|id| {
@@ -96,7 +97,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if IdentityRecheck::proven(Some(check)) {
                 continue;
             }
-            if let Some(watch) = self.prearm_state.get_mut(*id)
+            if let Some(watch) = self.prearm_watch.watch_mut(*id)
                 && watch.render().state == crate::render::PrearmWatchState::Armed
             {
                 watch.end(crate::render::PrearmWatchEnd::ScopeUncertain, stop);
@@ -112,7 +113,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
         unknown_stop: bool,
     ) -> Vec<PinnedObjectId> {
-        let Some(prearm) = self.prearm.as_ref() else {
+        let Some((prearm, watches)) = self.prearm_watch.pins_and_watches() else {
             return Vec::new();
         };
         let mut newly = Vec::new();
@@ -123,7 +124,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             let id = *id;
             let bracket = prearm.pins.change_bracket(id);
-            if let Some(watch) = self.prearm_state.get_mut(id) {
+            if let Some(watch) = watches.get_mut(id) {
                 let was_ended = watch.is_ended();
                 match bracket {
                     Some(bracket) if unknown_stop => {

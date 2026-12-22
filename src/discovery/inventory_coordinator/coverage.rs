@@ -12,9 +12,51 @@ mod preadmission;
 pub(crate) use self::deferral::*;
 pub(crate) use self::preadmission::*;
 
+owned_state! {
+    /// What the capture receipts say per endpoint, and what is replayed at stop.
+    pub(crate) struct CoverageState {
+        /// What the capture facade's receipts say per endpoint, once native
+        /// capture runs (Task 6 C3); `None` in the scan lane.
+        capture: Option<CaptureCoverage>,
+        /// The last coverage projection's inputs per edge, for the stop
+        /// replay: every [`Self::stage_capture_coverage`] call records its
+        /// edge here (last projection wins). The stop replays them with the
+        /// final receipt state before freezing watches — without that, an
+        /// edge the final extend fully attaches would read `not_attached`,
+        /// because the last apply projects before that extend runs.
+        /// Bounded by the edge count; drained at stop.
+        stop_reprojection: BTreeMap<(CallerId, ModuleKey), (AttachModuleKey, Option<AttachVerdict>)>,
+        diagnostic_refresh_loss: bool,
+        /// A capture failure was staged (`inventory capture failed` gap): the
+        /// pre-arm terminal cause reads `Stop` (6.13 maps errors to stop), never
+        /// a deadline `ScopeEnd`. Set by `note_scope_gap` on that pinned subject.
+        capture_failed: bool,
+    }
+}
+
+impl CoverageState {
+    pub(crate) fn new() -> Self {
+        Self {
+            capture: None,
+            stop_reprojection: BTreeMap::new(),
+            diagnostic_refresh_loss: false,
+            capture_failed: false,
+        }
+    }
+
+    /// What native capture proves, once it runs.
+    pub(crate) fn capture(&self) -> Option<&CaptureCoverage> {
+        self.capture.as_ref()
+    }
+
+    pub(crate) fn capture_mut(&mut self) -> Option<&mut CaptureCoverage> {
+        self.capture.as_mut()
+    }
+}
+
 /// Per-endpoint attach state from the capture facade's receipts. Bounded by
 /// the endpoint budget N: each endpoint is attached or failed at most once.
-pub(super) struct CaptureCoverage {
+pub(crate) struct CaptureCoverage {
     pub(super) scope: CaptureScopeCoverage,
     /// The first caller proven to be the scope incarnation.
     pub(super) bound: Option<CallerId>,
@@ -130,7 +172,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Whether a capture failure was staged this run (the pre-arm terminal
     /// cause reads `Stop` for failures, per 6.13).
     pub(crate) fn capture_failed(&self) -> bool {
-        self.capture_failed
+        self.coverage.capture_failed
     }
 
     /// Stages one scope-level gap (no caller, module or PID) that
@@ -139,7 +181,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// and the zero-pass stop diagnostic all ride this path.
     pub(crate) fn note_scope_gap(&mut self, subject: String, reason: String) {
         if subject == "inventory capture failed" {
-            self.capture_failed = true;
+            self.coverage.capture_failed = true;
         }
         self.registry.record_gap(RegistryGap {
             caller: None,
@@ -158,12 +200,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// failed live read — a scope gap alone would leave them
     /// loss-free. The loss is a gap too, never silent loss.
     pub(crate) fn note_refresh_loss(&mut self, reason: String) {
-        if let Some(recorder) = &mut self.diagnostics {
-            if !self.diagnostic_refresh_loss {
+        if let Some(recorder) = self.diag.recorder() {
+            if !self.coverage.diagnostic_refresh_loss {
                 let mut record = DiagnosticRecord::new(DiagnosticKind::CaptureHealth);
                 record.reason = Some(DiagnosticReason::CaptureLoss);
                 recorder.record(record);
-                self.diagnostic_refresh_loss = true;
+                self.coverage.diagnostic_refresh_loss = true;
             } else {
                 recorder.note_reason(DiagnosticReason::CaptureLoss);
             }
@@ -178,7 +220,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// such caller (image) only, is in scope — a reused pid never is.
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 starts native capture.
     pub(crate) fn begin_capture_coverage(&mut self, scope: CaptureScopeCoverage) {
-        self.capture = Some(CaptureCoverage {
+        self.coverage.capture = Some(CaptureCoverage {
             scope,
             bound: None,
             attached_at: BTreeMap::new(),
@@ -201,21 +243,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Forgets a capture coverage whose capture never activated (the
     /// `--capture auto` fallback): the run is the scan lane again.
     pub(crate) fn abandon_capture_coverage(&mut self) {
-        self.capture = None;
+        self.coverage.capture = None;
     }
 
     pub(crate) fn note_extend_receipt(&mut self, receipt: &ExtendReceipt, kind: ReceiptKind) {
         // Exec coverage is the binder's, whatever capture coverage holds.
         if let Some(coverage) = receipt.exec_coverage {
-            self.holder_pool.reset();
-            let gate = RetainedGate {
-                adapter: &self.adapter,
-                allowed: false,
-                exit_witness: &self.leader_exit_witness,
-                exit_allowed: false,
-                pool: &self.holder_pool,
-                hooks: &self.deferred_hooks,
-            };
+            self.leader_exit.refill_holder_pool();
+            let gate = self.leader_exit.gate(&self.adapter, false, false);
             self.binder
                 .note_exec_coverage_with_validator(coverage, Some(&gate));
             self.record_holder_pool_exhaustion();
@@ -224,12 +259,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // `info_return_deferred` gap rides every receipt into the
         // join, before the capture-gated sections below.
         for _ in 0..receipt.info_return_deferred {
-            self.info_join.note_return_deferred();
+            self.info.join_mut().note_return_deferred();
         }
         // Keymeta Task 7 (spec §17.4): the attach-side counted
         // `info_return_refused_hazard` gap rides along the same way.
         for _ in 0..receipt.info_return_refused_hazard {
-            self.info_join.note_return_refused_hazard();
+            self.info.join_mut().note_return_refused_hazard();
         }
         // A degraded INFO lane (requested, but its programs or
         // ring never started) files into the settled-aggregate
@@ -260,7 +295,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         // One tick stamp per receipt (not per endpoint): every attach
@@ -297,7 +332,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// intervals are frozen facts.
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards custody.
     pub(crate) fn note_capture_custody(&mut self, custody: &ScopeCustody) {
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         // Revocation precedes every sticky-loss early return. A later loss
@@ -406,7 +441,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// sticky — no watch starts again in this capture. Only the first
     /// loss stages anything.
     pub(super) fn note_lifecycle_loss(&mut self, loss: &LifecycleLoss) {
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         let had_exit = capture.original_pid_exit.is_some();
@@ -421,7 +456,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         capture.unproven = Some(loss.reason.clone());
         self.registry.note_counted_loss();
-        if let Some(recorder) = &mut self.diagnostics {
+        if let Some(recorder) = self.diag.recorder() {
             let mut record = DiagnosticRecord::new(DiagnosticKind::CaptureHealth);
             record.reason = Some(DiagnosticReason::CaptureLoss);
             record.post = Some(loss.at_ns);
@@ -442,7 +477,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// not clean, so it never extends an interval.
     #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 stops native capture.
     pub(crate) fn end_capture_coverage(&mut self, at_ns: u64) {
-        if self.capture.as_ref().is_none_or(|capture| capture.stopped) {
+        if self
+            .coverage
+            .capture
+            .as_ref()
+            .is_none_or(|capture| capture.stopped)
+        {
             return;
         }
         // Projection lag: the last apply staged coverage before the final
@@ -452,23 +492,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // demote, and everything else recomputes identical (positives and
         // frozen intervals are never overridden). The replayed notes stage
         // ahead of the watch end below, so the freeze bounds them.
-        let pending = std::mem::take(&mut self.stop_reprojection);
+        let pending = std::mem::take(&mut self.coverage.stop_reprojection);
         for ((caller, key), (attach_key, verdict)) in pending {
             let Some(pid) = self.adapter.record(caller).map(|record| record.pid) else {
                 continue;
             };
             self.stage_capture_coverage(caller, pid, &key, Some(&attach_key), verdict.as_ref());
         }
-        self.stop_reprojection.clear();
-        let Some(capture) = self.capture.as_mut() else {
+        self.coverage.stop_reprojection.clear();
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         capture.stopped = true;
         // Freeze the pre-arm stop boundary (C1): the published watch
         // interval ends here, never at a later publication read past the
         // detach. First wins: the loop-end freeze (if any) stands.
-        self.prearm_stop.get_or_insert(Some(at_ns));
-        if let Some(recorder) = &mut self.diagnostics {
+        self.prearm_watch.coverage_ended(at_ns);
+        if let Some(recorder) = self.diag.recorder() {
             let mut record = DiagnosticRecord::new(DiagnosticKind::CaptureHealth);
             record.reason = Some(DiagnosticReason::CaptureStopped);
             record.post = Some(at_ns);
@@ -502,7 +542,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         key: &AttachModuleKey,
         verdict: Option<&AttachVerdict>,
     ) -> Option<CoverageNote> {
-        let capture = self.capture.as_ref()?;
+        let capture = self.coverage.capture.as_ref()?;
         let Some(AttachVerdict::Admitted { reasons, .. }) = verdict else {
             return None;
         };
@@ -594,11 +634,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(attach_key) = attach_key else {
             return;
         };
-        if self.capture.is_none() {
+        if self.coverage.capture.is_none() {
             return;
         }
         // The stop replays this projection with the final receipt state.
-        self.stop_reprojection.insert(
+        self.coverage.stop_reprojection.insert(
             (caller, key.clone()),
             (attach_key.clone(), verdict.cloned()),
         );
@@ -646,7 +686,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Whether `caller` (at `pid`) is the capture's scope incarnation.
     /// Binds the first matching caller.
     pub(super) fn capture_scope_verdict(&mut self, caller: CallerId, pid: u32) -> ScopeVerdict {
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return ScopeVerdict::Outside;
         };
         let scope = match capture.scope {

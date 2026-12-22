@@ -6,8 +6,11 @@ use super::*;
 
 #[path = "semantics/finalizer.rs"]
 mod finalizer;
+pub(crate) use self::finalizer::JointAuditCounts;
 #[path = "semantics/joint.rs"]
 mod joint;
+pub(crate) use self::joint::BirthReofferState;
+pub(crate) use self::joint::JointCommit;
 pub(crate) use joint::BirthReoffer;
 pub(crate) use joint::CompletedJointFinish;
 pub(crate) use joint::JointLossWindow;
@@ -77,12 +80,45 @@ mod ring_loss;
 mod subset;
 #[path = "semantics/tail.rs"]
 mod tail;
+pub(crate) use self::tail::SemanticTail;
 
 pub(crate) use self::batch_stage::*;
 pub(crate) use self::bindings::*;
 pub(crate) use self::candidate::*;
 pub(crate) use self::joint_domain::*;
 pub(crate) use self::subset::*;
+
+owned_state! {
+    /// What happened to birth offers this run.
+    pub(crate) struct JointBirths {
+        /// One-shot forced prepare refusal (test pose): arms one of the
+        /// unposeable-triggers gates (duplicate association, capacity
+        /// count/bytes overflow) so its variant, funnel field and
+        /// terminal row pin end-to-end. Cleared when the gate fires.
+        #[cfg(test)]
+        test_force_prepare_refusal: Option<semantics::ForcePrepareRefusal>,
+        /// Birth-funnel silent drops this run (diagnostics): every
+        /// sighting offer dropped at a gate that names no per-birth gap,
+        /// by gate. Offers formed minus births installed must equal
+        /// these plus birth-gap recordings. Saturating; instrumentation
+        /// only, never authority.
+        joint_birth_funnel: semantics::JointBirthFunnel,
+        /// Births installed this run (diagnostics): the association's
+        /// installed dispositions accumulated. Saturating.
+        joint_births_installed: u64,
+    }
+}
+
+impl JointBirths {
+    pub(crate) fn new() -> Self {
+        Self {
+            #[cfg(test)]
+            test_force_prepare_refusal: None,
+            joint_birth_funnel: semantics::JointBirthFunnel::default(),
+            joint_births_installed: 0,
+        }
+    }
+}
 
 #[cfg(test)]
 impl InventoryCoordinator<OsProcessSource> {

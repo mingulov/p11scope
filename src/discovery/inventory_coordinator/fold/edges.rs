@@ -4,6 +4,49 @@
 
 use super::*;
 
+owned_state! {
+    /// Work counts of the fold's edge and instance passes.
+    #[cfg(test)]
+    pub(crate) struct FoldEdgeVisits {
+        /// Caller edges touched while folding (test count): every
+        /// per-edge pass of the commit counts, so the admitted preflight
+        /// (one unit per edge) holds only when each edge folds once.
+        fold_edge_commit_visits: u64,
+        /// Caller instances touched while folding (test count): every
+        /// per-instance pass of the commit counts, so the admitted
+        /// preflight (one unit per instance) holds only when each folds
+        /// once.
+        fold_instance_commit_visits: u64,
+        /// Departed identities inserted by caller folds (test count).
+        fold_commit_identity_inserts: u64,
+        /// (Edge folds, instance folds) completed when each departed
+        /// identity inserted, in insertion order (test timeline): the
+        /// inserts ride inside the charged member traversal, so each
+        /// mark precedes the traversal's end.
+        fold_identity_insert_marks: Vec<(u64, u64)>,
+        /// Edges examined while sizing fold admission (test count): the
+        /// stop-paced member pre-index, never a per-caller range scan.
+        fold_edge_sizing_visits: std::cell::Cell<u64>,
+        /// Count-ownership summaries examined while sizing fold admission
+        /// (test count): the stop-paced member pre-index.
+        fold_summary_sizing_visits: std::cell::Cell<u64>,
+    }
+}
+
+#[cfg(test)]
+impl FoldEdgeVisits {
+    pub(crate) fn new() -> Self {
+        Self {
+            fold_edge_commit_visits: 0,
+            fold_instance_commit_visits: 0,
+            fold_commit_identity_inserts: 0,
+            fold_identity_insert_marks: Vec::new(),
+            fold_edge_sizing_visits: std::cell::Cell::new(0),
+            fold_summary_sizing_visits: std::cell::Cell::new(0),
+        }
+    }
+}
+
 /// Per-caller member keys for fold admission and commit, indexed once
 /// per retire call through the shared stride: edge and count-ownership
 /// summary keys by owning caller. Admission costs read the lengths
@@ -71,7 +114,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Option<(u64, bool)> {
         #[cfg(test)]
         {
-            self.fold_edge_commit_visits = self.fold_edge_commit_visits.saturating_add(1);
+            self.fold_edges.fold_edge_commit_visits =
+                self.fold_edges.fold_edge_commit_visits.saturating_add(1);
         }
         let facts = self.caller_edge_fold_facts(
             caller,
@@ -97,7 +141,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Option<(ModuleId, bool, bool)> {
         #[cfg(test)]
         {
-            self.fold_instance_commit_visits = self.fold_instance_commit_visits.saturating_add(1);
+            self.fold_edges.fold_instance_commit_visits = self
+                .fold_edges
+                .fold_instance_commit_visits
+                .saturating_add(1);
         }
         let taken = self.registry.take_instance_for_fold(instance)?;
         let (module, joined, claims) =
@@ -129,10 +176,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         #[cfg(test)]
         {
-            self.fold_commit_identity_inserts = self.fold_commit_identity_inserts.saturating_add(1);
-            self.fold_identity_insert_marks.push((
-                self.fold_edge_commit_visits,
-                self.fold_instance_commit_visits,
+            self.fold_edges.fold_commit_identity_inserts = self
+                .fold_edges
+                .fold_commit_identity_inserts
+                .saturating_add(1);
+            self.fold_edges.fold_identity_insert_marks.push((
+                self.fold_edges.fold_edge_commit_visits,
+                self.fold_edges.fold_instance_commit_visits,
             ));
         }
         self.registry.insert_departed_identity(
@@ -157,39 +207,39 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test-only: edges examined while sizing fold admission.
     #[cfg(test)]
     pub(crate) fn fold_edge_sizing_visits_for_test(&self) -> u64 {
-        self.fold_edge_sizing_visits.get()
+        self.fold_edges.fold_edge_sizing_visits.get()
     }
 
     /// Test-only: count-ownership summaries examined while sizing fold
     /// admission.
     #[cfg(test)]
     pub(crate) fn fold_summary_sizing_visits_for_test(&self) -> u64 {
-        self.fold_summary_sizing_visits.get()
+        self.fold_edges.fold_summary_sizing_visits.get()
     }
 
     /// Test-only: caller edges touched while folding.
     #[cfg(test)]
     pub(crate) fn fold_edge_commit_visits_for_test(&self) -> u64 {
-        self.fold_edge_commit_visits
+        self.fold_edges.fold_edge_commit_visits
     }
 
     /// Test-only: caller instances touched while folding.
     #[cfg(test)]
     pub(crate) fn fold_instance_commit_visits_for_test(&self) -> u64 {
-        self.fold_instance_commit_visits
+        self.fold_edges.fold_instance_commit_visits
     }
 
     /// Test-only: departed identities inserted by caller folds.
     #[cfg(test)]
     pub(crate) fn fold_commit_identity_inserts_for_test(&self) -> u64 {
-        self.fold_commit_identity_inserts
+        self.fold_edges.fold_commit_identity_inserts
     }
 
     /// Test-only: (edge folds, instance folds) completed at each
     /// departed-identity insert, in insertion order.
     #[cfg(test)]
     pub(crate) fn fold_identity_insert_marks_for_test(&self) -> &[(u64, u64)] {
-        &self.fold_identity_insert_marks
+        &self.fold_edges.fold_identity_insert_marks
     }
 
     /// Index per-caller edge and count-ownership summary keys, one
@@ -203,8 +253,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for edge in self.registry.edges() {
             #[cfg(test)]
             {
-                self.fold_edge_sizing_visits
-                    .set(self.fold_edge_sizing_visits.get().saturating_add(1));
+                self.fold_edges.fold_edge_sizing_visits.set(
+                    self.fold_edges
+                        .fold_edge_sizing_visits
+                        .get()
+                        .saturating_add(1),
+                );
             }
             if unit() {
                 return None;
@@ -215,11 +269,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .push((edge.caller, edge.module));
         }
         let mut summaries: HashMap<CallerId, Vec<(CallerId, u32)>> = HashMap::new();
-        for key in self.count_ownership.summary_keys() {
+        for key in self.pairs.ownership().summary_keys() {
             #[cfg(test)]
             {
-                self.fold_summary_sizing_visits
-                    .set(self.fold_summary_sizing_visits.get().saturating_add(1));
+                self.fold_edges.fold_summary_sizing_visits.set(
+                    self.fold_edges
+                        .fold_summary_sizing_visits
+                        .get()
+                        .saturating_add(1),
+                );
             }
             if unit() {
                 return None;

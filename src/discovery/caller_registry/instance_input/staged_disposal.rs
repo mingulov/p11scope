@@ -4,6 +4,63 @@
 
 use super::*;
 
+owned_state! {
+    /// Staged history waiting to be disposed of.
+    pub(crate) struct StagedDisposalState {
+        /// Feeds that staged calls since the last publish (per-quantum
+        /// touched set for scoped watchdog recovery): a running re-arm
+        /// disposes exactly these feeds' staged queues and records them
+        /// as the stuck session, keeping every other feed bit-identical.
+        /// Bounded by the retained instance cap; cleared at each publish
+        /// and consumed (taken) by the re-arm. A latch blocks the next
+        /// demand until re-arm or hold, so no stale read is possible.
+        quantum_touched_feeds: std::collections::BTreeSet<RegistryInstanceId>,
+        /// Clean passes published since the last stuck-session abandon
+        /// (the reseed health gate): every running re-arm discard trips
+        /// it to zero, each publish-complete ticks it up, saturating at
+        /// the health window. A reseed arms only at the cap; first-time
+        /// arms never consult it. Starts healthy: a capture with no
+        /// abandon yet has nothing to wait out.
+        passes_since_session_abandon: u32,
+        /// Resumable stranded staged disposal across retained feeds, held
+        /// while the void machine defers collection and gap disclosure.
+        staged_disposal: Option<StagedDisposalCursor>,
+        /// Test-only disposal feed-visit counter: every budgeted
+        /// next-feed lookup in [`Self::poll_staged_disposal`]. Incremented
+        /// at the actual lookup so per-poll `reads <= spent` assertions
+        /// observe real reads.
+        #[cfg(test)]
+        test_disposal_reads: std::cell::Cell<usize>,
+    }
+}
+
+impl StagedDisposalState {
+    pub(crate) fn new() -> Self {
+        Self {
+            quantum_touched_feeds: std::collections::BTreeSet::new(),
+            passes_since_session_abandon: crate::semantics_key_use::RESEED_HEALTH_CLEAN_PASSES,
+            staged_disposal: None,
+            #[cfg(test)]
+            test_disposal_reads: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Whether a disposal is partly done and owns the instance table.
+    pub(crate) fn is_draining(&self) -> bool {
+        self.staged_disposal.is_some()
+    }
+
+    /// The session gave up on a stuck feed: reseeds wait for a full run
+    /// of clean passes again.
+    pub(crate) fn session_abandoned(&mut self) {
+        self.passes_since_session_abandon = 0;
+    }
+
+    pub(crate) fn session_healthy(&self) -> bool {
+        self.passes_since_session_abandon >= crate::semantics_key_use::RESEED_HEALTH_CLEAN_PASSES
+    }
+}
+
 impl CallerRegistry {
     /// Note the no-progress watchdog trip on every retained feed:
     /// staged calls no seal will now settle count once as
@@ -19,7 +76,7 @@ impl CallerRegistry {
             let had_staged = record.feed.staged_len() > 0;
             let was_joint = record.feed.note_watchdog_trip();
             if was_joint {
-                self.joint_feeds = self.joint_feeds.saturating_sub(1);
+                self.joint_feed.feed_closed();
             }
             if was_joint || had_staged {
                 kindled.push(*id);
@@ -51,14 +108,14 @@ impl CallerRegistry {
     /// staged history. Fallback replays and direct reductions stage
     /// nothing and touch nothing.
     pub(super) fn note_quantum_touch(&mut self, id: RegistryInstanceId) {
-        self.quantum_touched_feeds.insert(id);
+        self.disposal.quantum_touched_feeds.insert(id);
     }
 
     /// Take and clear the per-quantum touched set (running re-arm
     /// only): the abandoned quantum's staged feeds, which the scoped
     /// recovery disposes and records as the stuck session.
     pub(crate) fn take_quantum_touched_feeds(&mut self) -> BTreeSet<RegistryInstanceId> {
-        std::mem::take(&mut self.quantum_touched_feeds)
+        std::mem::take(&mut self.disposal.quantum_touched_feeds)
     }
 
     /// Clear the per-quantum touched set at publish-complete: a
@@ -68,9 +125,10 @@ impl CallerRegistry {
     /// window (saturating: healthy stays healthy).
     pub(crate) fn reset_quantum_touched_feeds(&mut self) {
         #[cfg(test)]
-        self.note_registry_visits(self.quantum_touched_feeds.len());
-        self.quantum_touched_feeds.clear();
-        self.passes_since_session_abandon = self
+        self.note_registry_visits(self.disposal.quantum_touched_feeds.len());
+        self.disposal.quantum_touched_feeds.clear();
+        self.disposal.passes_since_session_abandon = self
+            .disposal
             .passes_since_session_abandon
             .saturating_add(1)
             .min(crate::semantics_key_use::RESEED_HEALTH_CLEAN_PASSES);
@@ -129,7 +187,7 @@ impl CallerRegistry {
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
         ids: &[RegistryInstanceId],
     ) -> (Vec<RegistryInstanceId>, u64, u64) {
-        self.passes_since_session_abandon = 0;
+        self.disposal.session_abandoned();
         let mut stuck = Vec::new();
         let mut calls = 0u64;
         let mut feeds = 0u64;
@@ -195,18 +253,20 @@ impl CallerRegistry {
     /// synchronous charges and releases fail fast in debug while the
     /// budgeted cursors own the table.
     pub(crate) fn start_staged_disposal(&mut self) {
-        if self.staged_disposal.is_some() {
+        if self.disposal.staged_disposal.is_some() {
             return;
         }
         if self.instance_state.semantics.is_empty() {
             return;
         }
-        let _ = self.assoc_fallback.prepare_capacity();
-        self.staged_disposal = Some(StagedDisposalCursor {
+        let _ = self.joint_reduce.assoc_fallback.prepare_capacity();
+        self.disposal.staged_disposal = Some(StagedDisposalCursor {
             done_upto: None,
             current: None,
         });
-        self.assoc_fallback.set_staged_disposal_in_flight(true);
+        self.joint_reduce
+            .assoc_fallback
+            .set_staged_disposal_in_flight(true);
     }
 
     /// Whether a stranded staged disposal still owns work: while set,
@@ -215,7 +275,7 @@ impl CallerRegistry {
     /// removal would drop the cursor's preserved reducer). The fold
     /// defers with a counted gap and retries after the disposal.
     pub(crate) fn staged_disposal_pending(&self) -> bool {
-        self.staged_disposal.is_some()
+        self.disposal.staged_disposal.is_some()
     }
 
     /// Test-only pose of a pending staged disposal: one Joint
@@ -292,13 +352,13 @@ impl CallerRegistry {
     /// Test-only read of the disposal feed-visit counter.
     #[cfg(test)]
     pub(crate) fn test_disposal_reads_for_test(&self) -> usize {
-        self.test_disposal_reads.get()
+        self.disposal.test_disposal_reads.get()
     }
 
     /// Test-only reset of the disposal feed-visit counter.
     #[cfg(test)]
     pub(crate) fn reset_test_disposal_reads_for_test(&self) {
-        self.test_disposal_reads.set(0);
+        self.disposal.test_disposal_reads.set(0);
     }
 
     /// Drive stranded staged disposal through the shared pre-debit
@@ -314,18 +374,18 @@ impl CallerRegistry {
     ) -> (bool, usize) {
         use crate::semantics_objects::journal::LeafBudget;
         if budget == 0 {
-            if self.staged_disposal.is_none() {
+            if self.disposal.staged_disposal.is_none() {
                 return (true, 0);
             }
             return (false, 0);
         }
-        let Some(mut cursor) = self.staged_disposal.take() else {
+        let Some(mut cursor) = self.disposal.staged_disposal.take() else {
             return (true, 0);
         };
         let mut gate = LeafBudget::new(budget);
         loop {
             if gate.remaining() == 0 {
-                self.staged_disposal = Some(cursor);
+                self.disposal.staged_disposal = Some(cursor);
                 let spent = gate.spent();
                 debug_assert!(spent <= budget);
                 return (false, spent);
@@ -333,14 +393,15 @@ impl CallerRegistry {
             if let Some((id, current)) = cursor.current.as_mut() {
                 let id = *id;
                 if !gate.try_charge() {
-                    self.staged_disposal = Some(cursor);
+                    self.disposal.staged_disposal = Some(cursor);
                     let spent = gate.spent();
                     debug_assert!(spent <= budget);
                     return (false, spent);
                 }
                 #[cfg(test)]
-                self.test_disposal_reads
-                    .set(self.test_disposal_reads.get() + 1);
+                self.disposal
+                    .test_disposal_reads
+                    .set(self.disposal.test_disposal_reads.get() + 1);
                 let Some(record) = self.instance_state.semantics.get_mut(&id) else {
                     // The instance under disposal was removed (folded)
                     // while its cursor — with its preserved reducer of
@@ -368,8 +429,8 @@ impl CallerRegistry {
                     current.poll(
                         feed,
                         ledger,
-                        Some(&mut self.assoc_fallback),
-                        &mut self.joint_keyuse,
+                        Some(&mut self.joint_reduce.assoc_fallback),
+                        &mut self.joint_reduce.joint_keyuse,
                         &mut gate,
                     )
                 } else {
@@ -378,10 +439,16 @@ impl CallerRegistry {
                     // reducer sees no preserved summaries. Pass the live
                     // key-use handle through (unused on this path) to
                     // keep one poll shape.
-                    current.poll(feed, ledger, None, &mut self.joint_keyuse, &mut gate)
+                    current.poll(
+                        feed,
+                        ledger,
+                        None,
+                        &mut self.joint_reduce.joint_keyuse,
+                        &mut gate,
+                    )
                 };
                 if !feed_done {
-                    self.staged_disposal = Some(cursor);
+                    self.disposal.staged_disposal = Some(cursor);
                     let spent = gate.spent();
                     debug_assert!(spent <= budget);
                     return (false, spent);
@@ -395,14 +462,15 @@ impl CallerRegistry {
                 continue;
             }
             if !gate.try_charge() {
-                self.staged_disposal = Some(cursor);
+                self.disposal.staged_disposal = Some(cursor);
                 let spent = gate.spent();
                 debug_assert!(spent <= budget);
                 return (false, spent);
             }
             #[cfg(test)]
-            self.test_disposal_reads
-                .set(self.test_disposal_reads.get() + 1);
+            self.disposal
+                .test_disposal_reads
+                .set(self.disposal.test_disposal_reads.get() + 1);
             // The ordered selection and the record borrow are one
             // visit: the mutable range yields the next record's
             // staged length and mode directly under the granted unit
@@ -424,7 +492,9 @@ impl CallerRegistry {
                 }
             };
             let Some((next_id, staged_len, mode)) = next else {
-                self.assoc_fallback.set_staged_disposal_in_flight(false);
+                self.joint_reduce
+                    .assoc_fallback
+                    .set_staged_disposal_in_flight(false);
                 let spent = gate.spent();
                 debug_assert!(spent <= budget);
                 return (true, spent);
@@ -448,10 +518,12 @@ impl CallerRegistry {
     /// silently; the table ownership clears so terminal commits and
     /// folds proceed. A quiet no-op without a disposal.
     pub(crate) fn abandon_staged_disposal(&mut self) {
-        if self.staged_disposal.take().is_none() {
+        if self.disposal.staged_disposal.take().is_none() {
             return;
         }
-        self.assoc_fallback.set_staged_disposal_in_flight(false);
+        self.joint_reduce
+            .assoc_fallback
+            .set_staged_disposal_in_flight(false);
         self.record_gap(RegistryGap {
             caller: None,
             module: None,

@@ -65,13 +65,14 @@ fn assert_grant_tables_cohere(scene: &UnlinkedScene) {
     use std::collections::HashSet;
     let walked: HashSet<_> = scene
         .registry
+        .grants
         .joint_grants
         .iter()
         .filter(|(_, grant)| grant.origin.is_some())
         .map(|(key, _)| key.clone())
         .collect();
     assert_eq!(
-        scene.registry.origin_grant_keys, walked,
+        scene.registry.grants.origin_grant_keys, walked,
         "the origin set tracks the origin grants"
     );
     assert!(
@@ -608,13 +609,13 @@ const BUMP_INVENTORY: &[&str] = &[
     "src/discovery/caller_registry/registry_gaps.rs|disclose_settled_aggregates|4",
     "src/discovery/caller_registry/registry_gaps.rs|pending_aggregate_loss|1",
     "src/discovery/caller_registry/registry_gaps.rs|shed_notes_pending|1",
-    "src/discovery/caller_registry/registry_intake.rs|unidentified_exe_summary|2",
-    "src/discovery/caller_registry/registry_intake.rs|unidentified_pids|1",
     "src/discovery/caller_registry/registry_publish.rs|apply_staged|1",
     "src/discovery/caller_registry/registry_publish.rs|reconcile_initial_semantic_coverage|1",
     "src/discovery/caller_registry/registry_unbound.rs|attach_unbound_exe|1",
     "src/discovery/caller_registry/registry_unbound.rs|flip_unbound_exec_loss|4",
     "src/discovery/caller_registry/registry_unbound.rs|fold_unbound_retention|1",
+    "src/discovery/caller_registry/registry_unbound.rs|unidentified_exe_summary|2",
+    "src/discovery/caller_registry/registry_unbound.rs|unidentified_pids|1",
     "src/discovery/caller_registry/registry_views.rs|counter_census|2",
     "src/discovery/caller_registry/registry_views.rs|departed_totals|1",
     "src/discovery/caller_registry/registry_views.rs|edges|1",
@@ -796,6 +797,7 @@ fn origin_set_empties_as_applied_births_consume() {
         {
             let grant = scene
                 .registry
+                .grants
                 .joint_grants
                 .get_mut(&key)
                 .expect("installed");
@@ -810,7 +812,7 @@ fn origin_set_empties_as_applied_births_consume() {
                 });
                 grant.application_epoch = 0;
             }
-            scene.registry.origin_grant_keys.insert(key.clone());
+            scene.registry.grants.origin_grant_keys.insert(key.clone());
         }
         // Even routers take the publish-drain shape (installed, row
         // slot known); odd routers take the reconcile shape
@@ -841,7 +843,7 @@ fn origin_set_empties_as_applied_births_consume() {
     // Oracle leg: every table agrees, nothing lingers.
     assert_grant_tables_cohere(&scene);
     assert!(
-        scene.registry.joint_grants.is_empty(),
+        scene.registry.grants.joint_grants.is_empty(),
         "consumed grants leave the map"
     );
 }
@@ -863,12 +865,13 @@ fn origin_set_empties_as_mismatched_grants_drop() {
         {
             let grant = scene
                 .registry
+                .grants
                 .joint_grants
                 .get_mut(&key)
                 .expect("installed");
             grant.origin = Some(CollectedCallOrigin::scripted(999));
             grant.registration = Some(999);
-            scene.registry.origin_grant_keys.insert(key.clone());
+            scene.registry.grants.origin_grant_keys.insert(key.clone());
         }
         scene
             .registry
@@ -890,7 +893,7 @@ fn origin_set_empties_as_mismatched_grants_drop() {
     );
     assert_grant_tables_cohere(&scene);
     assert!(
-        scene.registry.joint_grants.is_empty(),
+        scene.registry.grants.joint_grants.is_empty(),
         "dropped grants leave the map"
     );
 }
@@ -912,15 +915,16 @@ fn validate_reports_stale_origin_set_without_grants() {
     {
         let grant = scene
             .registry
+            .grants
             .joint_grants
             .get_mut(&key)
             .expect("installed");
         grant.origin = Some(CollectedCallOrigin::scripted(999));
         grant.registration = Some(0);
-        scene.registry.origin_grant_keys.insert(key.clone());
+        scene.registry.grants.origin_grant_keys.insert(key.clone());
     }
     // Simulate the leak: the map entry is gone (consumed) while
     // the set entry survives (sync skipped).
-    assert!(scene.registry.joint_grants.remove(&key).is_some());
+    assert!(scene.registry.grants.joint_grants.remove(&key).is_some());
     scene.registry.publish();
 }

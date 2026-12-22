@@ -75,195 +75,50 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         engine.set_mount_park_reserver(registry.semantic_storage_reserver());
         Ok(Self {
             engine,
-            collected_finish_progressed: false,
-            promotion_finish: false,
-            promotion_records_discarded: 0,
-            memory_cadence: crate::memory_counters::MemoryCadence::new(),
-            // Gated on diagnostics (Minor 1): the default path pays no
-            // `/proc/self/status` read at construction.
-            memory_baseline_rss_kb: crate::memory_counters::baseline_rss_if_diagnostics(
-                crate::run::capture_diagnostics_on(),
-            ),
-            seal_diagnosis: semantics::SealDiagnosis::default(),
-            audit_voids_disclosed: [0; 7],
-            retained_decoder_malformed: None,
-            #[cfg(test)]
-            engine_collected_finish_calls: 0,
-            #[cfg(test)]
-            joint_watchdog_notes: 0,
-            #[cfg(test)]
-            test_force_prepare_refusal: None,
-            joint_first_overload: false,
-            semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
-            scan_mint_requested: false,
-            scan_mint_sources: None,
-            scan_mint_fresh: false,
-            scan_mint_admission: None,
-            scan_mint_missing: BTreeSet::new(),
+            finish_drain: finish_drain::FinishDrain::new(),
+            memory_line: memory_line::MemoryLine::new(),
+            joint_commit: semantics::JointCommit::new(),
+            joint_disclosure: joint_publication::JointDisclosure::new(),
+            joint_births: semantics::JointBirths::new(),
+            scan_mint: scan_mint::ScanMint::new(),
             count_manifests: Vec::new(),
-            key_operations_requested: false,
-            key_sizes_requested: false,
-            provider_info_requested: false,
-            prearm: None,
-            prearm_prior: (0, 0),
-            prearm_state: crate::prearm_module::PrearmState::empty(),
-            prearm_scope_start_ns: None,
-            prearm_endpoints: BTreeMap::new(),
-            setup_endpoints: BTreeSet::new(),
-            prearm_stop: None,
+            info: info::InfoLane::new(),
+            prearm_watch: prearm_watch::PrearmWatch::new(),
+            pairs: counts::PairCounts::new(registry_limits),
             adapter,
             registry,
             admission: admission::Admission::default(),
             attach_set: InventoryAttachSet::new(endpoint_budget),
-            info_join: crate::inventory_provider_info::InfoJoin::new(),
-            last_pass_decisions: DecisionLog::default(),
-            pending_targets: TargetDelta::default(),
-            info_revoked: BTreeSet::new(),
-            info_attribution_probes: 0,
-            info_evidence_totals: [0; 6],
-            info_fold_deferred_disclosed: false,
-            info_last_cut: None,
-            info_observed_any: false,
-            info_cut_disclosed: false,
-            info_last_cut_terminal: false,
-            terminal_phase_entered: false,
-            info_stop_evidence_rows: 0,
-            capture: None,
-            deferral_folds: BTreeMap::new(),
-            folded_deferral_ids: BTreeSet::new(),
-            stop_backlog_pending: Vec::new(),
-            stop_reprojection: BTreeMap::new(),
+            scan_pass: scan_pass::ScanPass::new(),
+            coverage: coverage::CoverageState::new(),
+            deferral: coverage::DeferralFolds::new(),
             binder: NativeBinder::new(BinderLimits::default()),
             semantic_bindings: semantics::SemanticBindingSet::new(),
             semantic_finalizer: None,
             joint_capture,
-            joint_publication: None,
-            joint_subject_marks: 0,
-            joint_subject_audits: 0,
-            joint_subject_refusals_before_rearm: 0,
-            joint_subject_refusals_after_rearm: 0,
-            joint_first_rearm_seen: false,
-            joint_birth_funnel: semantics::JointBirthFunnel::default(),
-            joint_births_installed: 0,
-            birth_decline_streak: HashMap::new(),
-            births_reoffer_queue: VecDeque::new(),
-            #[cfg(test)]
-            last_births_tail: None,
+            joint_audit: semantics::JointAuditCounts::new(),
+            birth_reoffer: semantics::BirthReofferState::new(),
             joint_loss_window: semantics::JointLossWindow::default(),
-            #[cfg(test)]
-            refuse_joint_finish_publication_once: false,
             caller_metadata: None,
-            refused_semantic_domains: HashSet::new(),
-            pending_adjudication: BTreeMap::new(),
-            tail_uncertain: BTreeSet::new(),
-            complete_scanned: BTreeSet::new(),
-            proven_images: HashMap::new(),
-            exec_exe: HashMap::new(),
-            exec_exe_cap: DEFAULT_MAX_EXEC_EXE_STASH,
-            exec_exe_shed: 0,
-            exec_pruned: HashMap::new(),
-            exec_pruned_cap: MAX_PRUNED_EXEC_TOMBSTONES,
-            exec_pruned_overflow: 0,
-            exec_loss_domains: HashSet::new(),
-            exe_resolver: ExeResolver::new(),
-            exe_probe_cache: HashMap::new(),
-            timens_boottime_ok: None,
-            pair_counts: HashMap::new(),
-            pair_targets: HashMap::new(),
-            pair_dropped_tombstones: HashMap::new(),
-            pair_drain_cursor: None,
-            pair_folded: HashMap::new(),
-            pair_fold_lost: HashSet::new(),
-            pair_fold_lost_overflow: HashSet::new(),
-            pair_fold_lost_poisoned: HashSet::new(),
-            pair_fold_memory_overflow: 0,
-            pair_evict_cursor: None,
-            pair_fold_evict_cursor: None,
-            pair_dropped_totals: HashMap::new(),
-            pair_prune_overflow: 0,
-            pair_prune_cap: MAX_PRUNED_PAIR_TOMBSTONES,
-            pending_ids: HashMap::new(),
-            placement_generations: HashMap::new(),
-            count_ownership: CountOwnership::new(registry_limits),
-            recoveries: HashMap::new(),
-            recovery_order: Vec::new(),
-            recovery_cursor: 0,
+            joint_domain: semantics::JointDomains::new(),
+            semantic_tail: semantics::SemanticTail::new(),
+            exec_stash: exec_stash::ExecStash::new(),
+            pruned_pairs: counts::PrunedPairs::new(),
+            folded_pairs: counts::FoldedPairs::new(),
+            placement: counts::CountPlacement::new(),
+            recovery: counts::PairRecoveries::new(),
             #[cfg(test)]
-            fold_pair_target_visits: 0,
-            #[cfg(test)]
-            fold_pair_recovery_visits: 0,
-            #[cfg(test)]
-            recovery_order_search_visits: 0,
-            #[cfg(test)]
-            fold_edge_commit_visits: 0,
-            #[cfg(test)]
-            fold_instance_commit_visits: 0,
-            #[cfg(test)]
-            fold_pair_drop_visits: 0,
-            #[cfg(test)]
-            fold_pair_settle_visits: 0,
-            #[cfg(test)]
-            fold_commit_identity_inserts: 0,
-            #[cfg(test)]
-            fold_identity_insert_marks: Vec::new(),
-            #[cfg(test)]
-            fold_edge_sizing_visits: std::cell::Cell::new(0),
-            #[cfg(test)]
-            fold_summary_sizing_visits: std::cell::Cell::new(0),
-            #[cfg(test)]
-            fold_identity_unpaced_writes: std::cell::Cell::new(0),
-            #[cfg(test)]
-            forwarding_match_visits: std::cell::Cell::new(0),
-            next_pending_id: 0,
-            owners: BTreeMap::new(),
-            pending_owners: BTreeMap::new(),
-            rendered_callers: BTreeSet::new(),
-            pending_close_queue: Vec::new(),
-            pass_reclaim: crate::inventory::PassReclaim::new(),
-            retired_caller_rows: 0,
-            retired_with_calls: 0,
-            pending_successors: BTreeMap::new(),
-            leader_link_loss_noted: BTreeSet::new(),
-            leader_exit_witness: HashMap::new(),
-            holder_pool: HolderScanBudget::new(),
-            deferred_hooks: DeferredExitHooks::new(),
-            pending_leader_exits: BTreeMap::new(),
-            leader_exit_cursor: None,
-            exit_clocks_comparable: exit_clocks_comparable(),
-            exit_clock_gap_noted: false,
-            identity_unavailable_refused: 0,
-            identity_budget_exhausted: false,
-            staged_retirements: BTreeSet::new(),
-            stopped: false,
-            stop_source: None,
-            post_pass_exec_newcomers: BTreeSet::new(),
-            maps_prior: BTreeMap::new(),
-            mapper_groups_prior: BTreeMap::new(),
-            ever_enumerated: BTreeSet::new(),
-            stop_diff_done: false,
-            pending_exec_newcomers: BTreeMap::new(),
-            short_lived_never_scanned: 0,
-            short_lived_untracked: 0,
-            completed_scan_pass: false,
-            cgroup_fence: CgroupFence::default(),
-            pending_cgroup: None,
-            completed_cgroup: None,
-            cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
-            history_refusals: 0,
-            walk_incomplete_passes: 0,
-            last_scan_progress: None,
-            scanned_owners: BTreeSet::new(),
-            churned_owners: BTreeSet::new(),
-            next_window: 0,
-            passes: 0,
+            fold_edges: fold::FoldEdgeVisits::new(),
+            fold: fold::CallerFold::new(),
+            native_owners: native_owner::NativeOwners::new(),
+            successor: successor::ExecSuccessors::new(),
+            leader_exit: leader_exit::LeaderExits::new(),
+            native_witness: native_witness::NativeWitness::new(),
+            stop: stop::StopState::new(),
+            newcomers: newcomers::Newcomers::new(),
+            cgroup_pass: cgroup_pass::CgroupPass::new(),
             authority_gap_recorded: false,
-            lifecycle_high_water_bytes: None,
-            diagnostics: None,
-            diagnostic_health: None,
-            diagnostic_refresh_loss: false,
-            diagnostic_native_unavailable: false,
-            capture_failed: false,
-            attach_ticks: None,
+            diag: diagnostics::DiagnosticsState::new(),
         })
     }
 
@@ -271,7 +126,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.count_manifests = manifests.clone();
         // A replaced input set returns its unfiled share first, so
         // repeated setters never strand reservation rows.
-        let old = self.semantic_inputs.take_reserved_rows();
+        let old = self.scan_mint.inputs_mut().take_reserved_rows();
         self.engine.handle_table_mut().release_rows(old);
         // Count the trusted reservation rows (manifests parsed without
         // views, no opens) and hold them aside for the memoized load,
@@ -279,12 +134,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let reserved = count_trusted_reservation_rows(&manifests, &[])
             .min(self.engine.handle_table_mut().cap());
         self.engine.handle_table_mut().reserve_rows(reserved);
-        self.semantic_inputs = semantics::SemanticInputs::new(manifests);
-        self.semantic_inputs.set_reserved_rows(reserved);
+        self.scan_mint.replace_inputs(manifests, reserved);
         // A fresh input set keeps the retained pre-arm charge whatever the
         // setter order is.
-        let (objects, bytes) = self.prearm_prior;
-        self.semantic_inputs.set_prearm_prior(objects, bytes);
+        let (objects, bytes) = self.prearm_watch.charged();
+        self.scan_mint.inputs_mut().set_prearm_prior(objects, bytes);
     }
 
     /// Whether the run carries manifests (the same inputs the
@@ -372,19 +226,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn pass_state_snapshot_for_test(&self) -> PassStateSnapshot {
         PassStateSnapshot {
-            passes: self.passes,
-            maps_prior: self.maps_prior.clone(),
-            mapper_groups_prior: self.mapper_groups_prior.clone(),
-            ever_enumerated: self.ever_enumerated.clone(),
-            post_pass_exec_newcomers: self.post_pass_exec_newcomers.clone(),
-            pending_exec_newcomers: self.pending_exec_newcomers.clone(),
-            short_lived_never_scanned: self.short_lived_never_scanned,
-            short_lived_untracked: self.short_lived_untracked,
-            last_scan_progress: self.last_scan_progress,
-            scanned_owners: self.scanned_owners.clone(),
-            churned_owners: self.churned_owners.clone(),
-            completed_scan_pass: self.completed_scan_pass,
-            walk_incomplete_passes: self.walk_incomplete_passes,
+            passes: self.scan_pass.number(),
+            maps_prior: self.scan_pass.maps_prior.clone(),
+            mapper_groups_prior: self.scan_pass.mapper_groups_prior.clone(),
+            ever_enumerated: self.newcomers.ever_enumerated.clone(),
+            post_pass_exec_newcomers: self.newcomers.post_pass_exec_newcomers.clone(),
+            pending_exec_newcomers: self.newcomers.pending_exec_newcomers.clone(),
+            short_lived_never_scanned: self.newcomers.short_lived_never_scanned,
+            short_lived_untracked: self.newcomers.short_lived_untracked,
+            last_scan_progress: self.cgroup_pass.last_scan_progress,
+            scanned_owners: self.native_owners.scanned_owners.clone(),
+            churned_owners: self.native_owners.churned_owners.clone(),
+            completed_scan_pass: self.newcomers.completed_scan_pass,
+            walk_incomplete_passes: self.cgroup_pass.walk_incomplete_passes,
             scan_freshness: self.scan_freshness_for_test(),
         }
     }
@@ -422,13 +276,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// scoped pass.
     #[cfg(test)]
     pub(crate) fn reference_stage_adjudication(&mut self, caller: CallerId, pid: u32) {
-        self.pending_adjudication.insert(caller, pid);
+        self.semantic_tail.adjudicate_later(caller, pid);
     }
 
     /// Test seam: retained proven-image count, bounded by live bindings.
     #[cfg(test)]
     pub(crate) fn proven_image_count(&self) -> usize {
-        self.proven_images.len()
+        self.semantic_tail.proven_images.len()
     }
 
     /// Test seam: script the binder's current-binding clock so scripted

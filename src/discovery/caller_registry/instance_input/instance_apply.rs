@@ -11,13 +11,13 @@ impl CallerRegistry {
         staged_position: Option<usize>,
         mut shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
-        let removed = self.joint_grants.remove(&input.key);
+        let removed = self.grants.joint_grants.remove(&input.key);
         if removed.is_some() {
             self.index_grant_remove(Self::image_router_triple(&input.key));
-            self.origin_grant_keys.remove(&input.key);
+            self.grants.origin_grant_keys.remove(&input.key);
         }
         let had_grant = removed.is_some();
-        let epoch = self.validate_epoch;
+        let epoch = self.grants.validate_epoch;
         let installed = removed.filter(|grant| match grant.origin {
             Some(origin) => {
                 grant.application_epoch == epoch
@@ -187,7 +187,7 @@ impl CallerRegistry {
                                 .feed
                                 .upgrade_to_joint(&grant.receipt)
                         {
-                            self.joint_feeds = self.joint_feeds.saturating_add(1);
+                            self.joint_feed.feed_opened();
                             self.joint_accounting = true;
                         } else if self.joint_reseed_eligible(&input.key)
                             || self.joint_doomed_awaiting(&input.key)
@@ -226,7 +226,7 @@ impl CallerRegistry {
                                 self.note_release_pending(id);
                                 match reseed {
                                     Ok(()) => {
-                                        self.joint_feeds = self.joint_feeds.saturating_add(1);
+                                        self.joint_feed.feed_opened();
                                         self.joint_accounting = true;
                                         // The voided window stays counted beside
                                         // this recovery: one row per reseed.
@@ -365,7 +365,7 @@ impl CallerRegistry {
                     JointStaging::select_joint(installed.as_ref().map(|grant| &grant.receipt))
                 };
                 if feed.mode() == FeedMode::Joint {
-                    self.joint_feeds = self.joint_feeds.saturating_add(1);
+                    self.joint_feed.feed_opened();
                     self.joint_accounting = true;
                 }
                 self.instance_state.records.insert(
@@ -381,11 +381,9 @@ impl CallerRegistry {
                         last_seen_ns: input.observed_ns,
                     },
                 );
-                self.instance_first_observed
-                    .entry((input.caller, module))
-                    .and_modify(|first| *first = (*first).min(input.observed_ns))
-                    .or_insert(input.observed_ns);
-                self.dirty_observe_pairs.insert((input.caller, module));
+                self.publication
+                    .instance_observed(input.caller, module, input.observed_ns);
+                self.coverage.pair_changed(input.caller, module);
                 self.instance_state
                     .pairs
                     .entry((input.caller, module))
@@ -530,7 +528,7 @@ impl CallerRegistry {
         }
         let materialize = state.semantics.is_none();
         if materialize
-            && self.semantic_occupied + self.instance_state.occupied
+            && self.semantic_budget.occupied() + self.instance_state.occupied
                 >= self.limits.max_semantic_states
         {
             self.instance_state.semantic_refused =
@@ -549,7 +547,7 @@ impl CallerRegistry {
                 Some(BudgetRefusal {
                     resource: "instance_semantic_state",
                     limit: self.limits.max_semantic_states,
-                    requested: self.semantic_occupied + self.instance_state.occupied + 1,
+                    requested: self.semantic_budget.occupied() + self.instance_state.occupied + 1,
                 }),
             );
             return;

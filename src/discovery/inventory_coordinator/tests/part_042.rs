@@ -12,7 +12,7 @@ fn sibling_exec_through_demotion_stages_its_growth() {
     let fold_at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -28,7 +28,7 @@ fn sibling_exec_through_demotion_stages_its_growth() {
         );
     }
     for (pass, exec) in [9u64, 10, 11].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -170,7 +170,7 @@ fn remember_on_full_map_without_prep_evicts_through_the_fallback() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [41u64, 42] {
-        native.scene.coordinator.pair_folded.insert(
+        native.scene.coordinator.folded_pairs.pair_folded.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -194,12 +194,12 @@ fn remember_on_full_map_without_prep_evicts_through_the_fallback() {
         .coordinator
         .remember_folded_pair(key, 7, None, 3, at + 1);
     assert_eq!(
-        native.scene.coordinator.pair_folded.len(),
+        native.scene.coordinator.folded_pairs.pair_folded.len(),
         2,
         "the map holds its bound"
     );
     assert!(
-        native.scene.coordinator.pair_folded.contains_key(&key),
+        native.scene.coordinator.folded_pairs.pair_folded.contains_key(&key),
         "the new fold inserts"
     );
     assert_eq!(
@@ -211,7 +211,7 @@ fn remember_on_full_map_without_prep_evicts_through_the_fallback() {
         "the fallback eviction counts"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost.len(),
         1,
         "the fallback victim latches"
     );
@@ -228,7 +228,7 @@ fn overflow_unit_fires_only_for_its_evicted_key() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -246,7 +246,7 @@ fn overflow_unit_fires_only_for_its_evicted_key() {
     // Five folds, three live evictions: two fill the exact set,
     // the third overflows past the cap.
     for (pass, exec) in [9u64, 10, 11, 12, 13].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -341,7 +341,7 @@ fn evicted_key_consumes_its_own_overflow_unit_first() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -357,7 +357,7 @@ fn evicted_key_consumes_its_own_overflow_unit_first() {
         );
     }
     for (pass, exec) in [9u64, 10, 11, 12, 13].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -394,7 +394,7 @@ fn evicted_key_consumes_its_own_overflow_unit_first() {
         !native
             .scene
             .coordinator
-            .pair_fold_lost_overflow
+            .folded_pairs.pair_fold_lost_overflow
             .contains(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 11,
@@ -428,7 +428,7 @@ fn past_overflow_evictions_poison_the_class_without_consuming() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -446,7 +446,7 @@ fn past_overflow_evictions_poison_the_class_without_consuming() {
     // Seven folds, five live evictions: two fill the exact set,
     // two fill the overflow tier, the fifth poisons the class.
     for (pass, exec) in [9u64, 10, 11, 12, 13, 14, 15].iter().enumerate() {
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: *exec,
@@ -473,12 +473,12 @@ fn past_overflow_evictions_poison_the_class_without_consuming() {
         "five live folds drop with counted overflows"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost.len(),
         2,
         "the exact set holds its cap"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost_overflow.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost_overflow.len(),
         2,
         "the overflow tier holds its cap"
     );
@@ -486,7 +486,7 @@ fn past_overflow_evictions_poison_the_class_without_consuming() {
         native
             .scene
             .coordinator
-            .pair_fold_lost_poisoned
+            .folded_pairs.pair_fold_lost_poisoned
             .contains(&PairKeyClass {
                 domain: native.domain,
                 object: 0,
@@ -539,17 +539,17 @@ fn poison_set_grows_per_class_past_both_exact_tiers() {
         });
     }
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost.len(),
         2,
         "the exact tier holds its cap"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost_overflow.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost_overflow.len(),
         2,
         "the overflow tier holds its cap"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost_poisoned.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost_poisoned.len(),
         1026,
         "past-1024 classes poison without a cap"
     );
@@ -563,7 +563,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
     let (mut native, _caller) = NativeScene::new();
     let other = NativeDomainId::mint();
     for (domain, ticket) in [(native.domain, 41u64), (other, 42)] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(domain, ticket),
                 exec: 1,
@@ -577,7 +577,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
                 owner_start: None,
             },
         );
-        native.scene.coordinator.pair_folded.insert(
+        native.scene.coordinator.folded_pairs.pair_folded.insert(
             PairKey {
                 image: DomainCookie::scripted(domain, ticket),
                 exec: 1,
@@ -590,7 +590,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
                 base: 3,
             },
         );
-        native.scene.coordinator.pair_fold_lost.insert(PairKey {
+        native.scene.coordinator.folded_pairs.pair_fold_lost.insert(PairKey {
             image: DomainCookie::scripted(domain, ticket),
             exec: 1,
             object: 1,
@@ -598,7 +598,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
         native
             .scene
             .coordinator
-            .pair_fold_lost_overflow
+            .folded_pairs.pair_fold_lost_overflow
             .insert(PairKey {
                 image: DomainCookie::scripted(domain, ticket),
                 exec: 2,
@@ -607,7 +607,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
         native
             .scene
             .coordinator
-            .pair_fold_lost_poisoned
+            .folded_pairs.pair_fold_lost_poisoned
             .insert(PairKeyClass { domain, object: 1 });
     }
     native.stage(NativeBatch::Finish {
@@ -617,23 +617,23 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
         !native
             .scene
             .coordinator
-            .pair_fold_lost
+            .folded_pairs.pair_fold_lost
             .iter()
             .any(|key| key.image.domain() == native.domain),
         "the finished domain's fold-loss latches are gone"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost.len(),
         1,
         "the other domain's latch stays"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost_overflow.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost_overflow.len(),
         1,
         "the other domain's overflow latch stays"
     );
     assert_eq!(
-        native.scene.coordinator.pair_fold_lost_poisoned.len(),
+        native.scene.coordinator.folded_pairs.pair_fold_lost_poisoned.len(),
         1,
         "the other domain's poison bit stays"
     );
@@ -641,7 +641,7 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
         !native
             .scene
             .coordinator
-            .pair_fold_lost_poisoned
+            .folded_pairs.pair_fold_lost_poisoned
             .iter()
             .any(|class| class.domain == native.domain),
         "the finished domain's poison bit is gone"
@@ -650,13 +650,13 @@ fn finishing_a_domain_drops_its_folded_pairs_and_latches() {
         !native
             .scene
             .coordinator
-            .pair_folded
+            .folded_pairs.pair_folded
             .keys()
             .any(|key| key.image.domain() == native.domain),
         "the finished domain's folded pairs are gone"
     );
     assert_eq!(
-        native.scene.coordinator.pair_folded.len(),
+        native.scene.coordinator.folded_pairs.pair_folded.len(),
         1,
         "the other domain's folded pair stays"
     );
@@ -680,7 +680,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
     for i in 0..EVER_ENUMERATED_SWEEP {
         let pid = 100_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -696,7 +696,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
         );
     }
     for i in 0..EXTRA {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -716,7 +716,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -733,11 +733,11 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
         !native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&due_key),
         "the first sweep cannot finish, so the due row folds"
     );
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -754,7 +754,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
         !native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -766,7 +766,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&due_key),
         "freed room keeps the second due row exact"
     );
@@ -789,7 +789,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
     for i in 0..total {
         let pid = 700_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 90),
                 exec: 1,
@@ -807,7 +807,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
     for i in 0..EVER_ENUMERATED_SWEEP + 1 {
         let pid = 800_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_folded.insert(
+        native.scene.coordinator.folded_pairs.pair_folded.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -822,7 +822,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
         );
     }
     for i in 0..EXTRA {
-        native.scene.coordinator.pair_folded.insert(
+        native.scene.coordinator.folded_pairs.pair_folded.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -841,7 +841,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -862,7 +862,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
         1,
         "the first sweep cannot finish, so a live fold drops counted"
     );
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -884,7 +884,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
         "the resume sweep finds the gone fold and counts nothing more"
     );
     assert!(
-        !native.scene.coordinator.pair_folded.contains_key(&PairKey {
+        !native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
             image: DomainCookie::scripted(native.domain, 41),
             exec: 1,
             object: (EVER_ENUMERATED_SWEEP + 1) as u32,

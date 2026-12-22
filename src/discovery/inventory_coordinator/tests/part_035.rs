@@ -123,7 +123,7 @@ fn a_system_scope_leader_exit_under_incomparable_clocks_proves_nothing() {
     // against the proof or the row: the row stays unbound.
     agreeing(|| {
         let (mut native, _) = proven_system_native(false);
-        native.scene.coordinator.exit_clocks_comparable = false;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
         retire_then_exits(&mut native, &[450]);
         let row = native.row(41, 1, 7, 300, 0);
         native.witness(vec![row]);
@@ -689,13 +689,13 @@ fn a_system_scope_hot_pid_exit_stamping_defers_past_the_holder_pool() {
             &hooks,
         )));
         assert_eq!(
-            native.scene.coordinator.leader_exit_witness.len(),
+            native.scene.coordinator.leader_exit.leader_exit_witness.len(),
             59,
             "the batch stamps exactly the hooks inside the pool"
         );
         native.drain();
         assert_eq!(
-            native.scene.coordinator.leader_exit_witness.len(),
+            native.scene.coordinator.leader_exit.leader_exit_witness.len(),
             70,
             "the next drain stamps the deferred hooks"
         );
@@ -748,7 +748,7 @@ fn a_system_scope_deferred_exit_hook_gates_its_pid_until_the_drain() {
         let gated = admit_hot_pid(&mut native.scene, 9, 700);
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.engine.scope = Scope::System;
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         // The gated pid's wide exit stamps first; the row
         // snapshots the oldest holder against complete stamps.
         let at = native.stamps.tick();

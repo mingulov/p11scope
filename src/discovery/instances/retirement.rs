@@ -4,6 +4,30 @@
 
 use super::*;
 
+owned_state! {
+    /// Retired process images.
+    pub(crate) struct RetirementState {
+        retired: BTreeSet<ImageKey>,
+        /// Evicted image refusals and terminal task death remain permanent in
+        /// this native domain. Ordinary fault eras never clear this ledger.
+        retirement: RetirementLedger,
+    }
+}
+
+impl RetirementState {
+    pub(crate) fn new() -> Self {
+        Self {
+            retired: BTreeSet::new(),
+            retirement: RetirementLedger::new(),
+        }
+    }
+
+    /// Retired images still named one by one.
+    pub(super) fn named(&self) -> usize {
+        self.retired.len()
+    }
+}
+
 const COOKIE_LIMIT: usize = p11scope_ebpf_common::IMAGE_IDENTITY_TICKET_LIMIT as usize;
 
 /// Permanent negative metadata, bounded by the owning native domain's lifetime
@@ -80,7 +104,7 @@ impl InstanceRouter {
     }
 
     pub(super) fn image_retired(&self, image: ImageKey) -> bool {
-        self.retired.contains(&image) || self.retirement.retired(image)
+        self.retiring.retired.contains(&image) || self.retiring.retirement.retired(image)
     }
 
     /// Whether this image is retired (task death or exec rebind). The
@@ -131,19 +155,18 @@ impl InstanceRouter {
     /// its pending calls. Both retirement paths share this; each sheds
     /// only admitted keys' pending afterwards (see [`Self::retire_image`]).
     fn retire_image_state(&mut self, key: ImageKey) {
-        self.rearm_opened.remove(&key);
         if self.limits.retired_cookies == 0 {
-            self.retirement.retire_image(key);
+            self.retiring.retirement.retire_image(key);
         } else {
             if let Some(evicted) = evict_for_insert(
-                &mut self.retired,
+                &mut self.retiring.retired,
                 &key,
                 self.limits.retired_cookies,
                 &mut self.counters.retired_evictions,
             ) {
-                self.retirement.retire_image(evicted);
+                self.retiring.retirement.retire_image(evicted);
             }
-            self.retired.insert(key);
+            self.retiring.retired.insert(key);
         }
         // Range-collect one owner's keys per table, then drop
         // exactly those: the same entries the whole-map sweeps
@@ -161,58 +184,15 @@ impl InstanceRouter {
                 self.ranges -= list.iter().map(|o| o.ranges.len()).sum::<usize>();
             }
         }
-        // Six sibling drops below: one hoisted bump over the
-        // dropped rows only.
-        let absent: Vec<_> = self.absent.range(owned.clone()).copied().collect();
-        let pending: Vec<_> = self
-            .admitted_pending
-            .range(owned.clone())
-            .copied()
-            .collect();
-        let minted: Vec<_> = self.admitted_minted.range(owned.clone()).copied().collect();
-        let retries: Vec<_> = self
-            .birth_retry
-            .range(owned.clone())
-            .map(|(key, _)| *key)
-            .collect();
-        let reoffers: Vec<_> = self
-            .birth_reoffers
-            .range(owned.clone())
-            .map(|(key, _)| *key)
-            .collect();
-        let cooldowns: Vec<_> = self
-            .birth_reoffer_cooldown
-            .range(owned.clone())
-            .copied()
-            .collect();
-        // The retry and re-offer walks above count themselves (their
-        // tables meter every yielded row); the bump covers the rest.
+        let absent: Vec<_> = self.absent.range(owned).copied().collect();
+        for key in &absent {
+            self.absent.remove(key);
+        }
+        let _dropped = self.retries.image_retired(key);
+        // The retry and re-offer walks count themselves (their tables
+        // meter every yielded row); the bump covers the rest.
         #[cfg(test)]
-        self.meter_router_visits(
-            absent
-                .len()
-                .saturating_add(pending.len())
-                .saturating_add(minted.len())
-                .saturating_add(cooldowns.len()),
-        );
-        for key in absent {
-            self.absent.remove(&key);
-        }
-        for key in pending {
-            self.admitted_pending.remove(&key);
-        }
-        for key in minted {
-            self.admitted_minted.remove(&key);
-        }
-        for key in retries {
-            self.birth_retry.remove(&key);
-        }
-        for key in reoffers {
-            self.drop_reoffer(&key);
-        }
-        for key in cooldowns {
-            self.birth_reoffer_cooldown.remove(&key);
-        }
+        self.meter_router_visits(absent.len().saturating_add(_dropped));
         self.debug_check_absent_subset();
     }
 
@@ -230,7 +210,7 @@ impl InstanceRouter {
         if RetirementLedger::index(cookie).is_none() {
             return Vec::new();
         }
-        self.retirement.retire_task(cookie);
+        self.retiring.retirement.retire_task(cookie);
         // Snapshot the task's admitted keys BEFORE dropping: the sheds
         // below run after the drop, when the predicate could no longer
         // tell an admitted key from a never-observed one.
@@ -273,26 +253,9 @@ impl InstanceRouter {
         // Six sibling sweeps below: one hoisted bump over the plain
         // sets; the retry and re-offer tables meter their own sweeps.
         #[cfg(test)]
-        self.meter_router_visits(
-            self.absent
-                .len()
-                .saturating_add(self.admitted_pending.len())
-                .saturating_add(self.admitted_minted.len())
-                .saturating_add(self.birth_reoffer_cooldown.len()),
-        );
+        self.meter_router_visits(self.absent.len().saturating_add(self.retries.plain_rows()));
         self.absent.retain(|(owner, _)| owner.cookie != cookie);
-        self.admitted_pending
-            .retain(|(owner, _)| owner.cookie != cookie);
-        self.admitted_minted
-            .retain(|(owner, _)| owner.cookie != cookie);
-        self.birth_retry
-            .retain(|(owner, _), _| owner.cookie != cookie);
-        self.birth_reoffers
-            .retain(|(owner, _), _| owner.cookie != cookie);
-        self.reoffer_expiry
-            .retain(|(_, owner, _), _| owner.cookie != cookie);
-        self.birth_reoffer_cooldown
-            .retain(|(owner, _)| owner.cookie != cookie);
+        self.retries.task_retired(cookie);
         resolved.extend(self.fail_pending(
             |call| {
                 call.facts.image.task_cookie == cookie

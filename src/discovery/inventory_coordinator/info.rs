@@ -4,6 +4,107 @@
 
 use super::*;
 
+owned_state! {
+    /// The provider-information join and what it has disclosed.
+    pub(crate) struct InfoLane {
+        /// Whether `--key-operations` was requested for this run (text
+        /// only: the snapshot distinguishes "requested but unavailable"
+        /// from "off"). Set once at run setup; harnesses leave it false.
+        key_operations_requested: bool,
+        /// Whether `--key-sizes` was requested for this run (v0.8.0
+        /// keymeta): the journal length programs load and link, the
+        /// stash reserves fully, the Joint key-use reducer admits
+        /// length evidence and the text renderer shows sizes. Set once
+        /// at run setup beside `key_operations_requested`; harnesses
+        /// leave it false.
+        key_sizes_requested: bool,
+        /// Whether `--provider-info` was requested for this run (text
+        /// only: the snapshot distinguishes "requested but none
+        /// observed" from "off"). Set once at run setup beside
+        /// `key_operations_requested`; harnesses leave it false.
+        provider_info_requested: bool,
+        /// Keymeta Task 7 (spec §17.5): the INFO join, fed by the
+        /// session drain (decoded records with resolved module, caller
+        /// and instance) and the attach-side gaps.
+        info_join: crate::inventory_provider_info::InfoJoin,
+        /// Keymeta Task 7 (spec §17.4): retained endpoints whose INFO
+        /// kind a later pass revoked. Their rows are rejected at ingest
+        /// (the alias gap was already counted at revocation). Bounded by
+        /// the endpoint budget; entries never leave.
+        info_revoked: BTreeSet<u32>,
+        /// Keymeta Task 7 (spec §17.5): pair-uniqueness probes for INFO
+        /// attribution (work pin: at most one per decoded row that needs
+        /// a lookup — token/mechanism rows with a bound caller;
+        /// provider and unavailable rows probe nothing).
+        info_attribution_probes: u64,
+        /// Keymeta Task 7 (spec §17.4): saturating run totals of the
+        /// six INFO evidence cells, reported once per nonzero category
+        /// at the terminal cut — through the terminal gap headroom, so
+        /// a saturated generic log never loses them.
+        info_evidence_totals: [u64; 6],
+        /// Keymeta Task 7 (spec §17.5): the stop already disclosed its
+        /// queued-but-unfolded departed INFO folds, once per run.
+        info_fold_deferred_disclosed: bool,
+        /// Keymeta Task 7 (spec §17.4): the last INFO quantum's cut
+        /// outcome, carried independently of terminal eligibility so
+        /// an unsettled stop still discloses its cut and run totals.
+        info_last_cut: Option<InfoCutOutcome>,
+        /// Keymeta Task 7 (spec §17.4): whether any INFO quantum this
+        /// run observed anything — sticky, so an expired final quantum
+        /// with no fresh readings never erases an earlier observation
+        /// from the terminal cut. Quiet runs (P0 included) stay false.
+        info_observed_any: bool,
+        /// Keymeta Task 7 (spec §17.4): the terminal INFO cut and run
+        /// totals already staged, once per run.
+        info_cut_disclosed: bool,
+        /// Keymeta Task 7 (spec §17.4): the last INFO quantum arrived as
+        /// a terminal batch, so its classification is handled even when
+        /// it stages no rows (a healthy settled cut stays quiet through
+        /// Finish instead of relabelling as unsettled). Finish falls back
+        /// only when the last cut was provisional.
+        info_last_cut_terminal: bool,
+        /// Whether the terminal/stop-time gap phase has flipped (mirrors
+        /// the registry's phase for INFO's own headroom budget).
+        terminal_phase_entered: bool,
+        /// Stop-time per-quantum INFO evidence rows staged since the
+        /// phase flipped: capped so the terminal aggregates keep their
+        /// reserved headroom slots (the deltas still accumulate into
+        /// the run totals, which the cut reports).
+        info_stop_evidence_rows: usize,
+    }
+}
+
+impl InfoLane {
+    pub(crate) fn new() -> Self {
+        Self {
+            key_operations_requested: false,
+            key_sizes_requested: false,
+            provider_info_requested: false,
+            info_join: crate::inventory_provider_info::InfoJoin::new(),
+            info_revoked: BTreeSet::new(),
+            info_attribution_probes: 0,
+            info_evidence_totals: [0; 6],
+            info_fold_deferred_disclosed: false,
+            info_last_cut: None,
+            info_observed_any: false,
+            info_cut_disclosed: false,
+            info_last_cut_terminal: false,
+            terminal_phase_entered: false,
+            info_stop_evidence_rows: 0,
+        }
+    }
+
+    pub(crate) fn join_mut(&mut self) -> &mut crate::inventory_provider_info::InfoJoin {
+        &mut self.info_join
+    }
+
+    /// The endpoint no longer reports provider information: its rows are
+    /// refused from now on.
+    pub(crate) fn revoke(&mut self, endpoint: EndpointId) {
+        self.info_revoked.insert(endpoint.0);
+    }
+}
+
 /// Shared-headroom rows held back from INFO detail for other
 /// stop-time diagnostics (spec §17.4): stop-time per-quantum
 /// evidence rows yield past this many shared slots, so a failure
@@ -31,35 +132,35 @@ pub(super) struct InfoCutOutcome {
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Record the run's `--key-operations` request for snapshot text.
     pub(crate) fn set_key_operations_requested(&mut self, requested: bool) {
-        self.key_operations_requested = requested;
+        self.info.key_operations_requested = requested;
     }
 
     /// Whether `--key-operations` was requested for this run.
     pub(crate) fn key_operations_requested(&self) -> bool {
-        self.key_operations_requested
+        self.info.key_operations_requested
     }
 
     /// Record the run's `--key-sizes` request for the journal lane,
     /// and pose it on the Joint key-use reducer (off-mode lengths
     /// drop with `size_inference_off`, never as absent evidence).
     pub(crate) fn set_key_sizes_requested(&mut self, requested: bool) {
-        self.key_sizes_requested = requested;
+        self.info.key_sizes_requested = requested;
         self.registry.set_joint_key_sizes(requested);
     }
 
     /// Whether `--key-sizes` was requested for this run.
     pub(crate) fn key_sizes_requested(&self) -> bool {
-        self.key_sizes_requested
+        self.info.key_sizes_requested
     }
 
     /// Record the run's `--provider-info` request for snapshot text.
     pub(crate) fn set_provider_info_requested(&mut self, requested: bool) {
-        self.provider_info_requested = requested;
+        self.info.provider_info_requested = requested;
     }
 
     /// Whether `--provider-info` was requested for this run.
     pub(crate) fn provider_info_requested(&self) -> bool {
-        self.provider_info_requested
+        self.info.provider_info_requested
     }
 
     /// Record the run's `--provider-info` request on the attach set
@@ -121,7 +222,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Revoked endpoints (a later pass proved their names
             // aliased): reject outstanding rows. The alias gap was
             // already counted once at revocation.
-            if self.info_revoked.contains(&record.endpoint) {
+            if self.info.info_revoked.contains(&record.endpoint) {
                 continue;
             }
             let modules = match self.resolve_info_modules(record.endpoint) {
@@ -153,12 +254,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 } else {
                     caller.and_then(|caller| {
                         let unique = self.registry.instance_pair_unique(caller, module);
-                        self.info_attribution_probes =
-                            self.info_attribution_probes.saturating_add(1);
+                        self.info.info_attribution_probes =
+                            self.info.info_attribution_probes.saturating_add(1);
                         unique
                     })
                 };
-                self.info_join.ingest(&record, module, caller, instance);
+                self.info
+                    .info_join
+                    .ingest(&record, module, caller, instance);
             }
         }
         if unresolvable > 0 {
@@ -201,8 +304,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // delta also lands in the saturating run totals, which the
         // terminal cut reports once per nonzero category.
         for (index, delta) in batch.evidence_delta.iter().enumerate() {
-            self.info_evidence_totals[index] =
-                self.info_evidence_totals[index].saturating_add(*delta);
+            self.info.info_evidence_totals[index] =
+                self.info.info_evidence_totals[index].saturating_add(*delta);
             if *delta == 0 {
                 continue;
             }
@@ -213,13 +316,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // past the headroom budget: the deltas already landed in
             // the run totals above, which the terminal cut reports.
             // Failure diagnostics below never yield.
-            if self.terminal_phase_entered {
-                if self.info_stop_evidence_rows
+            if self.info.terminal_phase_entered {
+                if self.info.info_stop_evidence_rows
                     >= TERMINAL_GAP_RESERVE - INFO_TERMINAL_DETAIL_HOLDBACK
                 {
                     continue;
                 }
-                self.info_stop_evidence_rows += 1;
+                self.info.info_stop_evidence_rows += 1;
             }
             self.registry.record_gap(RegistryGap {
                 caller: None,
@@ -258,9 +361,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             || batch.failure.is_some()
             || batch.evidence_delta.iter().any(|delta| *delta > 0)
             || batch.evidence_error.is_some();
-        self.info_observed_any |= batch_observed;
+        self.info.info_observed_any |= batch_observed;
         let cut = InfoCutOutcome {
-            observed: self.info_observed_any,
+            observed: self.info.info_observed_any,
             retired: batch.retired,
             complete: batch.complete,
             produced_fresh: batch.produced_fresh,
@@ -275,10 +378,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // arrival marks its classification handled even when it stages
         // no rows, so a healthy settled cut never relabels.
         if batch.terminal && self.stage_info_cut(&cut) {
-            self.info_cut_disclosed = true;
+            self.info.info_cut_disclosed = true;
         }
-        self.info_last_cut_terminal = batch.terminal;
-        self.info_last_cut = Some(cut);
+        self.info.info_last_cut_terminal = batch.terminal;
+        self.info.info_last_cut = Some(cut);
     }
 
     /// The terminal-cut reason for one INFO cut outcome (spec §17.4):
@@ -345,7 +448,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        for (index, total) in self.info_evidence_totals.iter().enumerate() {
+        for (index, total) in self.info.info_evidence_totals.iter().enumerate() {
             if *total == 0 {
                 continue;
             }
@@ -373,10 +476,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// without any terminal batch means retirement never settled it.
     /// Silent without any INFO observation.
     pub(super) fn disclose_info_cut_at_finish(&mut self) {
-        if self.info_cut_disclosed || self.info_last_cut_terminal {
+        if self.info.info_cut_disclosed || self.info.info_last_cut_terminal {
             return;
         }
-        let Some(last) = self.info_last_cut.clone() else {
+        let Some(last) = self.info.info_last_cut.clone() else {
             return;
         };
         let cut = InfoCutOutcome {
@@ -384,7 +487,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             ..last
         };
         if self.stage_info_cut(&cut) {
-            self.info_cut_disclosed = true;
+            self.info.info_cut_disclosed = true;
         }
     }
 
@@ -395,14 +498,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// (snapshots omit queued callers); only the folded counts are
     /// final. Silent when no unfolded rows pend.
     pub(super) fn disclose_info_deferred_fold(&mut self) {
-        if self.info_fold_deferred_disclosed {
+        if self.info.info_fold_deferred_disclosed {
             return;
         }
-        let (callers, rows) = self.info_join.fold_deferred();
+        let (callers, rows) = self.info.info_join.fold_deferred();
         if rows == 0 {
             return;
         }
-        self.info_fold_deferred_disclosed = true;
+        self.info.info_fold_deferred_disclosed = true;
         self.registry.record_terminal_aggregate(RegistryGap {
             caller: None,
             module: None,
@@ -445,7 +548,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         BTreeMap<ModuleId, crate::inventory_provider_info::ProviderInfo>,
         crate::inventory_provider_info::ProviderObservations,
     ) {
-        self.info_join.snapshot()
+        self.info.info_join.snapshot()
     }
 
     /// THE shared finish function for settled-aggregate disclosure:
@@ -468,7 +571,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The lane enters it when stopping (stop request, plus the lane stop
     /// for bare stops), before staging any terminal disclosure.
     pub(crate) fn enter_terminal_phase(&mut self) {
-        self.terminal_phase_entered = true;
+        self.info.terminal_phase_entered = true;
         self.registry.enter_terminal_phase();
     }
 }

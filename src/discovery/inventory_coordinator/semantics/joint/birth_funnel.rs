@@ -267,11 +267,11 @@ pub(super) fn disclose_s1_birth_deferred(
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Diagnostic-only birth funnel for the stop disclosure.
     pub(crate) fn joint_birth_funnel(&self) -> &JointBirthFunnel {
-        &self.joint_birth_funnel
+        &self.joint_births.joint_birth_funnel
     }
 
     /// Diagnostic-only installed births for the stop disclosure.
     pub(crate) fn joint_births_installed(&self) -> u64 {
-        self.joint_births_installed
+        self.joint_births.joint_births_installed
     }
 }

@@ -4,6 +4,31 @@
 
 use super::*;
 
+owned_state! {
+    /// When the memory line prints next, and the start-up memory it compares with.
+    pub(crate) struct MemoryLine {
+        /// A0 memory-line cadence: first line at 60 s, then every 60 s.
+        memory_cadence: crate::memory_counters::MemoryCadence,
+        /// A0 floor row: the observer's own RSS sampled once at
+        /// coordinator construction (the discovery-baseline proxy A1
+        /// refines against smaps).
+        memory_baseline_rss_kb: Option<u64>,
+    }
+}
+
+impl MemoryLine {
+    pub(crate) fn new() -> Self {
+        Self {
+            memory_cadence: crate::memory_counters::MemoryCadence::new(),
+            // Gated on diagnostics (Minor 1): the default path pays no
+            // `/proc/self/status` read at construction.
+            memory_baseline_rss_kb: crate::memory_counters::baseline_rss_if_diagnostics(
+                crate::run::capture_diagnostics_on(),
+            ),
+        }
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// A0 snapshot over the coordinator's owned structures (R1-R4,
     /// R6, metadata). Read-only; the R3 aggregation is O(edges) on
@@ -20,13 +45,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 registry: self.registry.memory_lens(),
                 history: self.engine.memory_history_lens(),
                 model: self.joint_capture.memory_lens(),
-                ownership: self.count_ownership.memory_row(),
+                ownership: self.pairs.ownership().memory_row(),
                 metadata_rows: self
                     .caller_metadata
                     .as_ref()
                     .map(|lane| lane.frame().memory_row()),
                 metadata_table: self.caller_metadata.as_ref().map(|lane| lane.table_row()),
-                baseline_rss_kb: self.memory_baseline_rss_kb,
+                baseline_rss_kb: self.memory_line.memory_baseline_rss_kb,
             },
             p11scope_ebpf_common::RING_BYTES,
         )
@@ -39,11 +64,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         }
         let now = std::time::Instant::now();
-        if !self.memory_cadence.due(now) {
+        if !self.memory_line.memory_cadence.due(now) {
             return;
         }
-        self.memory_cadence.mark(now);
-        let elapsed = self.memory_cadence.elapsed_secs(now);
+        self.memory_line.memory_cadence.mark(now);
+        let elapsed = self.memory_line.memory_cadence.elapsed_secs(now);
         crate::memory_counters::emit_line(&self.memory_snapshot(elapsed));
     }
 
@@ -53,7 +78,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         }
         crate::memory_counters::emit_line(
-            &self.memory_snapshot(self.memory_cadence.elapsed_secs(std::time::Instant::now())),
+            &self.memory_snapshot(
+                self.memory_line
+                    .memory_cadence
+                    .elapsed_secs(std::time::Instant::now()),
+            ),
         );
     }
 
@@ -64,111 +93,50 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         use crate::memory_counters::{HEAP_MAP_ENTRY, counter_row};
         use std::mem::size_of;
         let preadmission = self
-            .capture
-            .as_ref()
+            .coverage
+            .capture()
             .map_or(0, |capture| capture.preadmission.len);
         let binder = self.binder.retention_rows();
+        let [exec_exe, exec_pruned, exec_loss_domains, exe_probe_cache] =
+            self.exec_stash.retention();
+        let [pair_targets, pair_counts] = self.pairs.retention();
+        let [pair_tombstones, pair_totals] = self.pruned_pairs.retention();
+        let [
+            pair_folded,
+            pair_fold_lost,
+            pair_fold_lost_overflow,
+            pair_fold_lost_poisoned,
+        ] = self.folded_pairs.retention();
+        let [pending_ids, placement_generations] = self.placement.retention();
         crate::memory_counters::NativeRetentionLens {
-            exec_exe: counter_row(
-                self.exec_exe.len(),
-                size_of::<(DomainCookie, StashedExec)>(),
-                0,
-            ),
-            exec_pruned: counter_row(
-                self.exec_pruned.len(),
-                size_of::<(DomainCookie, u64)>(),
-                HEAP_MAP_ENTRY,
-            ),
-            exec_loss_domains: counter_row(
-                self.exec_loss_domains.len(),
-                size_of::<NativeDomainId>(),
-                HEAP_MAP_ENTRY,
-            ),
-            pair_targets: counter_row(
-                self.pair_targets.len(),
-                size_of::<(PairKey, PairTarget)>(),
-                HEAP_MAP_ENTRY,
-            ),
-            pair_counts: counter_row(
-                self.pair_counts.len(),
-                size_of::<(PairKey, HeldPairCount)>(),
-                0,
-            ),
-            pair_tombstones: counter_row(
-                self.pair_dropped_tombstones.len(),
-                size_of::<(PairKey, PrunedPairBase)>(),
-                0,
-            ),
-            pair_totals: counter_row(
-                self.pair_dropped_totals.len(),
-                size_of::<(PairKeyClass, DroppedPairTotal)>(),
-                0,
-            ),
-            pair_folded: counter_row(
-                self.pair_folded.len(),
-                size_of::<(PairKey, FoldedPair)>(),
-                0,
-            ),
-            pair_fold_lost: counter_row(
-                self.pair_fold_lost.len(),
-                size_of::<PairKey>(),
-                HEAP_MAP_ENTRY,
-            ),
-            pair_fold_lost_overflow: counter_row(
-                self.pair_fold_lost_overflow.len(),
-                size_of::<PairKey>(),
-                HEAP_MAP_ENTRY,
-            ),
-            pair_fold_lost_poisoned: counter_row(
-                self.pair_fold_lost_poisoned.len(),
-                size_of::<PairKeyClass>(),
-                HEAP_MAP_ENTRY,
-            ),
+            exec_exe,
+            exec_pruned,
+            exec_loss_domains,
+            pair_targets,
+            pair_counts,
+            pair_tombstones,
+            pair_totals,
+            pair_folded,
+            pair_fold_lost,
+            pair_fold_lost_overflow,
+            pair_fold_lost_poisoned,
             preadmission: counter_row(
                 preadmission,
                 size_of::<(u32, PreadmissionEntry)>(),
                 HEAP_MAP_ENTRY,
             ),
-            pending_ids: counter_row(
-                self.pending_ids.len(),
-                size_of::<(u64, PendingCountObservation)>(),
-                0,
-            ),
-            placement_generations: counter_row(
-                self.placement_generations.len(),
-                size_of::<(PairKey, Option<u64>)>(),
-                0,
-            ),
-            recoveries: counter_row(
-                self.recoveries.len(),
-                size_of::<(PairKey, PairRecovery)>(),
-                HEAP_MAP_ENTRY,
-            ),
-            rendered_callers: counter_row(
-                self.rendered_callers.len(),
-                size_of::<CallerId>(),
-                HEAP_MAP_ENTRY,
-            ),
-            ever_enumerated: counter_row(
-                self.ever_enumerated.len(),
-                size_of::<(u32, Option<u64>)>(),
-                HEAP_MAP_ENTRY,
-            ),
+            pending_ids,
+            placement_generations,
+            recoveries: self.recovery.retention(),
+            rendered_callers: self.fold.retention(),
+            ever_enumerated: self.newcomers.retention(),
             scan_freshness: counter_row(
                 self.engine.budget.pass_owner_ref().cursor().examined_len(),
                 size_of::<(u32, Option<u64>)>(),
                 HEAP_MAP_ENTRY,
             ),
-            proven_images: counter_row(
-                self.proven_images.len(),
-                size_of::<((NativeDomainId, u64), u64)>(),
-                HEAP_MAP_ENTRY,
-            ),
-            exe_probe_cache: counter_row(
-                self.exe_probe_cache.len(),
-                size_of::<(String, Option<(u64, u64)>)>(),
-                crate::memory_counters::HEAP_MODULE_KEY,
-            ),
+            proven_images: self.semantic_tail.retention(),
+            exe_probe_cache,
             binder: crate::memory_counters::CounterRow {
                 len: binder.exec_ns.len.saturating_add(binder.cookies.len),
                 bytes: binder.exec_ns.bytes.saturating_add(binder.cookies.bytes),

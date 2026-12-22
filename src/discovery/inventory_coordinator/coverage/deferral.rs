@@ -4,6 +4,38 @@
 
 use super::*;
 
+owned_state! {
+    /// Attach deferrals waiting for the stop-time fold.
+    pub(crate) struct DeferralFolds {
+        /// Per-module attach-deferral fold inputs (`None`: endpoints no
+        /// module claims), accumulated as receipts stage deferral gaps and
+        /// consumed once by the stop-time fold. Bounded: one entry per
+        /// module with a deferral, one id per deferred endpoint.
+        deferral_folds: BTreeMap<Option<AttachModuleKey>, DeferralFold>,
+        /// Union of every fold's deferred ids, maintained with each insert
+        /// and cleared with the stop-time take: the stop-backlog drain's
+        /// already-folded probe is one indexed lookup, never a scan over
+        /// the folds. Bounded like the folds themselves.
+        folded_deferral_ids: BTreeSet<EndpointId>,
+        /// Stop-backlog endpoint ids awaiting the fold, stashed by the
+        /// terminal note and drained [`STOP_BACKLOG_IDS_PER_DRAIN`] per
+        /// call (popped from the end; fold order is irrelevant — folds are
+        /// sets). Bounded by the endpoint demand; empty except between the
+        /// note and the completed drain.
+        stop_backlog_pending: Vec<EndpointId>,
+    }
+}
+
+impl DeferralFolds {
+    pub(crate) fn new() -> Self {
+        Self {
+            deferral_folds: BTreeMap::new(),
+            folded_deferral_ids: BTreeSet::new(),
+            stop_backlog_pending: Vec::new(),
+        }
+    }
+}
+
 /// O1 endpoint evidence: failed endpoints make their module undercount.
 /// Pinned verbatim: the oracle matches this subject.
 pub(in crate::discovery::engine::inventory_coordinator) const PARTIAL_ATTACH_SUBJECT: &str =
@@ -40,7 +72,7 @@ pub(crate) fn is_deferral_folded_reason(reason: &str) -> bool {
 /// into attached, failed and still deferred, so each deferred endpoint
 /// counts exactly once under the module it deferred for.
 #[derive(Debug, Default)]
-pub(in crate::discovery::engine::inventory_coordinator) struct DeferralFold {
+pub(crate) struct DeferralFold {
     pub(in crate::discovery::engine::inventory_coordinator) passes: u32,
     max_deferred: usize,
     pub(in crate::discovery::engine::inventory_coordinator) deferred_ids: BTreeSet<EndpointId>,
@@ -120,12 +152,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// the tail can publish it. Runs once, from
     /// [`Self::end_capture_coverage`].
     pub(super) fn fold_deferred_attach_gaps(&mut self) -> bool {
-        if self.deferral_folds.is_empty() {
+        if self.deferral.deferral_folds.is_empty() {
             return false;
         }
-        let folds = std::mem::take(&mut self.deferral_folds);
-        self.folded_deferral_ids.clear();
-        let Some(capture) = self.capture.as_ref() else {
+        let folds = std::mem::take(&mut self.deferral.deferral_folds);
+        self.deferral.folded_deferral_ids.clear();
+        let Some(capture) = self.coverage.capture.as_ref() else {
             return false;
         };
         let mut staged = false;
@@ -244,7 +276,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if receipt.failed.is_empty() && deferred.is_empty() {
             return;
         }
-        let Some(capture) = self.capture.as_mut() else {
+        let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
         // Only scan-pass receipts count toward the pass span and peak.
@@ -330,14 +362,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     None,
                 );
                 if count_pass {
-                    let fold = self.deferral_folds.entry(Some(key)).or_default();
+                    let fold = self.deferral.deferral_folds.entry(Some(key)).or_default();
                     fold.passes += 1;
                     fold.max_deferred = fold.max_deferred.max(deferred_here_count);
                 }
                 for id in &deferred_here {
                     fold_deferred_id(
-                        &mut self.deferral_folds,
-                        &mut self.folded_deferral_ids,
+                        &mut self.deferral.deferral_folds,
+                        &mut self.deferral.folded_deferral_ids,
                         &self.attach_set,
                         *id,
                     );
@@ -374,14 +406,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
             if count_pass {
-                let fold = self.deferral_folds.entry(None).or_default();
+                let fold = self.deferral.deferral_folds.entry(None).or_default();
                 fold.passes += 1;
                 fold.max_deferred = fold.max_deferred.max(unclaimed_deferred_count);
             }
             for id in &unclaimed_deferred {
                 fold_deferred_id(
-                    &mut self.deferral_folds,
-                    &mut self.folded_deferral_ids,
+                    &mut self.deferral.deferral_folds,
+                    &mut self.deferral.folded_deferral_ids,
                     &self.attach_set,
                     *id,
                 );
@@ -396,10 +428,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stop step scans the backlog. Dropped (not stashed) without
     /// capture: an abandoned capture stages no deferral accounting.
     pub(crate) fn note_stop_backlog(&mut self, backlog: TargetDelta) {
-        if self.capture.is_none() {
+        if self.coverage.capture.is_none() {
             return;
         }
-        self.stop_backlog_pending
+        self.deferral
+            .stop_backlog_pending
             .extend(backlog.endpoints.iter().map(|endpoint| endpoint.id));
     }
 
@@ -413,18 +446,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// claiming it.
     pub(crate) fn drain_stop_backlog(&mut self) -> bool {
         for _ in 0..STOP_BACKLOG_IDS_PER_DRAIN {
-            let Some(id) = self.stop_backlog_pending.pop() else {
+            let Some(id) = self.deferral.stop_backlog_pending.pop() else {
                 break;
             };
-            if !self.folded_deferral_ids.contains(&id) {
+            if !self.deferral.folded_deferral_ids.contains(&id) {
                 fold_deferred_id(
-                    &mut self.deferral_folds,
-                    &mut self.folded_deferral_ids,
+                    &mut self.deferral.deferral_folds,
+                    &mut self.deferral.folded_deferral_ids,
                     &self.attach_set,
                     id,
                 );
             }
         }
-        !self.stop_backlog_pending.is_empty()
+        !self.deferral.stop_backlog_pending.is_empty()
     }
 }

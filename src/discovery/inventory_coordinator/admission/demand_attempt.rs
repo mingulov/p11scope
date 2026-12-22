@@ -54,7 +54,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             SuccessorAdmission::Unrestricted,
         );
         if self.adapter.take_detection_clock_failed() {
-            Self::note_exit_clocks_incomparable(&mut self.exit_clocks_comparable, &mut self.binder);
+            self.leader_exit.clocks_diverged(&mut self.binder);
         }
         // Partition: admission failures are classified here, where
         // the call counts live; the pass's generic failure gap would
@@ -417,8 +417,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         entry: &DemandEntry,
     ) -> bool {
         let cookie = DomainCookie::new(domain, entry.image.task_cookie);
-        self.exec_exe
-            .get(&cookie)
+        self.exec_stash
+            .exec_of(&cookie)
             .is_some_and(|exec| exec.hook_ts_ns > entry.first_call_ns)
     }
 

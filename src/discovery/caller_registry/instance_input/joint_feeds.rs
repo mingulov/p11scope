@@ -4,6 +4,73 @@
 
 use super::*;
 
+owned_state! {
+    /// Per-key joint feeds and their tick and release queues.
+    pub(crate) struct JointFeedState {
+        /// Current Joint-mode feeds; feeds may permanently fall back.
+        joint_feeds: usize,
+        /// Births-phase tick work queue: feeds whose state a tick could
+        /// change ([`needs_tick`]), in kindling order. Kindling
+        /// transitions (staged push, cooldown arm, stuck pass, disposal)
+        /// push through [`note_tick_dirty`]; each Births pass drains at
+        /// most 64 entries, and a tick that proves boring drops the feed
+        /// until the next kindling. `tick_queued` dedupes membership so
+        /// a flood of kindlings cannot queue one feed twice. Replaces
+        /// the per-pass registry tick scan.
+        ///
+        /// [`needs_tick`]: crate::semantics_key_use::JointStaging::needs_tick
+        /// [`note_tick_dirty`]: CallerRegistry::note_tick_dirty
+        tick_queue: std::collections::VecDeque<RegistryInstanceId>,
+        tick_queued: std::collections::HashSet<RegistryInstanceId>,
+        /// Feeds with pending ledger releases (dedupe set beside it):
+        /// every mutation that can pend a release kindles its feed,
+        /// and the release flush drains the queue instead of walking
+        /// all feeds. Bounded by staged-plus-stride volume per pass.
+        release_queue: std::collections::VecDeque<RegistryInstanceId>,
+        release_queued: std::collections::HashSet<RegistryInstanceId>,
+        /// Take-failure reseeds spent per image (task cookie, exec id):
+        /// an unfenced take-failure fallback queues one reseed birth so
+        /// the session recovers, but a persistently failing truth must
+        /// not reseed forever. Fenced voids do not spend this budget
+        /// (each void already required Joint progress to void).
+        joint_take_reseed_spent: std::collections::BTreeMap<(u64, u64), u8>,
+    }
+}
+
+impl JointFeedState {
+    pub(crate) fn new() -> Self {
+        Self {
+            joint_feeds: 0,
+            tick_queue: std::collections::VecDeque::new(),
+            tick_queued: std::collections::HashSet::new(),
+            release_queue: std::collections::VecDeque::new(),
+            release_queued: std::collections::HashSet::new(),
+            joint_take_reseed_spent: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// The next feed that owes the shared ledger a release.
+    pub(crate) fn next_release(&mut self) -> Option<RegistryInstanceId> {
+        let id = self.release_queue.pop_front()?;
+        self.release_queued.remove(&id);
+        Some(id)
+    }
+
+    /// Feeds that deliver through the shared journal right now.
+    pub(crate) fn open_feeds(&self) -> usize {
+        self.joint_feeds
+    }
+
+    pub(crate) fn feed_opened(&mut self) {
+        self.joint_feeds = self.joint_feeds.saturating_add(1);
+    }
+
+    /// A feed fell back or left with its instance.
+    pub(crate) fn feed_closed(&mut self) {
+        self.joint_feeds = self.joint_feeds.saturating_sub(1);
+    }
+}
+
 /// Feeds a Births pass ticks at most: the tick drain pops this many
 /// queued entries, then resumes next pass (per-pass bound that
 /// resumes, never a raised constant).
@@ -21,8 +88,8 @@ impl CallerRegistry {
     ///
     /// [`needs_tick`]: crate::semantics_key_use::JointStaging::needs_tick
     pub(crate) fn note_tick_dirty(&mut self, id: RegistryInstanceId) {
-        if self.tick_queued.insert(id) {
-            self.tick_queue.push_back(id);
+        if self.joint_feed.tick_queued.insert(id) {
+            self.joint_feed.tick_queue.push_back(id);
         }
     }
 
@@ -31,8 +98,8 @@ impl CallerRegistry {
     /// pend). Every registry path that can pend a release calls
     /// this; the flush differential proves none is missed.
     pub(crate) fn note_release_pending(&mut self, id: RegistryInstanceId) {
-        if self.release_queued.insert(id) {
-            self.release_queue.push_back(id);
+        if self.joint_feed.release_queued.insert(id) {
+            self.joint_feed.release_queue.push_back(id);
         }
     }
 
@@ -49,8 +116,8 @@ impl CallerRegistry {
             .is_some_and(|record| {
                 record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting()
             });
-        if awaiting && self.reseed_queued.insert(id) {
-            self.reseed_queue.push_back(id);
+        if awaiting && self.grants.reseed_queued.insert(id) {
+            self.grants.reseed_queue.push_back(id);
         }
     }
 
@@ -89,15 +156,19 @@ impl CallerRegistry {
         // Snapshot the intake: re-queued feeds go to the back and
         // wait for the next pass — otherwise one dirty feed would
         // burn the whole 64-entry budget re-popping itself.
-        let intake = self.tick_queue.len().min(super::TICK_DRAIN_PER_PASS);
+        let intake = self
+            .joint_feed
+            .tick_queue
+            .len()
+            .min(super::TICK_DRAIN_PER_PASS);
         let mut popped = 0usize;
         for _ in 0..intake {
-            let Some(id) = self.tick_queue.pop_front() else {
+            let Some(id) = self.joint_feed.tick_queue.pop_front() else {
                 break;
             };
             #[cfg(test)]
             self.note_registry_visits(1);
-            self.tick_queued.remove(&id);
+            self.joint_feed.tick_queued.remove(&id);
             popped += 1;
             let needs = self
                 .instance_state
@@ -180,8 +251,8 @@ impl CallerRegistry {
                 .get(&id)
                 .is_some_and(|record| record.feed.needs_tick())
             {
-                self.tick_queue.push_back(id);
-                self.tick_queued.insert(id);
+                self.joint_feed.tick_queue.push_back(id);
+                self.joint_feed.tick_queued.insert(id);
             }
         }
         // Test-only differential (never a debug-wide scan on the
@@ -203,22 +274,21 @@ impl CallerRegistry {
     /// the feed's cooldown/bar/stuck work silently.
     #[cfg(test)]
     pub(super) fn tick_coverage_holds(&self) -> bool {
-        self.instance_state
-            .semantics
-            .values()
-            .all(|record| !record.feed.needs_tick() || self.tick_queued.contains(&record.id))
+        self.instance_state.semantics.values().all(|record| {
+            !record.feed.needs_tick() || self.joint_feed.tick_queued.contains(&record.id)
+        })
     }
 
     /// Queued tick entries (tests only).
     #[cfg(test)]
     pub(crate) fn tick_queued_len_for_test(&self) -> usize {
-        self.tick_queue.len()
+        self.joint_feed.tick_queue.len()
     }
 
     /// Queued reseed-awaiting entries (tests only).
     #[cfg(test)]
     pub(crate) fn reseed_queued_len_for_test(&self) -> usize {
-        self.reseed_queue.len()
+        self.grants.reseed_queue.len()
     }
 
     /// Differential oracle for the reseed queue (tests only):
@@ -229,7 +299,7 @@ impl CallerRegistry {
     pub(super) fn reseed_coverage_holds(&self) -> bool {
         self.instance_state.semantics.values().all(|record| {
             !(record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting())
-                || self.reseed_queued.contains(&record.id)
+                || self.grants.reseed_queued.contains(&record.id)
         })
     }
 
@@ -265,7 +335,7 @@ impl CallerRegistry {
             if self.joint_reseed_pending(&image) {
                 continue;
             }
-            if self.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
+            if self.grants.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
                 break;
             }
             self.push_joint_reseed(image);
@@ -310,19 +380,23 @@ impl CallerRegistry {
         }
         let spent_key = (image.task_cookie, image.exec_id);
         let spent = self
+            .joint_feed
             .joint_take_reseed_spent
             .get(&spent_key)
             .copied()
             .unwrap_or(0);
         if spent >= MAX_TAKE_RESEEDS_PER_IMAGE
-            || (spent == 0 && self.joint_take_reseed_spent.len() >= self.instance_state.limit)
+            || (spent == 0
+                && self.joint_feed.joint_take_reseed_spent.len() >= self.instance_state.limit)
         {
             return false;
         }
-        if self.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
+        if self.grants.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
             return false;
         }
-        self.joint_take_reseed_spent.insert(spent_key, spent + 1);
+        self.joint_feed
+            .joint_take_reseed_spent
+            .insert(spent_key, spent + 1);
         self.push_joint_reseed(image);
         true
     }
@@ -459,12 +533,12 @@ impl CallerRegistry {
             Some(id) => self.instance_state.semantics.get(id).is_none_or(|record| {
                 record.caller == input.caller
                     && record.feed.mode() == FeedMode::S1Only
-                    && !(self.joint_grants.contains_key(&input.key)
+                    && !(self.grants.joint_grants.contains_key(&input.key)
                         && record.feed.upgrade_eligible()
                         && self.joint_upgrade_eligible(&input.key))
                     && !self.joint_reseed_will_accept(input, &record.feed)
             }),
-            None => !self.joint_grants.contains_key(&input.key),
+            None => !self.grants.joint_grants.contains_key(&input.key),
         }
     }
 
@@ -556,7 +630,7 @@ impl CallerRegistry {
         &mut self,
         triple: (u64, u64, crate::discovery::instances::InstanceId),
     ) {
-        *self.grant_by_image_router.entry(triple).or_default() += 1;
+        *self.grants.grant_by_image_router.entry(triple).or_default() += 1;
     }
 
     /// Uncount one pending grant's triple (D3): called with every
@@ -566,10 +640,10 @@ impl CallerRegistry {
         &mut self,
         triple: (u64, u64, crate::discovery::instances::InstanceId),
     ) {
-        if let Some(count) = self.grant_by_image_router.get_mut(&triple) {
+        if let Some(count) = self.grants.grant_by_image_router.get_mut(&triple) {
             *count = count.saturating_sub(1);
             if *count == 0 {
-                self.grant_by_image_router.remove(&triple);
+                self.grants.grant_by_image_router.remove(&triple);
             }
         }
     }
@@ -582,7 +656,8 @@ impl CallerRegistry {
         exec: u64,
         router: crate::discovery::instances::InstanceId,
     ) -> usize {
-        self.grant_by_image_router
+        self.grants
+            .grant_by_image_router
             .get(&(cookie, exec, router))
             .copied()
             .unwrap_or(0)
@@ -592,13 +667,13 @@ impl CallerRegistry {
     /// scan oracle reads this, never the triple counts.
     #[cfg(test)]
     pub(crate) fn joint_grant_keys_for_test(&self) -> Vec<InstanceKey> {
-        self.joint_grants.keys().cloned().collect()
+        self.grants.joint_grants.keys().cloned().collect()
     }
 
     /// Origin-grant keys from the incremental set (tests only).
     #[cfg(test)]
     pub(crate) fn origin_grant_keys_for_test(&self) -> Vec<InstanceKey> {
-        self.origin_grant_keys.iter().cloned().collect()
+        self.grants.origin_grant_keys.iter().cloned().collect()
     }
 
     /// The incremental origin set tracks the grant map exactly
@@ -606,14 +681,14 @@ impl CallerRegistry {
     /// other key is.
     #[cfg(test)]
     pub(crate) fn origin_grant_set_matches_for_test(&self) -> bool {
-        use std::collections::HashSet;
-        let walked: HashSet<InstanceKey> = self
+        let walked: std::collections::HashSet<InstanceKey> = self
+            .grants
             .joint_grants
             .iter()
             .filter(|(_, grant)| grant.origin.is_some())
             .map(|(key, _)| key.clone())
             .collect();
-        self.origin_grant_keys == walked
+        self.grants.origin_grant_keys == walked
     }
 
     /// Applied-key triple bucket size (tests only).
@@ -642,10 +717,10 @@ impl CallerRegistry {
     pub(super) fn grant_index_matches_rebuild_for_test(&self) -> bool {
         let mut rebuilt: HashMap<(u64, u64, crate::discovery::instances::InstanceId), usize> =
             HashMap::new();
-        for key in self.joint_grants.keys() {
+        for key in self.grants.joint_grants.keys() {
             *rebuilt.entry(Self::image_router_triple(key)).or_default() += 1;
         }
-        rebuilt == self.grant_by_image_router
+        rebuilt == self.grants.grant_by_image_router
     }
 
     /// The applied-key triple index matches a rebuild from
@@ -716,7 +791,8 @@ impl CallerRegistry {
         // mid-flight there; evicting would orphan it. One probe
         // per router over the grant triple counts (D3).
         let blocked = routers.iter().any(|router| {
-            self.grant_by_image_router
+            self.grants
+                .grant_by_image_router
                 .get(&(image.task_cookie, image.exec_id, *router))
                 .is_some_and(|count| *count > 0)
         });
@@ -786,8 +862,11 @@ impl CallerRegistry {
         // the image-router triple exactly, so one probe per router
         // replaces the grant-map sweep.
         if routers.iter().any(|router| {
-            self.grant_by_image_router
-                .contains_key(&(image.task_cookie, image.exec_id, *router))
+            self.grants.grant_by_image_router.contains_key(&(
+                image.task_cookie,
+                image.exec_id,
+                *router,
+            ))
         }) {
             return Some("mid_flight_grant");
         }
@@ -897,47 +976,5 @@ impl CallerRegistry {
         semantics.feed.selected_receipt().is_none()
             && !semantics.authority_exhausted
             && !self.joint_upgrade_eligible(&key)
-    }
-
-    /// Whether the drain would refuse a reseed onto this key's feed
-    /// as segment-unresumable for a birth carrying this proof (see
-    /// the feed predicate). Unregistered keys have no feed to doom.
-    pub(crate) fn joint_reselect_segment_doomed(
-        &self,
-        input: &AdmittedInstanceCall,
-        new_proof: &crate::semantics_objects::journal::JournalDomainProof,
-    ) -> bool {
-        self.instance_state
-            .by_key
-            .get(&input.key)
-            .and_then(|id| self.instance_state.semantics.get(id))
-            .is_some_and(|record| record.feed.reselect_segment_doomed(new_proof))
-    }
-
-    /// Whether the reseed arm would refuse a birth carrying this proof
-    /// as stuck-barred (see the feed predicate). Unregistered keys
-    /// have no feed to bar.
-    pub(crate) fn joint_reselect_stuck_barred(
-        &self,
-        input: &AdmittedInstanceCall,
-        new_proof: &crate::semantics_objects::journal::JournalDomainProof,
-    ) -> bool {
-        self.instance_state
-            .by_key
-            .get(&input.key)
-            .and_then(|id| self.instance_state.semantics.get(id))
-            .is_some_and(|record| record.feed.reseed_stuck_barred(new_proof))
-    }
-
-    /// Whether a reseed onto this key's feed would wait out the
-    /// unhealthy window: the feed is reseed-eligible but the session
-    /// has not published a full health window since its last
-    /// stuck-session abandon. Unregistered keys have no feed to gate.
-    pub(crate) fn joint_reselect_unhealthy(&self, input: &AdmittedInstanceCall) -> bool {
-        self.instance_state
-            .by_key
-            .get(&input.key)
-            .and_then(|id| self.instance_state.semantics.get(id))
-            .is_some_and(|record| record.feed.reseed_eligible() && !self.reseed_session_healthy())
     }
 }

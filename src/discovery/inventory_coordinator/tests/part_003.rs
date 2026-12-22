@@ -10,7 +10,7 @@ fn prearm_mapped_requires_matching_digest() {
     let mut coordinator = coordinator();
     coordinator.set_prearm_pinning(pinning);
     let summary = coordinator
-        .prearm
+        .prearm_watch.prearm
         .as_ref()
         .expect("pre-arm retained")
         .pins

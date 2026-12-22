@@ -4,6 +4,42 @@
 
 use super::*;
 
+owned_state! {
+    /// The joint publication waiting for its commit.
+    pub(crate) struct JointCommit {
+        /// Joint-seal outcomes by progress kind (diagnostics, disclosed
+        /// beside the stop line while stage timings are requested).
+        seal_diagnosis: semantics::SealDiagnosis,
+        joint_publication: Option<PendingJointPublication>,
+        #[cfg(test)]
+        refuse_joint_finish_publication_once: bool,
+    }
+}
+
+impl JointCommit {
+    pub(crate) fn new() -> Self {
+        Self {
+            seal_diagnosis: semantics::SealDiagnosis::default(),
+            joint_publication: None,
+            #[cfg(test)]
+            refuse_joint_finish_publication_once: false,
+        }
+    }
+
+    /// Joint seals by how far each got.
+    pub(crate) fn seal_outcomes(&self) -> SealDiagnosis {
+        self.seal_diagnosis
+    }
+
+    pub(crate) fn pending(&self) -> Option<&PendingJointPublication> {
+        self.joint_publication.as_ref()
+    }
+
+    pub(crate) fn take_pending(&mut self) -> Option<PendingJointPublication> {
+        self.joint_publication.take()
+    }
+}
+
 /// Stack-only borrows of the same original service inputs. Erasing the I/O
 /// leaf here keeps the ordinary and Joint callers on commit_batch_inner.
 pub(in crate::discovery::engine::inventory_coordinator) struct JointCommitInput<'a> {
@@ -181,7 +217,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .map_err(|reason| anyhow::anyhow!("Joint preparation H0 owner refused: {reason:?}"))?;
         if self.publication_pending() {
             self.registry.validate_joint_preparation(raw)?;
-            if self.joint_publication.is_none() {
+            if self.joint_commit.joint_publication.is_none() {
                 bail!("Joint preparation has no original completion context");
             }
             return self.registry.freeze_joint_physical_prefix(raw);
@@ -211,7 +247,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
         self.observe_pending_h0_images();
         let cut_barrier = self.finalize_physical_tail(lane, Some(raw));
-        self.joint_publication = Some(PendingJointPublication {
+        self.joint_commit.joint_publication = Some(PendingJointPublication {
             completion,
             cut_barrier,
             finish: None,
@@ -335,6 +371,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .map_err(|_| SemanticRefusal::Unavailable)?;
         if !raw.matches_final_stop_report(report)
             || self
+                .joint_commit
                 .joint_publication
                 .as_ref()
                 .is_none_or(|pending| pending.finish.is_some())
@@ -365,7 +402,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // The unchanged private stamp was checked above. Moving its Option
         // introduces no fallible step after the report union moved.
         let association = raw.take_finish_association();
-        self.joint_publication
+        self.joint_commit
+            .joint_publication
             .as_mut()
             .expect("validated completion context")
             .finish = association;
@@ -386,6 +424,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             mut finish,
         } = input;
         if self
+            .joint_commit
             .joint_publication
             .as_ref()
             .is_some_and(|pending| pending.finish.is_some())
@@ -408,7 +447,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let original = frame
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Joint publication requires its original frame"))?;
-        if self.joint_publication.is_none() || !self.registry.publication_pending() {
+        if self.joint_commit.joint_publication.is_none() || !self.registry.publication_pending() {
             bail!("Joint physical preparation must precede admissions and the original audit");
         }
         if !continuation.matches_producers(producers) {
@@ -463,7 +502,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let held = frame.as_mut().expect("same original service frame");
                 held.seal_next_credited(&mut ports, &mut births, &fault, remaining)
             };
-            self.seal_diagnosis.record(&outcome);
+            self.joint_commit.seal_diagnosis.record(&outcome);
             outcome.map_err(|reason| anyhow::anyhow!("Joint seal refused: {reason:?}"))?;
             {
                 let mut ports = self
@@ -475,7 +514,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let mut deliver = DeliverDiagnosis::default();
                 held.deliver_next_credited(&mut ports, remaining, &mut deliver)
                     .map_err(|reason| anyhow::anyhow!("Joint delivery refused: {reason:?}"))?;
-                self.seal_diagnosis.deliver.absorb(&deliver);
+                self.joint_commit.seal_diagnosis.deliver.absorb(&deliver);
             }
             if let Some(disposed) =
                 self.finish_joint_frame_if_ready(frame, producers, &continuation)?
@@ -578,6 +617,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("missing actual disposal"))?;
         let pending = self
+            .joint_commit
             .joint_publication
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("missing original completion"))?;
@@ -588,8 +628,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 bail!("final publication refused a foreign Finish disposal");
             }
             #[cfg(test)]
-            if self.refuse_joint_finish_publication_once {
-                self.refuse_joint_finish_publication_once = false;
+            if self.joint_commit.refuse_joint_finish_publication_once {
+                self.joint_commit.refuse_joint_finish_publication_once = false;
                 bail!("the actual final publication receiver refused once");
             }
         } else if completed.is_some() {
@@ -599,6 +639,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .registry
             .finish_joint_publication(&mut self.joint_capture, original)?;
         let pending = self
+            .joint_commit
             .joint_publication
             .take()
             .expect("original completion context");

@@ -158,7 +158,7 @@ impl Default for InstanceState {
 /// machine defers collection and gap disclosure until disposal
 /// completes. Feeds are walked live by identity order (no snapshot
 /// scan); `done_upto` bounds the next visit exclusively.
-pub(in crate::discovery::caller_registry) struct StagedDisposalCursor {
+pub(crate) struct StagedDisposalCursor {
     pub(super) done_upto: Option<RegistryInstanceId>,
     pub(super) current: Option<(
         RegistryInstanceId,

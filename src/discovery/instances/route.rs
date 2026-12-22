@@ -4,6 +4,39 @@
 
 use super::*;
 
+owned_state! {
+    /// Calls waiting for a route.
+    pub(crate) struct RoutingState {
+        pending: VecDeque<PendingCall>,
+        unknown: BTreeMap<UnknownReason, u64>,
+        /// Test-only join work meter: pending rows visited plus the ranges
+        /// and partitions each routing decision compared.
+        #[cfg(test)]
+        join_units: std::sync::atomic::AtomicUsize,
+    }
+}
+
+impl RoutingState {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending: VecDeque::new(),
+            unknown: BTreeMap::new(),
+            #[cfg(test)]
+            join_units: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// Calls waiting for their observation.
+    pub(super) fn waiting(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Calls that ended without a route, by reason.
+    pub(super) fn unknown(&self) -> &BTreeMap<UnknownReason, u64> {
+        &self.unknown
+    }
+}
+
 fn route_ip(observed: &Observed, facts: &CallFacts) -> Route {
     use UnknownReason as U;
     let ip = facts.ip.0;
@@ -38,7 +71,7 @@ fn route_ip(observed: &Observed, facts: &CallFacts) -> Route {
 
 impl InstanceRouter {
     pub(crate) fn pending_len(&self) -> usize {
-        self.pending.len()
+        self.routing.pending.len()
     }
 
     /// Borrow the real deferred route facts for Capture's original matching.
@@ -47,8 +80,8 @@ impl InstanceRouter {
         // Lazy: bumps the full length at construction (an upper
         // bound when the caller stops early).
         #[cfg(test)]
-        self.meter_router_visits(self.pending.len());
-        self.pending.iter().map(|call| &call.facts)
+        self.meter_router_visits(self.routing.pending.len());
+        self.routing.pending.iter().map(|call| &call.facts)
     }
 
     /// Expiry retains the pending deque in place. The only router allocation
@@ -63,11 +96,11 @@ impl InstanceRouter {
             .checked_add(11usize.checked_mul(std::mem::size_of::<(UnknownReason, u64)>())?)?
             .checked_add(12usize.checked_mul(std::mem::size_of::<usize>())?)?
             .checked_add(crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING)?;
-        node.checked_mul(self.unknown.len().checked_add(2)?)
+        node.checked_mul(self.routing.unknown.len().checked_add(2)?)
     }
 
     pub(crate) fn unknown_counts(&self) -> &BTreeMap<UnknownReason, u64> {
-        &self.unknown
+        &self.routing.unknown
     }
 
     /// Routes one completed call: joined, pending (a scan is needed), or a
@@ -76,10 +109,10 @@ impl InstanceRouter {
         let (route, tainted) = self.decide(&facts, true);
         match route {
             Route::Pending => {
-                if self.pending.len() >= self.limits.pending {
+                if self.routing.pending.len() >= self.limits.pending {
                     return self.unknown(UnknownReason::PendingCapacity);
                 }
-                self.pending.push_back(PendingCall { facts });
+                self.routing.pending.push_back(PendingCall { facts });
                 Route::Pending
             }
             Route::Joined(_) => {
@@ -193,8 +226,8 @@ impl InstanceRouter {
 
     pub(super) fn resolve_pending(&mut self, image: ImageKey, file: u32) -> Vec<(u64, Route)> {
         let mut resolved = Vec::new();
-        let mut kept = VecDeque::with_capacity(self.pending.len());
-        let pending = std::mem::take(&mut self.pending);
+        let mut kept = VecDeque::with_capacity(self.routing.pending.len());
+        let pending = std::mem::take(&mut self.routing.pending);
         #[cfg(test)]
         self.meter_router_visits(pending.len());
         for call in pending {
@@ -220,7 +253,7 @@ impl InstanceRouter {
                 }
             }
         }
-        self.pending = kept;
+        self.routing.pending = kept;
         resolved
     }
 
@@ -260,7 +293,7 @@ impl InstanceRouter {
     /// through takes.
     #[cfg(test)]
     pub(crate) fn pose_pending_for_test(&mut self, facts: CallFacts) {
-        self.pending.push_back(PendingCall { facts });
+        self.routing.pending.push_back(PendingCall { facts });
     }
 
     fn expire_cookie(&mut self, cookie: u64) -> Vec<(u64, Route)> {
@@ -290,8 +323,8 @@ impl InstanceRouter {
     ) {
         let mut count = 0u64;
         #[cfg(test)]
-        self.meter_router_visits(self.pending.len());
-        self.pending.retain(|call| {
+        self.meter_router_visits(self.routing.pending.len());
+        self.routing.pending.retain(|call| {
             if !matches(call) {
                 return true;
             }
@@ -313,7 +346,7 @@ impl InstanceRouter {
         if count == 0 {
             return;
         }
-        let cell = self.unknown.entry(reason).or_default();
+        let cell = self.routing.unknown.entry(reason).or_default();
         *cell = cell.saturating_add(count);
     }
 }

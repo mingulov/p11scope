@@ -37,10 +37,10 @@ impl CallerRegistry {
             model,
             ledger,
             reducer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             &mut outer,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
             remaining,
         );
         self.instance_state.semantic_refused =
@@ -79,7 +79,9 @@ impl CallerRegistry {
                 // unfenced endings resume without one.
                 if batch.audited().fence().is_some() {
                     let image = self.instance_state.records[&id].key.image;
-                    if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
+                    if self.grants.joint_reseed_queue.len()
+                        < crate::discovery::instances::MAX_PENDING
+                    {
                         self.push_joint_reseed(image);
                     }
                 } else {
@@ -90,7 +92,7 @@ impl CallerRegistry {
             if !was_joint && matches!(&outcome, FailureBatchProgress::NegativeDelivered(_)) {
                 // A negative-only history still publishes the canonical
                 // model's completed loss, once per actual delivery.
-                self.key_projection = Some(model.project());
+                self.joint_reduce.key_projection = Some(model.project());
             }
         }
         outcome

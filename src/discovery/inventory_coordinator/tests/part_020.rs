@@ -160,7 +160,7 @@ fn fold_summary_heavy_last_caller_defers_and_cleans_exact() {
             native
                 .scene
                 .coordinator
-                .count_ownership
+                .pairs.count_ownership
                 .register_pair(heavy, object),
             "the summary fits"
         );
@@ -189,7 +189,7 @@ fn fold_summary_heavy_last_caller_defers_and_cleans_exact() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_count_for_test(heavy),
         SUMMARIES as usize,
         "the waiting row keeps its summaries"
@@ -224,7 +224,7 @@ fn fold_summary_heavy_last_caller_defers_and_cleans_exact() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_count_for_test(heavy),
         0,
         "the fold removes every summary"
@@ -272,7 +272,7 @@ fn stage_cutoff_caller(
     }
     for target in 0..targets {
         let key = PairKey::scripted(domain, salt + 500 + target, target, target as u32);
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::scripted_bound(
                 heavy,
@@ -282,16 +282,16 @@ fn stage_cutoff_caller(
                 10,
             ),
         );
-        native.scene.coordinator.recovery_order.push(key);
+        native.scene.coordinator.recovery.recovery_order.push(key);
     }
     for recovery in 0..recoveries {
         let key = PairKey::scripted(domain, salt + 1500 + recovery, recovery, recovery as u32);
         native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .insert(key, PairRecovery::scripted(heavy, 0, ModuleId(3)));
-        native.scene.coordinator.recovery_order.push(key);
+        native.scene.coordinator.recovery.recovery_order.push(key);
     }
     for edge in 0..edges {
         native
@@ -324,7 +324,7 @@ fn stage_cutoff_caller(
             native
                 .scene
                 .coordinator
-                .count_ownership
+                .pairs.count_ownership
                 .register_pair(heavy, object),
             "the summary fits"
         );
@@ -407,7 +407,7 @@ fn fold_admitted_caller_near_credit_boundary_applies_each_member_once() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_fold_visits_for_test(),
         5,
         "each admitted summary clears exactly once"
@@ -469,7 +469,7 @@ fn fold_admitted_caller_near_credit_boundary_applies_each_member_once() {
         native
             .scene
             .coordinator
-            .count_ownership
+            .pairs.count_ownership
             .summary_fold_visits_for_test(),
         11,
         "both boundary callers clear each summary exactly once"

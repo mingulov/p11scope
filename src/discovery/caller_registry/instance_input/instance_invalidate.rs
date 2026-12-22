@@ -21,7 +21,7 @@ impl CallerRegistry {
         // drains, no synchronous fallback mutation may run (its budgeted
         // cursors own the table). Takes defer above; applies never
         // overlap the void phase.
-        let disposal_pending = self.staged_disposal.is_some();
+        let disposal_pending = self.disposal.is_draining();
         let state = self
             .instance_state
             .semantics
@@ -58,9 +58,9 @@ impl CallerRegistry {
                 boundary,
                 None,
                 id,
-                &mut self.joint_keyuse,
+                &mut self.joint_reduce.joint_keyuse,
                 shared.as_deref_mut(),
-                Some(&mut self.assoc_fallback),
+                Some(&mut self.joint_reduce.assoc_fallback),
             );
         }
         if let Some(reducer) = reducer_slot.as_mut() {
@@ -72,10 +72,10 @@ impl CallerRegistry {
                 let mut outer = NoSink;
                 let mut tee = KeyUseTee::new(
                     &mut outer,
-                    &mut self.joint_keyuse,
+                    &mut self.joint_reduce.joint_keyuse,
                     id,
                     shared,
-                    Some(&mut self.assoc_fallback),
+                    Some(&mut self.joint_reduce.assoc_fallback),
                 );
                 reducer.invalidate_with_effects(&mut tee);
             } else {
@@ -335,15 +335,16 @@ impl CallerRegistry {
         &mut self,
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
     ) {
-        while let Some(id) = self.release_queue.pop_front() {
-            self.release_queued.remove(&id);
+        while let Some(id) = self.joint_feed.next_release() {
             #[cfg(test)]
             self.note_instance_visits(1);
             if let Some(record) = self.instance_state.semantics.get_mut(&id) {
                 record.feed.flush_pending_releases(ledger);
             }
         }
-        self.joint_keyuse.flush_pending_shared_releases(ledger);
+        self.joint_reduce
+            .joint_keyuse
+            .flush_pending_shared_releases(ledger);
         // Differential: the queue kindled every feed that pended,
         // so no feed still holds releases after the drain.
         #[cfg(test)]

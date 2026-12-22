@@ -16,7 +16,7 @@ fn revived_pair_past_the_tombstone_window_restarts_from_zero_with_aggregate_inta
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -57,7 +57,7 @@ fn revived_pair_past_the_tombstone_window_restarts_from_zero_with_aggregate_inta
     native.scene.coordinator.bind_pair_count(&row, caller, &[]);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Pending { base: 0, .. })
         ),
         "revival past expiry restarts from zero"
@@ -87,7 +87,7 @@ fn live_dropped_pair_tombstone_survives_the_keep_window_and_rebases() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -109,7 +109,7 @@ fn live_dropped_pair_tombstone_survives_the_keep_window_and_rebases() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .get(&key)
             .map(|tomb| tomb.pid),
         Some(7),
@@ -136,7 +136,7 @@ fn live_dropped_pair_tombstone_survives_the_keep_window_and_rebases() {
     native.scene.coordinator.bind_pair_count(&row, caller, &[]);
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Pending { base: 5, .. })
         ),
         "revival past the kept tombstone rebases past 5"
@@ -189,7 +189,7 @@ fn quiet_then_resuming_caller_loses_nothing_across_the_drain() {
     assert_eq!(dropped, 5, "the drop remembers the held absolute");
     assert!(
         matches!(
-            native.scene.coordinator.pair_targets.get(&key),
+            native.scene.coordinator.pairs.pair_targets.get(&key),
             Some(PairTarget::Dropped {
                 base: 5,
                 pid: 7,
@@ -213,7 +213,7 @@ fn quiet_then_resuming_caller_loses_nothing_across_the_drain() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .get(&key)
             .map(|tomb| tomb.pid),
         Some(7),
@@ -263,7 +263,7 @@ fn tombstone_grown_within_the_keep_window_never_drains() {
     };
     // Pid 9 is never spawned: the task is gone, so only the
     // growth guard keeps this tombstone.
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         key,
         PrunedPairBase {
             base: 5,
@@ -304,7 +304,7 @@ fn unknown_pid_tombstone_drains_like_a_gone_task() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 5,
@@ -345,7 +345,7 @@ fn drain_shares_the_pass_liveness_memo() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     let pid = 777_777u32;
-    native.scene.coordinator.exec_exe.insert(
+    native.scene.coordinator.exec_stash.exec_exe.insert(
         DomainCookie::new(native.domain, 99),
         StashedExec {
             dev: 8,
@@ -356,7 +356,7 @@ fn drain_shares_the_pass_liveness_memo() {
         },
     );
     for object in 0..2u32 {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -400,7 +400,7 @@ fn drain_bounds_visits_per_pass_and_resumes() {
     const EXTRA: usize = 4;
     let total = EVER_ENUMERATED_SWEEP + EXTRA;
     for i in 0..total {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -434,7 +434,7 @@ fn drain_bounds_visits_per_pass_and_resumes() {
             native
                 .scene
                 .coordinator
-                .pair_dropped_tombstones
+                .pruned_pairs.pair_dropped_tombstones
                 .contains_key(&survivor),
             "the newest tombstones wait for the resume: object {object}"
         );
@@ -448,7 +448,7 @@ fn drain_bounds_visits_per_pass_and_resumes() {
         !native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&drained),
         "the oldest tombstone drains first"
     );
@@ -475,7 +475,7 @@ fn drain_rotates_within_a_tied_drain_position() {
     let pid = 300_000u32;
     native.scene.source.spawn(pid, 500);
     for i in 0..total {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -530,7 +530,7 @@ fn drain_accumulates_the_tie_skip_across_passes() {
     let pid = 300_001u32;
     native.scene.source.spawn(pid, 500);
     for i in 0..total {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -581,7 +581,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         gone_key,
         PrunedPairBase {
             base: 5,
@@ -596,7 +596,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         live_key,
         PrunedPairBase {
             base: 6,
@@ -611,7 +611,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -628,7 +628,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         !native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&gone_key),
         "the gone tombstone evicts first"
     );
@@ -636,7 +636,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&live_key),
         "the live tombstone stays"
     );
@@ -644,7 +644,7 @@ fn full_tombstone_map_evicts_a_gone_task_first() {
         native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .get(&due_key)
             .map(|tomb| tomb.base),
         Some(3),
@@ -673,7 +673,7 @@ fn gone_first_eviction_scan_is_bounded_per_pass() {
     for i in 0..total {
         let pid = 500_000 + i as u32;
         native.scene.source.spawn(pid, 500);
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
@@ -693,7 +693,7 @@ fn gone_first_eviction_scan_is_bounded_per_pass() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         due_key,
         PairTarget::Dropped {
             base: 3,
@@ -716,7 +716,7 @@ fn gone_first_eviction_scan_is_bounded_per_pass() {
         !native
             .scene
             .coordinator
-            .pair_dropped_tombstones
+            .pruned_pairs.pair_dropped_tombstones
             .contains_key(&due_key),
         "with no gone tombstone found the incoming row folds"
     );
@@ -730,7 +730,7 @@ fn revival_past_a_counted_fold_files_a_gap_and_never_recredits() {
     let (mut native, caller) = NativeScene::new();
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(1);
-    native.scene.coordinator.pair_dropped_tombstones.insert(
+    native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
         PairKey {
             image: DomainCookie::scripted(native.domain, 99),
             exec: 1,
@@ -749,7 +749,7 @@ fn revival_past_a_counted_fold_files_a_gap_and_never_recredits() {
         exec: 1,
         object: 0,
     };
-    native.scene.coordinator.pair_targets.insert(
+    native.scene.coordinator.pairs.pair_targets.insert(
         key,
         PairTarget::Dropped {
             base: 3,
@@ -817,7 +817,7 @@ fn folded_key_memory_bounds_and_counts_its_overflow() {
     let at = native.stamps.tick();
     native.scene.coordinator.set_pair_prune_cap_for_test(2);
     for ticket in [90u64, 91] {
-        native.scene.coordinator.pair_dropped_tombstones.insert(
+        native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
                 image: DomainCookie::scripted(native.domain, ticket),
                 exec: 1,
@@ -838,7 +838,7 @@ fn folded_key_memory_bounds_and_counts_its_overflow() {
             exec: 1,
             object: 0,
         };
-        native.scene.coordinator.pair_targets.insert(
+        native.scene.coordinator.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base: 3,

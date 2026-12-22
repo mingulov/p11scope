@@ -184,7 +184,7 @@ impl NativeScene {
         // No coordinator staging runs here, so sync the current
         // clock decision the way stage_native does before driving
         // the binder.
-        let comparable = self.scene.coordinator.exit_clocks_comparable;
+        let comparable = self.scene.coordinator.leader_exit.exit_clocks_comparable;
         self.scene
             .coordinator
             .binder
@@ -399,7 +399,7 @@ fn an_exec_without_a_held_image_still_mints_its_successor() {
     // predecessor and mint the successor, disclosed.
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     // NO rows: gen-0 never binds.
     let at = native.stamps.tick();
     let mut drain = DiscoveryBatch::scripted(native.domain, Vec::new(), at);
@@ -473,7 +473,7 @@ fn an_exec_during_collection_mints_a_bindable_successor_before_admission() {
         ] {
             let (mut native, caller) = NativeScene::with_collection_admission_window();
             native.answer(7, 500, 41);
-            native.scene.coordinator.exit_clocks_comparable = true;
+            native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
             assert!(
                 !native
                     .scene
@@ -549,7 +549,7 @@ fn an_exec_during_collection_mints_a_bindable_successor_before_admission() {
 fn an_exec_before_collection_cannot_retire_a_later_admission() {
     let (mut native, caller) = NativeScene::with_collection_admission_window();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let mut drain = exec_hook_drain(native.domain, at, 49);
     drain.records[0].binding_id = 41;
@@ -566,7 +566,7 @@ fn an_unstamped_exec_during_collection_cannot_retire_the_caller() {
     for hook_ts_ns in [50, 125] {
         let (mut native, caller) = NativeScene::with_collection_admission_window();
         native.answer(7, 500, 41);
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let at = native.stamps.tick();
         let drain = exec_hook_drain(native.domain, at, hook_ts_ns);
         let receipt = native.stage(NativeBatch::Lifecycle(drain));
@@ -599,7 +599,7 @@ fn a_collection_exec_requires_the_original_same_domain_live_ticket() {
     ] {
         let (mut native, caller) = NativeScene::with_collection_admission_window();
         native.query_answer(7, 500, answer.clone());
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let modules: Vec<_> = native
             .scene
             .coordinator
@@ -652,7 +652,7 @@ fn a_collection_exec_requires_the_original_same_domain_live_ticket() {
             Some(ticket) => native.answer(7, 500, ticket),
             None => native.unavailable_answer(7, 500),
         }
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let at = native.stamps.tick();
         let mut drain = exec_hook_drain(native.domain, at, 125);
         drain.records[0].binding_id = 41;
@@ -694,7 +694,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
     std::fs::write(scene._dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
     scene.coordinator.engine.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
     let mut native = NativeScene::over(scene, 0);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     // The staged transaction is usable before the EXEC invalidation.
     let collection = native
         .scene
@@ -715,7 +715,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
     );
     let work = collection.work();
     assert!(work.charge(0), "the job fence starts fresh");
-    native.scene.coordinator.pending_cgroup = Some((collection, 2_000));
+    native.scene.coordinator.cgroup_pass.pending_cgroup = Some((collection, 2_000));
     // A mismatching in-window ticket refuses: invalidations only.
     native.answer(pid, birth, 99);
     let at = native.stamps.tick();
@@ -755,7 +755,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
         !work.charge(0),
         "the refused hook invalidated the job fence"
     );
-    let (pending, _) = native.scene.coordinator.pending_cgroup.as_ref().unwrap();
+    let (pending, _) = native.scene.coordinator.cgroup_pass.pending_cgroup.as_ref().unwrap();
     assert!(
         pending.preparation(pid).is_none(),
         "the refused hook invalidated the pending collection"
@@ -768,7 +768,7 @@ fn cgroup_collection_exec_matching_ticket_holds_handoff_with_retired_event() {
     std::fs::write(native.scene._dir.path().join("cgroup.procs"), b"").unwrap();
     native.scene.coordinator.engine.scope = crate::scope::cgroup(native.scene._dir.path()).unwrap();
     native.answer(7, 500, 41);
-    native.scene.coordinator.exit_clocks_comparable = true;
+    native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
     let at = native.stamps.tick();
     let mut drain = exec_hook_drain(native.domain, at, 125);
     drain.records[0].binding_id = 41;
@@ -782,7 +782,7 @@ fn cgroup_collection_exec_matching_ticket_holds_handoff_with_retired_event() {
     assert_eq!(*id, caller);
     let coordinator = &native.scene.coordinator;
     assert!(
-        coordinator.pending_successors.contains_key(&caller),
+        coordinator.successor.pending_successors.contains_key(&caller),
         "the successor handoff is held for re-entry"
     );
     let adapter = &coordinator.adapter;
@@ -834,7 +834,7 @@ fn a_refused_collection_exec_leaves_no_birth_path_and_keeps_stage1_useful() {
             "same-domain mismatch" => native.answer(7, 500, 42),
             _ => native.query_answer(7, 500, CookieQuery::NoCookie),
         }
-        native.scene.coordinator.exit_clocks_comparable = true;
+        native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
         let modules: Vec<_> = native
             .scene
             .coordinator

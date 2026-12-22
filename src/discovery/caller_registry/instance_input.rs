@@ -38,6 +38,130 @@ pub(crate) use self::joint_grants::*;
 pub(crate) use self::joint_registration::{ReseedCursor, ReseedWork};
 use super::{ModuleLifecycle, now_ns};
 
+owned_state! {
+    /// Key-use totals reduced from delivered calls.
+    pub(crate) struct JointReduceState {
+        /// Capture-wide key-use reducer (guarded H9 path): once Joint
+        /// accounting starts, S1Only siblings and later terminals keep
+        /// contributing facts for the rest of the capture.
+        joint_keyuse: crate::semantics_key_use::KeyUseReducer,
+        /// Prospective-association fallback ledger (N1c): ledger-less
+        /// publications charge their key-use opens here; ledger-bearing
+        /// publications use the supplied shared owner. Each association
+        /// returns its ticket to the owner which minted it.
+        assoc_fallback: crate::semantics_objects::journal::StagingLedger,
+        /// Last H8 projection retained at seal/failure delivery: capture
+        /// commits from it; `None` names `bootstrap_unavailable`.
+        key_projection: Option<crate::semantics_objects::ObjectProjection>,
+        /// Joint calls reduced S1Only-direct for lack of H8 staging
+        /// (no ledger supplied, or the shared ledger refused): S1
+        /// preserved, Joint evidence absent for those calls.
+        joint_direct_fallback: u64,
+    }
+}
+
+impl JointReduceState {
+    pub(crate) fn new(assoc_fallback: crate::semantics_objects::journal::StagingLedger) -> Self {
+        Self {
+            joint_keyuse: crate::semantics_key_use::KeyUseReducer::new(),
+            assoc_fallback,
+            key_projection: None,
+            joint_direct_fallback: 0,
+        }
+    }
+
+    /// The run asked for key sizes, or did not.
+    pub(crate) fn request_key_sizes(&mut self, requested: bool) {
+        self.joint_keyuse.set_key_sizes(requested);
+    }
+
+    /// Key sizes were asked for, but the programs that read them failed.
+    pub(crate) fn key_sizes_unavailable(&mut self) {
+        self.joint_keyuse.set_key_sizes_unavailable();
+    }
+}
+
+owned_state! {
+    /// Grants for joint delivery, and the reseeds they still owe.
+    pub(crate) struct JointGrants {
+        /// Installed Joint feed receipts by instance key (guarded H9
+        /// path): consumed once at registration; empty in production
+        /// (no live grants), so every feed stays S1Only. Bounded by the
+        /// instance limit.
+        joint_grants: std::collections::HashMap<InstanceKey, PendingJointGrant>,
+        /// Keys of origin-carrying grants (a subset of `joint_grants`,
+        /// batch-bounded: origins enter only beside their staged row
+        /// and leave at the same publish's validation). Validation and
+        /// the registration plan walk this set instead of the map.
+        origin_grant_keys: std::collections::HashSet<InstanceKey>,
+        /// Validation epoch: incremented once per grant validation;
+        /// a grant's application mark counts only when its epoch is
+        /// current (stale marks read as absent without a clear walk).
+        validate_epoch: u64,
+        /// Pending grants by (image cookie, image exec, router) (D3):
+        /// the re-offer eviction probe blocks on any mid-flight birth
+        /// for the image+routers, so it probes these counts instead of
+        /// scanning `joint_grants`. Maintained with the map at every
+        /// insert, remove and validate-retain (which rebuilds).
+        grant_by_image_router: std::collections::HashMap<(u64, u64, crate::discovery::instances::InstanceId), usize>,
+        joint_grant_allocation: JointGrantTableAllocation,
+        // The map and copied-key wrappers drop before retained bucket storage.
+        joint_grant_storage: Option<crate::semantics_edge::resources::ResourceLease>,
+        /// Images whose Joint feeds a fenced void just ended, queued for
+        /// one reseed birth each: the Joint machine drains this to re-arm
+        /// their router retries, so the next continued observation offers
+        /// a fresh birth at/above the fence. Take-failure fallbacks
+        /// queue here too (see `joint_take_reseed_spent`). Bounded;
+        /// beyond the cap the feed stays S1Only with its deferred gap
+        /// (no silent recovery).
+        /// Each entry is a work item: the image plus its resume cursor,
+        /// so the Births tail processes a bounded slice per pass and a
+        /// partly processed image resumes at the front.
+        joint_reseed_queue: std::collections::VecDeque<ReseedWork>,
+        /// Membership mirror of the reseed queue, keyed by
+        /// (task_cookie, exec_id) with the number of queued work items
+        /// for that image: the queue keeps pop order while duplicate
+        /// checks probe here instead of scanning the queue.
+        joint_reseed_queued: std::collections::HashMap<(u64, u64), u32>,
+        /// Feeds awaiting a reseed birth ([`reseed_eligible`] or
+        /// [`reseed_doomed_awaiting`]), in kindling order. Maintained
+        /// by [`sync_reseed_membership`] at every segment/staging
+        /// transition plus a refresh on each tick-drain visit; each
+        /// Births pass pops at most 64 entries, re-verifies the arms,
+        /// queues one image per surviving feed, and re-queues the
+        /// survivor (like the old scan, still-awaiting feeds re-offer
+        /// every pass until a birth applies). FIFO order is fair
+        /// round-robin: every entry reaches the front. Stale entries
+        /// (retired feeds, applied births, closed arms) drop at
+        /// pop-verify. `reseed_queued` dedupes membership. Replaces
+        /// the per-pass registry reseed scan.
+        ///
+        /// [`reseed_eligible`]: crate::semantics_key_use::JointStaging::reseed_eligible
+        /// [`reseed_doomed_awaiting`]: crate::semantics_key_use::JointStaging::reseed_doomed_awaiting
+        /// [`sync_reseed_membership`]: CallerRegistry::sync_reseed_membership
+        reseed_queue: std::collections::VecDeque<RegistryInstanceId>,
+        reseed_queued: std::collections::HashSet<RegistryInstanceId>,
+    }
+}
+
+impl JointGrants {
+    pub(crate) fn new() -> Self {
+        Self {
+            joint_grants: std::collections::HashMap::new(),
+            origin_grant_keys: std::collections::HashSet::new(),
+            validate_epoch: 0,
+            grant_by_image_router: std::collections::HashMap::new(),
+            joint_grant_allocation: JointGrantTableAllocation::for_entries(0)
+                .expect("empty grant table has no allocation"),
+            joint_grant_storage: None,
+            joint_reseed_queue: std::collections::VecDeque::new(),
+            joint_reseed_queued: std::collections::HashMap::new(),
+            reseed_queue: std::collections::VecDeque::new(),
+            reseed_queued: std::collections::HashSet::new(),
+        }
+    }
+}
+
 pub(crate) const MAX_REGISTRY_INSTANCES: usize = 4096;
 pub(crate) const MAX_INSTANCE_NEGATIVE_SCOPES: usize = 4096;
 
@@ -52,12 +176,15 @@ mod instance_retirement;
 mod instance_state;
 mod joint_delivery;
 mod joint_feeds;
+pub(crate) use self::joint_feeds::JointFeedState;
 mod joint_grant_storage;
 mod joint_grants;
 mod joint_reduce;
 mod joint_registration;
+mod joint_reselect;
 mod joint_staging;
 mod staged_disposal;
+pub(crate) use self::staged_disposal::StagedDisposalState;
 
 #[cfg(test)]
 impl JointRegistrationWindow {
@@ -195,10 +322,10 @@ impl CallerRegistry {
             model,
             ledger,
             reducer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             &mut outer,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
             remaining,
         );
         self.instance_state.semantic_refused =
@@ -242,10 +369,10 @@ impl CallerRegistry {
             model,
             ledger,
             reducer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             &mut outer,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
@@ -284,10 +411,10 @@ impl CallerRegistry {
             model,
             ledger,
             reducer,
-            &mut self.joint_keyuse,
+            &mut self.joint_reduce.joint_keyuse,
             id,
             &mut outer,
-            Some(&mut self.assoc_fallback),
+            Some(&mut self.joint_reduce.assoc_fallback),
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
@@ -306,7 +433,7 @@ impl CallerRegistry {
         {
             if failure.fence.is_some() {
                 let image = self.instance_state.records[&id].key.image;
-                if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
+                if self.grants.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
                     self.push_joint_reseed(image);
                 }
             } else {
@@ -335,10 +462,10 @@ impl CallerRegistry {
             .mode()
             == FeedMode::Joint;
         if was_joint && !now_joint {
-            self.joint_feeds = self.joint_feeds.saturating_sub(1);
+            self.joint_feed.feed_closed();
         }
         if was_joint {
-            self.key_projection = Some(model.project());
+            self.joint_reduce.key_projection = Some(model.project());
         }
     }
 
@@ -372,7 +499,7 @@ impl CallerRegistry {
             .fold(0u64, |total, count| total.saturating_add(*count))
             .saturating_add(self.instance_state.folded_instance_calls_refused)
             .saturating_add(self.foreign_unrouted_calls);
-        let Some(projection) = self.key_projection.as_ref() else {
+        let Some(projection) = self.joint_reduce.key_projection.as_ref() else {
             let mut observations = crate::key_operation_projection::ObjectObservations::unavailable(
                 revision,
                 if linked {
@@ -427,7 +554,7 @@ impl CallerRegistry {
                 revision,
                 &stagings,
                 projection,
-                &self.joint_keyuse,
+                &self.joint_reduce.joint_keyuse,
                 &self.instance_state.folded_joint,
                 linked,
             );

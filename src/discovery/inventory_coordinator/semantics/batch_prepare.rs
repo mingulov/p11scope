@@ -12,7 +12,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         floor: Option<u64>,
     ) -> Option<PreparedSemanticBatch> {
         let domain = batch.domain();
-        if self.refused_semantic_domains.contains(&domain) {
+        if self.joint_domain.has_ended(domain) {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,
@@ -34,7 +34,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // is unreachable; if it ever fires the batch drops as
             // foreign, counted with its family.
             let births = Self::drained_batch_births(&batch);
-            self.joint_birth_funnel.dropped_foreign_session = self
+            self.joint_births.joint_birth_funnel.dropped_foreign_session = self
+                .joint_births
                 .joint_birth_funnel
                 .dropped_foreign_session
                 .saturating_add(births);
@@ -101,8 +102,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             // cgroup permit. The final consume rechecks it;
                             // neither a mapping label nor scope_current grants it.
                             let permit = self
-                                .joint_publication
-                                .as_ref()
+                                .joint_commit
+                                .pending()
                                 .and_then(|pending| pending.completion.cgroup.as_ref())
                                 .and_then(|(collection, _)| collection.permit(candidate.pid()));
                             let _ = consume_current_admission(
@@ -784,7 +785,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // finishing. Any nonzero here is a funnel bug, never silent loss.
         if !prepared.birth_funnel_decided() {
             let drops = crate::semantic_capture::count_birth_receipts(prepared.current_receipts());
-            self.joint_birth_funnel.undecided_at_finish = self
+            self.joint_births.joint_birth_funnel.undecided_at_finish = self
+                .joint_births
                 .joint_birth_funnel
                 .undecided_at_finish
                 .saturating_add(drops);

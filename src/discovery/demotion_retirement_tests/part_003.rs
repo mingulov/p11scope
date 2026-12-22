@@ -109,7 +109,7 @@ fn demotion_retirement_round3_queued_new_scan_keeps_first_advance_without_flush(
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .values()
             .any(|recovery| recovery
                 .pending_reads
@@ -125,7 +125,7 @@ fn demotion_retirement_round3_queued_new_scan_keeps_first_advance_without_flush(
             .map(|&(_, _, ticket)| (ticket, 1, 0, 8))
             .collect(),
     );
-    let original_eights = scene.native.scene.coordinator.pair_counts.clone();
+    let original_eights = scene.native.scene.coordinator.pairs.pair_counts.clone();
     receipts.assert_bounded();
     scene.native.counts_read(
         Vec::new(),
@@ -161,7 +161,7 @@ fn demotion_retirement_round3_queued_new_scan_keeps_first_advance_without_flush(
                     && gap.reason.contains("1 unattributed calls"))
         );
     }
-    for (key, recovery) in &scene.native.scene.coordinator.recoveries {
+    for (key, recovery) in &scene.native.scene.coordinator.recovery.recoveries {
         let fence = recovery.fence.expect("first current-authority advance");
         let original = original_eights.get(key).unwrap();
         assert_eq!(
@@ -184,19 +184,19 @@ fn demotion_retirement_round3_pending_predecessor_cannot_consume_new_scan_reads(
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
     assert!(matches!(
-        scene.native.scene.coordinator.pair_targets.get(&key),
+        scene.native.scene.coordinator.pairs.pair_targets.get(&key),
         Some(PairTarget::Pending {
             base: 5,
             staged: 7,
             ..
         })
     ));
-    let recovery = scene.native.scene.coordinator.recoveries.get(&key).unwrap();
+    let recovery = scene.native.scene.coordinator.recovery.recoveries.get(&key).unwrap();
     assert!(recovery.blocked && recovery.epoch.is_none() && recovery.watermark == 5);
     let catalog = scene.catalog(false, true, 300);
     QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
@@ -209,13 +209,13 @@ fn demotion_retirement_round3_pending_predecessor_cannot_consume_new_scan_reads(
     );
     // apply_catalog returns without publication; no artificial service precedes8.
     scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 8)]);
-    let original_eight = scene.native.scene.coordinator.pair_counts[&key];
+    let original_eight = scene.native.scene.coordinator.pairs.pair_counts[&key];
     scene.native.counts_read(Vec::new(), vec![(41, 1, 0, 10)]);
     let mut generic_reads: Vec<_> = scene
         .native
         .scene
         .coordinator
-        .pending_ids
+        .placement.pending_ids
         .values()
         .filter(|pending| {
             pending.key == key && !matches!(pending.origin, PendingCountOrigin::Recovered(_))
@@ -241,7 +241,7 @@ fn demotion_retirement_round3_pending_predecessor_cannot_consume_new_scan_reads(
         "only the original generic request may stay in flight"
     );
     round3_debug(&scene);
-    let recovery = scene.native.scene.coordinator.recoveries.get(&key).unwrap();
+    let recovery = scene.native.scene.coordinator.recovery.recoveries.get(&key).unwrap();
     let fence = recovery.fence.expect("original actual first8");
     assert_eq!(
         (fence.count, fence.anchor_ns, fence.last_ns),
@@ -296,7 +296,7 @@ fn round3_apply_unpublished(scene: &mut Scene, catalog: crate::inspect_system::C
 }
 
 fn round3_assert_slots(scene: &Scene) {
-    for recovery in scene.native.scene.coordinator.recoveries.values() {
+    for recovery in scene.native.scene.coordinator.recovery.recoveries.values() {
         assert!(recovery.pending_reads.iter().flatten().count() <= 3);
         assert!(
             !recovery.receipt_refused,
@@ -308,10 +308,10 @@ fn round3_assert_slots(scene: &Scene) {
 fn round3_receipts(scene: &Scene) -> Vec<std::sync::Weak<OwnershipScan>> {
     let coordinator = &scene.native.scene.coordinator;
     let mut refs = Vec::new();
-    for recovery in coordinator.recoveries.values() {
+    for recovery in coordinator.recovery.recoveries.values() {
         refs.extend(
             coordinator
-                .count_ownership
+                .pairs.count_ownership
                 .receipt_view(recovery.caller)
                 .receipts()
                 .map(Arc::downgrade),
@@ -341,11 +341,11 @@ fn demotion_retirement_round3_early_candidate_waits_for_real_binding_and_keeps_e
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     let original = recovery.fence.expect("ownership-selected unproven read");
     let epoch = recovery.epoch.unwrap();
     assert_eq!(original.count, 8);
@@ -380,7 +380,7 @@ fn demotion_retirement_round3_early_candidate_waits_for_real_binding_and_keeps_e
         scene.horizons();
         receipts.assert_bounded();
     }
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert!(recovery.epoch == Some(epoch) && recovery.sighting.is_none());
     assert_eq!(recovery.watermark, 7);
     assert_eq!(recovery.scan.as_ref().unwrap().started_ns(), 300);
@@ -396,7 +396,7 @@ fn demotion_retirement_round3_early_candidate_waits_for_real_binding_and_keeps_e
         (5, 2),
         "real binding/proof later settles without another count"
     );
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert_eq!(
         (
             recovery.fence.unwrap().count,
@@ -426,11 +426,11 @@ fn round4_fresh_rejection_revokes_original_read(rejection: Round4FreshRejection)
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
-    let original = scene.native.scene.coordinator.recoveries[&key]
+    let original = scene.native.scene.coordinator.recovery.recoveries[&key]
         .fence
         .expect("first actual8 retained under explicit Unavailable");
     scene.count(10);
@@ -438,7 +438,7 @@ fn round4_fresh_rejection_revokes_original_read(rejection: Round4FreshRejection)
         scene.horizons();
         receipts.assert_bounded();
     }
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     let selected = recovery.fence.expect("unavailability preserves actual8");
     assert_eq!(
         (selected.count, selected.anchor_ns, selected.last_ns),
@@ -466,7 +466,7 @@ fn round4_fresh_rejection_revokes_original_read(rejection: Round4FreshRejection)
         scene.native.cookies.queries > queries,
         "real fresh query was attempted"
     );
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     assert!(
         recovery.epoch.is_none()
             && recovery.scan.is_none()
@@ -489,7 +489,7 @@ fn round4_fresh_rejection_revokes_original_read(rejection: Round4FreshRejection)
         "restoration and equal held10 cannot reuse read8"
     );
     assert!(
-        scene.native.scene.coordinator.recoveries[&key]
+        scene.native.scene.coordinator.recovery.recoveries[&key]
             .fence
             .is_none()
     );
@@ -499,7 +499,7 @@ fn round4_fresh_rejection_revokes_original_read(rejection: Round4FreshRejection)
         scene.horizons();
         receipts.assert_bounded();
     }
-    let replacement = scene.native.scene.coordinator.recoveries[&key]
+    let replacement = scene.native.scene.coordinator.recovery.recoveries[&key]
         .fence
         .expect("new strict actual12 supplies a new boundary");
     assert_eq!(replacement.count, 12);
@@ -546,12 +546,12 @@ fn demotion_retirement_round4_missing_completion_clock_revokes_original_read() {
             .native
             .scene
             .coordinator
-            .recoveries
+            .recovery.recoveries
             .keys()
             .next()
             .unwrap();
         assert_eq!(
-            scene.native.scene.coordinator.recoveries[&key]
+            scene.native.scene.coordinator.recovery.recoveries[&key]
                 .fence
                 .unwrap()
                 .count,
@@ -566,7 +566,7 @@ fn demotion_retirement_round4_missing_completion_clock_revokes_original_read() {
             .set_current_binding_clock(unavailable_clock);
         scene.native.read(Vec::new());
         scene.native.scene.coordinator.commit_batch(false).unwrap();
-        let recovery = &scene.native.scene.coordinator.recoveries[&key];
+        let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
         assert!(
             recovery.epoch.is_none() && recovery.fence.is_none() && recovery.sighting.is_none(),
             "missing completion time revokes usable authority without asserting a cookie mismatch"
@@ -587,7 +587,7 @@ fn demotion_retirement_round4_missing_completion_clock_revokes_original_read() {
             "restoring a clock cannot reuse actual8"
         );
         assert!(
-            scene.native.scene.coordinator.recoveries[&key]
+            scene.native.scene.coordinator.recovery.recoveries[&key]
                 .fence
                 .is_none()
         );
@@ -596,7 +596,7 @@ fn demotion_retirement_round4_missing_completion_clock_revokes_original_read() {
             scene.horizons();
         }
         assert_eq!(
-            scene.native.scene.coordinator.recoveries[&key]
+            scene.native.scene.coordinator.recovery.recoveries[&key]
                 .fence
                 .unwrap()
                 .count,
@@ -641,11 +641,11 @@ fn demotion_retirement_round4_incomparable_clocks_cancel_at_the_dispatch() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .keys()
         .next()
         .unwrap();
-    let original = scene.native.scene.coordinator.recoveries[&key]
+    let original = scene.native.scene.coordinator.recovery.recoveries[&key]
         .fence
         .expect("first actual8 retained under explicit Unavailable");
     scene.count(10);
@@ -653,7 +653,7 @@ fn demotion_retirement_round4_incomparable_clocks_cancel_at_the_dispatch() {
         scene.horizons();
         receipts.assert_bounded();
     }
-    let recovery = &scene.native.scene.coordinator.recoveries[&key];
+    let recovery = &scene.native.scene.coordinator.recovery.recoveries[&key];
     let selected = recovery.fence.expect("unavailability preserves actual8");
     assert_eq!(
         (selected.count, selected.anchor_ns, selected.last_ns),
@@ -667,14 +667,14 @@ fn demotion_retirement_round4_incomparable_clocks_cancel_at_the_dispatch() {
     // The completion clock goes incomparable (coordinator flag and the
     // binder gate it syncs): the next service pass must cancel the
     // candidate at the sighting dispatch, never wait on it.
-    scene.native.scene.coordinator.exit_clocks_comparable = false;
+    scene.native.scene.coordinator.leader_exit.exit_clocks_comparable = false;
     scene
         .native
         .scene
         .coordinator
         .binder
         .set_exit_clocks_comparable(false);
-    assert!(!scene.native.scene.coordinator.exit_clocks_comparable);
+    assert!(!scene.native.scene.coordinator.leader_exit.exit_clocks_comparable);
     let queries = scene.native.cookies.queries;
     QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
     scene.native.read(Vec::new());
@@ -687,7 +687,7 @@ fn demotion_retirement_round4_incomparable_clocks_cancel_at_the_dispatch() {
         .native
         .scene
         .coordinator
-        .recoveries
+        .recovery.recoveries
         .get(&key)
         .expect("the cancelled recovery is reinserted, never dropped or settled");
     assert!(
@@ -716,7 +716,7 @@ fn demotion_retirement_round4_incomparable_clocks_cancel_at_the_dispatch() {
 fn round4_sole_is(scene: &Scene, caller: CallerId, object: u32, name: &str) -> bool {
     let coordinator = &scene.native.scene.coordinator;
     coordinator
-        .count_ownership
+        .pairs.count_ownership
         .sole(caller, object)
         .is_some_and(|(module, _)| {
             coordinator
@@ -756,14 +756,14 @@ fn round4_many_bound_members() -> (Scene, Vec<(u32, CallerId, u64)>) {
 fn round4_late_ordinary_keys(scene: &Scene, owner: &str) -> Vec<PairKey> {
     let coordinator = &scene.native.scene.coordinator;
     coordinator
-        .recoveries
+        .recovery.recoveries
         .iter()
         .filter_map(|(&key, recovery)| {
             (!recovery.blocked
                 && recovery.epoch.is_none()
                 && recovery.watermark == 5
                 && matches!(
-                    coordinator.pair_targets.get(&key),
+                    coordinator.pairs.pair_targets.get(&key),
                     Some(PairTarget::Bound { staged: 5, .. })
                 )
                 && round4_sole_is(scene, recovery.caller, key.object, owner))

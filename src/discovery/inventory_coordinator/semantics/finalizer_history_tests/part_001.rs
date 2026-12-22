@@ -701,7 +701,7 @@ fn stage_ended_domain_drop_counts_unjoined_calls_into_shed() {
             Route::Pending,
         ],
     );
-    coordinator.refused_semantic_domains.insert(domain);
+    coordinator.joint_domain.refused_semantic_domains.insert(domain);
     coordinator.stage_semantic_batch(batch);
     assert_eq!(
         lane.shed_calls_disclosed(),
@@ -798,7 +798,7 @@ fn stray_batch_for_retired_domain_creates_no_namespace() {
         )
         .expect("quiescent A retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.refused_semantic_domains.contains(&domain_a));
+    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&domain_a));
     let stray = drop_test_batch(
         domain_a,
         vec![

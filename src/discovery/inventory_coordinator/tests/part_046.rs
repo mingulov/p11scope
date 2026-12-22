@@ -412,7 +412,7 @@ fn info_positives_match_between_journal_refused_and_plain_runs() {
             retired: true,
         }));
         native.scene.coordinator.commit_batch(false).unwrap();
-        let (providers, observations) = native.scene.coordinator.info_join.snapshot();
+        let (providers, observations) = native.scene.coordinator.info.info_join.snapshot();
         (
             providers.len(),
             observations
@@ -452,7 +452,7 @@ fn note_extend_receipt_forwards_info_return_deferred() {
         },
         ReceiptKind::Pass,
     );
-    let (_, observations) = scene.coordinator.info_join.snapshot();
+    let (_, observations) = scene.coordinator.info.info_join.snapshot();
     assert_eq!(observations.gaps.return_deferred, 2);
 }
 
@@ -469,7 +469,7 @@ fn note_extend_receipt_forwards_info_return_refused_hazard() {
         },
         ReceiptKind::Pass,
     );
-    let (_, observations) = scene.coordinator.info_join.snapshot();
+    let (_, observations) = scene.coordinator.info.info_join.snapshot();
     assert_eq!(observations.gaps.return_refused_hazard, 3);
 }
 

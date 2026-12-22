@@ -4,6 +4,150 @@
 
 use super::*;
 
+owned_state! {
+    /// Folded dropped pairs a late row could still revive.
+    pub(crate) struct FoldedPairs {
+        /// Cap-folded dropped pairs awaiting a possible revival, bounded
+        /// by the tombstone bound: a revival past one of these files a
+        /// disclosed gap instead of re-crediting. Gone-task folds evict
+        /// first (a gone task cannot revive); a live eviction counts in
+        /// `pair_fold_memory_overflow` and names the limit.
+        pair_folded: HashMap<PairKey, FoldedPair>,
+        /// Fold-loss latch per exact evicted pair: set when a live fold
+        /// evicts past the bound. Only the evicted key's own
+        /// revival-shaped staging with no fold memory files the
+        /// fold-revival gap over the outer-bound window instead of
+        /// re-crediting, then consumes the latch — a neighbor generation
+        /// can neither take the gap nor burn it, so healthy keys stage
+        /// normally. Capped at the prune bound; past the cap, evictions
+        /// count on the class fallback below instead of growing this
+        /// set. Cleared per domain at finish, like every other
+        /// per-domain departed structure.
+        pair_fold_lost: HashSet<PairKey>,
+        /// Exact overflow tier for fold loss past the latch cap: keyed
+        /// on the full evicted pair like the latch itself, capped at the
+        /// same prune bound (reused, never raised). Only the recorded
+        /// key's own revival consumes its unit; neighbors cannot take or
+        /// burn it. Cleared per domain at finish.
+        pair_fold_lost_overflow: HashSet<PairKey>,
+        /// Fail-closed poison for fold loss past both exact tiers: a
+        /// class here gaps every revival-shaped first staging without
+        /// consuming anything, so uncertain pre-loss calls can never
+        /// become positive attribution. Sticky until domain finish;
+        /// bounded by the class key space, like the exact aggregate.
+        pair_fold_lost_poisoned: HashSet<PairKeyClass>,
+        /// Folded-key memory evictions past the bound (sticky,
+        /// saturating; counted once). Window evictions are proven live;
+        /// unvisited ones leave presumed-live without a probe. Each one
+        /// latches its evicted key above.
+        pair_fold_memory_overflow: u64,
+        pair_fold_evict_cursor: Option<((u64, u32), usize)>,
+        /// Pair targets examined by departed-caller folds (test count).
+        #[cfg(test)]
+        fold_pair_target_visits: u64,
+        /// Pair recoveries examined by departed-caller folds (test count).
+        #[cfg(test)]
+        fold_pair_recovery_visits: u64,
+        /// Pair targets dropped by caller folds (test count).
+        #[cfg(test)]
+        fold_pair_drop_visits: u64,
+        /// Stranded pair recoveries settled by caller folds (test count).
+        #[cfg(test)]
+        fold_pair_settle_visits: u64,
+    }
+}
+
+impl FoldedPairs {
+    pub(crate) fn new() -> Self {
+        Self {
+            pair_folded: HashMap::new(),
+            pair_fold_lost: HashSet::new(),
+            pair_fold_lost_overflow: HashSet::new(),
+            pair_fold_lost_poisoned: HashSet::new(),
+            pair_fold_memory_overflow: 0,
+            pair_fold_evict_cursor: None,
+            #[cfg(test)]
+            fold_pair_target_visits: 0,
+            #[cfg(test)]
+            fold_pair_recovery_visits: 0,
+            #[cfg(test)]
+            fold_pair_drop_visits: 0,
+            #[cfg(test)]
+            fold_pair_settle_visits: 0,
+        }
+    }
+
+    /// The domain sends no more rows: none of its folded pairs can come
+    /// back, and its latches must not hit a later domain's keys.
+    pub(crate) fn domain_finished(&mut self, domain: NativeDomainId) {
+        self.pair_folded
+            .retain(|key, _| key.image.domain() != domain);
+        self.pair_fold_lost
+            .retain(|key| key.image.domain() != domain);
+        self.pair_fold_lost_overflow
+            .retain(|key| key.image.domain() != domain);
+        self.pair_fold_lost_poisoned
+            .retain(|class| class.domain != domain);
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> [crate::memory_counters::CounterRow; 4] {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        [
+            counter_row(
+                self.pair_folded.len(),
+                size_of::<(PairKey, FoldedPair)>(),
+                0,
+            ),
+            counter_row(
+                self.pair_fold_lost.len(),
+                size_of::<PairKey>(),
+                HEAP_MAP_ENTRY,
+            ),
+            counter_row(
+                self.pair_fold_lost_overflow.len(),
+                size_of::<PairKey>(),
+                HEAP_MAP_ENTRY,
+            ),
+            counter_row(
+                self.pair_fold_lost_poisoned.len(),
+                size_of::<PairKeyClass>(),
+                HEAP_MAP_ENTRY,
+            ),
+        ]
+    }
+
+    /// A new decision for the pair makes its folded base stale.
+    pub(crate) fn forget(&mut self, key: &PairKey) {
+        self.pair_folded.remove(key);
+    }
+
+    /// The folded base a revived pair must be disclosed past, taken once:
+    /// exact while it is remembered, else 0 when the memory of this pair
+    /// (or, past every bound, of its class) was lost. `advanced` marks a
+    /// pair in mid-life, which is no revival.
+    pub(crate) fn take_revival_base(&mut self, key: &PairKey, advanced: bool) -> Option<u64> {
+        if let Some(folded) = self.pair_folded.remove(key) {
+            return Some(folded.base);
+        }
+        if advanced {
+            return None;
+        }
+        // Exact key first, both tiers: a neighbor generation shares the
+        // image but never this latch. The class poison gaps without being
+        // consumed, so one key can never burn another's protection.
+        if self.pair_fold_lost.remove(key) || self.pair_fold_lost_overflow.remove(key) {
+            return Some(0);
+        }
+        let class = PairKeyClass {
+            domain: key.image.domain(),
+            object: key.object,
+        };
+        self.pair_fold_lost_poisoned.contains(&class).then_some(0)
+    }
+}
+
 /// Per-publication pair work for the departed-caller fold, indexed
 /// once per retire call: live pair targets and stalled recoveries by
 /// owning caller, plus recovery-order positions for O(1) removals.
@@ -69,9 +213,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         #[cfg(test)]
         {
-            self.fold_pair_drop_visits = self.fold_pair_drop_visits.saturating_add(1);
+            self.folded_pairs.fold_pair_drop_visits =
+                self.folded_pairs.fold_pair_drop_visits.saturating_add(1);
         }
-        let target_caller = match self.pair_targets.get(&key) {
+        let target_caller = match self.pairs.pair_targets.get(&key) {
             Some(
                 PairTarget::Bound { caller, .. }
                 | PairTarget::Pending { caller, .. }
@@ -81,6 +226,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         if let Some(caller) = target_caller
             && self
+                .recovery
                 .recoveries
                 .get(&key)
                 .is_some_and(|recovery| recovery.caller == caller)
@@ -88,13 +234,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // The held read belongs to this same caller (its live
             // target names it), so the settle gaps it with the
             // withheld prefix instead of dropping it.
-            let held = self.pair_counts.get(&key).map(|held| held.read);
+            let held = self.pairs.pair_counts.get(&key).map(|held| held.read);
             self.settle_recovery_for_fold(key, held, pairs);
         }
         let (base, base_since) = self.pair_drop_base(&key);
         let _ = self.take_pruned_pair_base(&key);
         let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
-        self.pair_targets.insert(
+        self.pairs.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base,
@@ -103,8 +249,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 owner_start,
             },
         );
-        self.pair_counts.remove(&key);
-        self.placement_generations.remove(&key);
+        self.pairs.pair_counts.remove(&key);
+        self.placement.forget(&key);
     }
 
     /// The single owner that removes a fold recovery: always settles
@@ -122,7 +268,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         held: Option<PairCount>,
         pairs: &mut PairFoldWork,
     ) {
-        let Some(recovery) = self.recoveries.remove(&key) else {
+        let Some(recovery) = self.recovery.recoveries.remove(&key) else {
             return;
         };
         self.settle_pair_recovery(key, recovery, held, Some(pairs));
@@ -133,7 +279,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     fn settle_stranded_recovery_for_fold(&mut self, key: PairKey, pairs: &mut PairFoldWork) {
         #[cfg(test)]
         {
-            self.fold_pair_settle_visits = self.fold_pair_settle_visits.saturating_add(1);
+            self.folded_pairs.fold_pair_settle_visits =
+                self.folded_pairs.fold_pair_settle_visits.saturating_add(1);
         }
         // Dropped pairs hold no read (the absorb path skips them);
         // a held read here belongs to a revived live caller for the
@@ -149,18 +296,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         victim: PairKey,
     ) {
-        if self.pair_fold_lost.len() < self.pair_prune_cap {
-            self.pair_fold_lost.insert(victim);
+        if self.folded_pairs.pair_fold_lost.len() < self.pruned_pairs.cap() {
+            self.folded_pairs.pair_fold_lost.insert(victim);
             return;
         }
-        if self.pair_fold_lost_overflow.len() < self.pair_prune_cap {
-            self.pair_fold_lost_overflow.insert(victim);
+        if self.folded_pairs.pair_fold_lost_overflow.len() < self.pruned_pairs.cap() {
+            self.folded_pairs.pair_fold_lost_overflow.insert(victim);
             return;
         }
-        self.pair_fold_lost_poisoned.insert(PairKeyClass {
-            domain: victim.image.domain(),
-            object: victim.object,
-        });
+        self.folded_pairs
+            .pair_fold_lost_poisoned
+            .insert(PairKeyClass {
+                domain: victim.image.domain(),
+                object: victim.object,
+            });
     }
 
     /// Pre-evict room for this pass's folded rows, once per pass: one
@@ -181,27 +330,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         start_memo: &mut HashMap<u32, Option<u64>>,
     ) {
         let shortfall = self
+            .folded_pairs
             .pair_folded
             .len()
             .saturating_add(folds_expected)
-            .saturating_sub(self.pair_prune_cap);
+            .saturating_sub(self.pruned_pairs.cap());
         if shortfall == 0 {
             return;
         }
         // Total order even for small maps: pops below take the oldest
         // first, and rotation windows are stamp-ordered too.
         let mut candidates: Vec<(PairKey, u64, u32)> = self
+            .folded_pairs
             .pair_folded
             .iter()
             .map(|(candidate, folded)| (*candidate, folded.folded_since, folded.pid))
             .collect();
         candidates.sort_by_key(|a| (a.1, a.2));
-        let (start, end) =
-            Self::rotate_sweep_window(&mut candidates, &mut self.pair_fold_evict_cursor);
+        let (start, end) = Self::rotate_sweep_window(
+            &mut candidates,
+            &mut self.folded_pairs.pair_fold_evict_cursor,
+        );
         let source = self.adapter.source();
         let mut gone_victims = Vec::new();
         for (candidate, _, candidate_pid) in &candidates[start..end] {
             let owner_start = self
+                .folded_pairs
                 .pair_folded
                 .get(candidate)
                 .and_then(|folded| folded.owner_start);
@@ -216,26 +370,30 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         for victim in &gone_victims {
-            self.pair_folded.remove(victim);
+            self.folded_pairs.pair_folded.remove(victim);
         }
         // Silent evictions may have covered the shortfall; otherwise
         // the oldest visited folds leave counted-and-latched (an
         // impossible revival stays impossible), oldest first, without
         // new probes — then unvisited oldest-first, same counting.
         let mut shortfall = self
+            .folded_pairs
             .pair_folded
             .len()
             .saturating_add(folds_expected)
-            .saturating_sub(self.pair_prune_cap);
+            .saturating_sub(self.pruned_pairs.cap());
         for pos in (start..end).chain(0..start).chain(end..candidates.len()) {
             if shortfall == 0 {
                 break;
             }
             let (victim, _, _) = candidates[pos];
-            if self.pair_folded.remove(&victim).is_none() {
+            if self.folded_pairs.pair_folded.remove(&victim).is_none() {
                 continue;
             }
-            self.pair_fold_memory_overflow = self.pair_fold_memory_overflow.saturating_add(1);
+            self.folded_pairs.pair_fold_memory_overflow = self
+                .folded_pairs
+                .pair_fold_memory_overflow
+                .saturating_add(1);
             self.insert_fold_latch(victim);
             shortfall -= 1;
         }
@@ -254,14 +412,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         base: u64,
         now_ns: u64,
     ) {
-        if self.pair_folded.len() >= self.pair_prune_cap
-            && let Some(victim) = self.pair_folded.keys().next().copied()
+        if self.folded_pairs.pair_folded.len() >= self.pruned_pairs.cap()
+            && let Some(victim) = self.folded_pairs.pair_folded.keys().next().copied()
         {
-            self.pair_folded.remove(&victim);
-            self.pair_fold_memory_overflow = self.pair_fold_memory_overflow.saturating_add(1);
+            self.folded_pairs.pair_folded.remove(&victim);
+            self.folded_pairs.pair_fold_memory_overflow = self
+                .folded_pairs
+                .pair_fold_memory_overflow
+                .saturating_add(1);
             self.insert_fold_latch(victim);
         }
-        self.pair_folded.insert(
+        self.folded_pairs.pair_folded.insert(
             key,
             FoldedPair {
                 pid,
@@ -276,37 +437,37 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// when the memory leaves the map; unvisited evictions are
     /// presumed live).
     pub(crate) fn pair_fold_memory_overflow(&self) -> u64 {
-        self.pair_fold_memory_overflow
+        self.folded_pairs.pair_fold_memory_overflow
     }
 
     /// Test-only: folded-key memory evictions of live tasks.
     #[cfg(test)]
     pub(crate) fn pair_fold_memory_overflow_for_test(&self) -> u64 {
-        self.pair_fold_memory_overflow
+        self.folded_pairs.pair_fold_memory_overflow
     }
 
     /// Test-only: pair targets examined by departed-caller folds.
     #[cfg(test)]
     pub(crate) fn fold_pair_target_visits_for_test(&self) -> u64 {
-        self.fold_pair_target_visits
+        self.folded_pairs.fold_pair_target_visits
     }
 
     /// Test-only: pair recoveries examined by departed-caller folds.
     #[cfg(test)]
     pub(crate) fn fold_pair_recovery_visits_for_test(&self) -> u64 {
-        self.fold_pair_recovery_visits
+        self.folded_pairs.fold_pair_recovery_visits
     }
 
     /// Test-only: pair targets dropped by caller folds.
     #[cfg(test)]
     pub(crate) fn fold_pair_drop_visits_for_test(&self) -> u64 {
-        self.fold_pair_drop_visits
+        self.folded_pairs.fold_pair_drop_visits
     }
 
     /// Test-only: stranded pair recoveries settled by caller folds.
     #[cfg(test)]
     pub(crate) fn fold_pair_settle_visits_for_test(&self) -> u64 {
-        self.fold_pair_settle_visits
+        self.folded_pairs.fold_pair_settle_visits
     }
 
     /// Index one retire call's pair work by owning caller, plus
@@ -319,10 +480,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         mut unit: impl FnMut() -> bool,
     ) -> Option<PairFoldWork> {
         let mut targets: HashMap<CallerId, Vec<PairKey>> = HashMap::new();
-        for (key, target) in &self.pair_targets {
+        for (key, target) in &self.pairs.pair_targets {
             #[cfg(test)]
             {
-                self.fold_pair_target_visits = self.fold_pair_target_visits.saturating_add(1);
+                self.folded_pairs.fold_pair_target_visits =
+                    self.folded_pairs.fold_pair_target_visits.saturating_add(1);
             }
             if unit() {
                 return None;
@@ -337,10 +499,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         let mut recoveries: HashMap<CallerId, Vec<PairKey>> = HashMap::new();
-        for (key, recovery) in &self.recoveries {
+        for (key, recovery) in &self.recovery.recoveries {
             #[cfg(test)]
             {
-                self.fold_pair_recovery_visits = self.fold_pair_recovery_visits.saturating_add(1);
+                self.folded_pairs.fold_pair_recovery_visits = self
+                    .folded_pairs
+                    .fold_pair_recovery_visits
+                    .saturating_add(1);
             }
             if unit() {
                 return None;
@@ -348,7 +513,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             recoveries.entry(recovery.caller).or_default().push(*key);
         }
         let mut order_pos: HashMap<PairKey, usize> = HashMap::new();
-        for (pos, key) in self.recovery_order.iter().enumerate() {
+        for (pos, key) in self.recovery.recovery_order.iter().enumerate() {
             order_pos.insert(*key, pos);
             if unit() {
                 return None;
@@ -372,33 +537,39 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(pos) = pairs.order_pos.remove(key) else {
             return;
         };
-        if self.recovery_order.get(pos) != Some(key) {
+        if self.recovery.recovery_order.get(pos) != Some(key) {
             // Defensive: the index desynced (it never does — every
             // swap below updates the moved key); fall back to the
             // linear search to stay exact.
-            let Some(pos) = self.recovery_order.iter().position(|keyed| keyed == key) else {
+            let Some(pos) = self
+                .recovery
+                .recovery_order
+                .iter()
+                .position(|keyed| keyed == key)
+            else {
                 return;
             };
             #[cfg(test)]
             {
-                self.recovery_order_search_visits = self
+                self.recovery.recovery_order_search_visits = self
+                    .recovery
                     .recovery_order_search_visits
                     .saturating_add(pos as u64 + 1);
             }
-            self.recovery_order.swap_remove(pos);
-            if self.recovery_cursor > pos {
-                self.recovery_cursor -= 1;
+            self.recovery.recovery_order.swap_remove(pos);
+            if self.recovery.recovery_cursor > pos {
+                self.recovery.recovery_cursor -= 1;
             }
-            self.recovery_cursor %= self.recovery_order.len().max(1);
+            self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
             return;
         }
-        self.recovery_order.swap_remove(pos);
-        if let Some(moved) = self.recovery_order.get(pos) {
+        self.recovery.recovery_order.swap_remove(pos);
+        if let Some(moved) = self.recovery.recovery_order.get(pos) {
             pairs.order_pos.insert(*moved, pos);
         }
-        if self.recovery_cursor > pos {
-            self.recovery_cursor -= 1;
+        if self.recovery.recovery_cursor > pos {
+            self.recovery.recovery_cursor -= 1;
         }
-        self.recovery_cursor %= self.recovery_order.len().max(1);
+        self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
     }
 }

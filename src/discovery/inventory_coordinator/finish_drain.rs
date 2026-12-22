@@ -4,6 +4,36 @@
 
 use super::*;
 
+owned_state! {
+    /// The collected-Finish drain: its last progress answer and the promotion route.
+    pub(crate) struct FinishDrain {
+        /// Whether the last collected-Finish service call progressed the
+        /// Engine. The Joint discovery loop reads it to distinguish graph
+        /// progress without records from an idle credit.
+        collected_finish_progressed: bool,
+        /// Promotion Finish (OD-11): drain and discard instead of servicing the
+        /// shared Engine. Set for exactly one coordinator before its Finish.
+        promotion_finish: bool,
+        /// Records discarded by the promotion route (diagnostics).
+        promotion_records_discarded: u64,
+        /// Calls into `service_collected_finish_records_with` (test count).
+        #[cfg(test)]
+        engine_collected_finish_calls: u64,
+    }
+}
+
+impl FinishDrain {
+    pub(crate) fn new() -> Self {
+        Self {
+            collected_finish_progressed: false,
+            promotion_finish: false,
+            promotion_records_discarded: 0,
+            #[cfg(test)]
+            engine_collected_finish_calls: 0,
+        }
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Fixture transport replacement only: processing still uses this
     /// coordinator's actual Engine and its original retained queue.
@@ -28,14 +58,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Err(SemanticRefusal::Unavailable);
         }
         if work == 0 {
-            self.collected_finish_progressed = false;
+            self.finish_drain.collected_finish_progressed = false;
             return Ok(LaneDrainOutcome {
                 backlog: positions.consumer != q.discovery_stop()
                     || self.engine.collected_finish_backlog_pending(staged.len()),
                 ..Default::default()
             });
         }
-        if self.promotion_finish {
+        if self.finish_drain.promotion_finish {
             // OD-11: a promotion Finish drains to Q and drops the records
             // without entering the shared Engine (today's classic promotion
             // drain). No records, assessment, graph or actions; post_q still
@@ -51,9 +81,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .map_err(|_| SemanticRefusal::Unavailable)?;
             let drained = records.len() as u64 + malformed;
             drop(records);
-            self.promotion_records_discarded =
-                self.promotion_records_discarded.saturating_add(drained);
-            self.collected_finish_progressed = drained > 0;
+            self.finish_drain.promotion_records_discarded = self
+                .finish_drain
+                .promotion_records_discarded
+                .saturating_add(drained);
+            self.finish_drain.collected_finish_progressed = drained > 0;
             let after = crate::events::discovery_drain_positions(discovery);
             return Ok(LaneDrainOutcome {
                 records: drained,
@@ -132,8 +164,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let reserve = self.engine.collected_graph_reserver();
         #[cfg(test)]
         {
-            self.engine_collected_finish_calls =
-                self.engine_collected_finish_calls.saturating_add(1);
+            self.finish_drain.engine_collected_finish_calls = self
+                .finish_drain
+                .engine_collected_finish_calls
+                .saturating_add(1);
         }
         let progress = self
             .engine
@@ -148,7 +182,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 &mut collect,
             )
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        self.collected_finish_progressed = progress.progressed;
+        self.finish_drain.collected_finish_progressed = progress.progressed;
         let after = crate::events::discovery_drain_positions(discovery);
         Ok(LaneDrainOutcome {
             records: count,
@@ -183,7 +217,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .discovery_positions()
             .map_err(|_| SemanticRefusal::Unavailable)?;
         if work == 0 {
-            self.collected_finish_progressed = false;
+            self.finish_drain.collected_finish_progressed = false;
             return Ok(LaneDrainOutcome {
                 backlog: positions.consumer != q.discovery_stop()
                     || self
@@ -192,7 +226,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 ..Default::default()
             });
         }
-        if self.promotion_finish {
+        if self.finish_drain.promotion_finish {
             // OD-11: a promotion Finish drains to Q and drops the records
             // without entering the shared Engine (today's classic promotion
             // drain). No records, assessment, graph or actions; post_q still
@@ -203,9 +237,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .map_err(|_| SemanticRefusal::Unavailable)?;
             let drained = records.len() as u64 + malformed;
             drop(records);
-            self.promotion_records_discarded =
-                self.promotion_records_discarded.saturating_add(drained);
-            self.collected_finish_progressed = drained > 0;
+            self.finish_drain.promotion_records_discarded = self
+                .finish_drain
+                .promotion_records_discarded
+                .saturating_add(drained);
+            self.finish_drain.collected_finish_progressed = drained > 0;
             let after = session
                 .discovery_positions()
                 .map_err(|_| SemanticRefusal::Unavailable)?;
@@ -271,8 +307,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let reserve = self.engine.collected_graph_reserver();
         #[cfg(test)]
         {
-            self.engine_collected_finish_calls =
-                self.engine_collected_finish_calls.saturating_add(1);
+            self.finish_drain.engine_collected_finish_calls = self
+                .finish_drain
+                .engine_collected_finish_calls
+                .saturating_add(1);
         }
         let progress = self
             .engine
@@ -287,7 +325,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 &mut collect,
             )
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        self.collected_finish_progressed = progress.progressed;
+        self.finish_drain.collected_finish_progressed = progress.progressed;
         session
             .collected_finish_discovery_domain(q)
             .map_err(|_| SemanticRefusal::Unavailable)?;
@@ -308,7 +346,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn collected_finish_discovery_pending(&self, staged: usize) -> bool {
         // R-26 N2: a promotion Finish never sees the shared Engine's
         // backlog; only staged items block it.
-        if self.promotion_finish {
+        if self.finish_drain.promotion_finish {
             staged != 0
         } else {
             self.engine.collected_finish_backlog_pending(staged)
@@ -317,27 +355,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Whether the last collected-Finish service call progressed the Engine.
     pub(crate) fn collected_finish_progressed(&self) -> bool {
-        self.collected_finish_progressed
+        self.finish_drain.collected_finish_progressed
     }
 
     /// Arms or disarms the promotion-Finish drain (OD-11). Set for exactly
     /// one coordinator before its Finish; the coordinator is consumed after.
     #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn set_promotion_finish(&mut self, on: bool) {
-        self.promotion_finish = on;
+        self.finish_drain.promotion_finish = on;
     }
 
     /// Whether the promotion-Finish drain is armed.
     #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn promotion_finish(&self) -> bool {
-        self.promotion_finish
+        self.finish_drain.promotion_finish
     }
 
     /// Calls into `service_collected_finish_records_with` (test count).
     #[cfg(test)]
     #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn engine_collected_finish_calls(&self) -> u64 {
-        self.engine_collected_finish_calls
+        self.finish_drain.engine_collected_finish_calls
     }
 
     /// Test seam seeding one retirement intent plus one pending leader-exit
@@ -408,7 +446,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Records discarded by the promotion route (diagnostics).
     #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn promotion_records_discarded(&self) -> u64 {
-        self.promotion_records_discarded
+        self.finish_drain.promotion_records_discarded
     }
 
     /// Closes up to `max` retired graph files (§1.8); `true` when the

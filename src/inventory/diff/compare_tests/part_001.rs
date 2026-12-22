@@ -22,7 +22,7 @@ fn app_path<'a>(r: &'a model::DiffReport, a: &model::ApplicationChange) -> &'a s
 const FIXTURE: &[u8] = include_bytes!("../../../../tests/fixtures/inventory-diff/scan-current.json");
 /// The fixture content declared as a current inventory: a current
 /// writer always emits the `departed_use` key (null when nothing
-/// folded) and `budgets.callers.retired_with_calls`, so without
+/// folded) and `budgets.callers.fold.retired_with_calls`, so without
 /// these markers every same-version test below would read as
 /// mixed-version. Mixed-version tests use [`legacy_document`].
 fn document() -> Value {
@@ -34,7 +34,7 @@ fn document() -> Value {
     v
 }
 /// The same content in its pre-fold shape: no `departed_use` key on
-/// any module and no `budgets.callers.retired_with_calls`, like a
+/// any module and no `budgets.callers.fold.retired_with_calls`, like a
 /// v0.7.1 inventory.
 fn legacy_document() -> Value {
     serde_json::from_slice(FIXTURE).unwrap()

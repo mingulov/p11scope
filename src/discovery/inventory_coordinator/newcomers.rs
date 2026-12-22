@@ -4,6 +4,92 @@
 
 use super::*;
 
+owned_state! {
+    /// Processes that started after the last scan pass looked.
+    pub(crate) struct Newcomers {
+        /// Distinct (pid, producer task ticket) EXEC hooks that drained
+        /// since the last completed scan pass (`apply_catalog` clears): the
+        /// post-pass newcomers the terminal disclosure names. The ticket is
+        /// the task identity: a re-exec keeps its ticket and counts once,
+        /// while pid reuse mints a new task and counts again; a missing
+        /// ticket (`None`) keys by pid alone. Arrival order, not hook
+        /// stamps, so no clock comparison is needed. Cgroup scope never
+        /// inserts (transaction coverage, not scan passes).
+        post_pass_exec_newcomers: BTreeSet<(u32, Option<u64>)>,
+        /// Every task identity the latest applied pass enumerated: the
+        /// terminal stop diff reports live tasks this never saw, so a
+        /// starter that never execs cannot stay invisible. Each applied
+        /// pass evicts tasks it no longer enumerates first (a departed
+        /// pid can never re-verify, and a recycled pid reads fresh), so
+        /// churn cannot grow this past the live enumeration; the cap
+        /// below stays as the backstop and discarded passes record
+        /// nothing.
+        ever_enumerated: BTreeSet<(u32, Option<u64>)>,
+        /// The terminal stop diff already disclosed: a repeated terminal
+        /// call stays silent.
+        stop_diff_done: bool,
+        /// EXEC hooks for never-admitted pids, awaiting reconcile against
+        /// scan examinations: each entry counts the consecutive completed
+        /// passes that missed it. `apply_catalog` reconciles (admitted pids
+        /// are covered and drop; examined pids were disclosed elsewhere and
+        /// drop; two misses count the pid as short-lived and drop it); the
+        /// terminal disclosure names what is left plus the accumulated
+        /// count. Arrival order, not hook stamps, so no clock comparison is
+        /// needed. Cgroup scope never inserts (transaction coverage, not
+        /// scan passes).
+        pending_exec_newcomers: BTreeMap<u32, u8>,
+        /// Never-admitted exec newcomers no scan ever examined: short-lived
+        /// programs that started and exited before any examination.
+        /// Terminal-disclosed, then drained.
+        short_lived_never_scanned: u64,
+        /// EXEC arrivals dropped while the pending map was full:
+        /// unreconciled, disclosed beside the confirmed count, then drained.
+        short_lived_untracked: u64,
+        /// At least one scan pass completed: the terminal disclosure reads
+        /// against the last completed scan, never a zero-pass run.
+        completed_scan_pass: bool,
+    }
+}
+
+impl Newcomers {
+    pub(crate) fn new() -> Self {
+        Self {
+            post_pass_exec_newcomers: BTreeSet::new(),
+            ever_enumerated: BTreeSet::new(),
+            stop_diff_done: false,
+            pending_exec_newcomers: BTreeMap::new(),
+            short_lived_never_scanned: 0,
+            short_lived_untracked: 0,
+            completed_scan_pass: false,
+        }
+    }
+
+    /// What this state keeps in memory, for the memory line.
+    pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
+        use crate::memory_counters::*;
+        use std::mem::size_of;
+        counter_row(
+            self.ever_enumerated.len(),
+            size_of::<(u32, Option<u64>)>(),
+            HEAP_MAP_ENTRY,
+        )
+    }
+
+    /// A process started since the last completed scan pass.
+    pub(crate) fn started_after_pass(&mut self, pid: u32, ticket: Option<u64>) {
+        self.post_pass_exec_newcomers.insert((pid, ticket));
+    }
+
+    /// The scan pass is being applied: earlier starts are covered by it.
+    pub(crate) fn pass_covers_starts(&mut self) {
+        self.post_pass_exec_newcomers.clear();
+    }
+
+    pub(crate) fn pass_completed(&mut self) {
+        self.completed_scan_pass = true;
+    }
+}
+
 /// Bound on distinct never-admitted EXEC pids awaiting reconcile against
 /// scan enumerations. A quiet host holds tens across two passes and a
 /// tight fork loop hundreds; 4096 (one per retainable caller) absorbs
@@ -73,7 +159,7 @@ pub(super) const EVER_ENUMERATED_SWEEP: usize = 4_096;
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn ever_enumerated_for_test(&self) -> BTreeSet<(u32, Option<u64>)> {
-        self.ever_enumerated.clone()
+        self.newcomers.ever_enumerated.clone()
     }
 
     /// Post-pass newcomers: EXEC hooks for never-admitted pids that
@@ -98,8 +184,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         stop_lost: usize,
     ) -> bool {
         let mut staged = false;
-        let pending = std::mem::take(&mut self.post_pass_exec_newcomers);
-        if self.completed_scan_pass && !pending.is_empty() {
+        let pending = std::mem::take(&mut self.newcomers.post_pass_exec_newcomers);
+        if self.newcomers.completed_scan_pass && !pending.is_empty() {
             // Name the unscanned processes, not just their count; the
             // list is bounded so a fork storm cannot flood the report.
             let mut unique: Vec<u32> = pending.iter().map(|(pid, _)| *pid).collect();
@@ -115,13 +201,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             staged = true;
         }
-        if !self.completed_scan_pass
+        if !self.newcomers.completed_scan_pass
             || matches!(self.engine.scope, Scope::Cgroup { .. })
-            || self.stop_diff_done
+            || self.newcomers.stop_diff_done
         {
             return staged;
         }
-        self.stop_diff_done = true;
+        self.newcomers.stop_diff_done = true;
         if stop_lost > 0 {
             self.note_scope_gap(
                 "stop-time enumeration incomplete".into(),
@@ -152,14 +238,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// arrivals past [`MAX_PENDING_EXEC_NEWCOMERS`] distinct pids count
     /// as untracked instead of growing the map.
     pub(super) fn track_exec_newcomer(&mut self, pid: u32) {
-        if self.pending_exec_newcomers.contains_key(&pid) {
+        if self.newcomers.pending_exec_newcomers.contains_key(&pid) {
             return;
         }
-        if self.pending_exec_newcomers.len() >= MAX_PENDING_EXEC_NEWCOMERS {
-            self.short_lived_untracked = self.short_lived_untracked.saturating_add(1);
+        if self.newcomers.pending_exec_newcomers.len() >= MAX_PENDING_EXEC_NEWCOMERS {
+            self.newcomers.short_lived_untracked =
+                self.newcomers.short_lived_untracked.saturating_add(1);
             return;
         }
-        self.pending_exec_newcomers.insert(pid, 0);
+        self.newcomers.pending_exec_newcomers.insert(pid, 0);
     }
 
     /// Reconcile pending never-admitted EXEC hooks against one completed
@@ -171,7 +258,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// two consecutive misses count one short-lived never-scanned
     /// program. An empty pending map costs nothing.
     pub(super) fn reconcile_exec_newcomers(&mut self, catalog: &crate::inspect_system::Catalog) {
-        if self.pending_exec_newcomers.is_empty() {
+        if self.newcomers.pending_exec_newcomers.is_empty() {
             return;
         }
         let examined: BTreeSet<u32> = catalog
@@ -184,7 +271,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         let adapter = &self.adapter;
         let mut counted = 0u64;
-        self.pending_exec_newcomers.retain(|pid, misses| {
+        self.newcomers.pending_exec_newcomers.retain(|pid, misses| {
             if adapter.live_id(*pid).is_some() || examined.contains(pid) {
                 return false;
             }
@@ -195,7 +282,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             true
         });
-        self.short_lived_never_scanned = self.short_lived_never_scanned.saturating_add(counted);
+        self.newcomers.short_lived_never_scanned = self
+            .newcomers
+            .short_lived_never_scanned
+            .saturating_add(counted);
     }
 
     /// Record an applied pass's tasks: examined members (deep-scanned
@@ -208,7 +298,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// group by object for next-pass representatives. Discarded passes
     /// record nothing.
     pub(super) fn note_applied_scan_tasks(&mut self, catalog: &crate::inspect_system::Catalog) {
-        self.maps_prior = catalog.sweep_digests.clone();
         // Group watch-feeding mappers by prior object: next pass one
         // live stable member per group re-decodes as its representative
         // and the stable peers skip into maps matches. Members mapping
@@ -237,7 +326,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         groups.retain(|_, members| !members.is_empty());
-        self.mapper_groups_prior = groups;
+        self.scan_pass
+            .leave_priors(catalog.sweep_digests.clone(), groups);
         let current: BTreeMap<u32, Option<u64>> = catalog
             .processes
             .iter()
@@ -256,7 +346,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // departed churn children never accumulate across passes. A
         // live task this pass missed over-reports as unknown at the
         // stop — the safe direction, like the overflow sweep below.
-        retain_current_tasks(&mut self.ever_enumerated, &current);
+        retain_current_tasks(&mut self.newcomers.ever_enumerated, &current);
         // Feed the pass cursor one typed outcome plus own spend per
         // enumerated member. A deep scan a truncating gap cut short
         // examined nothing to completion: budget stops on proven
@@ -279,7 +369,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .as_ref()
                     .and_then(|member| member.start_time),
             );
-            self.ever_enumerated.insert(task);
+            self.newcomers.ever_enumerated.insert(task);
             outcomes.push((
                 task,
                 Self::member_outcome(process, &cut_short, hog_threshold),
@@ -345,8 +435,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// this count-only pending gap there would double-report.
     #[cfg(test)]
     pub(crate) fn note_post_pass_exec_newcomers(&mut self) {
-        let pending = std::mem::take(&mut self.pending_exec_newcomers);
-        if !self.completed_scan_pass {
+        let pending = std::mem::take(&mut self.newcomers.pending_exec_newcomers);
+        if !self.newcomers.completed_scan_pass {
             // Drain the counts silently; the zero-pass diagnostic owns this run.
             self.note_short_lived_never_scanned();
             return;
@@ -372,9 +462,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// a repeated terminal call stays silent). True when anything
     /// staged, so the tail can publish it.
     pub(crate) fn note_short_lived_never_scanned(&mut self) -> bool {
-        let confirmed = std::mem::take(&mut self.short_lived_never_scanned);
-        let untracked = std::mem::take(&mut self.short_lived_untracked);
-        if !self.completed_scan_pass || (confirmed == 0 && untracked == 0) {
+        let confirmed = std::mem::take(&mut self.newcomers.short_lived_never_scanned);
+        let untracked = std::mem::take(&mut self.newcomers.short_lived_untracked);
+        if !self.newcomers.completed_scan_pass || (confirmed == 0 && untracked == 0) {
             return false;
         }
         self.note_scope_gap(
@@ -406,20 +496,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// over-reports as unknown at the stop — the safe direction, and the
     /// gap list stays bounded.
     fn evict_enumerated_overflow(&mut self) {
-        if self.ever_enumerated.len() <= EVER_ENUMERATED_CAP {
+        if self.newcomers.ever_enumerated.len() <= EVER_ENUMERATED_CAP {
             return;
         }
         let source = self.adapter.source();
         let mut checked = 0;
-        self.ever_enumerated.retain(|(pid, _)| {
+        self.newcomers.ever_enumerated.retain(|(pid, _)| {
             if checked >= EVER_ENUMERATED_SWEEP {
                 return true;
             }
             checked += 1;
             !source.gone(*pid)
         });
-        while self.ever_enumerated.len() > EVER_ENUMERATED_CAP {
-            self.ever_enumerated.pop_first();
+        while self.newcomers.ever_enumerated.len() > EVER_ENUMERATED_CAP {
+            self.newcomers.ever_enumerated.pop_first();
         }
     }
 
@@ -450,6 +540,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             let recorded: Vec<Option<u64>> = self
+                .newcomers
                 .ever_enumerated
                 .range((*pid, None)..=(*pid, Some(u64::MAX)))
                 .map(|(_, start)| *start)

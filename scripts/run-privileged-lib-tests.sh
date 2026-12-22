@@ -564,6 +564,8 @@ discovery::pause::tests::privileged_pause_auto_shexec_wrapper_matches_direct_cou
 discovery::pause::tests::privileged_pause_auto_shfork_wrapper_reports_honest_gap_lp64
 discovery::pause::tests::privileged_pause_never_env_wrapper_publishes_neutral_lattice_lp64
 discovery::pause::tests::privileged_pause_default_flags_count_fast_child_exact_lp64
+discovery::pause::tests::privileged_pause_hook_wins_inside_a_rearm_lp64
+discovery::pause::tests::privileged_pause_hook_wins_inside_a_removal_lp64
 discovery::pause::tests::privileged_pause_sigint_during_hold_still_writes_report_lp64
 # Short-lived naming cell: one pkcs11-tool run under inventory --system
 # must NAME the tool (its EXEC-joined pair resolved to the exact path,

@@ -48,6 +48,18 @@ pub(crate) enum FirstStop {
 /// known instants clamp below the sentinel.
 const FIRST_STOP_UNKNOWN: u64 = u64::MAX;
 
+/// Proof that no hook can run any more ([`StopGate::hooks_quiet`]). Every
+/// program that can use a pause authorization runs inside the gate.
+#[derive(Debug)]
+pub(crate) struct HooksQuiet(());
+
+impl HooksQuiet {
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Self(())
+    }
+}
+
 /// The STOP_GATE cell, owned by the `Session` for its lifetime.
 pub(crate) struct StopGate {
     cell: MappedWords,
@@ -114,6 +126,15 @@ impl StopGate {
                 Ordering::SeqCst,
             )
             .is_ok()
+    }
+
+    /// The proof that no hook body runs or can start any more: the stop is
+    /// published and no body is admitted, or every body that may have read
+    /// the gate before the stop has finished. `None` before the stop, or
+    /// when neither can be shown.
+    pub(crate) fn hooks_quiet(&self) -> Option<HooksQuiet> {
+        (self.stop_requested() && (self.quiescent() || super::member_stop::rcu_grace_period()))
+            .then_some(HooksQuiet(()))
     }
 
     /// Bodies currently inside a guarded region.

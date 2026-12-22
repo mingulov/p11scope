@@ -10,8 +10,7 @@ use crate::{
     },
 };
 use p11scope_ebpf_common::{
-    COALESCED_NO_HELPER_RC, DISCOVERY_STATUS_COALESCED_NO_HELPER, DiscoveryRecord, PAUSE_ARMED,
-    PAUSE_REQUESTED,
+    COALESCED_NO_HELPER_RC, DISCOVERY_STATUS_COALESCED_NO_HELPER, DiscoveryRecord,
 };
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -19,6 +18,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+mod cell;
 mod coordinator_accounting;
 mod coordinator_arm;
 mod coordinator_failure;
@@ -27,10 +27,12 @@ mod coordinator_service;
 mod diagnostics;
 mod hook_clock;
 mod pause_io;
+mod release;
 mod retirement;
 mod session_io;
 mod states;
 mod task_states;
+pub(crate) use self::cell::*;
 pub(crate) use self::diagnostics::*;
 pub(crate) use self::hook_clock::*;
 pub(crate) use self::pause_io::*;
@@ -77,6 +79,8 @@ const MAX_RELEASE_FAILURES: u32 = 3;
 const MSG_RELEASE_FAILED_REPEATEDLY: &str =
     "owned child release failed repeatedly; ending the capture so the child is not left stopped";
 const MSG_UNPAUSED_PUBLICATION: &str = "the owned pause chain ended while a provider's function table was still unpublished; calls before its probes attach may be unobserved";
+/// The owner's own right to arm, disarm and resume (see [`PauseAuthority`]).
+const AUTHORITY: PauseAuthority = PauseAuthority::new();
 const MAX_FAILURE_ITEMS: usize = 128;
 const MSG_ARM_FAILED: &str = "owned child generation changed before pause arm";
 const MSG_POST_RELEASE_REVALIDATION_INCOMPLETE: &str =
@@ -189,6 +193,9 @@ pub(crate) struct PauseCoordinator {
     /// issuance the session's map holds no key by construction, so a
     /// failed first arm owes no disarm read; after it, doubt reads.
     key_issued: bool,
+    /// Our own removal is why the key is absent; until the next arm that is
+    /// no sign of a hook's win.
+    key_withdrawn: bool,
 }
 
 enum TimedDequeueError {
@@ -359,6 +366,7 @@ impl PauseCoordinator {
             release_owed: false,
             release_failures: 0,
             key_issued: false,
+            key_withdrawn: false,
         }
     }
 

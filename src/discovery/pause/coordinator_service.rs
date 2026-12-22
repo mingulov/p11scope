@@ -20,6 +20,12 @@ impl PauseCoordinator {
                 Ok(loss) => loss,
                 Err(error) => return self.fail_cycle(io, error, true),
             };
+            #[cfg(test)]
+            let ring_loss = if self.counters.confirmed >= 3 && cell::race::wants_removal() {
+                u64::MAX
+            } else {
+                ring_loss
+            };
             if self.armed && ring_loss > self.ring_loss_baseline {
                 self.begin_attempt();
                 return self.fail_cycle(io, "discovery record reservation loss", false);
@@ -30,8 +36,8 @@ impl PauseCoordinator {
                     Err(error) => return self.fail_cycle(io, error, true),
                 };
                 match authorization {
-                    Some(PAUSE_ARMED) => return Ok(()),
-                    Some(PAUSE_REQUESTED) => {
+                    Authorization::Armed => return Ok(()),
+                    Authorization::WonByHook => {
                         let now = match io.now_ns() {
                             Ok(now) => now,
                             Err(error) => return self.fail_cycle(io, error, true),
@@ -39,7 +45,7 @@ impl PauseCoordinator {
                         let deadline = now.saturating_add(CYCLE_NS);
                         return self.service_requested(io, deadline);
                     }
-                    Some(_) | None => {
+                    Authorization::Absent | Authorization::Unknown(_) => {
                         return self.fail_cycle(
                             io,
                             "armed pause authorization was absent or unknown",
@@ -150,7 +156,7 @@ impl PauseCoordinator {
         if !self.armed {
             if first.send_signal_rc == 0 {
                 match io.authorization() {
-                    Ok(Some(PAUSE_REQUESTED)) => {
+                    Ok(Authorization::WonByHook) => {
                         self.may_be_stopped = true;
                         return self.fail_cycle(
                             io,
@@ -171,17 +177,19 @@ impl PauseCoordinator {
             };
             let deadline = self.failure_deadline.unwrap_or(u64::MAX);
             match authorization {
-                Some(PAUSE_REQUESTED) => return self.service_requested(io, deadline),
-                Some(PAUSE_ARMED) => {
+                Authorization::WonByHook => return self.service_requested(io, deadline),
+                Authorization::Armed => {
                     if let Err(error) = self.apply_unowned_opening_on_error(io, deadline) {
                         return self.fail_cycle(io, error.to_string(), error.lifecycle());
                     }
                     match io.authorization() {
-                        Ok(Some(PAUSE_ARMED)) => {
+                        Ok(Authorization::Armed) => {
                             self.failure_deadline = None;
                             return Ok(());
                         }
-                        Ok(Some(PAUSE_REQUESTED)) => return self.service_requested(io, deadline),
+                        Ok(Authorization::WonByHook) => {
+                            return self.service_requested(io, deadline);
+                        }
                         Ok(_) => {
                             return self.fail_cycle(
                                 io,
@@ -192,7 +200,7 @@ impl PauseCoordinator {
                         Err(error) => return self.fail_cycle(io, error, true),
                     }
                 }
-                Some(_) | None => {
+                Authorization::Absent | Authorization::Unknown(_) => {
                     return self.fail_cycle(
                         io,
                         "stale record authorization was absent or unknown",
@@ -205,14 +213,14 @@ impl PauseCoordinator {
             Ok(state) => state,
             Err(error) => return self.fail_cycle(io, error, true),
         };
-        if self.epoch.authorization_consumed && state != Some(PAUSE_REQUESTED) {
+        if self.epoch.authorization_consumed && state != Authorization::WonByHook {
             return self.fail_cycle(
                 io,
                 "pause request authorization did not remain REQUESTED",
                 true,
             );
         }
-        if state != Some(PAUSE_REQUESTED) {
+        if state != Authorization::WonByHook {
             // An exact ARMED readback refutes the candidate. The kernel is the
             // only writer of REQUESTED and never clears it, and this arm is
             // rewritten only by `arm` (refused while armed) and by a successor
@@ -223,7 +231,7 @@ impl PauseCoordinator {
             // fired between epochs), and this one is explained. Anything else —
             // an authorization that vanished, an unknown value — is unexplained
             // and stays a lost stop authorization.
-            if self.epoch.zero_candidate && state != Some(PAUSE_ARMED) {
+            if self.epoch.zero_candidate && state != Authorization::Armed {
                 self.begin_attempt();
                 return self.fail_cycle(
                     io,
@@ -489,16 +497,16 @@ impl PauseCoordinator {
                 return self.fail_cycle(io, error.to_string(), lifecycle);
             }
             let armed_at = io.now_ns().ok();
-            if let Err(error) = io.arm() {
-                return self.fail_cycle(io, error, true);
-            }
-            self.key_issued = true;
-            let authorization = match io.authorization() {
-                Ok(state) => state,
+            // The child is proven stopped, so no hook of it can win here.
+            match self.issue_key(io) {
+                Ok(ArmOutcome::Armed) => {}
+                Ok(ArmOutcome::WonByHook | ArmOutcome::Absent) => {
+                    return self.fail_cycle(io, "successor was consumed before prior resume", true);
+                }
+                Ok(ArmOutcome::Unknown(cause)) => {
+                    return self.fail_cycle(io, cause, true);
+                }
                 Err(error) => return self.fail_cycle(io, error, true),
-            };
-            if authorization != Some(PAUSE_ARMED) {
-                return self.fail_cycle(io, "successor was consumed before prior resume", true);
             }
             self.armed_at_ns = armed_at;
             successor_baseline = match io.ring_loss() {
@@ -546,8 +554,7 @@ impl PauseCoordinator {
         if let Err(error) = self.check_ring_loss(io) {
             return self.fail_cycle(io, error, false);
         }
-        self.epoch.resume_attempted = true;
-        if let Err(error) = io.resume() {
+        if let Err(error) = io.resume(&AUTHORITY) {
             return self.fail_cycle(io, error, true);
         }
         self.epoch.resume_succeeded = true;
@@ -558,7 +565,6 @@ impl PauseCoordinator {
             self.epoch = PauseEpoch {
                 successor_installed: true,
                 successor_unresolved: true,
-                resume_attempted: true,
                 resume_succeeded: true,
                 ..PauseEpoch::default()
             };
@@ -675,20 +681,6 @@ impl PauseCoordinator {
             self.pending_diagnostic = leftover;
         }
         result
-    }
-
-    pub(super) fn remove_and_account(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
-        let disposition = if self.epoch.rejected {
-            RemovalDisposition::Rejected
-        } else {
-            RemovalDisposition::Normal
-        };
-        let removed = io
-            .remove_authorization()
-            .map_err(|error| Self::policy_error(self.policy, error, true))?;
-        self.classify_authorization(removed, disposition, AuthorizationSource::Removal)
-            .map_err(|error| Self::policy_error(self.policy, error, true))?;
-        Ok(())
     }
 
     pub(super) fn check_ring_loss(&mut self, io: &mut impl PauseIo) -> Result<(), String> {

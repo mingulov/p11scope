@@ -190,6 +190,9 @@ struct HeldPause {
     /// Post-release revalidation hands the queued record back as a
     /// deferred pause-owned item (the first hold right after release).
     deferred_revalidation: bool,
+    /// The capture stopped its hooks, as `Owned::finish` does before the
+    /// cleanup.
+    hooks_stopped: bool,
 }
 
 /// The helper's stop, as the kernel performs it: a loader hook in the
@@ -263,21 +266,39 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         Ok(self.held.queue.pop_front())
     }
 
-    fn arm(&mut self) -> std::result::Result<(), String> {
+    fn arm(
+        &mut self,
+        _: &crate::discovery::pause::PauseAuthority,
+    ) -> std::result::Result<crate::discovery::pause::ArmOutcome, String> {
         if let Some(error) = self.held.arm_error.clone() {
             return Err(error);
         }
         self.held.authorization = Some(p11scope_ebpf_common::PAUSE_ARMED);
-        Ok(())
+        Ok(crate::discovery::pause::ArmOutcome::Armed)
     }
 
-    fn authorization(&mut self) -> std::result::Result<Option<u64>, String> {
+    fn authorization(&mut self) -> std::result::Result<crate::discovery::pause::Authorization, String> {
         self.held.authorization_reads += 1;
-        Ok(self.held.authorization)
+        Ok(crate::discovery::pause::Authorization::of_scripted(self.held.authorization))
     }
 
-    fn remove_authorization(&mut self) -> std::result::Result<Option<u64>, String> {
-        Ok(self.held.authorization.take())
+    fn disarm(
+        &mut self,
+        _: &crate::discovery::pause::PauseAuthority,
+        quiet: Option<crate::attach::HooksQuiet>,
+    ) -> std::result::Result<crate::discovery::pause::Disarmed, String> {
+        Ok(crate::discovery::pause::Disarmed::of(
+            crate::discovery::pause::Authorization::of_scripted(self.held.authorization.take()),
+            quiet.as_ref(),
+        ))
+    }
+
+    fn hooks_quiet(&mut self) -> Option<crate::attach::HooksQuiet> {
+        self.held.hooks_stopped.then(crate::attach::HooksQuiet::for_test)
+    }
+
+    fn wait_hooks_out(&mut self) -> bool {
+        true
     }
 
     fn apply_batch(
@@ -333,7 +354,7 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         Ok(false)
     }
 
-    fn resume(&mut self) -> std::result::Result<(), String> {
+    fn resume(&mut self, _: &crate::discovery::pause::PauseAuthority) -> std::result::Result<(), String> {
         self.held.resumes += 1;
         self.held.resumed_at.push(self.held.now_ns);
         self.child.pin().send_signal(libc::SIGCONT)?;
@@ -430,6 +451,7 @@ fn shutdown_resumes_reports_and_settles_a_child_held_by_an_unserviced_pause() {
             }
             let started = Instant::now();
             let cleanup = {
+                held.hooks_stopped = true;
                 let mut io = HeldPauseIo {
                     child: &child,
                     held: &mut held,

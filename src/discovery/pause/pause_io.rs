@@ -5,6 +5,7 @@
 //! The pause I/O seam.
 
 use super::*;
+use crate::attach::HooksQuiet;
 
 /// The coordinator owns policy, not Aya. This fixed-purpose seam is also the
 /// complete failure-injection surface: one clock, task reader, task-start
@@ -28,9 +29,21 @@ pub(crate) trait PauseIo {
     /// domain); `None` when it cannot be read.
     fn boot_now_ns(&mut self) -> Option<u64>;
     fn dequeue(&mut self) -> Result<Option<DiscoveryItem>, String>;
-    fn arm(&mut self) -> Result<(), String>;
-    fn authorization(&mut self) -> Result<Option<u64>, String>;
-    fn remove_authorization(&mut self) -> Result<Option<u64>, String>;
+    /// Writes the authorization. An error means nothing was written.
+    fn arm(&mut self, authority: &PauseAuthority) -> Result<ArmOutcome, String>;
+    fn authorization(&mut self) -> Result<Authorization, String>;
+    /// Deletes the authorization; exact only with the `quiet` proof.
+    fn disarm(
+        &mut self,
+        authority: &PauseAuthority,
+        quiet: Option<HooksQuiet>,
+    ) -> Result<Disarmed, String>;
+    /// The proof that no hook can win the authorization any more, once the
+    /// capture has stopped its hooks.
+    fn hooks_quiet(&mut self) -> Option<HooksQuiet>;
+    /// Waits until every hook running now has finished. False when that
+    /// cannot be proven.
+    fn wait_hooks_out(&mut self) -> bool;
     fn apply_batch(
         &mut self,
         records: Vec<DiscoveryRecord>,
@@ -56,7 +69,7 @@ pub(crate) trait PauseIo {
         pause_owned: bool,
     ) -> Result<PauseRevalidationOutcome, String>;
     fn marker_seen(&mut self) -> Result<bool, String>;
-    fn resume(&mut self) -> Result<(), String>;
+    fn resume(&mut self, authority: &PauseAuthority) -> Result<(), String>;
     fn detach_pause_links(&mut self) -> Result<(), String>;
 
     fn same_generation(&mut self, _pid: u32, _generation: u64) -> Result<bool, String> {
@@ -90,6 +103,9 @@ pub(crate) trait PauseIo {
 
     /// A cycle did not confirm: its stop protects nothing.
     fn note_unconfirmed_cycle(&mut self) {}
+
+    /// The authorization went away without proof that no hook had used it.
+    fn note_stop_doubt(&mut self) {}
 
     /// The pause arm failed before the first epoch and the run
     /// continues without pause protection: file the named gap.

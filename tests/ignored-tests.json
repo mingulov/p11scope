@@ -1069,6 +1069,18 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/pause/tests.rs",
+      "path": "discovery::pause::tests::privileged_pause_hook_wins_inside_a_rearm_lp64",
+      "reason": "privileged: a real loader hook wins a pause re-arm before its read-back (root, BPF, cc)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/pause/tests.rs",
+      "path": "discovery::pause::tests::privileged_pause_hook_wins_inside_a_removal_lp64",
+      "reason": "privileged: a real loader hook wins inside a pause removal and the child still runs on (root, BPF, cc)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/unbound_exe/tests.rs",
       "path": "discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable",
       "reason": "privileged: one pkcs11-tool run under inventory --system names its executable (root, BPF, SoftHSM, pkcs11-tool)",

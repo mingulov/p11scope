@@ -55,6 +55,17 @@
         fail_original_exited: bool,
         resume_authorization: Option<Option<u64>>,
         resumed: bool,
+        removal_hides_win: bool,
+        hidden_wins_removed: u64,
+        /// A removed win's hook has not sent its stop yet; it does so before
+        /// `wait_hooks_out` returns, so an earlier resume is lost on it.
+        stop_on_its_way: bool,
+        child_stopped: bool,
+        /// The capture stopped its hooks, as `Owned::finish` does first.
+        hooks_quiet: bool,
+        /// No grace period can be proven on this host.
+        hooks_unproven: bool,
+        stop_doubt_notes: u64,
         post_resume_all_stopped: bool,
         post_resume_now: VecDeque<Result<u64, String>>,
         ring_losses: VecDeque<Result<u64, String>>,
@@ -121,6 +132,13 @@
                 fail_original_exited: false,
                 resume_authorization: None,
                 resumed: false,
+                removal_hides_win: false,
+                hidden_wins_removed: 0,
+                stop_on_its_way: false,
+                child_stopped: false,
+                hooks_quiet: false,
+                hooks_unproven: false,
+                stop_doubt_notes: 0,
                 post_resume_all_stopped: false,
                 post_resume_now: VecDeque::new(),
                 ring_losses: VecDeque::new(),
@@ -248,29 +266,60 @@
             item
         }
 
-        fn arm(&mut self) -> Result<(), String> {
+        fn arm(&mut self, _: &PauseAuthority) -> Result<ArmOutcome, String> {
             self.events.push("arm");
             self.authorization = Some(PAUSE_ARMED);
-            Ok(())
+            // The cell reads back what it wrote.
+            Ok(ArmOutcome::of(self.authorization()))
         }
 
-        fn authorization(&mut self) -> Result<Option<u64>, String> {
+        fn authorization(&mut self) -> Result<Authorization, String> {
             self.events.push("read");
-            if let Some(result) = self.authorization_results.pop_front() {
+            let value = if let Some(result) = self.authorization_results.pop_front() {
                 result
             } else if self.fail_read {
                 Err("read".into())
             } else {
                 Ok(self.authorization)
-            }
+            };
+            value.map(Authorization::of_scripted)
         }
 
-        fn remove_authorization(&mut self) -> Result<Option<u64>, String> {
+        fn disarm(
+            &mut self,
+            _: &PauseAuthority,
+            quiet: Option<HooksQuiet>,
+        ) -> Result<Disarmed, String> {
             self.events.push("remove");
             if self.fail_remove {
                 return Err("remove".into());
             }
-            Ok(self.authorization.take())
+            let removed = self.authorization.take();
+            if self.removal_hides_win && removed == Some(PAUSE_ARMED) {
+                // Models a hook winning between the map lookup and the
+                // delete: userspace observed ARMED but deleted a won
+                // REQUESTED, so the child is stopped with no recorded win.
+                self.hidden_wins_removed = self.hidden_wins_removed.saturating_add(1);
+                self.stop_on_its_way = true;
+            }
+            Ok(Disarmed::of(
+                Authorization::of_scripted(removed),
+                quiet.as_ref(),
+            ))
+        }
+
+        fn hooks_quiet(&mut self) -> Option<HooksQuiet> {
+            self.hooks_quiet.then(HooksQuiet::for_test)
+        }
+
+        fn wait_hooks_out(&mut self) -> bool {
+            if self.hooks_unproven {
+                return false;
+            }
+            if std::mem::take(&mut self.stop_on_its_way) {
+                self.child_stopped = true;
+            }
+            true
         }
 
         fn apply_batch(
@@ -375,12 +424,13 @@
             Ok(self.marker)
         }
 
-        fn resume(&mut self) -> Result<(), String> {
+        fn resume(&mut self, _: &PauseAuthority) -> Result<(), String> {
             self.events.push("resume");
             if self.fail_resume {
                 Err("resume".into())
             } else {
                 self.resumed = true;
+                self.child_stopped = false;
                 if let Some(authorization) = self.resume_authorization {
                     self.authorization = authorization;
                 }
@@ -442,6 +492,10 @@
 
         fn note_unconfirmed_cycle(&mut self) {
             self.unconfirmed_notes += 1;
+        }
+
+        fn note_stop_doubt(&mut self) {
+            self.stop_doubt_notes += 1;
         }
 
         fn note_arm_failed(&mut self) {
@@ -753,6 +807,43 @@
         );
     }
 
+    /// Successor-subcase twin: the first cycle confirms with its successor
+    /// arm still live, then a failure cleanup removes that ARMED successor
+    /// while the child runs. A hook may have won inside that removal just
+    /// like any other, so the cleanup protectively resumes; the first
+    /// cycle's normal resume plus the doubt resume make two.
+    #[test]
+    fn successor_arm_removal_hiding_a_won_stop_is_protectively_resumed() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.resume_authorization = Some(Some(PAUSE_ARMED));
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+
+        io.ring_losses = VecDeque::from([Ok(1)]);
+        io.queue.push_back(Ok(None));
+        io.removal_hides_win = true;
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 1);
+        assert_eq!(
+            coordinator.counters(),
+            PauseCounters {
+                attempts: 2,
+                confirmed: 1,
+                partial: 1,
+                unavailable: 0,
+            }
+        );
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            2
+        );
+    }
+
     #[test]
     fn successor_requested_after_resume_deadline_is_protectively_resumed() {
         let mut io = successful_io(vec![record(10, 0, false)]);
@@ -786,7 +877,7 @@
 
     #[test]
     fn final_resume_authorization_mismatch_is_lifecycle_fatal() {
-        for authorization in [Some(PAUSE_REQUESTED), Some(999)] {
+        for (authorization, resumed) in [(Some(PAUSE_REQUESTED), 1), (Some(999), 2)] {
             let mut io = successful_io(vec![record(10, 0, false)]);
             io.resume_authorization = Some(authorization);
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
@@ -807,7 +898,7 @@
             );
             assert_eq!(
                 io.events.iter().filter(|event| **event == "resume").count(),
-                1,
+                resumed,
                 "authorization {authorization:?}"
             );
         }

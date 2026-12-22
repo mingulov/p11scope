@@ -217,23 +217,23 @@ impl PauseCoordinator {
 
     pub(super) fn classify_authorization(
         &mut self,
-        state: Option<u64>,
-        disposition: RemovalDisposition,
+        io: &mut impl PauseIo,
+        state: Authorization,
         source: AuthorizationSource,
     ) -> Result<(), String> {
         let successor = self.epoch.successor_installed && self.epoch.successor_unresolved;
         match state {
-            Some(PAUSE_REQUESTED) if matches!(disposition, RemovalDisposition::Rejected) => {
+            Authorization::WonByHook if self.epoch.rejected => {
                 self.epoch.authorization_consumed = false;
                 self.may_be_stopped = successor;
             }
-            Some(PAUSE_REQUESTED) => {
+            Authorization::WonByHook => {
                 self.may_be_stopped = true;
                 self.epoch.authorization_consumed = true;
                 self.epoch.successor_unresolved |= self.epoch.successor_installed;
                 self.begin_attempt();
             }
-            Some(PAUSE_ARMED) => {
+            Authorization::Armed => {
                 if self.epoch.zero_candidate
                     && !self.epoch.authorization_consumed
                     && !self.epoch.accepted
@@ -257,19 +257,29 @@ impl PauseCoordinator {
                     self.epoch.authorization_consumed = false;
                 }
             }
-            None if self.has_proven_resume_debt() => {
+            Authorization::Absent if self.key_withdrawn => {
+                self.may_be_stopped |= self.has_proven_resume_debt();
+            }
+            Authorization::Absent if self.has_proven_resume_debt() => {
                 self.may_be_stopped = true;
                 return Err("pause authorization disappeared after consumed pause debt".into());
             }
-            None if self.policy != PausePolicy::Never && self.armed => {
+            // Nobody else deletes the key, so a hook may have won it first.
+            Authorization::Absent if self.policy != PausePolicy::Never && self.armed => {
+                self.doubt_stop(io);
                 return Err("active pause authorization was absent".into());
             }
-            None => {
+            Authorization::Absent => {
                 self.epoch.successor_unresolved = false;
                 self.may_be_stopped = false;
                 self.epoch.authorization_consumed = false;
             }
-            Some(_) => return Err("unknown pause authorization state".into()),
+            Authorization::Unknown(_) => {
+                self.doubt_stop(io);
+                if self.armed {
+                    return Err("unknown pause authorization state".into());
+                }
+            }
         }
         Ok(())
     }

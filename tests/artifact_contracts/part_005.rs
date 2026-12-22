@@ -61,8 +61,8 @@ fn assert_live_discovery_host_contract(
             "one exact-map DISCOVERY consumer construction",
         ),
         (
-            "fn arm_pause(&mut self)",
-            "argument-free crate-internal pause arm",
+            "pub(crate) fn pause_cell(&mut self) -> &mut PauseCell",
+            "pause cell lent to its owner",
         ),
     ] {
         require_contract_marker(attach, marker, contract)?;
@@ -181,13 +181,14 @@ fn assert_live_discovery_host_contract(
     if main.contains("OwnedDrain::for_session") || main.contains("session.event_drain()?") {
         return Err("the binary must use only the fixed-purpose event drain seam".into());
     }
-    if attach.matches("map_mut(\"PAUSE_PIDS\")").count() != 2
-        || attach.matches("arm_pause(").count() != 1
-        || attach.matches("pause_state(").count() != 1
-        || attach.matches("remove_pause(").count() != 1
+    // The session takes the map out of the object once and hands it to the
+    // pause owner's cell; no other handle to it exists.
+    if attach.matches("PauseCell::take(&mut ebpf, pause_key)").count() != 1
+        || attach.contains("map(\"PAUSE_PIDS\")")
+        || attach.contains("map_mut(\"PAUSE_PIDS\")")
         || scope.contains("PAUSE_PIDS")
     {
-        return Err("Task 7 must keep the exact internal pause authorization surface".into());
+        return Err("only the pause cell may hold the pause authorization map".into());
     }
     for (marker, contract) in [
         (
@@ -236,6 +237,11 @@ fn assert_owned_run_pause_internal_contract(
             pause,
             "pub(crate) struct PauseCoordinator",
             "crate-private pause coordinator",
+        ),
+        (
+            pause,
+            "ebpf.take_map(\"PAUSE_PIDS\")",
+            "pause cell as the only pause map holder",
         ),
         (
             pause,

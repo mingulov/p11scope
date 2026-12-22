@@ -106,10 +106,10 @@
 
         assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
 
-        // The release failed, but the child was already gone: nothing
-        // was owed, so no debt and no release row — only the
-        // arm-failure row names the incident.
-        assert_eq!(io.events, ["read", "remove", "resume"]);
+        // The child was already gone: nothing is owed, so no signal, no
+        // debt and no release row — only the arm-failure row names the
+        // incident.
+        assert_eq!(io.events, ["read", "remove"]);
         assert!(!coordinator.disarm_owed);
         assert!(!coordinator.release_owed);
         assert_eq!(io.arm_failed_notes, 1);
@@ -701,7 +701,10 @@
 
     #[test]
     fn initial_armed_or_absent_clears_only_unconsumed_resume_debt() {
-        for authorization in [Some(PAUSE_ARMED), None] {
+        // An ARMED observation still refutes the unproven stop belief, but
+        // the removal itself cannot prove no hook won inside it, so it
+        // protectively resumes; an absent key has nothing to doubt.
+        for (authorization, resumes) in [(Some(PAUSE_ARMED), 1), (None, 0)] {
             let mut io = FakeIo {
                 authorization,
                 ..FakeIo::default()
@@ -712,13 +715,18 @@
 
             coordinator.cleanup(&mut io).unwrap();
 
-            assert!(!io.events.contains(&"resume"));
+            assert_eq!(
+                io.events.iter().filter(|event| **event == "resume").count(),
+                resumes,
+                "{authorization:?}"
+            );
         }
 
         // A zero candidate over an *intact* arm is refuted, not debt: ARMED is
         // proof the kernel never consumed it. Only a candidate no arm explains
-        // keeps the protective resume.
-        for (authorization, resumes) in [(Some(PAUSE_ARMED), 0), (None, 1)] {
+        // keeps the protective resume. Either way the cleanup removal itself
+        // cannot prove no hook won inside it, so it protectively resumes too.
+        for (authorization, resumes) in [(Some(PAUSE_ARMED), 1), (None, 1)] {
             let mut io = successful_io(vec![record(10, 0, false)]);
             io.authorization = authorization;
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
@@ -805,8 +813,8 @@
         assert!(!retry.lifecycle(), "{retry}");
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1,
-            "the full retry must not resume twice"
+            2,
+            "the key still said that a hook used it, so the retry releases again"
         );
         assert!(coordinator.cleaned);
     }

@@ -112,6 +112,7 @@ pub(crate) struct ScriptedSession {
     pub(crate) dynamic_export_links: Vec<(LoaderContextId, PinnedObjectId, u64, u64, HookAbi)>,
     pub(crate) dynamic_attach_reports_added: bool,
     pub(crate) dynamic_loader_attach_calls: usize,
+    pub(crate) pause_cell: crate::discovery::pause::PauseCell,
     pub(crate) dynamic_loader_reports_added: bool,
     pub(crate) dynamic_loader_links: Vec<(LoaderContextId, PinnedObjectId, u64, u64)>,
     /// Runs once during the loader-link query, after the engine's first pin check.

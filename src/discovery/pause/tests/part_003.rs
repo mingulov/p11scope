@@ -875,9 +875,12 @@
 
         coordinator.cleanup(&mut io).unwrap();
 
+        // The confirmed cycle's normal resume plus the cleanup removal's
+        // protective resume: a hook may have won inside that removal while
+        // the successor arm was live.
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1,
+            2,
             "a bare successor-only debt is cleared when its ARMED state is removed"
         );
         assert_eq!(io.authorization, None);

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::DynamicExportIdentity;
+use crate::attach::HooksQuiet;
 use crate::discovery::engine::TerminalAuthority;
 use crate::discovery::engine::session_fixture::ScriptedSession;
 use crate::discovery::hooks::HookAbi;
@@ -21,3 +22,5 @@ include!("tests/part_007.rs");
 include!("tests/part_008.rs");
 include!("tests/part_009.rs");
 include!("tests/part_010.rs");
+include!("tests/part_011.rs");
+include!("tests/part_012.rs");

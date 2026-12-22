@@ -87,7 +87,7 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
             ensure!(u32::from(entry.entry_stamp.file_slot_plus1) == harness.file_slot + 1);
             if missing_entry {
                 starts.remove(&key)?;
-                ensure!(matches!(starts.get(&key, 0), Err(MapError::KeyNotFound)));
+                ensure!(matches!(starts.get(&key, 0), Err(aya::maps::MapError::KeyNotFound)));
             }
             entry
         }; // Release the map borrow before the call/session runs again.

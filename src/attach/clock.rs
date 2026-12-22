@@ -129,70 +129,22 @@ impl Session {
         self.key_first_attach.get(&key).copied()
     }
 
-    #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
-    pub(crate) fn arm_pause(&mut self) -> Result<()> {
-        let key = self
-            .pause_key
+    /// The owned child's generation as `PID_FILTER` holds it now. The pause
+    /// cell refuses to arm when it no longer names that child.
+    pub(crate) fn pause_filter_token(&self) -> Result<u64> {
+        let tgid = self
+            .pause_cell
+            .owned_tgid()
             .context("this session has no owned pause generation")?;
         let pid_filter: HashMap<_, u32, u64> =
             HashMap::try_from(self.ebpf.map("PID_FILTER").context("PID_FILTER map")?)?;
-        let token = pid_filter
-            .get(&key.tgid, 0)
-            .context("reading back owned PID_FILTER generation token")?;
-        if token == 0 || token != key.generation_token {
-            bail!("PID_FILTER generation token changed; refusing to arm pause");
-        }
-
-        let mut pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        pauses.insert(key, PAUSE_ARMED, 0)?;
-        let actual = match pauses.get(&key, 0) {
-            Ok(actual) => actual,
-            Err(error) => {
-                let _ = pauses.remove(&key);
-                return Err(error).context("reading back PAUSE_PIDS authorization");
-            }
-        };
-        if actual != PAUSE_ARMED {
-            pauses
-                .remove(&key)
-                .context("removing inexact PAUSE_PIDS authorization")?;
-            bail!("PAUSE_PIDS exact full-key readback differs from ARMED");
-        }
-        Ok(())
+        pid_filter
+            .get(&tgid, 0)
+            .context("reading back owned PID_FILTER generation token")
     }
 
-    #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
-    pub(crate) fn pause_state(&self) -> Result<Option<u64>> {
-        let key = self
-            .pause_key
-            .context("this session has no owned pause generation")?;
-        let pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        match pauses.get(&key, 0) {
-            Ok(state) => Ok(Some(state)),
-            Err(MapError::KeyNotFound) => Ok(None),
-            Err(error) => Err(error).context("reading PAUSE_PIDS authorization"),
-        }
-    }
-
-    #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
-    pub(crate) fn remove_pause(&mut self) -> Result<Option<u64>> {
-        let key = self
-            .pause_key
-            .context("this session has no owned pause generation")?;
-        let mut pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        let state = match pauses.get(&key, 0) {
-            Ok(state) => Some(state),
-            Err(MapError::KeyNotFound) => None,
-            Err(error) => return Err(error).context("reading PAUSE_PIDS before removal"),
-        };
-        if state.is_some() {
-            pauses
-                .remove(&key)
-                .context("removing PAUSE_PIDS authorization")?;
-        }
-        Ok(state)
+    /// The pause cell, for the pause owner: nobody else can use it.
+    pub(crate) fn pause_cell(&mut self) -> &mut PauseCell {
+        &mut self.pause_cell
     }
 }

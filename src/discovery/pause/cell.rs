@@ -1,0 +1,322 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//!
+//! The pause authorization cell: the only userspace holder of the
+//! `PAUSE_PIDS` map. One key names the owned child's generation. Userspace
+//! inserts and deletes it; the kernel hook only ever exchanges ARMED for
+//! REQUESTED, and that exchange is what stops the child.
+//!
+//! Callers never see a map value, only what it means. Only the pause owner
+//! can arm or disarm: both take a [`PauseAuthority`].
+
+use crate::attach::HooksQuiet;
+use anyhow::Context as _;
+use aya::maps::{HashMap, Map, MapData, MapError};
+use p11scope_ebpf_common::{PAUSE_ARMED, PAUSE_REQUESTED, PauseKey};
+
+/// The right to arm, disarm or resume. Only `discovery::pause` builds one.
+pub(crate) struct PauseAuthority(());
+
+impl PauseAuthority {
+    pub(super) const fn new() -> Self {
+        Self(())
+    }
+}
+
+/// What one read of the authorization means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum Authorization {
+    /// No key: no hook can stop the child.
+    Absent,
+    /// The key is live and no hook had won it at the read.
+    Armed,
+    /// A hook won the arm: it stopped the child, or its helper refused to.
+    WonByHook,
+    /// A value neither side writes.
+    Unknown(u64),
+}
+
+impl Authorization {
+    fn of(value: Option<u64>) -> Self {
+        match value {
+            None => Self::Absent,
+            Some(PAUSE_ARMED) => Self::Armed,
+            Some(PAUSE_REQUESTED) => Self::WonByHook,
+            Some(other) => Self::Unknown(other),
+        }
+    }
+
+    /// The reading a scripted map value gives.
+    #[cfg(test)]
+    pub(crate) fn of_scripted(value: Option<u64>) -> Self {
+        Self::of(value)
+    }
+}
+
+/// What became of one arm. The key was written in every case; an arm that
+/// wrote nothing is an error instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum ArmOutcome {
+    Armed,
+    /// A hook won between the insert and the read-back: the ordinary start
+    /// of a pause cycle, only early.
+    WonByHook,
+    /// The key was gone at the read-back.
+    Absent,
+    /// The read-back failed or found a value neither side writes. The key is
+    /// left for the owner's remove-then-release path, because a hook may
+    /// have won it.
+    Unknown(String),
+}
+
+impl ArmOutcome {
+    pub(crate) fn of(read: Result<Authorization, String>) -> Self {
+        match read {
+            Ok(Authorization::Armed) => Self::Armed,
+            Ok(Authorization::WonByHook) => Self::WonByHook,
+            Ok(Authorization::Absent) => Self::Absent,
+            Ok(Authorization::Unknown(value)) => Self::Unknown(format!(
+                "pause authorization read back unknown state {value}"
+            )),
+            Err(error) => Self::Unknown(error),
+        }
+    }
+}
+
+/// One finished removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) struct Disarmed {
+    /// What the last read before the delete saw.
+    pub(crate) state: Authorization,
+    /// The read saw ARMED while a hook could still run: a hook may have won
+    /// between the read and the delete, and its stop went with the key.
+    pub(crate) may_hide_win: bool,
+}
+
+impl Disarmed {
+    pub(crate) fn of(state: Authorization, quiet: Option<&HooksQuiet>) -> Self {
+        Self {
+            state,
+            may_hide_win: state == Authorization::Armed && quiet.is_none(),
+        }
+    }
+}
+
+/// The raw operations on the one key. Order and error meaning live in
+/// [`PauseCell`], so the scripted map in tests runs the same sequences.
+trait PauseMap {
+    fn get(&self, key: &PauseKey) -> Result<u64, MapError>;
+    fn insert_armed(&mut self, key: &PauseKey) -> Result<(), MapError>;
+    fn remove(&mut self, key: &PauseKey) -> Result<(), MapError>;
+}
+
+impl PauseMap for HashMap<MapData, PauseKey, u64> {
+    fn get(&self, key: &PauseKey) -> Result<u64, MapError> {
+        HashMap::get(self, key, 0)
+    }
+
+    fn insert_armed(&mut self, key: &PauseKey) -> Result<(), MapError> {
+        self.insert(*key, PAUSE_ARMED, 0)
+    }
+
+    fn remove(&mut self, key: &PauseKey) -> Result<(), MapError> {
+        HashMap::remove(self, key)
+    }
+}
+
+/// The session's pause cell. The session stores it but cannot use it.
+pub(crate) struct PauseCell {
+    map: Option<Box<dyn PauseMap + Send + Sync>>,
+    key: Option<PauseKey>,
+}
+
+/// A map without a key, for sessions that only script their records.
+#[cfg(test)]
+impl Default for PauseCell {
+    fn default() -> Self {
+        Self {
+            map: Some(Box::new(None)),
+            key: Some(PauseKey {
+                tgid: 1,
+                pad: 0,
+                generation_token: 1,
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+impl PauseMap for Option<u64> {
+    fn get(&self, _: &PauseKey) -> Result<u64, MapError> {
+        self.ok_or(MapError::KeyNotFound)
+    }
+
+    fn insert_armed(&mut self, _: &PauseKey) -> Result<(), MapError> {
+        *self = Some(PAUSE_ARMED);
+        Ok(())
+    }
+
+    fn remove(&mut self, _: &PauseKey) -> Result<(), MapError> {
+        self.take().map(drop).ok_or(MapError::KeyNotFound)
+    }
+}
+
+impl PauseCell {
+    /// Takes the map out of the loaded object, so no other code can reach it
+    /// by name. The loaded programs keep their own reference.
+    pub(crate) fn take(ebpf: &mut aya::Ebpf, key: Option<PauseKey>) -> anyhow::Result<Self> {
+        let map: Option<Map> = ebpf.take_map("PAUSE_PIDS");
+        let map = match map {
+            Some(map) => {
+                let map = HashMap::<_, PauseKey, u64>::try_from(map).context("PAUSE_PIDS map")?;
+                Some(Box::new(map) as Box<dyn PauseMap + Send + Sync>)
+            }
+            None => None,
+        };
+        Ok(Self { map, key })
+    }
+
+    /// The owned child this cell can pause, if any.
+    pub(crate) fn owned_tgid(&self) -> Option<u32> {
+        self.key.map(|key| key.tgid)
+    }
+
+    fn bound(&mut self) -> Result<(&mut (dyn PauseMap + Send + Sync), PauseKey), String> {
+        let key = self
+            .key
+            .ok_or("this session has no owned pause generation")?;
+        let map = self.map.as_deref_mut().ok_or("PAUSE_PIDS map is absent")?;
+        Ok((map, key))
+    }
+
+    /// Writes the key and reads it back. `filter_token` is the child's
+    /// generation as the kernel's PID filter holds it now: a changed one
+    /// refuses, and nothing is written. An error means nothing was written.
+    pub(super) fn arm(
+        &mut self,
+        _: &PauseAuthority,
+        filter_token: u64,
+    ) -> Result<ArmOutcome, String> {
+        let (map, key) = self.bound()?;
+        if filter_token == 0 || filter_token != key.generation_token {
+            return Err("PID_FILTER generation token changed; refusing to arm pause".into());
+        }
+        map.insert_armed(&key)
+            .map_err(|error| describe("writing PAUSE_PIDS authorization", &error))?;
+        #[cfg(test)]
+        race::hold_until_won(race::Point::Rearm, || map.get(&key));
+        Ok(ArmOutcome::of(read(map, &key)))
+    }
+
+    pub(super) fn state(&mut self) -> Result<Authorization, String> {
+        let (map, key) = self.bound()?;
+        read(map, &key)
+    }
+
+    /// Reads the key, then deletes it. No call does both at once, so an
+    /// ARMED read proves nothing about the instant of the delete unless
+    /// `quiet` proves that no hook can run.
+    pub(super) fn disarm(
+        &mut self,
+        _: &PauseAuthority,
+        quiet: Option<HooksQuiet>,
+    ) -> Result<Disarmed, String> {
+        let (map, key) = self.bound()?;
+        let state = read(map, &key)?;
+        if state != Authorization::Absent {
+            #[cfg(test)]
+            if state == Authorization::Armed {
+                race::hold_until_won(race::Point::Removal, || map.get(&key));
+            }
+            map.remove(&key)
+                .map_err(|error| describe("removing PAUSE_PIDS authorization", &error))?;
+        }
+        Ok(Disarmed::of(state, quiet.as_ref()))
+    }
+}
+
+fn read(map: &(dyn PauseMap + Send + Sync), key: &PauseKey) -> Result<Authorization, String> {
+    match map.get(key) {
+        Ok(value) => Ok(Authorization::of(Some(value))),
+        Err(MapError::KeyNotFound) => Ok(Authorization::of(None)),
+        Err(error) => Err(describe("reading PAUSE_PIDS authorization", &error)),
+    }
+}
+
+fn describe(step: &str, error: &MapError) -> String {
+    use std::fmt::Write as _;
+    let mut text = format!("{step}: {error}");
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let _ = write!(text, ": {cause}");
+        source = cause.source();
+    }
+    text
+}
+
+/// Holds one map step of a live capture open until a real hook has won the
+/// key, so a root test meets each of the two races every time.
+#[cfg(test)]
+pub(super) mod race {
+    use super::{MapError, PAUSE_REQUESTED};
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Point {
+        /// Between a re-arm's insert and its read-back.
+        Rearm,
+        /// Between a removal's ARMED read and its delete.
+        Removal,
+    }
+
+    thread_local! {
+        static HOLD: Cell<Option<Point>> = const { Cell::new(None) };
+        static REARMING: Cell<bool> = const { Cell::new(false) };
+        static WINS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Holds the next pass of `point` on this thread.
+    pub(crate) fn hold(point: Point) {
+        WINS.set(0);
+        HOLD.set(Some(point));
+    }
+
+    /// Hooks that won inside a held step.
+    pub(crate) fn wins() -> u32 {
+        WINS.get()
+    }
+
+    /// Whether a removal is still to be raced: the coordinator then fails one
+    /// idle armed pass, which is what removes a live ARMED key.
+    pub(crate) fn wants_removal() -> bool {
+        HOLD.get() == Some(Point::Removal)
+    }
+
+    /// The next arm is a re-arm: its child runs, so a hook can win it.
+    pub(crate) fn note_rearm(rearming: bool) {
+        REARMING.set(rearming);
+    }
+
+    pub(super) fn hold_until_won(point: Point, read: impl Fn() -> Result<u64, MapError>) {
+        if HOLD.get() != Some(point) || (point == Point::Rearm && !REARMING.replace(false)) {
+            return;
+        }
+        HOLD.set(None);
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if matches!(read(), Ok(PAUSE_REQUESTED)) {
+                WINS.set(WINS.get() + 1);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "cell_tests.rs"]
+mod tests;

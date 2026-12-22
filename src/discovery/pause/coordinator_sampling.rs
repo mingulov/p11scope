@@ -234,16 +234,16 @@ impl PauseCoordinator {
                 return Err("owned child generation changed after resume".into());
             }
             let authorization = io.authorization()?;
-            if install_successor && authorization == Some(PAUSE_REQUESTED) {
+            if install_successor && authorization == Authorization::WonByHook {
                 if io.now_ns()? > deadline {
                     return Err(MSG_PAUSE_RESUME_DEADLINE.into());
                 }
                 return Ok(());
             }
             let resting = if install_successor {
-                Some(PAUSE_ARMED)
+                Authorization::Armed
             } else {
-                None
+                Authorization::Absent
             };
             if authorization != resting {
                 return Err("pause authorization did not reach the expected resting state".into());

@@ -15,6 +15,11 @@ impl PauseCoordinator {
         if self.armed {
             return Ok(ArmResult::Armed);
         }
+        // A key or a stop of the last epoch must not outlive the next arm.
+        self.service_disarm_backlog(io)?;
+        if !self.rearming_enabled {
+            return Ok(ArmResult::Disabled);
+        }
         let same_generation = match io.same_generation(self.pid, self.generation) {
             Ok(same) => same,
             Err(error) => {
@@ -37,12 +42,16 @@ impl PauseCoordinator {
             }
         };
         let armed_at = io.now_ns().ok();
-        if let Err(error) = io.arm() {
-            return self.arm_cleanup_failed(io, error, false);
-        }
-        self.key_issued = true;
-        match io.authorization() {
-            Ok(Some(PAUSE_ARMED)) => {
+        #[cfg(test)]
+        cell::race::note_rearm(self.hold_armed_once);
+        let outcome = match self.issue_key(io) {
+            Ok(outcome) => outcome,
+            Err(error) => return self.arm_cleanup_failed(io, error, false),
+        };
+        match outcome {
+            // A hook that won before the read-back is the ordinary trigger
+            // of a cycle: `service` consumes its stop like any other.
+            ArmOutcome::Armed | ArmOutcome::WonByHook => {
                 self.armed = true;
                 self.armed_at_ns = armed_at;
                 // The hold's start bound is the first arm's clock only: a
@@ -55,11 +64,32 @@ impl PauseCoordinator {
                 self.successors_left = MAX_SUCCESSORS_PER_ARM;
                 Ok(ArmResult::Armed)
             }
-            Ok(_) => {
-                self.arm_cleanup_failed(io, "pause authorization did not read back ARMED", true)
+            ArmOutcome::Absent => {
+                self.arm_doubted(io, "pause authorization was absent after arm".into())
             }
-            Err(error) => self.arm_cleanup_failed(io, error, true),
+            ArmOutcome::Unknown(cause) => self.arm_doubted(io, cause),
         }
+    }
+
+    /// Writes the key. An error means that nothing was written.
+    pub(super) fn issue_key(&mut self, io: &mut impl PauseIo) -> Result<ArmOutcome, String> {
+        let outcome = io.arm(&AUTHORITY)?;
+        self.key_issued = true;
+        self.key_withdrawn = false;
+        Ok(outcome)
+    }
+
+    /// The key was written, but what became of it is not known: a hook may
+    /// have used it. The cycle fails, the key is removed and the child is
+    /// resumed; the capture goes on without the pause.
+    fn arm_doubted(
+        &mut self,
+        io: &mut impl PauseIo,
+        cause: String,
+    ) -> Result<ArmResult, PauseError> {
+        self.begin_attempt();
+        self.doubt_stop(io);
+        self.arm_cleanup_failed(io, cause, false)
     }
 
     pub(crate) fn revalidate_after_release(
@@ -129,17 +159,13 @@ impl PauseCoordinator {
                 // nothing re-arms).
                 if self.key_issued {
                     match io.authorization() {
-                        Ok(None) => {}
+                        Ok(Authorization::Absent) => {}
                         _ => {
-                            let removed = io.remove_authorization().is_ok();
-                            let released = io.resume().is_ok();
-                            self.disarm_owed = !removed;
-                            // The release attempt always runs here; only a
-                            // failure consults liveness, to tell debt (live
-                            // or doubted: owe the retry and file the row)
-                            // from moot (already gone: nothing was owed).
-                            let gone = !released && matches!(io.original_exited(), Ok(true));
-                            self.settle_release_attempt(io, released, gone);
+                            let _ = self.remove_key(io);
+                            self.release_owed = true;
+                            if self.pay_release(io).is_err() {
+                                io.note_release_unproven();
+                            }
                         }
                     }
                 }
@@ -153,64 +179,6 @@ impl PauseCoordinator {
                 .map(|()| ArmResult::Disabled),
             PausePolicy::Never => Ok(ArmResult::Disabled),
         }
-    }
-
-    /// Settles one arm-failure release attempt into the retry debt: a
-    /// proven release clears it and its failure count, a failure
-    /// against a live-or-doubted child files the named gap, owes the
-    /// retry, and counts one consecutive failure, and a failure
-    /// against a proven-gone child is moot (nothing was owed).
-    pub(super) fn settle_release_attempt(
-        &mut self,
-        io: &mut impl PauseIo,
-        released: bool,
-        gone: bool,
-    ) {
-        if released || gone {
-            self.release_owed = false;
-            self.release_failures = 0;
-        } else {
-            io.note_release_unproven();
-            self.release_owed = true;
-            self.release_failures = self.release_failures.saturating_add(1);
-        }
-    }
-
-    /// Retries an arm-failure disarm or release the earlier pass could
-    /// not prove: the kernel may still hold the key, and a stop may
-    /// have landed on it since. Removal first (nothing can stop after
-    /// an acknowledged delete: only an arm creates the key, and
-    /// re-arming is disabled), then the release for any stop that
-    /// landed before it — owed, or protective while the key is
-    /// doubted. A gone child settles the release silently (no further
-    /// signal is attempted); doubt retries. At most three bounded
-    /// calls per pass (removal, liveness, release). After
-    /// `MAX_RELEASE_FAILURES` consecutive live-or-doubted failures the
-    /// debt escalates to a lifecycle error like the normal-path resume
-    /// failure: the capture ends and settles instead of leaving the
-    /// child stopped with no bound in time.
-    pub(super) fn service_disarm_backlog(
-        &mut self,
-        io: &mut impl PauseIo,
-    ) -> Result<(), PauseError> {
-        if !self.disarm_owed && !self.release_owed {
-            return Ok(());
-        }
-        if self.disarm_owed {
-            self.disarm_owed = io.remove_authorization().is_err();
-        }
-        if matches!(io.original_exited(), Ok(true)) {
-            self.release_owed = false;
-            self.release_failures = 0;
-            return Ok(());
-        }
-        let released = io.resume().is_ok();
-        self.settle_release_attempt(io, released, false);
-        if self.release_owed && self.release_failures >= MAX_RELEASE_FAILURES {
-            self.begin_attempt();
-            return self.fail_cycle(io, MSG_RELEASE_FAILED_REPEATEDLY, true);
-        }
-        Ok(())
     }
 
     pub(super) fn arm_cleanup_failed(
@@ -237,6 +205,6 @@ impl PauseCoordinator {
         self.policy != PausePolicy::Never
             && self.rearming_enabled
             && self.armed
-            && !matches!(io.authorization(), Ok(Some(PAUSE_ARMED)))
+            && !matches!(io.authorization(), Ok(Authorization::Armed))
     }
 }

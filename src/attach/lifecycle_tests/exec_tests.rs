@@ -598,7 +598,7 @@ fn detailed_nonleader_exec_gate(failed: bool) -> Result<()> {
                 HashMap::try_from(session.ebpf.map("START").context("old START absence")?)?;
             ensure!(matches!(
                 starts.get(&old_key, 0),
-                Err(MapError::KeyNotFound)
+                Err(aya::maps::MapError::KeyNotFound)
             ));
             records.drain(&mut session, &child, false)?;
             records.calls_match(&[(old_owner, old_start.image, OLD_RVS.to_vec())])?;

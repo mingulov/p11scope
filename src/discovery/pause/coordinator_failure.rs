@@ -96,56 +96,12 @@ impl PauseCoordinator {
             }
             errors.push(error.to_string());
         }
-        self.take_stop_candidate_seen(io);
-        match io.authorization() {
-            Ok(state) => {
-                if let Err(error) = self.classify_authorization(
-                    state,
-                    RemovalDisposition::Normal,
-                    AuthorizationSource::Observation,
-                ) {
-                    errors.push(error);
-                    return self.terminal_cleanup_with_errors(io, errors);
-                }
-            }
-            Err(error) => {
-                errors.push(error);
-                self.may_be_stopped |= self.has_proven_resume_debt();
-                return self.terminal_cleanup_with_errors(io, errors);
-            }
-        }
-        if let Err(error) = self.remove_and_account(io) {
-            errors.push(error.to_string());
+        let before = errors.len();
+        self.withdraw_and_release(io, &mut errors, true);
+        if errors.len() > before {
             return self.terminal_cleanup_with_errors(io, errors);
         }
-        self.armed = false;
         self.rearming_enabled = false;
-        if self.epoch.accepted && self.may_be_stopped && !self.epoch.resume_attempted {
-            self.epoch.resume_attempted = true;
-            if let Err(error) = io.resume() {
-                errors.push(error);
-                return self.terminal_cleanup_with_errors(io, errors);
-            }
-            self.epoch.resume_succeeded = true;
-            self.may_be_stopped = false;
-        } else if !self.epoch.accepted
-            && !self.epoch.rejected
-            && self.may_be_stopped
-            && (self.epoch.authorization_consumed
-                || self.epoch.zero_candidate
-                || (self.epoch.successor_installed
-                    && self.epoch.successor_unresolved
-                    && self.epoch.resume_succeeded))
-            && !self.epoch.protective_resume_attempted
-        {
-            self.epoch.protective_resume_attempted = true;
-            if let Err(error) = io.resume() {
-                errors.push(error);
-                return self.terminal_cleanup_with_errors(io, errors);
-            } else {
-                self.may_be_stopped = false;
-            }
-        }
         self.epoch = PauseEpoch::default();
         self.active_deadline = None;
         self.failure_deadline = None;
@@ -330,78 +286,7 @@ impl PauseCoordinator {
         if unvalidated != 0 {
             io.account_unvalidated_records(unvalidated);
         }
-        self.take_stop_candidate_seen(io);
-        match io.authorization() {
-            Ok(state) => {
-                let disposition = if self.epoch.rejected {
-                    RemovalDisposition::Rejected
-                } else {
-                    RemovalDisposition::Normal
-                };
-                if let Err(error) = self.classify_authorization(
-                    state,
-                    disposition,
-                    AuthorizationSource::Observation,
-                ) {
-                    errors.push(error);
-                }
-            }
-            Err(error) => {
-                errors.push(error);
-                self.may_be_stopped |= self.has_proven_resume_debt();
-            }
-        }
-        if let Err(error) = self.remove_and_account(io) {
-            errors.push(error.to_string());
-        }
-        self.armed = false;
-        if self.epoch.accepted && self.may_be_stopped && !self.epoch.resume_attempted {
-            self.epoch.resume_attempted = true;
-            if let Err(error) = io.resume() {
-                errors.push(error);
-            } else {
-                self.epoch.resume_succeeded = true;
-                self.settle_cleanup_resume_debt();
-            }
-        } else if !self.epoch.accepted
-            && !self.epoch.rejected
-            && self.may_be_stopped
-            && (self.epoch.authorization_consumed
-                || self.epoch.zero_candidate
-                || (self.epoch.successor_installed
-                    && self.epoch.successor_unresolved
-                    && self.epoch.resume_succeeded))
-            && !self.epoch.protective_resume_attempted
-        {
-            self.epoch.protective_resume_attempted = true;
-            if let Err(error) = io.resume() {
-                errors.push(error);
-            } else {
-                self.settle_cleanup_resume_debt();
-            }
-        }
-        // The arm-failure release debt is independent of the epoch above:
-        // a stop may still hold the child, so the final cleanup probes
-        // liveness and resumes once. A gone child settles silently; a
-        // failure is collected and the debt stays unpaid, with the
-        // parent-death SIGCONT arm as the final protective resume.
-        if self.release_owed {
-            match io.original_exited() {
-                Ok(true) => {
-                    self.release_owed = false;
-                    self.release_failures = 0;
-                }
-                _ => match io.resume() {
-                    Ok(()) => {
-                        self.release_owed = false;
-                        self.release_failures = 0;
-                    }
-                    Err(error) => {
-                        errors.push(error);
-                    }
-                },
-            }
-        }
+        self.withdraw_and_release(io, &mut errors, false);
         // After every resume is observed: a stopped child must never wait
         // on serialized kernel teardown (F-T4-3).
         if let Err(error) = io.detach_pause_links() {
@@ -420,7 +305,8 @@ impl PauseCoordinator {
             return Err(PauseError::many(errors, required, true));
         }
         let cleanup_failed = errors.len() > initiating_errors;
-        self.cleaned = !cleanup_failed;
+        // A key or a stop that is still owed keeps the next cleanup working.
+        self.cleaned = !cleanup_failed && !self.disarm_owed && !self.release_owed;
         self.cleaning = false;
         if errors.is_empty() {
             Ok(())
@@ -432,13 +318,5 @@ impl PauseCoordinator {
                 lifecycle || cleanup_failed,
             ))
         }
-    }
-
-    pub(super) fn settle_cleanup_resume_debt(&mut self) {
-        self.may_be_stopped = false;
-        self.epoch.authorization_consumed = false;
-        self.epoch.zero_candidate = false;
-        self.epoch.accepted = false;
-        self.epoch.successor_unresolved = false;
     }
 }

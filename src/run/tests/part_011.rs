@@ -111,6 +111,7 @@ fn a_pending_pause_stop_is_serviced_between_frames_within_its_causal_deadline() 
 
         // The capture ends: `Owned::finish` runs the coordinator's cleanup.
         let cleanup = {
+            held.hooks_stopped = true;
             let mut io = HeldPauseIo {
                 child: &child,
                 held: &mut held,

@@ -5,6 +5,7 @@
 //! The capture session implementation of the pause I/O.
 
 use super::*;
+use crate::attach::HooksQuiet;
 
 /// Fixed production adapter. It lends the coordinator the existing Session
 /// queue/map/link surface and the existing Engine application authority for
@@ -93,22 +94,38 @@ impl PauseIo for SessionPauseIo<'_> {
         Ok(item)
     }
 
-    fn arm(&mut self) -> Result<(), String> {
-        self.session
-            .arm_pause()
-            .map_err(|error| format!("pause arm failed: {error:#}"))
+    fn arm(&mut self, authority: &PauseAuthority) -> Result<ArmOutcome, String> {
+        let armed = match self.session.pause_filter_token() {
+            Ok(token) => self.session.pause_cell().arm(authority, token),
+            Err(error) => Err(format!("{error:#}")),
+        };
+        armed.map_err(|error| format!("pause arm failed: {error}"))
     }
 
-    fn authorization(&mut self) -> Result<Option<u64>, String> {
+    fn authorization(&mut self) -> Result<Authorization, String> {
         self.session
-            .pause_state()
-            .map_err(|error| format!("pause authorization read failed: {error:#}"))
+            .pause_cell()
+            .state()
+            .map_err(|error| format!("pause authorization read failed: {error}"))
     }
 
-    fn remove_authorization(&mut self) -> Result<Option<u64>, String> {
+    fn disarm(
+        &mut self,
+        authority: &PauseAuthority,
+        quiet: Option<HooksQuiet>,
+    ) -> Result<Disarmed, String> {
         self.session
-            .remove_pause()
-            .map_err(|error| format!("pause authorization removal failed: {error:#}"))
+            .pause_cell()
+            .disarm(authority, quiet)
+            .map_err(|error| format!("pause authorization removal failed: {error}"))
+    }
+
+    fn hooks_quiet(&mut self) -> Option<HooksQuiet> {
+        self.session.hooks_quiet()
+    }
+
+    fn wait_hooks_out(&mut self) -> bool {
+        attach::member_stop::rcu_grace_period()
     }
 
     fn apply_batch(
@@ -334,7 +351,7 @@ impl PauseIo for SessionPauseIo<'_> {
         (self.marker_seen)()
     }
 
-    fn resume(&mut self) -> Result<(), String> {
+    fn resume(&mut self, _: &PauseAuthority) -> Result<(), String> {
         self.child.pin().send_signal(libc::SIGCONT)
     }
 
@@ -383,6 +400,11 @@ impl PauseIo for SessionPauseIo<'_> {
 
     fn note_unconfirmed_cycle(&mut self) {
         self.engine.note_unprotected_owned(self.child.pid());
+    }
+
+    fn note_stop_doubt(&mut self) {
+        self.engine
+            .note_owned_pause_gap(crate::render::PAUSE_STOP_DOUBT_REASON);
     }
 
     fn note_arm_failed(&mut self) {

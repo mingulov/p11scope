@@ -139,7 +139,7 @@
     }
 
     #[test]
-    fn resume_failure_is_lifecycle_error_and_is_never_retried() {
+    fn resume_failure_is_lifecycle_error_and_every_cleanup_retries_it() {
         let mut io = successful_io(vec![
             record(10, 0, false),
             record(20, COALESCED_NO_HELPER_RC, true),
@@ -150,15 +150,9 @@
 
         let error = coordinator.service(&mut io).unwrap_err();
         assert!(error.lifecycle());
-        assert_eq!(
-            io.events.iter().filter(|event| **event == "resume").count(),
-            1
-        );
+        assert_eq!(resumes(&io), 2);
         let _ = coordinator.cleanup(&mut io);
-        assert_eq!(
-            io.events.iter().filter(|event| **event == "resume").count(),
-            1
-        );
+        assert_eq!(resumes(&io), 3);
 
         let mut protective = successful_io(vec![record(10, COALESCED_NO_HELPER_RC, false)]);
         protective.fail_resume = true;
@@ -168,23 +162,9 @@
         let error = coordinator.service(&mut protective).unwrap_err();
         assert!(error.lifecycle());
         assert_eq!(coordinator.counters().partial, 0);
-        assert_eq!(
-            protective
-                .events
-                .iter()
-                .filter(|event| **event == "resume")
-                .count(),
-            1
-        );
+        assert_eq!(resumes(&protective), 2);
         let _ = coordinator.cleanup(&mut protective);
-        assert_eq!(
-            protective
-                .events
-                .iter()
-                .filter(|event| **event == "resume")
-                .count(),
-            1
-        );
+        assert_eq!(resumes(&protective), 3);
     }
 
     #[test]
@@ -200,7 +180,12 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!io.events.contains(&"resume"));
+        // No win was modeled, but the cleanup removal cannot prove none hid
+        // between its lookup and its delete, so it protectively resumes.
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
         assert!(!coordinator.rearming_enabled());
     }
 
@@ -318,7 +303,7 @@
     }
 
     #[test]
-    fn armed_absent_or_unknown_authorization_is_lifecycle_without_resume() {
+    fn armed_absent_or_unknown_authorization_is_lifecycle_and_releases_the_child() {
         for authorization in [None, Some(999)] {
             let mut io = FakeIo {
                 authorization,
@@ -332,12 +317,12 @@
             assert!(error.lifecycle(), "authorization {authorization:?}");
             assert_eq!(
                 coordinator.counters().partial,
-                0,
+                1,
                 "authorization {authorization:?}"
             );
             assert_eq!(
                 io.events.iter().filter(|event| **event == "resume").count(),
-                0,
+                1,
                 "authorization {authorization:?}"
             );
         }
@@ -382,8 +367,62 @@
         );
     }
 
+    /// Failure-twin interleaving: a hook wins between the removal's map
+    /// lookup and its delete, so the cleanup deletes a won REQUESTED while
+    /// observing ARMED. The child is stopped with no recorded win; the
+    /// cleanup must protectively resume it and file the usual partial gap
+    /// instead of wedging the child while the capture continues unpaused.
     #[test]
-    fn first_authorization_read_error_removes_without_resume() {
+    fn fail_cleanup_removal_hiding_a_won_stop_is_protectively_resumed() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            ring_losses: VecDeque::from([Ok(1)]),
+            removal_hides_win: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 1);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert!(io.events.contains(&"remove"));
+        assert!(io.resumed);
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    /// Healthy twin: the same cleanup with a genuinely clean ARMED removal
+    /// cannot distinguish itself from the hidden-win twin above — the win, if
+    /// any, is already deleted — so it takes the same protective resume. On a
+    /// running child the SIGCONT is a harmless no-op; the gap stays the usual
+    /// single partial.
+    #[test]
+    fn fail_cleanup_removal_of_clean_arm_is_protectively_resumed() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            ring_losses: VecDeque::from([Ok(1)]),
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 0);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert!(io.resumed);
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn first_authorization_read_error_removes_and_releases_the_child() {
         let mut io = FakeIo {
             authorization_results: VecDeque::from([Err("first read".into()), Ok(None)]),
             ..FakeIo::default()
@@ -395,7 +434,7 @@
 
         assert!(error.lifecycle());
         assert!(io.events.contains(&"remove"));
-        assert!(!io.events.contains(&"resume"));
+        assert_eq!(resumes(&io), 1);
     }
 
     #[test]
@@ -422,7 +461,7 @@
     }
 
     #[test]
-    fn unknown_or_absent_auth_without_debt_never_resumes_even_after_ring_loss() {
+    fn unknown_or_unreadable_auth_releases_the_child_once_even_after_ring_loss() {
         for authorization in [Ok(Some(999)), Err("read".into())] {
             let mut io = FakeIo {
                 authorization_results: VecDeque::from([
@@ -438,10 +477,7 @@
             let error = coordinator.service(&mut io).unwrap_err();
 
             assert!(error.lifecycle(), "authorization {authorization:?}");
-            assert!(
-                !io.events.contains(&"resume"),
-                "authorization {authorization:?}"
-            );
+            assert_eq!(resumes(&io), 1, "authorization {authorization:?}");
         }
     }
 
@@ -732,7 +768,7 @@
     }
 
     #[test]
-    fn post_insert_map_read_failure_removes_without_resume_without_request() {
+    fn post_insert_map_read_failure_refuses_a_required_pause_and_releases_the_child() {
         let mut io = FakeIo {
             authorization_results: VecDeque::from([
                 Err("post-insert read".into()),
@@ -744,11 +780,13 @@
 
         let error = coordinator.arm(&mut io).unwrap_err();
 
-        assert!(error.lifecycle());
+        assert!(error.required() && !error.lifecycle());
         assert_eq!(io.authorization, None);
+        // No REQUESTED was ever observed, but the terminal removal cannot
+        // prove no hook won inside it, so it protectively resumes.
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            0
+            1
         );
     }
 

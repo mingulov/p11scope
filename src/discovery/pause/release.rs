@@ -1,0 +1,186 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//!
+//! Pause coordinator: the one remove-then-release path. Arm failure, the
+//! retry of an unproven disarm, failure cleanup and terminal cleanup all
+//! withdraw the authorization with `remove_key` and then resume the child
+//! with `pay_release`, in that order: a stop that landed before the removal
+//! is released by the resume, and none can land after it.
+
+use super::*;
+
+impl PauseCoordinator {
+    /// Withdraws the authorization and releases any stop that may be ours.
+    /// With `stop_at_error` the first error ends the call, for a caller that
+    /// hands over to terminal cleanup; terminal cleanup itself runs every
+    /// step and collects the errors.
+    pub(super) fn withdraw_and_release(
+        &mut self,
+        io: &mut impl PauseIo,
+        errors: &mut Vec<String>,
+        stop_at_error: bool,
+    ) {
+        let before = errors.len();
+        self.take_stop_candidate_seen(io);
+        match io.authorization() {
+            Ok(state) => {
+                if let Err(error) =
+                    self.classify_authorization(io, state, AuthorizationSource::Observation)
+                {
+                    errors.push(error);
+                }
+            }
+            Err(error) => {
+                errors.push(error);
+                self.may_be_stopped |= self.has_proven_resume_debt();
+            }
+        }
+        if stop_at_error && errors.len() > before {
+            return;
+        }
+        if let Err(error) = self.remove_and_account(io) {
+            errors.push(error.to_string());
+            if stop_at_error {
+                return;
+            }
+        }
+        self.armed = false;
+        if let Err(error) = self.pay_release(io) {
+            errors.push(error);
+        }
+    }
+
+    /// Removes the key and reads what it was. A failed removal is owed until
+    /// a later one succeeds.
+    pub(super) fn remove_key(&mut self, io: &mut impl PauseIo) -> Result<Authorization, String> {
+        let quiet = io.hooks_quiet();
+        match io.disarm(&AUTHORITY, quiet) {
+            Ok(removed) => {
+                self.disarm_owed = false;
+                self.key_withdrawn |= removed.state != Authorization::Absent;
+                if removed.may_hide_win {
+                    self.doubt_stop(io);
+                }
+                Ok(removed.state)
+            }
+            Err(error) => {
+                if self.disarm_owed {
+                    // Already counted; the stop itself stays possible.
+                    self.epoch.stop_doubt = true;
+                } else {
+                    self.disarm_owed = true;
+                    self.doubt_stop(io);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// `remove_key`, with what it read booked into the epoch.
+    pub(super) fn remove_and_account(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
+        let policy = self.policy;
+        let state = self
+            .remove_key(io)
+            .map_err(|error| Self::policy_error(policy, error, true))?;
+        self.classify_authorization(io, state, AuthorizationSource::Removal)
+            .map_err(|error| Self::policy_error(policy, error, true))
+    }
+
+    /// Records that a hook may have stopped the child without leaving a
+    /// trace. The gap is named and counted as a partial attempt (by the open
+    /// cycle when there is one), never reported as a stop that happened. A
+    /// child that is gone has nothing left to doubt.
+    pub(super) fn doubt_stop(&mut self, io: &mut impl PauseIo) {
+        if self.epoch.stop_doubt || self.epoch.rejected || matches!(io.original_exited(), Ok(true))
+        {
+            return;
+        }
+        self.epoch.stop_doubt = true;
+        self.void_hold();
+        io.note_stop_doubt();
+        if !self.attempt_open {
+            self.counters.attempts = self.counters.attempts.saturating_add(1);
+            self.counters.partial = self.counters.partial.saturating_add(1);
+        }
+    }
+
+    /// Whether a stop of ours may still hold the child.
+    fn release_is_due(&self) -> bool {
+        let stopped = self.may_be_stopped
+            && if self.epoch.accepted {
+                !self.epoch.resume_succeeded
+            } else {
+                self.has_proven_resume_debt()
+            };
+        self.release_owed || (!self.epoch.rejected && (stopped || self.epoch.stop_doubt))
+    }
+
+    /// Resumes the child when a stop of ours may hold it. A doubted stop may
+    /// still be on its way: its hook won the key but has not sent the signal
+    /// yet, and a resume before that signal changes nothing. So the resume
+    /// first waits until every hook that could have read the key has
+    /// finished; without that proof the release stays owed and the next pass
+    /// repeats it. A failed resume stays owed too. A child that is gone owes
+    /// nothing.
+    pub(super) fn pay_release(&mut self, io: &mut impl PauseIo) -> Result<(), String> {
+        if !self.release_is_due() {
+            return Ok(());
+        }
+        if self.release_owed && matches!(io.original_exited(), Ok(true)) {
+            self.settle_resume_debt();
+            self.release_owed = false;
+            self.release_failures = 0;
+            return Ok(());
+        }
+        let stop_may_follow = self.epoch.stop_doubt && !io.wait_hooks_out();
+        if let Err(error) = io.resume(&AUTHORITY)
+            && !matches!(io.original_exited(), Ok(true))
+        {
+            self.release_owed = true;
+            self.release_failures = (self.release_failures + 1).min(MAX_RELEASE_FAILURES);
+            return Err(error);
+        }
+        self.settle_resume_debt();
+        self.release_owed = stop_may_follow;
+        self.release_failures = 0;
+        Ok(())
+    }
+
+    fn settle_resume_debt(&mut self) {
+        self.may_be_stopped = false;
+        self.epoch.authorization_consumed = false;
+        self.epoch.zero_candidate = false;
+        self.epoch.accepted = false;
+        self.epoch.successor_unresolved = false;
+        self.epoch.stop_doubt = false;
+    }
+
+    /// Retries an arm-failure disarm or release the earlier pass could
+    /// not prove: the kernel may still hold the key, and a stop may
+    /// have landed on it since. A gone child settles the release silently
+    /// (no further signal is attempted). After `MAX_RELEASE_FAILURES`
+    /// consecutive failures against a live-or-doubted child the debt
+    /// escalates to a lifecycle error like the normal-path resume failure:
+    /// the capture ends and settles instead of leaving the child stopped
+    /// with no bound in time.
+    pub(super) fn service_disarm_backlog(
+        &mut self,
+        io: &mut impl PauseIo,
+    ) -> Result<(), PauseError> {
+        if !self.disarm_owed && !self.release_owed {
+            return Ok(());
+        }
+        if self.disarm_owed {
+            let _ = self.remove_key(io);
+            self.release_owed = true;
+        }
+        if self.pay_release(io).is_err() {
+            io.note_release_unproven();
+            if self.release_failures >= MAX_RELEASE_FAILURES {
+                self.begin_attempt();
+                return self.fail_cycle(io, MSG_RELEASE_FAILED_REPEATEDLY, true);
+            }
+        }
+        Ok(())
+    }
+}

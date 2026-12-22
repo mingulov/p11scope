@@ -420,7 +420,7 @@
     }
 
     #[test]
-    fn round6_active_arm_with_absent_authorization_is_lifecycle_loss_without_resume() {
+    fn round6_active_arm_with_absent_authorization_is_lifecycle_loss_and_releases_the_child() {
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
         let mut io = FakeIo {
@@ -433,7 +433,7 @@
         let error = coordinator.cleanup(&mut io).unwrap_err();
 
         assert!(error.lifecycle());
-        assert!(!io.events.contains(&"resume"));
+        assert_eq!(resumes(&io), 1);
     }
 
     #[test]

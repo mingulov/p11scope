@@ -153,17 +153,13 @@ pub(super) struct PauseEpoch {
     pub(super) zero_candidate: bool,
     pub(super) accepted: bool,
     pub(super) rejected: bool,
-    pub(super) resume_attempted: bool,
     pub(super) resume_succeeded: bool,
     pub(super) successor_installed: bool,
     pub(super) successor_unresolved: bool,
-    pub(super) protective_resume_attempted: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum RemovalDisposition {
-    Normal,
-    Rejected,
+    /// A hook may have stopped the child without a trace: the key was
+    /// removed, or lost, while a hook could still win it. The child is
+    /// resumed on this alone; it is never reported as a stop.
+    pub(super) stop_doubt: bool,
 }
 
 #[derive(Clone, Copy)]

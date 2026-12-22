@@ -197,7 +197,7 @@ fn native_image_call_diagnostics(session: &Session, target: &Target) -> Result<S
     };
     let start_present = match start.get(&key, 0) {
         Ok(_) => true,
-        Err(MapError::KeyNotFound) => false,
+        Err(aya::maps::MapError::KeyNotFound) => false,
         Err(error) => return Err(error).context("diagnostic START lookup"),
     };
     let array = |name: &str, index: u32| -> Result<u64> {

@@ -21,10 +21,39 @@ impl PauseCoordinator {
         io: &mut impl PauseIo,
         result: Result<T, PauseError>,
     ) -> Result<T, PauseError> {
-        let handed_back = io.hand_back_terminal_batch(&mut self.terminal_batch);
-        let value = result?;
-        handed_back.map_err(|error| Self::policy_error(self.policy, error, false))?;
-        Ok(value)
+        let Err(refused) = io.hand_back_terminal_batch(&mut self.terminal_batch) else {
+            return result;
+        };
+        if std::mem::replace(&mut self.hand_back_refused, true) {
+            // Reported before, and the pause is over since then.
+            return result;
+        }
+        let released = self.give_up_pause(io, &refused);
+        result?;
+        released?;
+        Err(Self::policy_error(self.policy, refused, false))
+    }
+
+    /// The engine refuses its batch, so no later cycle can succeed. The pause
+    /// ends here: without this the next call fails the same way before it
+    /// services a stop, and the child stays stopped until the capture ends.
+    fn give_up_pause(&mut self, io: &mut impl PauseIo, cause: &str) -> Result<(), PauseError> {
+        if !self.armed && !self.rearming_enabled {
+            return Ok(());
+        }
+        self.void_hold();
+        self.begin_attempt();
+        io.note_unconfirmed_cycle();
+        self.rearming_enabled = false;
+        let mut errors = Vec::new();
+        self.withdraw_and_release(io, &mut errors);
+        self.epoch = PauseEpoch::default();
+        self.active_deadline = None;
+        self.failure_deadline = None;
+        self.failure_items = 0;
+        // What the release still owes is retried by every later `arm`.
+        errors.insert(0, cause.to_string());
+        self.finish_nonconfirmed(errors.join("; "))
     }
 
     pub(crate) fn service(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {

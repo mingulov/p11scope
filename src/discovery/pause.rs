@@ -154,6 +154,8 @@ pub(crate) struct PauseCoordinator {
     pending_records: Vec<DiscoveryRecord>,
     unvalidated_records: u64,
     terminal_batch: Option<TerminalBatch>,
+    /// The engine refused its terminal batch, which ended the pause.
+    hand_back_refused: bool,
     pending_diagnostic: Option<PauseDiagnostic>,
     diagnostic_annotated: bool,
     /// Consecutive engine-incomplete cycles. Reset on every confirmed
@@ -361,6 +363,7 @@ impl PauseCoordinator {
             pending_records: Vec::new(),
             unvalidated_records: 0,
             terminal_batch: None,
+            hand_back_refused: false,
             pending_diagnostic: None,
             diagnostic_annotated: false,
             consecutive_engine_incomplete: 0,

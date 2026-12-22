@@ -811,6 +811,36 @@
         }
     }
 
+    /// The engine refuses its batch while a hook holds the child. The pause
+    /// ends: the key goes and the child runs again, in the same call.
+    #[test]
+    fn a_refused_hand_back_resumes_the_child() {
+        let owner = crate::discovery::loader::LoaderContextId::from_case_id(1);
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_REQUESTED),
+            child_stopped: true,
+            refuses_hand_back: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.armed = true;
+        coordinator.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+            owner,
+            exports: Vec::new(),
+        }));
+        let error = coordinator.arm(&mut io).unwrap_err();
+        assert!(!error.lifecycle(), "the capture goes on: {error}");
+        assert!(io.resumed && !io.child_stopped);
+        assert_eq!(io.authorization, None);
+        assert!(!coordinator.is_armed() && !coordinator.rearming_enabled());
+        assert_eq!(coordinator.counters().partial, 1);
+        // Later frames leave discovery to the ordinary cadence.
+        for _ in 0..3 {
+            assert!(matches!(coordinator.arm(&mut io), Ok(ArmResult::Disabled)));
+        }
+        assert_eq!(coordinator.counters().partial, 1);
+    }
+
     fn terminal_export() -> DynamicExportIdentity {
         DynamicExportIdentity {
             object: PinnedObjectId(7),

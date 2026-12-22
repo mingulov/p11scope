@@ -85,6 +85,7 @@
         terminal_batches: Vec<TerminalBatch>,
         handed_back: Vec<TerminalBatch>,
         keeps_failed_batch: bool,
+        refuses_hand_back: bool,
         reconcile_results: VecDeque<Result<(), String>>,
         terminal_cleanup_results: VecDeque<Result<(), String>>,
         terminal_authority_pending: bool,
@@ -162,6 +163,7 @@
                 terminal_batches: Vec::new(),
                 handed_back: Vec::new(),
                 keeps_failed_batch: false,
+                refuses_hand_back: false,
                 reconcile_results: VecDeque::new(),
                 terminal_cleanup_results: VecDeque::new(),
                 terminal_authority_pending: false,
@@ -394,6 +396,9 @@
             &mut self,
             terminal_batch: &mut Option<TerminalBatch>,
         ) -> Result<(), String> {
+            if self.refuses_hand_back && terminal_batch.is_some() {
+                return Err("refused".into());
+            }
             self.handed_back.extend(terminal_batch.take());
             Ok(())
         }

@@ -34,8 +34,13 @@ int main(void) {
     }
 
     /// `run --pause auto` over the loop. The duration is far past the loop's
-    /// end: a child left stopped reaches it still running.
-    fn run_loader_loop(cell: &str) -> crate::run::OwnedRunOutcome {
+    /// end: a child left stopped reaches it still running. `prepare` runs
+    /// under the signal guard, and what it returns lives as long as the run.
+    fn run_loader_loop<T>(
+        cell: &str,
+        prepare: impl FnOnce() -> T,
+    ) -> (T, crate::run::OwnedRunOutcome) {
+        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
         let dir = wrapper_work_dir(cell);
         let program = loader_loop(&dir);
         let argv: Vec<std::ffi::OsString> = vec![
@@ -52,20 +57,19 @@ int main(void) {
             panic!("expected an owned run");
         };
         assert_eq!(args.pause, PausePolicy::Auto);
+        let prepared = prepare();
         let outcome = crate::run::run_owned(&args).expect("the race never ends the capture");
         assert_eq!(
             outcome.child_exit_code,
             Some(0),
             "the child ran to its own end"
         );
-        outcome
+        (prepared, outcome)
     }
 
     /// The loop with one map step raced by a real hook.
     fn raced_run(cell: &str, point: cell::race::Point) -> crate::run::OwnedRunOutcome {
-        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
-        cell::race::hold(point);
-        let outcome = run_loader_loop(cell);
+        let ((), outcome) = run_loader_loop(cell, || cell::race::hold(point));
         assert_eq!(cell::race::wins(), 1, "a real hook won inside the held step");
         outcome
     }
@@ -261,9 +265,7 @@ int main(void) {
     #[test]
     #[ignore = "privileged: a real loader hook sends its stop after the pause cycle gave up, and the child still runs on (root, BPF, kprobe, cc)"]
     fn privileged_pause_late_stop_is_released_lp64() {
-        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
-        let late = LateStop::install();
-        let outcome = run_loader_loop("late-stop");
+        let (late, outcome) = run_loader_loop("late-stop", LateStop::install);
         let held = LateStop::HELD_STOP as u64;
         assert_eq!(late.hits(), held, "the last stop was held in the kernel");
         let evidence = &outcome.evidence;

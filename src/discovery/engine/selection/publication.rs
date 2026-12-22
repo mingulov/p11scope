@@ -510,6 +510,51 @@ impl Engine {
         )
     }
 
+    /// Whether a full rebuild and apply for a published table would leave the
+    /// capture as it is. Beside the committed rows and pins, that needs every
+    /// hook of the plan in place and nothing that an apply would find out:
+    /// a process or loader context that changed, a carried row that would go,
+    /// or work that an earlier apply left.
+    pub(in crate::discovery::engine) fn record_brings_nothing(
+        &mut self,
+        rows: &[ScannedModule],
+        pins: &PinnedObjects,
+        session: &dyn EngineSession,
+    ) -> bool {
+        if self.carried_rows_would_drop() {
+            return false;
+        }
+        let plan = self.publish.plan();
+        let views = rows
+            .iter()
+            .map(|row| row.view)
+            .filter(|view| Self::is_process_generation_view(*view))
+            .collect();
+        let found = candidate_admission(
+            self.view_table.views(),
+            &[],
+            &views,
+            &self.loader_registry,
+            pins,
+            self.publish.pinned(),
+            true,
+        );
+        self.publish.already_holds(rows, pins)
+            && !self.newcomer.full_candidate_forced()
+            && !self.retire.barrier_pending()
+            && self.retire.no_proven_removals()
+            && self.retire.queued().is_empty()
+            && self.retire.rejected_keys().is_empty()
+            && self.publish.capture_facts().staged.is_none()
+            && found.stale_views.is_empty()
+            && found.missing_contexts.is_empty()
+            && found.newly_rejected_keys.is_empty()
+            && plan
+                .slots
+                .iter()
+                .all(|slot| !plan.is_active(slot.index) || session.has_slot_link(slot.index))
+    }
+
     /// Merges and applies one lowered publication module whose pins are
     /// already held: the apply half of [`Engine::apply_lowered_module`],
     /// shared by the single-pin callers (after their wait check) and by
@@ -543,6 +588,17 @@ impl Engine {
             std::slice::from_ref(&lowered),
         );
         self.merge_tables_marked(&mut raw_modules, lowered);
+        if skipped.is_empty() && self.record_brings_nothing(&raw_modules, &candidate_pins, session)
+        {
+            // Known code called again: only the time of the call is news.
+            let observed = candidate_pins
+                .id_for_scanned(&observed_module, observed_module.key, &observed_module.path)
+                .and_then(|object| candidate_pins.owned_timing_key(object))
+                .into_iter()
+                .collect();
+            self.observe_causal_timing(&observed, hook_ts_ns);
+            return Ok(DiscoveryRecordOutcome::applied(false, true));
+        }
         // The observed view is this rebuild's fresh view; committed
         // carried views ride through it. The choke authorizes the former
         // and denies the latter (spec §3). No normalize runs here: the

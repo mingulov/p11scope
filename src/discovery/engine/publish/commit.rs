@@ -54,6 +54,32 @@ impl PublishState {
         self.observe_pin_rejoins();
     }
 
+    /// Whether a rebuild from these rows and pins would only repeat what is
+    /// committed: the last full rebuild was proved to reproduce itself, and
+    /// neither the rows nor the pins bring anything to it. The publication
+    /// flags of a table are compared apart, because table equality ignores
+    /// them.
+    pub(in crate::discovery::engine) fn already_holds(
+        &self,
+        rows: &[ScannedModule],
+        pins: &PinnedObjects,
+    ) -> bool {
+        self.rebuild_is_stable()
+            && rows.len() == self.modules().len()
+            && rows.iter().zip(self.modules()).all(|(row, committed)| {
+                *row == committed.scanned
+                    && row
+                        .tables
+                        .iter()
+                        .zip(&committed.scanned.tables)
+                        .all(|(new, old)| {
+                            new.live_return == old.live_return
+                                && new.manifest_supported == old.manifest_supported
+                        })
+            })
+            && Engine::pins_match_for_stability(pins, self.pinned())
+    }
+
     /// A failed start attempt puts back the state it was built on. That
     /// state bypasses the rebuild, so it is no longer provably what a rebuild
     /// produces.

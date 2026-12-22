@@ -4562,6 +4562,28 @@ class DiscoveryModeCanaryTests(unittest.TestCase):
                     capture.exact_evidence_keys(bad, profile=False, child=True)
 
 
+class CountedWithoutProviderTests(unittest.TestCase):
+    """`module_unresolved_counted_slots` stands beside the number of all rows
+    without a provider file, and only when it is smaller."""
+
+    def test_only_a_smaller_count_is_accepted(self):
+        capture, document = owned_metrics_document(TARGET_BITS)
+        evidence = document["evidence"]
+        evidence["module_unresolved_slots"] = 2
+        for counted in (0, 1):
+            with self.subTest(counted=counted):
+                evidence["module_unresolved_counted_slots"] = counted
+                capture.exact_evidence_keys(
+                    copy.deepcopy(evidence), profile=False, child=True)
+        for counted in (2, 3, -1, True, None):
+            with self.subTest(counted=counted):
+                evidence["module_unresolved_counted_slots"] = counted
+                with self.assertRaisesRegex(
+                        AssertionError, "module_unresolved_counted_slots"):
+                    capture.exact_evidence_keys(
+                        copy.deepcopy(evidence), profile=False, child=True)
+
+
 class EventLayoutTests(unittest.TestCase):
     def test_exact_event368_decodes_unknown_and_positive_root_affiliation(self):
         subject = load_subject(TARGET_BITS)

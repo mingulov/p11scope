@@ -210,6 +210,10 @@ impl Engine {
             .prepare(prepared)
             .map_err(|error| LoaderArmFailure::invariant(anyhow!(error)))?;
         let mut revalidation_error = None;
+        #[cfg(test)]
+        if self.frame.is_live() {
+            crate::discovery::pause::outlast_load_for_test();
+        }
         let attach_dynamic_loader_start = crate::attach::monotonic_ns();
         let attach = generation_checked_mutation(
             || {
@@ -268,7 +272,11 @@ impl Engine {
                 if let Some(key) = fresh_loader_facts {
                     self.budget.note_loader_elf_facts(key, loader_facts);
                 }
-                if matches!(self.inputs.scope(), Scope::Pid(_))
+                // The process may have loaded a library between its last scan
+                // and this attach. Neither of them saw that, and nothing scans
+                // a process with a hook again without a load, so one look
+                // follows. A stopped process loaded nothing.
+                if !self.member_stops.is_held(pid)
                     && self.frame.is_live()
                     && !self.owned_run.is_paused_batch()
                     && self.publish.capture_facts().staged.is_none()

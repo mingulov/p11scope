@@ -301,12 +301,16 @@ pub(super) mod race {
         Lost,
         /// The first record is read too late for its pause cycle.
         Late,
+        /// [`Self::Late`], and then the hook is attached again only after the
+        /// child loaded its library.
+        LateHook,
     }
 
     thread_local! {
         static HOLD: Cell<Option<Point>> = const { Cell::new(None) };
         static REARMING: Cell<bool> = const { Cell::new(false) };
         static WINS: Cell<u32> = const { Cell::new(0) };
+        static HOOK_WAITS: Cell<bool> = const { Cell::new(false) };
     }
 
     /// Holds the next pass of `point` on this thread.
@@ -331,10 +335,24 @@ pub(super) mod race {
 
     /// Lets the pause cycle of the record just read run out, once.
     pub(crate) fn outlast_cycle() {
-        if HOLD.get() == Some(Point::Late) {
-            HOLD.set(None);
-            std::thread::sleep(Duration::from_nanos(super::super::CYCLE_NS * 2));
+        let after = match HOLD.get() {
+            Some(Point::Late) => false,
+            Some(Point::LateHook) => true,
+            _ => return,
+        };
+        HOLD.set(None);
+        HOOK_WAITS.set(after);
+        std::thread::sleep(Duration::from_nanos(super::super::CYCLE_NS * 2));
+    }
+
+    pub(crate) fn outlast_load() {
+        if HOOK_WAITS.replace(false) {
+            std::thread::sleep(Duration::from_millis(2500));
         }
+    }
+
+    pub(crate) fn hook_waits() -> bool {
+        HOOK_WAITS.get()
     }
 
     pub(crate) fn is_held() -> bool {

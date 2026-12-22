@@ -594,7 +594,7 @@ fn automatic_exec_loader_arm_catchup_real_rt_add_owns_the_single_memory_scan() {
 }
 
 #[test]
-fn automatic_exec_loader_arm_catchup_does_not_mint_for_global_or_prearm_contexts() {
+fn automatic_exec_loader_arm_catchup_is_owed_under_every_scope_but_not_for_a_prearm() {
     for system in [true, false] {
         let (_fixture, mut engine, mut session, _scope) =
             exec_rearm_global_twin_route(system, false);
@@ -602,7 +602,10 @@ fn automatic_exec_loader_arm_catchup_does_not_mint_for_global_or_prearm_contexts
         engine
             .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, vec![exec]))
             .unwrap();
-        assert!(engine.loader.pending_loader_arm_scans.is_empty());
+        let view = engine.view_table.views[0].id();
+        let owed: Vec<_> = engine.loader.pending_loader_arm_scans.iter().collect();
+        assert_eq!(owed.len(), 1, "system: {system}");
+        assert_eq!(engine.loader_registry.ids_for_view(view), [owed[0].context]);
     }
     let (_fixture, _child, engine, _context, _exec, _session) = owned_prearmed_seed_route(true);
     assert!(engine.loader.pending_loader_arm_scans.is_empty());

@@ -1111,6 +1111,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/pause/tests.rs",
+      "path": "discovery::pause::tests::privileged_pause_provider_loaded_before_the_hook_returns_is_shown_lp64",
+      "reason": "privileged: a provider loaded before the loader hook returns, and its calls are still shown (root, BPF, SoftHSM, cc)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/unbound_exe/tests.rs",
       "path": "discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable",
       "reason": "privileged: one pkcs11-tool run under inventory --system names its executable (root, BPF, SoftHSM, pkcs11-tool)",

@@ -346,3 +346,22 @@ int main(void) {
         assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
         eprintln!("LATE_CYCLE calls shown: {calls} of 101");
     }
+
+    /// The first cycle runs out, and the child loads its provider after the
+    /// last scan but before the loader hook is back. Neither of the two sees
+    /// that load; the scan after the arm does.
+    #[test]
+    #[ignore = "privileged: a provider loaded before the loader hook returns, and its calls are still shown (root, BPF, SoftHSM, cc)"]
+    fn privileged_pause_provider_loaded_before_the_hook_returns_is_shown_lp64() {
+        let ((), outcome, document) = run_child("late-hook", LATE_PROVIDER, || {
+            cell::race::hold(cell::race::Point::LateHook)
+        });
+        assert!(
+            !cell::race::is_held() && !cell::race::hook_waits(),
+            "the hook came back late"
+        );
+        assert_eq!(outcome.evidence.pause, "partial");
+        let calls = wrapper_total_calls(&document);
+        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
+        eprintln!("LATE_HOOK calls shown: {calls} of 101");
+    }

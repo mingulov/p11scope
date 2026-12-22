@@ -163,9 +163,9 @@ owned_state! {
 }
 
 impl LoaderState {
-    /// Every owed arm scan is moot.
-    pub(in crate::discovery::engine) fn clear_arm_scans(&mut self) {
-        self.pending_loader_arm_scans.clear();
+    /// The arm scans nobody will serve any more.
+    fn take_arm_scans(&mut self) -> BTreeSet<PendingLoaderScanKey> {
+        std::mem::take(&mut self.pending_loader_arm_scans)
     }
 
     /// Every owed scan is moot.
@@ -317,6 +317,18 @@ impl LoaderState {
 }
 
 impl Engine {
+    /// The capture ends: a live process whose look after its last arm never
+    /// ran may have loaded a library nobody saw.
+    pub(in crate::discovery::engine) fn name_owed_arm_scans(&mut self) {
+        let owed = self.loader.take_arm_scans();
+        if owed.iter().any(|key| !self.exit_proven(key.view)) {
+            self.mark_partial(
+                "post-arm provider discovery",
+                "the capture ended before the one-shot loader-arm catch-up scan",
+            );
+        }
+    }
+
     /// Whether any loader context for `view` is still live (present and not
     /// tombstoned): `record_loader_arm` below stays bound exactly then.
     pub(super) fn loader_view_has_live_context(&self, view: ProcessViewId) -> bool {

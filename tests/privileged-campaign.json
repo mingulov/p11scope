@@ -183,6 +183,7 @@
     "discovery::pause::tests::privileged_pause_late_first_cycle_still_shows_a_later_provider_lp64",
     "discovery::pause::tests::privileged_pause_late_stop_is_released_lp64",
     "discovery::pause::tests::privileged_pause_lost_key_still_shows_a_later_provider_lp64",
+    "discovery::pause::tests::privileged_pause_provider_loaded_before_the_hook_returns_is_shown_lp64",
     "discovery::pause::tests::privileged_pause_sigint_during_hold_still_writes_report_lp64",
     "discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable",
     "discovery::unbound_exe::tests::privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays",

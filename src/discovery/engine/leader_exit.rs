@@ -411,7 +411,7 @@ impl Engine {
         self.name_unpaid_skip_debt_at_capture_end();
         self.file_undecided_reuse();
         self.note_graph_inputs_mutated();
-        self.loader.clear_arm_scans();
+        self.name_owed_arm_scans();
         self.settle_all_pending_loader_scans(
             "a deferred loader memory scan was unresolved at capture cancellation or shutdown",
         );

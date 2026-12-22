@@ -49,7 +49,7 @@ impl Engine {
         self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
-        self.loader.clear_arm_scans();
+        self.name_owed_arm_scans();
         if self.intake.pending().is_empty() {
             return;
         }

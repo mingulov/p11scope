@@ -229,6 +229,13 @@ fn clamp_deadline(slot: &mut Option<u64>, candidate: u64) -> u64 {
 #[cfg(test)]
 static TEST_SIGINT_WHILE_HELD: AtomicBool = AtomicBool::new(false);
 
+/// Holds a loader hook's attach until the child has loaded its library, when
+/// a test asked for that order.
+#[cfg(test)]
+pub(crate) fn outlast_load_for_test() {
+    cell::race::outlast_load();
+}
+
 /// Arms the one-shot SIGINT-while-held hook (the cell's guard disarms it).
 #[cfg(test)]
 pub(crate) fn arm_test_sigint_while_held() {

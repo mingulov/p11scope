@@ -569,6 +569,44 @@ fn service_arm_catchup_only(
         .unwrap()
 }
 
+/// Every scope owes one look after a hook came back: the process may have
+/// loaded a library in between. A look that never ran is named at the end.
+#[test]
+fn a_returned_loader_hook_owes_one_look_under_system_scope() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let mut pending = PendingViewRetirements::new();
+    engine.inputs.scope = Scope::System;
+    engine
+        .with_live_frame(|engine| {
+            engine.retire_loader_contexts(
+                key.view,
+                &mut TerminalSelectionHandoffs::new(),
+                &mut session,
+                &mut true,
+                &mut pending,
+                &mut |_: &mut dyn EngineSession| Ok((Vec::new(), 0)),
+                &mut PauseClosure::new(true),
+            )?;
+            assert!(engine.loader.pending_loader_arm_scans.is_empty());
+            engine
+                .arm_loader_for_view(0, &mut session, &mut true, &mut pending)
+                .map_err(|error| anyhow!("{error:?}"))?;
+            Ok(())
+        })
+        .unwrap();
+    let owed: Vec<_> = engine.loader.pending_loader_arm_scans.iter().collect();
+    assert_eq!(owed.len(), 1);
+    assert_eq!(owed[0].view, key.view);
+    assert_ne!(owed[0].context, key.context);
+
+    engine.name_owed_arm_scans();
+    engine.name_owed_arm_scans();
+    let named = |skip: &&Skipped| {
+        skip.reason == "the capture ended before the one-shot loader-arm catch-up scan"
+    };
+    assert_eq!(engine.publish.counters.object_skips.iter().filter(named).count(), 1);
+}
+
 #[test]
 fn automatic_exec_loader_arm_catchup_empty_scan_preserves_timing_and_never_churns() {
     let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();

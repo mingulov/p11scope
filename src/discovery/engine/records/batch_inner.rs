@@ -213,11 +213,7 @@ impl Engine {
                 &mut closure,
             )?;
         }
-        if self.frame.is_live()
-            && !terminal_dispatch
-            && !self.owned_run.is_paused_batch()
-            && matches!(self.inputs.scope(), Scope::Pid(_))
-        {
+        if self.frame.is_live() && !terminal_dispatch && !self.owned_run.is_paused_batch() {
             let catchup = self.service_loader_arm_scans(
                 loader_arm_due,
                 session,

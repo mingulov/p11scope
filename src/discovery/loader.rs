@@ -12,7 +12,7 @@ use crate::attach::monotonic_ns;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use crate::process::ProcessViewId;
 
-use super::loader_lifetime::{
+use super::loader_gate::{
     LoaderToken, decode_loader_cookie as decode_token_cookie, loader_attach_cookie,
 };
 

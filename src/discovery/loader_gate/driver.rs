@@ -77,8 +77,9 @@
 //! replacement block; a spent fence for reclaimed storage settles
 //! idempotently and never names a successor.
 
-use super::loader::{LoaderContextId, LoaderRegistry};
-use super::loader_lifetime::{
+use super::super::loader::{LoaderContextId, LoaderRegistry};
+use super::cells::{GateCells, GateRow};
+use super::lifetime::{
     ConsumerDrain, ExportBinding, LifetimeDomain, LifetimeError, LifetimeRegistry,
     LoaderRetirement, LoaderRetirementFence, LoaderToken, PrefixOutcome, QueueKind, ReclaimedSlot,
     SlotPhase, SlotView,
@@ -89,15 +90,33 @@ use super::loader_lifetime::{
 pub(crate) struct LoaderAckDriver {
     registry: LifetimeRegistry,
     domain: LifetimeDomain,
+    cells: GateCells,
 }
 
 impl LoaderAckDriver {
-    pub(crate) fn new(descriptor_ceiling: u64) -> Result<Self, LifetimeError> {
+    /// The driver of a loaded object's gate; `None` when the gate is not
+    /// built in. It takes the gate's maps, so an object has one driver.
+    pub(crate) fn open(
+        ebpf: &mut aya::Ebpf,
+        descriptor_ceiling: u64,
+    ) -> anyhow::Result<Option<Self>> {
+        GateCells::take(ebpf)?
+            .map(|cells| Ok(Self::with_cells(cells, descriptor_ceiling)?))
+            .transpose()
+    }
+
+    fn with_cells(cells: GateCells, descriptor_ceiling: u64) -> Result<Self, LifetimeError> {
         let domain = LifetimeDomain::mint();
         Ok(Self {
             registry: LifetimeRegistry::new(domain, descriptor_ceiling)?,
             domain,
+            cells,
         })
+    }
+
+    /// What the kernel's row for `slot` says now.
+    pub(crate) fn gate_row(&self, slot: u8) -> Result<GateRow, String> {
+        self.cells.row(slot)
     }
 
     /// Reserve storage and burn one generation for a new loader incarnation.
@@ -122,10 +141,13 @@ impl LoaderAckDriver {
     }
 
     /// Whether a successor incarnation is refused for this slot. True while
-    /// the slot is live, including permanent quarantine; only reclaimable
-    /// storage admits a successor. Never auto-clears.
+    /// the slot is live, including permanent quarantine, and for good once its
+    /// acknowledgement was refused. Never auto-clears.
     pub(crate) fn replacement_blocked(&self, slot: u8) -> bool {
-        matches!(self.registry.slot_state(slot), SlotView::Live { .. })
+        matches!(
+            self.registry.slot_state(slot),
+            SlotView::Live { .. } | SlotView::Withheld { .. }
+        )
     }
 
     /// Activation bridge: resolve one allocated Engine context to its staged
@@ -397,7 +419,15 @@ impl LoaderAckDriver {
             Ok(None) => {}
         }
         match self.registry.ack_fence(fence, drain) {
-            Ok(receipt) => LoaderFinishOutcome::Settled(receipt),
+            // The slot admits a successor only after the kernel's side was
+            // acknowledged; both happen here, before anyone can ask for one.
+            Ok(receipt) => match self.cells.acknowledge(&receipt) {
+                Ok(()) => LoaderFinishOutcome::Settled(receipt),
+                Err(error) => {
+                    self.registry.withhold(&receipt);
+                    LoaderFinishOutcome::Abandoned(error)
+                }
+            },
             Err(error) if is_waiting_for_custody(&error) => LoaderFinishOutcome::Waiting(error),
             Err(error) => LoaderFinishOutcome::Abandoned(error),
         }

@@ -1655,7 +1655,8 @@ COVERAGE_RETIRED_REASONS = {COVERAGE_RETIRED_REASON}
 # epoch files one fixed gap row under its own subject (render.rs
 # `capture_skipped_out` pause arm). The failed arm's count rides in
 # `evidence.pause_partial`, never in the reason. A release the failed arm
-# could not prove files the second fixed row under the same subject.
+# could not prove files the second fixed row under the same subject, and an
+# authorization withdrawn while a hook could still win it files the third.
 PAUSE_SKIP_SUBJECT = "owned pause"
 PAUSE_ARM_FAILED_REASON = (
     "the pause arm failed before the first epoch; "
@@ -1665,7 +1666,15 @@ PAUSE_RELEASE_UNPROVEN_REASON = (
     "the release after a failed pause arm could not be proven; "
     "the owned child may have waited stopped"
 )
-PAUSE_ARM_FAILED_REASONS = {PAUSE_ARM_FAILED_REASON, PAUSE_RELEASE_UNPROVEN_REASON}
+PAUSE_STOP_DOUBT_REASON = (
+    "the owned pause was withdrawn without proof that no hook had used it; "
+    "the owned child may have been stopped and was resumed"
+)
+PAUSE_ARM_FAILED_REASONS = {
+    PAUSE_ARM_FAILED_REASON,
+    PAUSE_RELEASE_UNPROVEN_REASON,
+    PAUSE_STOP_DOUBT_REASON,
+}
 # Run first-map stop gaps: a run whose member-stop object (or watchdog)
 # could not start files one fixed gap row under its own subject
 # (render.rs `capture_skipped_out` member-stop arm). No call count is

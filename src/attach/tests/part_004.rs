@@ -117,7 +117,7 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
     // gate-1 exposes the published select word and the real (still
     // unpublished) gate/bank cells; gate-0 exposes none, and both
     // snapshot mappings report their honest refusal.
-    let session = super::Session::start_inner(
+    let mut session = super::Session::start_inner(
         &super::Scope::Pid(std::process::id()),
         super::CapturePolicy::Allowlisted,
         None,
@@ -152,7 +152,10 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
             bank_b.limit, 0,
             "bank B is unpublished before its preparation"
         );
-        assert!(session.loader_gate_rows().is_some());
+        let driver = session
+            .open_loader_gate(4096)?
+            .expect("gate-1 binds the gate's maps");
+        assert_eq!(driver.gate_row(0), Ok(crate::discovery::loader_gate::GateRow::Unused));
         assert!(
             crate::metrics::loader_transitions(&session)?.is_none(),
             "unpublished gate control refuses honestly"
@@ -165,7 +168,7 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
         assert!(session.image_bank_select()?.is_none());
         assert!(session.loader_gate_control()?.is_none());
         assert!(session.bank_b_control()?.is_none());
-        assert!(session.loader_gate_rows().is_none());
+        assert!(session.open_loader_gate(4096)?.is_none());
         assert!(
             crate::metrics::loader_transitions(&session)?.is_none(),
             "gate-0 snapshots refuse honestly"

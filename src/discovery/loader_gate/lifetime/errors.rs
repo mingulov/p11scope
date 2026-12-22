@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/loader_lifetime.rs
+//! split-from: src/discovery/loader_gate/lifetime.rs
 //!
 //! Loader lifetime errors.
 
@@ -38,6 +38,10 @@ pub(crate) enum LifetimeError {
     ScansPending(u64),
     DescriptorsPending(usize),
     CleanupIncomplete,
+    /// The gate and the lifetime disagree about the slot; it is withheld.
+    AcknowledgementRefused {
+        why: String,
+    },
     CleanupFailed,
     Quarantined,
     PermanentQuarantine,
@@ -90,6 +94,7 @@ impl std::fmt::Display for LifetimeError {
                 write!(formatter, "{count} descriptors await settlement")
             }
             Self::CleanupIncomplete => write!(formatter, "link cleanup is not recorded"),
+            Self::AcknowledgementRefused { why } => write!(formatter, "{why}"),
             Self::CleanupFailed => write!(formatter, "link cleanup failed; custody is retained"),
             Self::Quarantined => write!(formatter, "the context is quarantined"),
             Self::PermanentQuarantine => {

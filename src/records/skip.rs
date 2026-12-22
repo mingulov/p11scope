@@ -262,6 +262,8 @@ pub(crate) const PAUSE_ARM_FAILED_REASON: &str =
     "the pause arm failed before the first epoch; the owned child ran without pause protection";
 /// Port of `render::PAUSE_RELEASE_UNPROVEN_REASON`.
 pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a failed pause arm could not be proven; the owned child may have waited stopped";
+/// Port of `render::PAUSE_STOP_DOUBT_REASON`.
+pub(crate) const PAUSE_STOP_DOUBT_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed";
 /// Port of `render::MEMBER_STOP_SKIP_SUBJECT`.
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 /// Port of `render::MEMBER_STOP_UNAVAILABLE_REASON`.
@@ -429,17 +431,19 @@ impl RunTreeReason {
 pub(crate) enum PauseReason {
     ArmFailed,
     ReleaseUnproven,
+    StopDoubt,
 }
 
 impl PauseReason {
     pub(crate) fn all() -> &'static [Self] {
-        &[Self::ArmFailed, Self::ReleaseUnproven]
+        &[Self::ArmFailed, Self::ReleaseUnproven, Self::StopDoubt]
     }
 
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::ArmFailed => PAUSE_ARM_FAILED_REASON,
             Self::ReleaseUnproven => PAUSE_RELEASE_UNPROVEN_REASON,
+            Self::StopDoubt => PAUSE_STOP_DOUBT_REASON,
         }
     }
 
@@ -447,6 +451,7 @@ impl PauseReason {
         match reason {
             _ if reason == PAUSE_ARM_FAILED_REASON => Some(Self::ArmFailed),
             _ if reason == PAUSE_RELEASE_UNPROVEN_REASON => Some(Self::ReleaseUnproven),
+            _ if reason == PAUSE_STOP_DOUBT_REASON => Some(Self::StopDoubt),
             _ => None,
         }
     }

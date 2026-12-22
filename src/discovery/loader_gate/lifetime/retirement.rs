@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/loader_lifetime.rs
+//! split-from: src/discovery/loader_gate/lifetime.rs
 //!
 //! Lifetime registry: records, exports and retirement fences.
 
@@ -368,7 +368,7 @@ impl LifetimeRegistry {
     /// exact outstanding custody. The fence is a borrowable receipt: retry
     /// is safe, and a second acknowledgement after reclamation finds a
     /// stale token, never the successor.
-    pub(crate) fn ack_fence(
+    pub(in crate::discovery::loader_gate) fn ack_fence(
         &mut self,
         fence: &LoaderRetirementFence,
         drain: ConsumerDrain,
@@ -425,6 +425,14 @@ impl LifetimeRegistry {
         })
     }
 
+    /// Keep a reclaimed slot out of use for good: its acknowledgement was
+    /// refused, so the kernel may still answer for the old generation.
+    pub(in crate::discovery::loader_gate) fn withhold(&mut self, receipt: &ReclaimedSlot) {
+        self.slots[usize::from(receipt.slot)] = Slot::Withheld {
+            generation: receipt.retired_generation,
+        };
+    }
+
     /// L1 model-test seams. Each obeys the same domain/currency/phase rules
     /// it helps test; production drivers never call them. They stand in for
     /// states reachable only after billions of incarnations (exhaustion) or
@@ -449,7 +457,7 @@ impl LifetimeRegistry {
                 *current = generation;
                 Ok(())
             }
-            Slot::Live(_) => Err(LifetimeError::StaleToken),
+            Slot::Live(_) | Slot::Withheld { .. } => Err(LifetimeError::StaleToken),
         }
     }
 

@@ -11,6 +11,7 @@ pub mod inventory_callers;
 pub mod inventory_info;
 #[cfg(test)]
 mod live_drain_model;
+pub mod loader_gate;
 pub mod nest;
 pub mod object_capture;
 pub mod object_flow;

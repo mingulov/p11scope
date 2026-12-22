@@ -4,13 +4,13 @@
 
 use scopekit_elf::{ElfAbi, SymbolFact};
 
-use super::super::identity::PinnedObjectId;
-use super::super::loader::LoaderContextSpec;
 use super::*;
+use crate::discovery::identity::PinnedObjectId;
+use crate::discovery::loader::LoaderContextSpec;
 use crate::process::ProcessViewId;
 
 fn driver() -> LoaderAckDriver {
-    LoaderAckDriver::new(4096).unwrap()
+    LoaderAckDriver::with_cells(GateCells::scripted().0, 4096).unwrap()
 }
 
 fn binding(object: u64) -> ExportBinding {
@@ -539,7 +539,7 @@ fn t_l3_quarantine_never_auto_reclaims_under_allocation_pressure() {
     // Fill every other slot: the quarantined slot never frees, so no
     // successor token ever names it.
     let mut issued_slots = vec![quarantined.slot()];
-    for _ in 1..super::super::loader_lifetime::MAX_LIFETIME_SLOTS {
+    for _ in 1..super::super::lifetime::MAX_LIFETIME_SLOTS {
         issued_slots.push(driver.prepare_new().unwrap().slot());
     }
     assert_eq!(driver.prepare_new(), Err(LifetimeError::CapacityExhausted));
@@ -656,7 +656,7 @@ fn t_l3_context_token_bridge_resolves_allocated_storage_only() {
         state_address: None,
     };
     // Unallocated ids refuse without touching the registry.
-    let unallocated = super::super::loader::LoaderContextId::from_case_id(0);
+    let unallocated = LoaderContextId::from_case_id(0);
     assert_eq!(
         LoaderAckDriver::token_for_context(&registry, unallocated),
         None
@@ -673,4 +673,113 @@ fn t_l3_context_token_bridge_resolves_allocated_storage_only() {
     // A foreign generation refuses even for the allocated slot.
     let foreign = LoaderToken::new(2, token.slot()).unwrap();
     assert_eq!(LoaderAckDriver::context_for_token(&registry, foreign), None);
+}
+
+/// A driver whose rows the test writes, standing in for the kernel.
+fn gated() -> (
+    LoaderAckDriver,
+    std::sync::Arc<Vec<std::sync::atomic::AtomicU64>>,
+) {
+    let (cells, rows) = GateCells::scripted();
+    (LoaderAckDriver::with_cells(cells, 4096).unwrap(), rows)
+}
+
+fn store(
+    rows: &[std::sync::atomic::AtomicU64],
+    token: LoaderToken,
+    code: p11scope_ebpf_common::loader_gate::LoaderGateCode,
+) {
+    rows[usize::from(token.slot())].store(
+        p11scope_ebpf_common::loader_gate::loader_gate_encode(token.generation(), code),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
+/// The kernel may reuse a slot only once userspace finished with it: the
+/// acknowledgement appears with the settled retirement, not before, and it
+/// precedes the successor's token.
+#[test]
+fn the_acknowledgement_follows_the_settled_lifetime() {
+    use p11scope_ebpf_common::loader_gate::LoaderGateCode::*;
+    let (mut driver, rows) = gated();
+    let token = driver.prepare_new().unwrap();
+    let slot = token.slot();
+    store(&rows, token, Armed);
+    let fence = drive_to_fence(&mut driver, token, 100);
+    driver.note_link_cleanup(token, true).unwrap();
+    store(&rows, token, RetiredEnd);
+
+    let waiting = driver.finish_ack(&fence, drain_at(99));
+    assert!(matches!(waiting, LoaderFinishOutcome::Waiting(_)));
+    assert_eq!(driver.cells.acknowledgement(slot), 0);
+
+    let settled = driver.finish_ack(&fence, drain_at(100));
+    assert!(matches!(settled, LoaderFinishOutcome::Settled(_)));
+    assert_eq!(driver.cells.acknowledgement(slot), 1);
+
+    let successor = driver.prepare_new().unwrap();
+    assert_eq!((successor.slot(), successor.generation()), (slot, 2));
+}
+
+/// A generation no hook used leaves the previous one's row in place. Its
+/// end must not replace that row's acknowledgement, which the next hook
+/// needs to reuse the slot.
+#[test]
+fn an_unused_generation_keeps_the_acknowledgement_its_row_needs() {
+    use p11scope_ebpf_common::loader_gate::LoaderGateCode::*;
+    let (mut driver, rows) = gated();
+    let first = driver.prepare_new().unwrap();
+    let fence = drive_to_fence(&mut driver, first, 100);
+    driver.note_link_cleanup(first, true).unwrap();
+    store(&rows, first, RetiredEnd);
+    driver.finish_ack(&fence, drain_at(100));
+
+    let unused = driver.prepare_new().unwrap();
+    assert_eq!(unused.slot(), first.slot());
+    let fence = drive_to_fence(&mut driver, unused, 200);
+    driver.note_link_cleanup(unused, true).unwrap();
+    let outcome = driver.finish_ack(&fence, drain_at(200));
+
+    assert!(matches!(outcome, LoaderFinishOutcome::Settled(_)));
+    assert_eq!(driver.cells.acknowledgement(first.slot()), 1);
+    assert!(!driver.replacement_blocked(first.slot()));
+}
+
+/// The kernel's row contradicts the ended lifetime: nothing is
+/// acknowledged, and the slot is never issued again.
+#[test]
+fn a_contradicting_row_withholds_its_slot_for_good() {
+    use p11scope_ebpf_common::loader_gate::{LoaderGateCode::*, loader_gate_encode};
+    for word in [
+        loader_gate_encode(1, Armed),
+        loader_gate_encode(1, Burned),
+        loader_gate_encode(2, RetiredEnd),
+        1 << 32,
+        u64::MAX,
+    ] {
+        let (mut driver, rows) = gated();
+        let token = driver.prepare_new().unwrap();
+        let slot = token.slot();
+        let fence = drive_to_fence(&mut driver, token, 100);
+        driver.note_link_cleanup(token, true).unwrap();
+        rows[usize::from(slot)].store(word, std::sync::atomic::Ordering::SeqCst);
+
+        let outcome = driver.finish_ack(&fence, drain_at(100));
+
+        assert!(
+            matches!(
+                outcome,
+                LoaderFinishOutcome::Abandoned(LifetimeError::AcknowledgementRefused { .. })
+            ),
+            "{word:#x}: {outcome:?}"
+        );
+        assert!(outcome.refusal_text().is_some());
+        assert_eq!(driver.cells.acknowledgement(slot), 0, "{word:#x}");
+        assert!(driver.replacement_blocked(slot), "{word:#x}");
+        assert_ne!(driver.prepare_new().unwrap().slot(), slot, "{word:#x}");
+        assert!(matches!(
+            driver.finish_ack(&fence, drain_at(100)),
+            LoaderFinishOutcome::Abandoned(_)
+        ));
+    }
 }

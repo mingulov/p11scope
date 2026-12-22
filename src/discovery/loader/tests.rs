@@ -3,7 +3,7 @@
 //! split-from: src/discovery/loader.rs
 
 use super::*;
-use crate::discovery::loader_lifetime::{LifetimeDomain, LifetimeRegistry};
+use crate::discovery::loader_gate::{LifetimeDomain, LifetimeRegistry};
 use scopekit_procfs::maps::Device;
 
 fn mapping() -> MapEntry {

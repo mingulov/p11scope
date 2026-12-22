@@ -265,6 +265,7 @@ pub(super) fn cause_fragments(
                     COVERAGE_RETIRED_REASON,
                     PAUSE_ARM_FAILED_REASON,
                     PAUSE_RELEASE_UNPROVEN_REASON,
+                    PAUSE_STOP_DOUBT_REASON,
                     MEMBER_STOP_UNAVAILABLE_REASON,
                 ] {
                     let hits = ev

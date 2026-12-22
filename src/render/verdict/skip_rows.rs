@@ -192,7 +192,9 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
-    if s.subject == PAUSE_SKIP_SUBJECT && s.reason.as_str() == PAUSE_RELEASE_UNPROVEN_REASON {
+    if s.subject == PAUSE_SKIP_SUBJECT
+        && [PAUSE_RELEASE_UNPROVEN_REASON, PAUSE_STOP_DOUBT_REASON].contains(&s.reason.as_str())
+    {
         return SkippedOut {
             name: s.subject.clone(),
             reason: s.reason.clone(),

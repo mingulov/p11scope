@@ -405,15 +405,14 @@ impl Session {
         self.gate_cell("COOKIE_CTL_B")
     }
 
-    /// The gate rows map for the native acknowledgement: the acknowledgement
-    /// wiring arms per-row reuse through it. Borrowed from the session;
-    /// `None` wherever the gate is not built in.
+    /// The loader gate's owner, which takes the gate's maps out of this
+    /// session. `None` when the gate is not built in.
     #[allow(dead_code)] // staged: the acknowledgement wiring is the first caller
-    pub(crate) fn loader_gate_rows(&self) -> Option<&Map> {
-        if !LOADER_GATE_BUILD {
-            return None;
-        }
-        self.ebpf.map("LOADER_GATE")
+    pub(crate) fn open_loader_gate(
+        &mut self,
+        descriptor_ceiling: u64,
+    ) -> Result<Option<crate::discovery::loader_gate::LoaderAckDriver>> {
+        crate::discovery::loader_gate::LoaderAckDriver::open(&mut self.ebpf, descriptor_ceiling)
     }
 
     pub(crate) fn physical_gap_summary(&self) -> PhysicalGapSummary {

@@ -158,7 +158,11 @@ fn catalogue_matches_the_enums() {
         (S::CoverageRetired, &["skip.coverage_retired"]),
         (
             S::Pause(PauseReason::ArmFailed),
-            &["skip.pause.arm_failed", "skip.pause.release_unproven"],
+            &[
+                "skip.pause.arm_failed",
+                "skip.pause.release_unproven",
+                "skip.pause.stop_doubt",
+            ],
         ),
         (S::MemberStopUnavailable, &["skip.member_stop_unavailable"]),
         (

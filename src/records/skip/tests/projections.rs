@@ -302,6 +302,7 @@ fn restated_render_consts_equal_old() {
         PAUSE_RELEASE_UNPROVEN_REASON,
         old::PAUSE_RELEASE_UNPROVEN_REASON
     );
+    assert_eq!(PAUSE_STOP_DOUBT_REASON, old::PAUSE_STOP_DOUBT_REASON);
     assert_eq!(MEMBER_STOP_SKIP_SUBJECT, old::MEMBER_STOP_SKIP_SUBJECT);
     assert_eq!(
         MEMBER_STOP_UNAVAILABLE_REASON,
@@ -636,6 +637,11 @@ fn render_matches_old_outputs() {
             SkipKind::Pause(PauseReason::ReleaseUnproven),
             PAUSE_SKIP_SUBJECT,
             PAUSE_RELEASE_UNPROVEN_REASON,
+        ),
+        (
+            SkipKind::Pause(PauseReason::StopDoubt),
+            PAUSE_SKIP_SUBJECT,
+            PAUSE_STOP_DOUBT_REASON,
         ),
         (
             SkipKind::MemberStopUnavailable,

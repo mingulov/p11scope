@@ -241,6 +241,7 @@ pub(crate) const RUN_TREE_MEMBERSHIP_UNKNOWN: &str = "handed-back descendants ar
 pub(crate) const PAUSE_SKIP_SUBJECT: &str = "owned pause";
 pub(crate) const PAUSE_ARM_FAILED_REASON: &str =
     "the pause arm failed before the first epoch; the owned child ran without pause protection";
+pub(crate) const PAUSE_STOP_DOUBT_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed";
 pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a failed pause arm could not be proven; the owned child may have waited stopped";
 /// Run first-map stop gaps file under this subject with one finite
 /// reason (schema v3): no call count is claimed, never guessed.

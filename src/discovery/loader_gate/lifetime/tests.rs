@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/loader_lifetime.rs
+//! split-from: src/discovery/loader_gate/lifetime.rs
 
 use super::*;
 
@@ -118,7 +118,7 @@ fn export_cookie_contract_fills_64_bits_exactly() {
 fn model_slot_bound_matches_production_loader_and_budget_is_floored() {
     assert_eq!(
         MAX_LIFETIME_SLOTS,
-        super::super::loader::MAX_LOADER_CONTEXTS
+        crate::discovery::loader::MAX_LOADER_CONTEXTS
     );
     assert_eq!(
         LifetimeRegistry::new(LifetimeDomain::mint(), 0).unwrap_err(),

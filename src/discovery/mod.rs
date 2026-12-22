@@ -23,15 +23,7 @@ pub(crate) mod metered_map;
 #[allow(dead_code)]
 pub(crate) mod kernel_identity;
 pub(crate) mod loader;
-// L1 staged loader-lifetime token/generation model (G16). Production
-// allocation stays on loader.rs's refusal path until L2/L3 land atomically;
-// L3's Engine acknowledgement wires the retirement/fence API.
-#[allow(dead_code)]
-pub(crate) mod loader_lifetime;
-// T-L3 staged Engine acknowledgement endpoints (6.09b). No production
-// callers until activation; the driver is exercised by its own RED suite.
-#[allow(dead_code)]
-pub(crate) mod loader_ack;
+pub(crate) mod loader_gate;
 pub(crate) mod loader_outcome;
 pub(crate) mod native_binding;
 pub mod noise;

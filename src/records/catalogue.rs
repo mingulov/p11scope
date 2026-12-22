@@ -191,6 +191,12 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             s::PAUSE_RELEASE_UNPROVEN_REASON,
         ),
         row(
+            "skip.pause.stop_doubt",
+            K::Skip,
+            C::OwnedPause,
+            s::PAUSE_STOP_DOUBT_REASON,
+        ),
+        row(
             "skip.member_stop_unavailable",
             K::Skip,
             C::RunStop,

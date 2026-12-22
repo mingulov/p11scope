@@ -12,7 +12,7 @@
 //! Reclaimable`, with permanent quarantine on exhaustion or custody faults.
 //!
 //! This model enables no production reuse: production allocation stays on
-//! [`super::loader::LoaderRegistry`]'s 256-context refusal path until L2/L3
+//! [`super::super::loader::LoaderRegistry`]'s 256-context refusal path until L2/L3
 //! land atomically. L2 binds the real BPF producer guards, maps and wire
 //! transport to the cookie contract pinned here; L3 wires Engine queue/scan
 //! accounting and link cleanup into the fence acknowledgement. Queued-work
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use scopekit_elf::{ElfAbi, SymbolFact};
 
-use super::identity::PinnedObjectId;
+use crate::discovery::identity::PinnedObjectId;
 use crate::process::ProcessViewId;
 
 mod errors;
@@ -106,6 +106,10 @@ pub(crate) enum SlotView {
         generation: u32,
     },
     Reclaimable {
+        generation: u32,
+    },
+    /// Its acknowledgement was refused; no successor is ever issued.
+    Withheld {
         generation: u32,
     },
     Live {
@@ -287,6 +291,7 @@ impl LiveSlot {
 enum Slot {
     Free { generation: u32 },
     Reclaimable { generation: u32 },
+    Withheld { generation: u32 },
     Live(Box<LiveSlot>),
 }
 
@@ -336,11 +341,11 @@ impl LifetimeRegistry {
     }
 
     /// Every live context in every phase, including retiring custody and
-    /// permanent quarantine. Free and reclaimable storage is uncharged.
+    /// permanent quarantine, and every withheld slot. Free and reclaimable storage is uncharged.
     pub(crate) fn charged_contexts(&self) -> usize {
         self.slots
             .iter()
-            .filter(|slot| matches!(slot, Slot::Live(_)))
+            .filter(|slot| matches!(slot, Slot::Live(_) | Slot::Withheld { .. }))
             .count()
     }
 
@@ -370,6 +375,9 @@ impl LifetimeRegistry {
                 generation: *generation,
             },
             Slot::Reclaimable { generation } => SlotView::Reclaimable {
+                generation: *generation,
+            },
+            Slot::Withheld { generation } => SlotView::Withheld {
                 generation: *generation,
             },
             Slot::Live(context) => SlotView::Live {
@@ -423,7 +431,7 @@ impl LifetimeRegistry {
         for (index, slot) in self.slots.iter().enumerate() {
             let generation = match slot {
                 Slot::Free { generation } | Slot::Reclaimable { generation } => *generation,
-                Slot::Live(_) => continue,
+                Slot::Live(_) | Slot::Withheld { .. } => continue,
             };
             if generation < u32::MAX {
                 return Some((index as u8, generation));

@@ -75,22 +75,33 @@ impl SemanticCapture {
             }
         }
         for cookie in self.newly_ended(self.limits.terminal_reads) {
-            let Some((quantum, _)) = quantum else {
-                self.release_task(cookie, report);
-                continue;
-            };
-            self.ended_tasks.insert(
-                cookie,
-                EndedTask::Draining {
-                    seen_in: quantum,
-                    until: None,
-                },
-            );
-            // No scan can prove another load of an ended process.
-            let resolved = self.router.end_task_scans(cookie);
-            self.resolve(resolved, report);
+            self.note_ended(cookie, quantum.map(|(quantum, _)| quantum), report);
         }
         self.prune_jobs();
+    }
+
+    /// The process of this task was seen ended in `quantum`. Without one
+    /// (a plain tick) its calls are settled already.
+    fn note_ended(
+        &mut self,
+        cookie: u64,
+        quantum: Option<RawQuantumIdentity>,
+        report: &mut TickReport,
+    ) {
+        let Some(seen_in) = quantum else {
+            self.release_task(cookie, report);
+            return;
+        };
+        self.ended_tasks.insert(
+            cookie,
+            EndedTask::Draining {
+                seen_in,
+                until: None,
+            },
+        );
+        // No scan can prove another load of an ended process.
+        let resolved = self.router.end_task_scans(cookie);
+        self.resolve(resolved, report);
     }
 
     /// Whether the table has room for one more task. A full one gives up an
@@ -110,7 +121,14 @@ impl SemanticCapture {
         // newcomers must not poll every live process again and again.
         let ended = known.or_else(|| {
             let reads = std::mem::take(&mut self.room_reads);
-            self.newly_ended(reads).first().copied()
+            let mut ended = self.newly_ended(reads).into_iter();
+            let first = ended.next();
+            // The look went past the others too: remember them, or their
+            // turn comes only after a whole round over the table.
+            for cookie in ended {
+                self.note_ended(cookie, self.tick_quantum, report);
+            }
+            first
         });
         if let Some(cookie) = ended {
             self.release_task(cookie, report);

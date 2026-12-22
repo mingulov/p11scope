@@ -162,6 +162,28 @@ fn a_newcomer_takes_the_place_of_an_ended_task_in_a_full_table() {
     }
 }
 
+/// The look for a free place that finds several ended tasks gives up one and
+/// remembers the others.
+#[test]
+fn a_look_for_room_remembers_every_ended_task_it_saw() {
+    let (mut harness, _, _, mut child) = witness_over_child();
+    let (mut other, pin) = sleeper();
+    bind(&mut harness, 70, pin);
+    let live = Arc::new(PidPin::open(std::process::id()).expect("pin this process"));
+    for cookie in 72..76 {
+        bind(&mut harness, cookie, live.clone());
+    }
+    harness.capture.limits.bindings = 6;
+    // One look sees 70 and 71, the next one of this tick only live tasks.
+    harness.capture.limits.terminal_reads = 2;
+    harness.capture.terminal_cursor = 0;
+    end(&mut child);
+    end(&mut other);
+    newcomer(&mut harness, 99);
+    assert_eq!(bound(&harness), [71, 72, 73, 74, 75, 99]);
+    assert!(harness.capture.ended_tasks.contains_key(&71));
+}
+
 /// Many processes that ended together leave as fast as their ends are read:
 /// 16 per quantum, and two quanta later their calls are settled.
 #[test]

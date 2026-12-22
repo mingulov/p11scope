@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
+/// Mozilla's builds keep compact relocations under the standard tags with this
+/// bit. The loader passes them over: the library's own start code fills the
+/// words in, after the loader has reported the file as loaded.
+const OWN_START_CODE_TAG: u64 = 0x0800_0000;
 /// The page size a mapping's start is rounded down to.
 const PAGE_BYTES: u64 = 4096;
 /// Bound on one span.
@@ -200,8 +204,10 @@ pub fn read_loader_filled_span(
     let (dt_rela, dt_relasz) = (elf::DT_RELA as u64, elf::DT_RELASZ as u64);
     let (dt_rel, dt_relsz) = (elf::DT_REL as u64, elf::DT_RELSZ as u64);
     let (dt_relr, dt_relrsz) = (elf::DT_RELR as u64, elf::DT_RELRSZ as u64);
-    if let Some((at, size)) = table(dt_relr, dt_relrsz)? {
-        reader.relr(at, size, &mut span)?;
+    for own in [0, OWN_START_CODE_TAG] {
+        if let Some((at, size)) = table(dt_relr | own, dt_relrsz | own)? {
+            reader.relr(at, size, &mut span)?;
+        }
     }
     let mut symbols = Vec::new();
     if let Some((at, size)) = table(dt_rela, dt_relasz)? {

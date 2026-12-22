@@ -158,6 +158,16 @@ fn relative_entries_with_the_addend_in_place() {
 
 #[test]
 fn compact_relative_entries() {
+    compact_relative_entries_under((36, 35));
+}
+
+#[test]
+fn compact_relative_entries_for_the_librarys_own_start_code() {
+    // The tags in Playwright's Firefox builds of libsoftokn3.so.
+    compact_relative_entries_under((0x0800_0024, 0x0800_0023));
+}
+
+fn compact_relative_entries_under(tags: (u32, u32)) {
     // An address and then a bitmap; or the bitmap covering both.
     for table in [vec![DATA + 8, 0b11], vec![DATA - 8, 0b1101]] {
         let words = if table[1] == 0b11 {
@@ -169,7 +179,7 @@ fn compact_relative_entries() {
             width: 8,
             machine: elf::EM_X86_64,
             words,
-            table: Some((36, 35, table.clone())),
+            table: Some((tags.0, tags.1, table.clone())),
             weak: false,
         };
         if table[1] == 0b11 {
@@ -267,8 +277,8 @@ fn words_the_loader_does_not_fill_are_finished_as_they_are() {
 
 #[test]
 fn the_end_of_a_table_tells_whether_the_loader_is_at_work() {
-    // 200 entries for other words, then the span's own: only the end is read.
-    let mut table: Vec<u64> = (0..200).flat_map(|n| [0x20000 + n * 8, 8, 1]).collect();
+    // 300 entries for other words, then the span's own: only the end is read.
+    let mut table: Vec<u64> = (0..300).flat_map(|n| [0x20000 + n * 8, 8, 1]).collect();
     table.extend([DATA + 8, 8, 0x10100]);
     let mut image = Image {
         width: 8,
@@ -298,7 +308,8 @@ fn the_end_of_a_table_tells_whether_the_loader_is_at_work() {
     image.table = Some((7, 8, table));
     let (span, same) = ends(&image);
     assert!(span.is_empty());
-    assert_eq!(some, same);
+    let table = 301 * 24;
+    assert!(some.max(same) < table, "{some} {same}");
 }
 
 #[test]

@@ -42,6 +42,8 @@ pub(crate) enum LifetimeError {
     AcknowledgementRefused {
         why: String,
     },
+    /// No loaded program retires gate rows, so no slot could be reused.
+    NoRetiringProgram,
     CleanupFailed,
     Quarantined,
     PermanentQuarantine,
@@ -95,6 +97,11 @@ impl std::fmt::Display for LifetimeError {
             }
             Self::CleanupIncomplete => write!(formatter, "link cleanup is not recorded"),
             Self::AcknowledgementRefused { why } => write!(formatter, "{why}"),
+            Self::NoRetiringProgram => write!(
+                formatter,
+                "no loaded program retires a loader gate row \
+                 (nothing calls p11_owner_start_remove_loader)"
+            ),
             Self::CleanupFailed => write!(formatter, "link cleanup failed; custody is retained"),
             Self::Quarantined => write!(formatter, "the context is quarantined"),
             Self::PermanentQuarantine => {

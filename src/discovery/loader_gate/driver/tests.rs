@@ -745,6 +745,70 @@ fn an_unused_generation_keeps_the_acknowledgement_its_row_needs() {
     assert!(!driver.replacement_blocked(first.slot()));
 }
 
+/// A row that is still live under an earlier generation is no leftover: its
+/// hooks may run, so the later generation's end withholds the slot.
+#[test]
+fn a_live_row_of_an_earlier_generation_withholds_its_slot() {
+    use p11scope_ebpf_common::loader_gate::LoaderGateCode::*;
+    let (mut driver, rows) = gated();
+    let first = driver.prepare_new().unwrap();
+    let slot = first.slot();
+    let fence = drive_to_fence(&mut driver, first, 100);
+    driver.note_link_cleanup(first, true).unwrap();
+    store(&rows, first, RetiredEnd);
+    driver.finish_ack(&fence, drain_at(100));
+    let second = driver.prepare_new().unwrap();
+    assert_eq!((second.slot(), second.generation()), (slot, 2));
+    let fence = drive_to_fence(&mut driver, second, 200);
+    driver.note_link_cleanup(second, true).unwrap();
+    store(&rows, first, Armed);
+
+    let outcome = driver.finish_ack(&fence, drain_at(200));
+
+    assert!(
+        matches!(
+            outcome,
+            LoaderFinishOutcome::Abandoned(LifetimeError::AcknowledgementRefused { .. })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(driver.cells.acknowledgement(slot), 1);
+    assert!(driver.replacement_blocked(slot));
+}
+
+/// `ROWS_ARE_RETIRED` says what the BPF programs do: whether one of them
+/// calls the only function that retires a gate row.
+#[test]
+fn the_driver_opens_only_when_a_program_retires_rows() {
+    fn calls(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                calls(&path, found);
+                continue;
+            }
+            // Where the function lives and is declared.
+            if path.ends_with("native/task_owner.c") || path.ends_with("native/task_owner.h") {
+                continue;
+            }
+            let text = std::fs::read(&path).unwrap();
+            if String::from_utf8_lossy(&text).contains("p11_owner_start_remove_loader") {
+                found.push(path.display().to_string());
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf");
+    let native = std::fs::read_to_string(root.join("native/task_owner.c")).unwrap();
+    assert_eq!(native.matches("p11_owner_start_remove_loader(").count(), 1);
+    let mut found = Vec::new();
+    calls(&root.join("src"), &mut found);
+    calls(&root.join("native"), &mut found);
+    assert_eq!(super::ROWS_ARE_RETIRED, !found.is_empty(), "{found:?}");
+
+    let opened = LoaderAckDriver::opened(GateCells::scripted().0, 4096);
+    assert_eq!(opened.err(), Some(LifetimeError::NoRetiringProgram));
+}
+
 /// The kernel's row contradicts the ended lifetime: nothing is
 /// acknowledged, and the slot is never issued again.
 #[test]

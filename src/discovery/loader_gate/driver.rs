@@ -93,10 +93,39 @@ pub(crate) struct LoaderAckDriver {
     cells: GateCells,
 }
 
+/// Whether a loaded program retires gate rows. Only
+/// `p11_owner_start_remove_loader` (`crates/ebpf/native/task_owner.c`) does,
+/// and no program calls it yet. A test compares this with the BPF sources.
+const ROWS_ARE_RETIRED: bool = false;
+
 impl LoaderAckDriver {
     /// The driver of a loaded object's gate; `None` when the gate is not
     /// built in. It takes the gate's maps, so an object has one driver.
+    ///
+    /// Precondition for activation: a BPF program that calls
+    /// `p11_owner_start_remove_loader` when a loader hit ends. A row no
+    /// program retires stays live, `finish_ack` then refuses to acknowledge
+    /// it, and every slot a hook has used once is withheld for good. Until
+    /// there is such a program this refuses with `NoRetiringProgram`.
     pub(crate) fn open(
+        ebpf: &mut aya::Ebpf,
+        descriptor_ceiling: u64,
+    ) -> anyhow::Result<Option<Self>> {
+        GateCells::take(ebpf)?
+            .map(|cells| Ok(Self::opened(cells, descriptor_ceiling)?))
+            .transpose()
+    }
+
+    fn opened(cells: GateCells, descriptor_ceiling: u64) -> Result<Self, LifetimeError> {
+        if !ROWS_ARE_RETIRED {
+            return Err(LifetimeError::NoRetiringProgram);
+        }
+        Self::with_cells(cells, descriptor_ceiling)
+    }
+
+    /// The driver of a real gate whose rows no program retires.
+    #[cfg(test)]
+    pub(crate) fn open_unretired(
         ebpf: &mut aya::Ebpf,
         descriptor_ceiling: u64,
     ) -> anyhow::Result<Option<Self>> {

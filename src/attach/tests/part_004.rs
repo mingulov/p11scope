@@ -161,9 +161,11 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
             bank_b.limit, 0,
             "bank B is unpublished before its preparation"
         );
-        let driver = session
-            .open_loader_gate(4096)?
-            .expect("gate-1 binds the gate's maps");
+        let driver = crate::discovery::loader_gate::LoaderAckDriver::open_unretired(
+            &mut session.ebpf,
+            4096,
+        )?
+        .expect("gate-1 binds the gate's maps");
         assert_eq!(driver.gate_row(0), Ok(crate::discovery::loader_gate::GateRow::Unused));
         assert_eq!(
             crate::metrics::loader_transitions(&session)?,

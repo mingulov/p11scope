@@ -131,13 +131,14 @@ impl GateCells {
                 word.store(u64::from(retired), Ordering::SeqCst);
                 Ok(())
             }
+            // Of any generation: its hooks may still run.
+            GateRow::Live { .. } => Err(refused("the kernel still holds a live row".into())),
             row if row
                 .generation()
                 .is_some_and(|generation| generation < retired) =>
             {
                 Ok(())
             }
-            GateRow::Live { .. } => Err(refused("the kernel still holds a live row".into())),
             _ => Err(refused("the gate row is not this generation's".into())),
         }
     }

@@ -33,7 +33,7 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         engine
             .view_table.views
             .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-        engine.view_table.next_view_id = 2;
+        engine.view_table.ids.set_next(2);
         assert!(engine.request_refresh_consumed(p3, Some(1_000)));
         engine
     };
@@ -214,7 +214,7 @@ fn unchanged_tick_builder_matches_full_build_over_recorded_inputs() {
     recorder
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    recorder.view_table.next_view_id = 2;
+    recorder.view_table.ids.set_next(2);
     assert!(recorder.request_refresh_consumed(p3, Some(1_000)));
     refresh_inventory_once(&mut recorder);
     let mut recorded: Vec<Skipped> = recorder.publish.counters.object_skips.clone();

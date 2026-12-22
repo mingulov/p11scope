@@ -32,7 +32,7 @@ fn engine_with_accepted_providers(count: usize) -> (Vec<SystemScopeChildGuard>, 
         assert!(outcome.accepted(), "provider {index} is accepted whole");
         guards.push(guard);
     }
-    engine.view_table.next_view_id = engine.view_table.next_view_id.max(3 + count as u32);
+    engine.view_table.ids.set_next(engine.view_table.ids.next().max(3 + count as u32));
     engine.inputs.scope = Scope::System;
     assert_eq!(engine.view_table.views.len(), count);
     (guards, engine)

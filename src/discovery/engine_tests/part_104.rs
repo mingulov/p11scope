@@ -74,7 +74,7 @@ fn collected_finish_second_clean_pass_retires_restored_leader_exit() {
     assert_eq!(engine.turnover.deep_scans, scans);
     assert!(session.attached_slots.is_empty() && session.dynamic_attach_calls.is_empty());
     assert!(
-        engine.view_table.retired_view_ids.is_empty(),
+        engine.view_table.ids.retired().is_empty(),
         "no ID returns to the free list at Q"
     );
     let quiet = engine

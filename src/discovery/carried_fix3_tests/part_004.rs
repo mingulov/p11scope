@@ -356,8 +356,8 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         candidate.modules, engine.publish.modules,
         "the clone carries the committed rows"
     );
-    let named_before = engine.view_table.named_view_ids.clone();
-    let held_before = engine.view_table.held_view_ids.clone();
+    let named_before = engine.view_table.ids.named().clone();
+    let held_before = engine.view_table.ids.held().clone();
     let outcome = super::apply_loader_planning_candidate(&mut engine, candidate);
     assert_eq!(
         outcome.disposition,
@@ -369,11 +369,11 @@ fn carried_fix4_loader_cache_hit_skips_held_rebuild() {
         "the cache-hit commit skips the rebuild"
     );
     assert_eq!(
-        engine.view_table.named_view_ids, named_before,
+        *engine.view_table.ids.named(), named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.view_table.held_view_ids, held_before,
+        *engine.view_table.ids.held(), held_before,
         "the held set stays exact without a rebuild"
     );
 }
@@ -554,7 +554,7 @@ fn carried_fix4_deferred_owned_child_skips_drain() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
         .view_table.views
@@ -659,7 +659,7 @@ fn carried_fix4_drain_without_proving_file_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let view = ProcessView::open(ProcessViewId(62), me).expect("own view opens");
     let key = overlay_key(9992);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -727,7 +727,7 @@ fn carried_fix4_deferred_stage_without_file_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let view = ProcessView::open(ProcessViewId(63), me).expect("own view opens");
     let key = overlay_key(9996);
     let mut module = super::owned_proof_module_without_tables(key);
@@ -831,7 +831,7 @@ fn carried_fix4_watch_shells_name_under_credit() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

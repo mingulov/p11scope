@@ -543,7 +543,7 @@ fn tick_with_release_and_pending_handles_owes_frame() {
     let dead_pid = dead.pid();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(live);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), dead_pid).unwrap());

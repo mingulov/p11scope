@@ -18,7 +18,7 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&pids);
     let mut engine = Engine::empty();
     engine.inputs.scope = cgroup_engine.inputs.scope;
-    engine.view_table.next_view_id = 3;
+    engine.view_table.ids.set_next(3);
     engine.inputs.module_hints = vec![library.clone(), library.clone(), library];
     engine.view_table.views.push(view);
     engine.view_table.views.push(peer_view1);

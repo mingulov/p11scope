@@ -34,7 +34,7 @@ fn idle_inventory_tick_at_view_capacity_rebuilds_no_candidates() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), p2).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     assert!(engine.request_refresh_consumed(p3, Some(1_000)));
     // The waiter sits out reconcile selection on cooldown (reconcile pools
     // exclude cooling pids without bypass), so sweeps find an empty pool

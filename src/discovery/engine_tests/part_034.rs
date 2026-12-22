@@ -125,7 +125,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -312,7 +312,7 @@ fn owned_loader_prearm_refuses_a_run_cgroup_missing_the_child() {
     std::fs::write(dir.path().join("cgroup.procs"), "99999999\n").unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -404,7 +404,7 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -642,7 +642,7 @@ fn exec_refresh_attaches_provider_exports_before_readiness() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.inputs.scope = Scope::Pid(pid);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.inputs.module_hints = vec![fixture._dir.path().join("seed-provider.so")];
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();

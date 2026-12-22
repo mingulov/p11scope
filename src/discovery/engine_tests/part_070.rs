@@ -333,7 +333,7 @@ fn e07_engine() -> Engine {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
         total_bytes: u64::MAX,

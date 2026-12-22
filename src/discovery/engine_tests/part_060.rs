@@ -287,7 +287,7 @@ fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
     let _lost_guard = spawn_execed_sleep();
     let lost = _lost_guard.pid();
     let lost_view = ProcessView::open(ProcessViewId(4), lost).unwrap();
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     let lost_module = child_provider_modules(&lost_view)[1].clone();
     let lost_pins = pin_test_modules(&lost_view, std::slice::from_ref(&lost_module));
     engine.view_table.views.push(lost_view);
@@ -512,7 +512,7 @@ fn a_conservative_replay_that_cannot_be_applied_closes_the_tick() {
 fn view_id_ceiling_follows_max_scan_pids() {
     let mut engine = Engine::empty();
     engine.turnover.max_scan_pids = 300;
-    engine.view_table.next_view_id = 256;
+    engine.view_table.ids.set_next(256);
     assert!(engine.allocate_view_id().is_ok());
     engine.turnover.max_scan_pids = 256;
     assert!(engine.allocate_view_id().is_err());
@@ -526,7 +526,7 @@ fn retain_view_id_advances_the_floor_and_names_the_ceiling() {
     let mut engine = Engine::empty();
     engine.turnover.max_scan_pids = 2;
     engine.retain_view_id(ProcessViewId(1)).unwrap();
-    assert_eq!(engine.view_table.next_view_id, 2);
+    assert_eq!(engine.view_table.ids.next(), 2);
     assert!(engine.allocate_view_id().is_err());
     let error = engine.retain_view_id(ProcessViewId(2)).unwrap_err();
     assert_eq!(

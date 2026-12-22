@@ -16,7 +16,7 @@ fn carried_fix5_commit_keeps_deferred_harvest_aliases() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -104,7 +104,7 @@ fn carried_fix5_conflicting_target_refuses_harvest_tables() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let view_id = ProcessViewId(64);
     let view = ProcessView::open(view_id, me).expect("own view opens");
     let key = overlay_key(9993);
@@ -202,7 +202,7 @@ fn carried_fix5_newcomer_direct_child_stages_on_drain() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     // Unlike the retained-child twin, the newcomer view never
     // commits: its rows may never exist.
@@ -300,7 +300,7 @@ fn carried_fix5_newcomer_direct_child_stages_at_shutdown() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     // The owned child itself, scanned before its first commit: a
     // newcomer view the fresh loop does not skip (it is not retained).
     let watch_id = engine.allocate_view_id().unwrap();
@@ -373,7 +373,7 @@ fn carried_fix5_backlog_skip_pops_pace_one_stride_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let child_id = engine.allocate_view_id_for_newcomer(me).unwrap();
     engine
         .view_table.views
@@ -552,7 +552,7 @@ fn carried_fix5_staged_pops_pace_one_stride_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut member = std::process::Command::new("sleep")
         .arg("30")
         .spawn()

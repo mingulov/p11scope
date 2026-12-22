@@ -506,7 +506,7 @@ fn failed_acquisition_keeps_targets_and_discloses_uncertain_metadata() {
     record.usable_n = 1;
     record.pointers[1..].fill(0);
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
@@ -631,7 +631,7 @@ fn version_only_change_keeps_matching_words_but_pointer_changes_refuse() {
         )
     ));
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,

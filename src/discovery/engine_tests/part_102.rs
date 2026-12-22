@@ -529,7 +529,7 @@ impl TwoViewProviderEngine {
         let view = ProcessView::open(ProcessViewId(4), child.pid()).unwrap();
         let second = child_provider_modules(&view);
         engine.view_table.views.push(view);
-        engine.view_table.next_view_id = 5;
+        engine.view_table.ids.set_next(5);
         // The peer object is distinct from the accepted one by construction of
         // `snapshot_two_provider_modules` (distinct `ObjectKey`s).
         assert_ne!(second[1].key, first[0].key);

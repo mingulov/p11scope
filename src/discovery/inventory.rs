@@ -188,7 +188,10 @@ impl InventoryState {
         }
     }
 
-    pub(super) fn reserve_owner(&mut self, next: &mut u32) -> Result<ProcessViewId> {
+    pub(super) fn reserve_owner(
+        &mut self,
+        mint: impl FnOnce() -> Result<ProcessViewId>,
+    ) -> Result<ProcessViewId> {
         let used = self
             .owners
             .len()
@@ -200,12 +203,8 @@ impl InventoryState {
                 self.config.owners.owners
             );
         }
-        let advanced = next
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("process view ID space exhausted"))?;
-        let id = ProcessViewId(*next);
+        let id = mint()?;
         self.reservations.insert(id);
-        *next = advanced;
         Ok(id)
     }
 

@@ -34,7 +34,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
 
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(view.pid());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     engine.inputs.manifests.push(manifest.clone());
     engine.inputs.manifest_ordinals.push(0);
@@ -569,7 +569,7 @@ fn armed_seed_route(
     let pid = view.pid();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.counters.loader_hits = loader_hits;
@@ -854,7 +854,7 @@ fn owned_prearmed_seed_route(
     .unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());

@@ -160,7 +160,7 @@ fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
     ];
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     let candidate = engine
         .live_candidate(pins, vec![module], Vec::new())

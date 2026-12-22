@@ -13,7 +13,7 @@ fn collected_finish_refusal_computes_no_waiter_proof() {
     engine
         .view_table.views
         .push(ProcessView::open(view, pid).expect("live view"));
-    engine.view_table.next_view_id = 6_042;
+    engine.view_table.ids.set_next(6_042);
     engine.graph.collected_finish_actions = Some(1);
     let before = crate::process::generation_probe_test::count();
     let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);

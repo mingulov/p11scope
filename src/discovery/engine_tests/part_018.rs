@@ -86,7 +86,7 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     // Zombie, not reaped: the pid stays held (no reuse race) while the
     // generation reads stale, the pin proves the exit, and the pid reads
@@ -239,7 +239,7 @@ fn sibling_loud_abort_still_records_the_loader_gap() {
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
         sibling.inner_mut().try_wait().unwrap().is_none(),
@@ -415,7 +415,7 @@ fn replacement_detach_failure_still_records_loader_gap() {
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
         engine.view_table.views[1].still_the_same(),
@@ -490,7 +490,7 @@ fn failed_replacement_with_detach_failure_still_records_loader_gap() {
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
         engine.view_table.views[1].still_the_same(),
@@ -558,7 +558,7 @@ fn sibling_closed_tick_still_defers_loader_arm_without_recording() {
     engine
         .view_table.views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     assert!(
         engine.view_table.views[1].still_the_same(),

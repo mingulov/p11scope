@@ -195,7 +195,7 @@ fn collected_graph_reclaim_drains_removed_rows_and_selection() {
     assert_eq!(engine.publish.plan.slots.len(), 96);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -548,7 +548,7 @@ fn collected_finish_partial_multi_keeps_surviving_sibling() {
     assert_eq!(engine.publish.plan.slots.len(), VIEWS as usize);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     let mut session = ScriptedSession::default();
     // Hold the actual return close so even a worker which has not been
     // scheduled to finish cannot be mistaken for a stalled graph.

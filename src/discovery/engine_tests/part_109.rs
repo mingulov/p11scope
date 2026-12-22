@@ -735,7 +735,7 @@ fn collected_finish_pressure_head_disposes_without_refresh() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     assert!(engine.request_refresh_consumed(selected, Some(1_200)));
     // Departed pressure: every filled request is ownerless and departed,
     // so during live operation relief could evict one for the live heads

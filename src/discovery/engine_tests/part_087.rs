@@ -17,7 +17,7 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     // The foreign journal pends with an incomplete batch before the head
     // parks; the nested pull it triggers must divert, never dispatch.
     engine
@@ -200,7 +200,7 @@ fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))
@@ -318,7 +318,7 @@ fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))

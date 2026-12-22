@@ -151,7 +151,7 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.owned_tree_watch(Some(1_000));
     assert!(
         engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
@@ -279,7 +279,7 @@ fn view_owns_provider_pins_the_exploration_predicate() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -326,7 +326,7 @@ fn owned_child_arm_priority_moves_the_scheduled_child_first() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -539,7 +539,7 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     // The proving view is a descendant (the sleeper), not the owned
     // child: only transient descendants teach the run their files.
     engine
@@ -648,7 +648,7 @@ fn learn_owned_proofs_records_whether_the_proving_view_was_retained() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -717,7 +717,7 @@ fn learn_owned_proofs_stages_the_proofs_stored_loader_naming() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

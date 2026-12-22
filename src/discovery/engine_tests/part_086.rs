@@ -34,7 +34,7 @@ fn pressure_services_unprotected_request_before_original_head() {
             .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    oracle.view_table.next_view_id = 3;
+    oracle.view_table.ids.set_next(3);
     assert!(oracle.request_refresh_consumed(oracle_pid, Some(1_000)));
     assert!(oracle.request_refresh_consumed(oracle_decoy, Some(1_100)));
     assert!(oracle.request_refresh_consumed(oracle_peer, Some(1_200)));
@@ -183,7 +183,7 @@ fn pressure_services_unprotected_request_before_original_head() {
             .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.view_table.next_view_id = 3;
+    engine.view_table.ids.set_next(3);
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));

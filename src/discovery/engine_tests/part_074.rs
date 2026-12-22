@@ -629,7 +629,7 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     e06_write_listing(scope_dir.path(), &pids);
     engine.request_refresh(newcomer, None);
     let original_request = engine.refresh_queue[&newcomer].clone();
-    let next_view_id = engine.view_table.next_view_id;
+    let next_view_id = engine.view_table.ids.next();
     let dirty_before = engine.turnover.exploratory_dirty.clone();
     engine.budget.set_deadline(Some(0));
 
@@ -682,11 +682,11 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
     assert_eq!(engine.refresh_queue.get(&newcomer), Some(&original_request));
     assert_eq!(engine.turnover.exploratory_dirty, dirty_before);
     assert!(engine.getter.loader_contexts.is_empty());
-    assert_eq!(engine.view_table.next_view_id, next_view_id, "refusal burns no ID");
-    let released: BTreeSet<_> = engine.view_table.retired_view_ids.iter().copied().collect();
+    assert_eq!(engine.view_table.ids.next(), next_view_id, "refusal burns no ID");
+    let released: BTreeSet<_> = engine.view_table.ids.retired().iter().copied().collect();
     assert_eq!(
         released.len(),
-        engine.view_table.retired_view_ids.len(),
+        engine.view_table.ids.retired().len(),
         "no double release"
     );
     assert_eq!(released.len(), 1, "the unadmitted reservation returns once");
@@ -723,8 +723,8 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         !engine.refresh_queue.contains_key(&newcomer),
         "the original request completes"
     );
-    assert_eq!(engine.view_table.next_view_id, next_view_id);
-    assert!(!engine.view_table.retired_view_ids.contains(&newcomer_view.0));
+    assert_eq!(engine.view_table.ids.next(), next_view_id);
+    assert!(!engine.view_table.ids.retired().contains(&newcomer_view.0));
     assert!(
         engine
             .publish.modules

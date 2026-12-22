@@ -602,7 +602,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
     let library = fixture._dir.path().join("seed-provider.so");
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(fixture.child.id());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.inputs.module_hints = vec![library];
     engine.view_table.views.push(view);
     let reconcile = |scanned: ScannedModule| ReconciledModule {

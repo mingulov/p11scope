@@ -462,7 +462,7 @@ fn terminal_drain_consumes_all_discovery_quanta_and_refreshes_counters() {
 fn terminal_drain_never_attaches_a_late_valid_export() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,
@@ -493,7 +493,7 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
 fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     engine.budget = CaptureWorkBudget::new(ScanLimits {
         per_object_bytes: u64::MAX,

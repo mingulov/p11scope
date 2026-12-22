@@ -247,7 +247,7 @@ fn carried_fix2_reconcile_arm_deducts_held_ids() {
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
         engine.turnover.max_scan_pids = 2;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;
@@ -341,7 +341,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;
@@ -367,7 +367,7 @@ fn carried_fix2_restore_refreshes_held_ids() {
     // Under-hold: the restored modules name R but the set lost it.
     let mut engine = setup();
     let snapshot = engine.start_publication_snapshot();
-    engine.view_table.held_view_ids.clear();
+    engine.view_table.ids.clear_held();
     assert_eq!(
         engine.held_view_id_count(),
         0,
@@ -414,19 +414,19 @@ fn carried_fix2_restore_refreshes_held_ids() {
     // ghost entry cannot make a later release hold a rowless ID.
     let mut engine = setup();
     let snapshot = engine.start_publication_snapshot();
-    engine.view_table.named_view_ids.insert(999);
+    engine.view_table.ids.insert_named(999);
     assert!(
-        engine.view_table.named_view_ids.contains(&999),
+        engine.view_table.ids.named().contains(&999),
         "stale: a ghost ID pollutes the named set"
     );
     engine.restore_start_publication(snapshot);
     assert!(
-        !engine.view_table.named_view_ids.contains(&999),
+        !engine.view_table.ids.named().contains(&999),
         "the restore rebuilds the named set"
     );
     engine.release_view_id(ProcessViewId(999));
     assert!(
-        engine.view_table.retired_view_ids.contains(&999),
+        engine.view_table.ids.retired().contains(&999),
         "the ghost still returns to the free list"
     );
     assert_eq!(
@@ -646,7 +646,7 @@ fn carried_fix2_owned_learn_rotates_past_unstageable_head() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -707,7 +707,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine.publish.plan = plan::build_from_reconciled_modules(&bound);
     engine.publish.pinned = pins;
     engine.publish.modules = bound;
@@ -734,14 +734,14 @@ fn carried_fix2_release_holds_only_named_ids() {
     let skipped = engine.allocate_view_id().unwrap();
     assert_eq!(skipped, ProcessViewId(100), "allocation skips the held ID");
     assert!(
-        engine.view_table.retired_view_ids.contains(&view_r.0),
+        engine.view_table.ids.retired().contains(&view_r.0),
         "the held ID waits on the free list"
     );
     // The rebuild re-owns the row under the carrier through a production
     // apply, freeing the numeric ID exactly. A ghost entry poisons the
     // named set first, so the exact-set assert below proves the commit
     // refresh rebuilt it (neither stale nor empty passes).
-    engine.view_table.named_view_ids.insert(1000);
+    engine.view_table.ids.insert_named(1000);
     let rebuilt = engine
         .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -756,7 +756,7 @@ fn carried_fix2_release_holds_only_named_ids() {
         "a carrier-owned row holds no numeric ID"
     );
     assert_eq!(
-        engine.view_table.named_view_ids,
+        *engine.view_table.ids.named(),
         BTreeSet::from([MO_VIEW_L, Engine::CARRIED_VIEW_ID.0]),
         "the commit refresh rebuilds the named set exactly"
     );
@@ -777,7 +777,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     engine.view_table.views.retain(|view| view.id() != recycled);
     engine.release_view_id(recycled);
     assert!(
-        engine.view_table.retired_view_ids.contains(&recycled.0),
+        engine.view_table.ids.retired().contains(&recycled.0),
         "the released ID returns to the free list"
     );
     assert_eq!(
@@ -822,7 +822,7 @@ fn carried_fix2_release_holds_only_named_ids() {
     assert!(skipped2.is_empty(), "{skipped2:?}");
     let mut engine2 = Engine::empty();
     engine2.inputs.scope = Scope::System;
-    engine2.view_table.next_view_id = 100;
+    engine2.view_table.ids.set_next(100);
     engine2.publish.plan = plan::build_from_reconciled_modules(&bound2);
     engine2.publish.pinned = pins2;
     engine2.publish.modules = bound2;
@@ -841,7 +841,7 @@ fn carried_fix2_release_holds_only_named_ids() {
         "the first named release holds"
     );
     assert!(
-        !engine2.view_table.named_view_ids.is_empty(),
+        !engine2.view_table.ids.named().is_empty(),
         "the first release maintains the named set"
     );
     engine2
@@ -856,10 +856,10 @@ fn carried_fix2_release_holds_only_named_ids() {
     // A rowless engine holds nothing even with a stale named entry: with
     // no rows, no verdict can name anything.
     let mut bare = Engine::empty();
-    bare.view_table.named_view_ids.insert(7);
+    bare.view_table.ids.insert_named(7);
     bare.release_view_id(ProcessViewId(7));
     assert!(
-        bare.view_table.retired_view_ids.contains(&7),
+        bare.view_table.ids.retired().contains(&7),
         "the rowless release still recycles its ID"
     );
     assert_eq!(

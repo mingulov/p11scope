@@ -73,7 +73,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -617,7 +617,7 @@ fn learned_staging_stops_requesting_refreshes_once_the_queue_is_full() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

@@ -819,7 +819,7 @@ fn engine_with_one_accepted_provider() -> (ParkedSleep, Engine, Vec<ScannedModul
     let modules = child_provider_modules(&view);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());
-    engine.view_table.next_view_id = 4;
+    engine.view_table.ids.set_next(4);
     engine.view_table.views.push(view);
     let pins = pin_test_modules(&engine.view_table.views[0], &modules[..1]);
     let candidate = engine

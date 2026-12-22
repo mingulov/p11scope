@@ -46,5 +46,3 @@ pub(crate) mod unbound_exe;
 mod scheduler_tick_tests;
 #[cfg(test)]
 mod test_subject;
-#[cfg(test)]
-mod view_ids;

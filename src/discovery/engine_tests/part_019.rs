@@ -312,7 +312,7 @@ fn engine_with_exec_refreshed_loader_for(
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -446,7 +446,7 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
 
     engine.mark_generation_change(ProcessViewId(0), "live loader arming", "scripted");
     assert_eq!(

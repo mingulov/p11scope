@@ -126,7 +126,7 @@ fn pre_window_owner_refuses_a_cold_group_without_reading_a_default_census() {
     assert!(engine.inventory_state().unwrap().owners.is_empty());
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
     assert_eq!(engine.budget.attempted_io_bytes(), 0);
-    assert_eq!(engine.view_table.next_view_id, 1, "the refused ID is still burned");
+    assert_eq!(engine.view_table.ids.next(), 1, "the refused ID is still burned");
     group.call_three();
 }
 
@@ -164,7 +164,7 @@ fn absent_cookie_or_wrong_pid_scope_cannot_admit_an_owner() {
             .is_err()
     );
     assert!(engine.view_table.views.is_empty());
-    assert_eq!(engine.view_table.next_view_id, 0);
+    assert_eq!(engine.view_table.ids.next(), 0);
 }
 
 #[test]
@@ -204,9 +204,9 @@ fn policy_mismatch_refuses_before_work_or_owner_mutation() {
 #[test]
 fn owner_id_exhaustion_does_not_wrap_or_create_reservation() {
     let mut engine = engine(2, 1);
-    engine.view_table.next_view_id = u32::MAX;
+    engine.view_table.ids.set_next(u32::MAX);
     assert!(engine.allocate_view_id().is_err());
-    assert_eq!(engine.view_table.next_view_id, u32::MAX);
+    assert_eq!(engine.view_table.ids.next(), u32::MAX);
     assert!(engine.inventory_state().unwrap().reservations.is_empty());
 }
 

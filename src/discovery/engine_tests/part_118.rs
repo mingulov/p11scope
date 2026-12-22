@@ -350,7 +350,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.view_table.views.push(view_a);
     engine
         .view_table.views
@@ -534,7 +534,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     // return's own slot, so the service tick must not admit live host
     // processes (a zero cap selects nothing new and retires nothing).
     engine.turnover.max_scan_pids = 0;
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.view_table.views.push(view_a);
     engine
         .view_table.views

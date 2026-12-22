@@ -150,7 +150,7 @@ fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
         .view_table
         .views
         .push(ProcessView::open(victim_id, victim_pid).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.inputs.scope = Scope::Pid(victim_pid);
     sibling.inner_mut().kill().unwrap();
     let sibling_pid = sibling.pid();

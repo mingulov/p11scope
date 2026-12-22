@@ -188,7 +188,7 @@ int main(int argc, char **argv) {
     let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(fixture.child.id());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.inputs.module_hints = vec![library.clone()];
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
@@ -471,7 +471,7 @@ fn named_target_exit_during_loader_arming_ends_the_capture_not_fails_it() {
     let view_id = view.id();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
     session.lose_generation_at_dynamic_loader_attach(pid);
@@ -508,7 +508,7 @@ fn named_target_exit_during_inventory_preflight_ends_the_capture_not_fails_it() 
         let pid = _pid_guard.pid();
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::Pid(pid);
-        engine.view_table.next_view_id = 1;
+        engine.view_table.ids.set_next(1);
         engine
             .view_table.views
             .push(ProcessView::open(ProcessViewId(0), pid).unwrap());

@@ -205,7 +205,7 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine.publish.plan = plan::build_from_reconciled_modules(&bound);
     engine.publish.pinned = pins;
     engine.publish.modules = bound;
@@ -479,14 +479,14 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
         engine.publish.modules.len()
     );
     assert!(
-        engine.view_table.held_view_ids.is_empty(),
+        engine.view_table.ids.held().is_empty(),
         "no held ID leaks across the churn, got {:?}",
-        engine.view_table.held_view_ids
+        engine.view_table.ids.held()
     );
     assert!(
-        engine.view_table.next_view_id <= 4,
+        engine.view_table.ids.next() <= 4,
         "minted IDs stay at a small stable maximum, got {}",
-        engine.view_table.next_view_id
+        engine.view_table.ids.next()
     );
     // The named set is exact: every committed row's view and no other.
     let named_rows: BTreeSet<u32> = engine
@@ -495,7 +495,7 @@ fn carried_view_ids_system_sequential_views_recycle_ids_and_bound_modules() {
         .map(|module| module.scanned.view.0)
         .collect();
     assert_eq!(
-        engine.view_table.named_view_ids, named_rows,
+        *engine.view_table.ids.named(), named_rows,
         "the maintained named set matches the committed rows"
     );
 }
@@ -652,7 +652,7 @@ fn carried_view_ids_owned_conservative_releases_and_bounds() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(std::process::id());
     engine.owned_run.owned_run_pid = Some(std::process::id());
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine.publish.plan = plan::build_from_reconciled_modules(&bound);
     engine.publish.pinned = pins;
     engine.publish.modules = bound;

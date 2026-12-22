@@ -28,7 +28,7 @@ fn learn_owned_proofs_persists_decoded_tables_for_live_candidates() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -179,7 +179,7 @@ fn learned_tables_engine_with(
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -647,7 +647,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

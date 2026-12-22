@@ -509,13 +509,13 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     engine
         .view_table.views
         .push(ProcessView::open(view_b, foreign_pid).expect("foreign view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     // Fill to capacity on filler views over the owned pid (254 more
     // views, one context each): later rearms must recycle, never take
     // fresh ids.
     for _ in 0..(MAX_LOADER_CONTEXTS - 2) {
-        let view = ProcessViewId(engine.view_table.next_view_id);
-        engine.view_table.next_view_id += 1;
+        let view = ProcessViewId(engine.view_table.ids.next());
+        engine.view_table.ids.set_next(engine.view_table.ids.next() + 1);
         engine
             .view_table.views
             .push(ProcessView::open(view, owned_pid).expect("filler view"));
@@ -706,7 +706,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
             .view_table.views
             .push(ProcessView::open(view, owned_pid).expect("owned view"));
     }
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     // Fill to capacity without views (registry mechanics only): later
     // prepares must recycle, never take fresh ids.
     for ordinal in 0..(MAX_LOADER_CONTEXTS - 2) {

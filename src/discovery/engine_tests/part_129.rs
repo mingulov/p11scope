@@ -305,7 +305,7 @@ fn stale_batch_shares_one_final_exit_budget() {
     engine
         .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
     let mut pending = PendingViewRetirements::new();
@@ -349,7 +349,7 @@ fn postponement_check_shares_one_final_exit_budget() {
     engine
         .view_table.views
         .push(ProcessView::open(other, second.pid()).unwrap());
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine.set_final_exit_for_test(first);
     engine.set_final_exit_for_test(other);
     engine.retire.pending_retirements.insert(first);

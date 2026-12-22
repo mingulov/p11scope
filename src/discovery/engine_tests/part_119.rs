@@ -86,7 +86,7 @@ fn late_holder_relief_preserves_protected_requests_and_bound() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), reaped_pid).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     reaped.close();
 
     assert!(

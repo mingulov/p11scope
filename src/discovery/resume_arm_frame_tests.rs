@@ -24,7 +24,7 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
         .view_table
         .views
         .push(ProcessView::open(view, child.id()).unwrap());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     // A provider-owning view: multi-process scopes gate provider-free
     // views before the arm counts, so the attempt below is observable.
     retain_provider_module_for(view, &mut engine, "/opt/p.so");
@@ -105,7 +105,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
         .view_table
         .views
         .push(ProcessView::open(view, pid).expect("sleeper view opens"));
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {
@@ -200,7 +200,7 @@ fn stride_export_skipped_is_requested_when_the_tick_drops() {
         .view_table
         .views
         .push(ProcessView::open(view_b, b.id()).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     retain_provider_module_for(view_b, &mut engine, "/opt/p.so");
     let prepared = engine
         .loader_registry
@@ -348,7 +348,7 @@ fn stride_export_skipped_is_requested_when_the_target_preflight_refuses() {
         .view_table
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     // The loader object is pinned, so the candidate misses no loader
     // context and the refusal takes the first-preflight return.
     let (_seed, _seed_view, _scanned, pins) = loaded_seed_provider();
@@ -403,7 +403,7 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
         .view_table
         .views
         .push(ProcessView::open(view, bound.id()).unwrap());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     bind_view_with_skipped_stride_export(&mut engine, view, PinnedObjectId(10));
     let mut session = ScriptedSession::default();
     session.lose_generations_at_preflight([Some(newcomer.pid())]);

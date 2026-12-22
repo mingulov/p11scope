@@ -105,7 +105,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         assert!(skipped.is_empty(), "{skipped:?}");
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;

@@ -387,7 +387,7 @@ fn batch_tail_requests_only_owed_live_views() {
             .views
             .push(ProcessView::open(view, pid).unwrap());
     }
-    engine.view_table.next_view_id = 3;
+    engine.view_table.ids.set_next(3);
     ended.kill().unwrap();
     ended.wait().unwrap();
     owe_skip_work(
@@ -561,7 +561,7 @@ fn released_view_files_its_unpaid_skip_debt() {
         .view_table
         .views
         .push(ProcessView::open(view, child.pid()).unwrap());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     owe_skip_work(
         &mut engine,
         view,

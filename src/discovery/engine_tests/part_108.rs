@@ -125,7 +125,7 @@ fn collected_graph_peak_fits_pool_at_system_scale() {
     );
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     // A non-blocking native carrier over all slots.
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
@@ -298,7 +298,7 @@ fn collected_graph_charge_covers_requested_heap() {
     assert_eq!(engine.publish.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -462,7 +462,7 @@ fn terminal_rebind_authority_credit_stays_bounded_over_many_live_views() {
         );
     }
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine
@@ -703,7 +703,7 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
     assert_eq!(engine.publish.plan.slots.len(), 64);
     engine.bind_plan_module_ids_for_test();
     insert_sizing_selection_rows(&mut engine, VIEWS);
-    engine.view_table.next_view_id = VIEWS;
+    engine.view_table.ids.set_next(VIEWS);
     let mut session = ScriptedSession::default();
     let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
     engine

@@ -436,7 +436,7 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
     let refused = {
         let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
         let mut engine = Engine::empty();
-        engine.view_table.next_view_id = 1;
+        engine.view_table.ids.set_next(1);
         engine.view_table.views.push(view);
         let mut session = ScriptedSession::default();
         let mut collect = Engine::collect_discovery_records;
@@ -474,7 +474,7 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
     // deadline is admitted, so the refusal above is the deadline's.
     let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.view_table.views.push(view);
     // This test binary is larger than the default per-object cap, which
     // would skip its own pin for an unrelated reason.
@@ -699,15 +699,15 @@ fn scope_refresh_uses_engine_owned_scope_and_monotonic_view_ids() {
     assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
     assert_eq!(scope_pids(&engine.inputs.scope).0, vec![std::process::id()]);
 
-    engine.view_table.next_view_id = MAX_SCAN_PIDS as u32;
+    engine.view_table.ids.set_next(MAX_SCAN_PIDS as u32);
     assert!(engine.allocate_view_id().is_err());
-    assert_eq!(engine.view_table.next_view_id, MAX_SCAN_PIDS as u32);
+    assert_eq!(engine.view_table.ids.next(), MAX_SCAN_PIDS as u32);
 }
 
 #[test]
 fn retired_view_ids_are_reused_for_new_generations() {
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = MAX_SCAN_PIDS as u32;
+    engine.view_table.ids.set_next(MAX_SCAN_PIDS as u32);
     assert!(engine.allocate_view_id().is_err());
     engine.release_view_id(ProcessViewId(7));
     let reused = engine.allocate_view_id().unwrap();
@@ -829,17 +829,17 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
     // Pop-before-mint reuses the released ID within the pass, so three
     // ended members burn exactly one mint between them.
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "each allocated-but-never-admitted ID returns to the pool"
     );
     assert_eq!(
-        engine.view_table.next_view_id, 1,
+        engine.view_table.ids.next(), 1,
         "ended members do not advance the mint counter past the recycled ID"
     );
     assert_eq!(
-        engine.view_table.next_view_id as usize,
-        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
+        engine.view_table.ids.next() as usize,
+        engine.view_table.views.len() + engine.view_table.ids.retired().len(),
         "minted IDs balance: admitted + retired"
     );
     assert_eq!(

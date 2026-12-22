@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use p11scope_model::ViewIdAllocator;
 
 owned_state! {
     pub(in crate::discovery::engine) struct ViewTable {
@@ -22,25 +23,15 @@ owned_state! {
         /// without a matching allocation.
         #[cfg(test)]
         view_log: Vec<ViewLogEntry>,
-        next_view_id: u32,
-        /// Retired live-view IDs available for reuse. Allocation pops before
-        /// minting, so only simultaneously live views count against the ceiling.
-        retired_view_ids: Vec<u32>,
-        /// Retired IDs the free list cannot hand out: each still has a
-        /// committed row naming it. Maintained at the commit/release
-        /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
-        /// allocation), so the scheduler arms and the allocation pick read a
-        /// count without sweeping the module tables every pass (INV-2: no
-        /// per-pass compute scan). Bounded by the ID space.
-        held_view_ids: BTreeSet<u32>,
-        /// Every view a committed row currently names (live, retired and
-        /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
-        /// beside the held set — row naming changes only where modules are
-        /// assigned, so it stays exact between commits — and read by
-        /// [`Self::release_view_id`] for its O(log n) held verdict, so
-        /// release pays no per-release table scan either. Bounded by the
-        /// committed rows.
-        named_view_ids: BTreeSet<u32>,
+        /// The view numbers. Retired numbers are reused before new ones
+        /// are minted, so only simultaneously live views count against the
+        /// ceiling. A retired number a committed row still names is held
+        /// back: maintained at the commit and release boundary
+        /// ([`Self::refresh_held_view_ids`], [`Self::release_view_id`]), so
+        /// the scheduler arms and the allocation pick read a count without
+        /// sweeping the module tables every pass (INV-2: no per-pass compute
+        /// scan).
+        ids: ViewIdAllocator,
     }
 }
 
@@ -152,7 +143,7 @@ impl ViewTable {
 
     /// Retired numbers a committed row still names.
     pub(in crate::discovery::engine) fn held(&self) -> usize {
-        self.held_view_ids.len()
+        self.ids.held_count()
     }
 
     /// The state of a capture that has not started.
@@ -163,21 +154,18 @@ impl ViewTable {
             exec_rearm_views: BTreeMap::new(),
             #[cfg(test)]
             view_log: Vec::new(),
-            next_view_id: 0,
-            retired_view_ids: Vec::new(),
-            held_view_ids: BTreeSet::new(),
-            named_view_ids: BTreeSet::new(),
+            ids: ViewIdAllocator::new(),
         }
     }
 }
 
 impl Engine {
-    /// Rebuilds [`Self::held_view_ids`] and [`Self::named_view_ids`]
-    /// from committed state: every view a committed row names, and every
-    /// retired ID among them. Runs once per commit (linear in modules
-    /// plus retired IDs, beside the rebuild that already costs that);
-    /// releases and allocations maintain the held set incrementally
-    /// from the named set, and every other reader takes the count O(1).
+    /// Rebuilds the held and named view numbers from committed state:
+    /// every view a committed row names, and every retired number among
+    /// them. Runs once per commit (linear in modules plus retired numbers,
+    /// beside the rebuild that already costs that); releases and
+    /// allocations maintain the held set incrementally from the named set,
+    /// and every other reader takes the count O(1).
     pub(in crate::discovery::engine) fn refresh_held_view_ids(&mut self) {
         let named: BTreeSet<u32> = self
             .publish
@@ -185,14 +173,7 @@ impl Engine {
             .iter()
             .map(|module| module.scanned.view.0)
             .collect();
-        self.view_table.held_view_ids = self
-            .view_table
-            .retired_view_ids
-            .iter()
-            .copied()
-            .filter(|id| named.contains(id))
-            .collect();
-        self.view_table.named_view_ids = named;
+        self.view_table.ids.refresh(named);
         // A new commit epoch: committed modules/views changed, so the
         // cached carrier-drop verdict no longer qualifies.
         self.carried.note_commit();
@@ -214,7 +195,10 @@ impl Engine {
             let Some(inventory) = self.inventory.as_mut() else {
                 unreachable!("checked Inventory state");
             };
-            return inventory.reserve_owner(&mut self.view_table.next_view_id);
+            let ids = &mut self.view_table.ids;
+            // The inventory bounds its own owners; only the number space
+            // ends a mint.
+            return inventory.reserve_owner(|| ids.mint(usize::MAX));
         }
         // Recycled-ID holdback (merge-ownership spec §8 D1): a numeric ID
         // whose previous generation still has a committed row is
@@ -222,36 +206,10 @@ impl Engine {
         // alongside the reused-ID generation and both would file claims
         // under one view. Carried rows ride under the reserved carrier
         // instead of naming numeric IDs, so they never hold anything
-        // back; any other residual holder still holds. Held IDs stay on
-        // the free list, so they become available again on their own once
-        // the last naming row retires; with every free ID held, allocation
-        // falls through to minting (or defers at capacity) exactly as on
-        // exhaustion. The pick stays last-in-first-out among the
-        // available IDs.
-        let pick = self
-            .view_table
-            .retired_view_ids
-            .iter()
-            .rposition(|id| !self.view_table.held_view_ids.contains(id));
-        if let Some(index) = pick {
-            let reused = self.view_table.retired_view_ids.remove(index);
-            // No-op by construction: the pick skipped held IDs, so the
-            // reused ID is never in the set. Kept so reuse maintains the
-            // set at this same boundary if the pick ever changes.
-            self.view_table.held_view_ids.remove(&reused);
-            return Ok(ProcessViewId(reused));
-        }
-        if self.view_table.next_view_id as usize >= self.turnover.scan_limit() {
-            let max_scan_pids = self.turnover.scan_limit();
-            bail!("capture process-view capacity {max_scan_pids} is exhausted");
-        }
-        let id = ProcessViewId(self.view_table.next_view_id);
-        self.view_table.next_view_id = self
-            .view_table
-            .next_view_id
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("process view ID space exhausted"))?;
-        Ok(id)
+        // back; any other residual holder still holds. With every free ID
+        // held, allocation falls through to minting (or defers at capacity)
+        // exactly as on exhaustion.
+        self.view_table.ids.allocate(self.turnover.scan_limit())
     }
 
     /// Allocates a view ID for a newcomer admission, making room for a
@@ -338,29 +296,21 @@ impl Engine {
         // collected paths above never reuse IDs.
         self.publish.forget_scan_records(id);
         self.detach_leader_exit_state_for_reuse(id);
-        // Skip-if-present: a duplicate retired entry would mint one ID to
-        // two live views, so a double release is a silent no-op rather than
-        // a debug-only abort.
-        if !self.view_table.retired_view_ids.contains(&id.0) {
-            self.view_table.retired_view_ids.push(id.0);
-        }
-        // Maintain the held set incrementally from the maintained
-        // named set: a released ID whose row still names it stays held
-        // until a commit re-owns or drops that row (which refreshes both
-        // sets). O(log n), no per-release table scan — and exact, so a
-        // rowless release recycles at once. No removal branch: naming is
-        // stable between commits, so a rowless verdict always finds the
-        // ID already unheld. The empty-modules path skips consulting (no
-        // row names anything); the lazy rebuild heals modules assigned
-        // without a refresh (test seams only — production assigns
-        // modules only beside a refresh) once per bypass.
-        if !self.publish.modules().is_empty() {
-            if self.view_table.named_view_ids.is_empty() {
+        // The holdback verdict comes from the maintained named set: a
+        // released ID whose row still names it stays held until a commit
+        // re-owns or drops that row. O(log n), no per-release table scan —
+        // and exact, so a rowless release recycles at once. A double release
+        // lists the ID once. The empty-modules path skips consulting (no row
+        // names anything); the lazy rebuild heals modules assigned without a
+        // refresh (test seams only — production assigns modules only beside a
+        // refresh) once per bypass.
+        if self.publish.modules().is_empty() {
+            self.view_table.ids.retire_rowless(id);
+        } else {
+            if self.view_table.ids.named().is_empty() {
                 self.refresh_held_view_ids();
             }
-            if self.view_table.named_view_ids.contains(&id.0) {
-                self.view_table.held_view_ids.insert(id.0);
-            }
+            self.view_table.ids.retire_checked(id);
         }
         // `exploratory_dirty` is deliberately NOT cleared here: IDs are
         // reused, and a reused dirty ID stays non-rotatable — the capture
@@ -372,14 +322,9 @@ impl Engine {
         if self.inventory.is_some() {
             return self.inventory_state()?.require_reserved_or_retained(id);
         }
-        if id.0 as usize >= self.turnover.scan_limit() {
-            let max_scan_pids = self.turnover.scan_limit();
-            bail!("capture process-view capacity {max_scan_pids} is exhausted");
-        }
-        let next =
-            id.0.checked_add(1)
-                .ok_or_else(|| anyhow!("process view ID space exhausted"))?;
-        self.view_table.next_view_id = self.view_table.next_view_id.max(next);
-        Ok(())
+        self.view_table.ids.retain(id, self.turnover.scan_limit())
     }
 }
+
+#[cfg(test)]
+mod tests;

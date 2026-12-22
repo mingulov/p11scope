@@ -245,7 +245,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
     let mut listed = vec![retained, newcomer];
     listed.extend(peers.iter().copied());
     e06_write_listing(fixture.listing.path(), &listed);
-    let mut next_id = fixture.engine.view_table.next_view_id;
+    let mut next_id = fixture.engine.view_table.ids.next();
     for peer in &peers {
         fixture
             .engine
@@ -253,7 +253,7 @@ fn blocked_tick_with_clean_tail_still_counts_toward_starvation() {
             .push(ProcessView::open(ProcessViewId(next_id), *peer).unwrap());
         next_id += 1;
     }
-    fixture.engine.view_table.next_view_id = next_id;
+    fixture.engine.view_table.ids.set_next(next_id);
     for peer in &peers {
         assert!(fixture.engine.request_refresh_consumed(*peer, Some(1_000)));
     }

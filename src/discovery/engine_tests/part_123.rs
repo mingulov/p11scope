@@ -607,7 +607,7 @@ fn loader_reserve_holds_contexts_for_the_owned_child() {
     };
     let me = std::process::id();
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -697,7 +697,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
     };
     let me = std::process::id();
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 3;
+    engine.view_table.ids.set_next(3);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

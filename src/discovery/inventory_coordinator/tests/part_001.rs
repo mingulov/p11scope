@@ -405,9 +405,9 @@ fn collected_graph_pool_engine() -> (
     use scopekit_procfs::maps::{Device, ObjectKey};
 
     let mut coordinator = coordinator();
-    let view = ProcessViewId(coordinator.engine.view_table.next_view_id);
-    let retained = ProcessViewId(coordinator.engine.view_table.next_view_id + 1);
-    coordinator.engine.view_table.next_view_id += 2;
+    let view = ProcessViewId(coordinator.engine.view_table.ids.next());
+    let retained = ProcessViewId(coordinator.engine.view_table.ids.next() + 1);
+    coordinator.engine.view_table.ids.set_next(coordinator.engine.view_table.ids.next() + 2);
     let shared_file = tempfile::NamedTempFile::new().expect("a shared pin file");
     std::fs::write(shared_file.path(), vec![0x7fu8; 8192]).expect("pin bytes");
     let shared_path = shared_file.path().to_path_buf();

@@ -422,7 +422,7 @@ fn conservative_replays_under_churn_never_burn_capacity() {
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    engine.view_table.next_view_id = 4;
+    engine.view_table.ids.set_next(4);
     engine.view_table.views.push(view);
     let pins = pin_test_modules(&engine.view_table.views[0], std::slice::from_ref(&busy));
     let candidate = engine
@@ -549,7 +549,7 @@ fn named_reserve_ignores_failed_attaches_across_conservative_replays() {
     let late = with_endpoints(modules[1].clone(), 50);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(view.pid());
-    engine.view_table.next_view_id = 4;
+    engine.view_table.ids.set_next(4);
     engine.view_table.views.push(view);
     assert_eq!(
         engine.admission_scope(),

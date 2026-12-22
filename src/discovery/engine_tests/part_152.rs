@@ -355,7 +355,7 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child.pid());
     let child_view = ProcessViewId(4);
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     engine
         .view_table.views
         .push(ProcessView::open(child_view, child.pid()).unwrap());
@@ -592,7 +592,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
         .expect("just pushed")
         .uses_pidfd_pin();
     candidates.push((last, last_pid, last_pidfd));
-    engine.view_table.next_view_id = 68;
+    engine.view_table.ids.set_next(68);
     assert_eq!(candidates.len(), 65);
     assert!(
         candidates.iter().all(|(_, _, pidfd)| *pidfd),
@@ -664,7 +664,7 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         module.scanned.view = view;
         engine.publish.modules.push(module);
     }
-    engine.view_table.next_view_id = 6;
+    engine.view_table.ids.set_next(6);
     for pid in [child_a.pid(), child_b.pid(), child_c.pid()] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
@@ -825,7 +825,7 @@ fn skipped_arm_stamp_guards_matrix() {
     bare_module.scanned.view = bare;
     bare_module.scanned.exports.clear();
     engine.publish.modules.push(bare_module);
-    engine.view_table.next_view_id = 7;
+    engine.view_table.ids.set_next(7);
     let candidates: Vec<(ProcessViewId, u32, bool)> = [control, view, dead, bare]
         .iter()
         .map(|id| {

@@ -10,7 +10,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     let view = ProcessView::open(ProcessViewId(7005), pid).expect("track the sleeper");
     let old_start = view.start_time();
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 7006;
+    engine.view_table.ids.set_next(7006);
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);
@@ -161,7 +161,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
             .view_table.views
             .push(ProcessView::open(ProcessViewId(id), pid).expect("track the sleeper"));
     }
-    engine.view_table.next_view_id = 7104;
+    engine.view_table.ids.set_next(7104);
     engine.seed_initial_cgroup_views();
     assert_eq!(
         engine.cgroup.admitted_cgroup_pid_counts,
@@ -181,7 +181,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(7104), pid_b).expect("track the sleeper"));
-    engine.view_table.next_view_id = 7105;
+    engine.view_table.ids.set_next(7105);
     engine.record_cgroup_view_admissions([ProcessViewId(7104)]);
     assert_eq!(
         engine.cgroup.admitted_cgroup_pid_counts,

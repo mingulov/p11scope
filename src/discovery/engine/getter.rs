@@ -360,7 +360,7 @@ impl Engine {
         let mut engine = Self::empty();
         engine.inputs.scope = Scope::Pid(pid);
         engine.view_table.views.push(view);
-        engine.view_table.next_view_id = 1;
+        engine.view_table.ids.set_next(1);
         let prepared = engine
             .loader_registry
             .preflight(LoaderContextSpec {

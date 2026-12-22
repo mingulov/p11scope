@@ -33,7 +33,7 @@ fn kill_quantum_post_covers_kill_service() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.publish.counters.object_skips.push(row());
     // Normal sighting below capacity latches clean.
     fill_refresh_queue(&mut engine, head_pid, 200, false, 5_000_000);
@@ -58,7 +58,7 @@ fn kill_quantum_post_covers_kill_service() {
         engine
             .view_table.views
             .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-        engine.view_table.next_view_id = 2;
+        engine.view_table.ids.set_next(2);
         engine.publish.counters.object_skips.push(row());
         fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
         let floor = engine.refresh_queue.refresh_ledger().len();
@@ -85,7 +85,7 @@ fn kill_quantum_post_covers_kill_service() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
     let floor = 0;
     let out = kill_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted, false);
@@ -224,7 +224,7 @@ fn head_request_slow_host_completes_late() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .publish.counters
         .object_skips
@@ -304,7 +304,7 @@ fn head_request_fast_host_completes_early() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .publish.counters
         .object_skips
@@ -371,7 +371,7 @@ fn head_request_foreign_generation_fails() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .publish.counters
         .object_skips
@@ -407,7 +407,7 @@ fn head_request_foreign_generation_fails() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .publish.counters
         .object_skips
@@ -472,7 +472,7 @@ fn head_service_state_pins_all_four_fields() {
     engine
         .view_table.views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     assert!(!head_viewless(&engine, head_pid));
 
     // Clean under a generations scope: no ticket, no request, no

@@ -549,7 +549,7 @@ fn inventory_lease_release_changes_no_claims_history_contexts_or_plan() {
     assert_eq!(format!("{:?}", engine.publish.capture_facts), facts);
     assert_eq!(engine.getter.loader_contexts, contexts);
     assert!(engine.turnover.exploratory_dirty.contains(&owner));
-    assert!(engine.view_table.retired_view_ids.is_empty());
+    assert!(engine.view_table.ids.retired().is_empty());
     assert_eq!(engine.view_table.views.len(), 1);
     assert_eq!(engine.publish.modules.len(), 2);
     assert!(engine.retire.retirement_intents.is_empty());

@@ -24,7 +24,7 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = crate::scope::cgroup(dir.path()).unwrap();
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -61,7 +61,7 @@ fn module_only_owned_prearm_never_arms_loader() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -115,7 +115,7 @@ fn module_only_owned_revalidate_never_falls_back() {
     .unwrap();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(child.pid());
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
@@ -142,7 +142,7 @@ fn engine_retains_pid_reports_live_views_only() {
         !engine.retains_pid(std::process::id()),
         "an empty engine retains nothing"
     );
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -171,7 +171,7 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
         engine.pid_target_pin(std::process::id()).is_none(),
         "an empty engine holds no pin"
     );
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -194,7 +194,7 @@ fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
         path: "/".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
     };
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), std::process::id()).expect("own view opens"));
@@ -327,7 +327,7 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -401,7 +401,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
         dir: Arc::new(File::open(dir.path()).expect("open watch dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

@@ -392,7 +392,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         .view_table
         .views
         .push(ProcessView::open(ProcessViewId(0), pid).expect("sleeper view opens"));
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
 
     let mut session = ScriptedSession::with_records([], 0);

@@ -569,7 +569,7 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
         .view_table
         .views
         .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine
         .begin_terminal_drain(armed, Vec::new(), || {
             Err::<(), _>(anyhow::anyhow!("deferred"))

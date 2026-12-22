@@ -668,7 +668,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7001), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 7002;
+    engine.view_table.ids.set_next(7002);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -703,7 +703,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7003), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 7004;
+    engine.view_table.ids.set_next(7004);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     child.inner_mut().kill().expect("exit the sleeper");
@@ -783,7 +783,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
     let view = ProcessView::open(ProcessViewId(7007), pid).expect("track the sleeper");
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 7008;
+    engine.view_table.ids.set_next(7008);
     engine.seed_initial_cgroup_views();
     child.inner_mut().kill().expect("exit the sleeper");
     wait_until_zombie(pid);

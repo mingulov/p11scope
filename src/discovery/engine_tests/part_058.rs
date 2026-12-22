@@ -21,33 +21,33 @@ fn refresh_releases_view_ids_for_members_that_ended_before_scan() {
     // ended members burn exactly one mint between them.
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "tick 1: each allocated-but-never-admitted ID returns to the pool"
     );
     assert_eq!(
-        engine.view_table.next_view_id, 1,
+        engine.view_table.ids.next(), 1,
         "tick 1: ended members do not advance the mint counter"
     );
     assert_eq!(
-        engine.view_table.next_view_id as usize,
-        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
+        engine.view_table.ids.next() as usize,
+        engine.view_table.views.len() + engine.view_table.ids.retired().len(),
         "tick 1: minted IDs balance: admitted + retired"
     );
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "tick 2: re-allocated from the pool and released again, no duplicates"
     );
     assert_eq!(
-        engine.view_table.next_view_id, 1,
+        engine.view_table.ids.next(), 1,
         "tick 2: churn steady state holds the mint counter at one"
     );
     assert_eq!(
-        engine.view_table.next_view_id as usize,
-        engine.view_table.views.len() + engine.view_table.retired_view_ids.len(),
+        engine.view_table.ids.next() as usize,
+        engine.view_table.views.len() + engine.view_table.ids.retired().len(),
         "tick 2: minted IDs balance: admitted + retired"
     );
 }
@@ -233,11 +233,11 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
         engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "the one ID returns to the pool at every refusal"
     );
-    assert_eq!(engine.view_table.next_view_id, 1, "no tick mints a second ID");
+    assert_eq!(engine.view_table.ids.next(), 1, "no tick mints a second ID");
 
     child.close();
 }
@@ -298,11 +298,11 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
         engine.refresh_queue
     );
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "the dropped view's ID returns although its pid is queued again"
     );
-    assert_eq!(engine.view_table.next_view_id, 1, "no tick mints a second ID");
+    assert_eq!(engine.view_table.ids.next(), 1, "no tick mints a second ID");
 }
 
 /// U-11, the post-retirement preflight exits. A candidate that passed its
@@ -337,11 +337,11 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
         engine.publish.counters.object_skips
     );
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "tick 1: the refused newcomer's ID returns to the pool"
     );
-    assert_eq!(engine.view_table.next_view_id, 1, "tick 1: one ID was minted");
+    assert_eq!(engine.view_table.ids.next(), 1, "tick 1: one ID was minted");
 
     session.lose_generations_at_preflight([None, Some(pid)]);
     refresh_inventory_with(&mut engine, &mut session);
@@ -366,11 +366,11 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
         "tick 2: the lost newcomer's pid is queued again"
     );
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "tick 2: the lost newcomer's ID returns to the pool"
     );
-    assert_eq!(engine.view_table.next_view_id, 1, "tick 2: no second ID was minted");
+    assert_eq!(engine.view_table.ids.next(), 1, "tick 2: no second ID was minted");
 }
 
 /// U-11: a view the tick never admitted returns its ID only when nothing
@@ -393,7 +393,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
     engine
         .retire.retirement_intents
         .insert(intended, RetirementCause::GenerationLost);
-    engine.view_table.next_view_id = free.0 + 1;
+    engine.view_table.ids.set_next(free.0 + 1);
     assert!(engine.publish.pinned.view_claims(claimed).is_some());
     assert!(engine.publish.pinned.view_claims(listed).is_none());
 
@@ -411,7 +411,7 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
     engine.release_unadmitted_views(leftovers);
 
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![free.0],
         "only the ID nothing names returns to the pool"
     );
@@ -437,9 +437,9 @@ fn unadmitted_view_ids_stay_allocated_while_engine_state_names_them() {
         "settlement drains the leftover intent"
     );
     assert!(
-        engine.view_table.retired_view_ids.contains(&intended.0),
+        engine.view_table.ids.retired().contains(&intended.0),
         "the settled ID returns to the pool: {:?}",
-        engine.view_table.retired_view_ids
+        engine.view_table.ids.retired()
     );
     assert_eq!(
         engine.allocate_view_id().unwrap(),
@@ -705,7 +705,7 @@ fn a_closed_tick_leaves_a_newcomer_unpublished_and_requested() {
         "a closed tick attaches nothing"
     );
     assert_eq!(
-        engine.view_table.retired_view_ids,
+        engine.view_table.ids.retired(),
         vec![0],
         "the unpublished newcomer's view ID returns to the pool"
     );

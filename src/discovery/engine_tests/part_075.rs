@@ -787,7 +787,7 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
     engine.view_table.views.push(weak);
-    engine.view_table.next_view_id = 6_032;
+    engine.view_table.ids.set_next(6_032);
     child
         .inner_mut()
         .kill()
@@ -839,7 +839,7 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
         crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
     let admitted = weak.admitted_ns();
     engine.view_table.views.push(weak);
-    engine.view_table.next_view_id = 6_034;
+    engine.view_table.ids.set_next(6_034);
     child
         .inner_mut()
         .kill()

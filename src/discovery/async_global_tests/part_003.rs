@@ -448,7 +448,7 @@ fn async_global_owned_leader_with_descendant_pure_retire_opens_a_counted_coverag
     let peers = e06_spawn_sleeps(1);
     let descendant_view = ProcessView::open(ProcessViewId(4), peers[0].pid()).unwrap();
     engine.view_table.views.push(descendant_view);
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     let peer = peer_candidate(&mut engine, &modules);
     let mut additions = true;
     engine
@@ -535,7 +535,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     let modules = snapshot_two_provider_modules(&owned_view);
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(owned);
-    engine.view_table.next_view_id = 4;
+    engine.view_table.ids.set_next(4);
     engine.view_table.views.push(owned_view);
     engine.owned_run.owned_run_pid = Some(owned);
     let pins = pin_test_modules(&engine.view_table.views[0], &modules[..1]);
@@ -577,7 +577,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     );
     let descendant_view = ProcessView::open(ProcessViewId(4), descendant_pid).unwrap();
     engine.view_table.views.push(descendant_view);
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[0], &modules[..1]));
     let mut retire = engine

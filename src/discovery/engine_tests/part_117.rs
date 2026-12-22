@@ -437,7 +437,7 @@ fn capacity_exhaustion_without_evictable_view_gaps_waiting_live_newcomer() {
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(1), filler).unwrap());
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.turnover.exploratory_dirty.insert(ProcessViewId(1));
     let seed_pid = engine.view_table.views[0].pid();
     let provider = fixture.spawn_peer();

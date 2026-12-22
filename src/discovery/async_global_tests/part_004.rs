@@ -229,7 +229,7 @@ fn remap_provider(
     let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let view = ProcessView::open(ProcessViewId(5), child.pid()).unwrap();
     let modules = child_provider_modules(&view);
-    engine.view_table.next_view_id = engine.view_table.next_view_id.max(6);
+    engine.view_table.ids.set_next(engine.view_table.ids.next().max(6));
     engine.view_table.views.push(view);
     let mut pins = engine.publish.pinned.clone();
     let view = engine
@@ -696,7 +696,7 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
     let second = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
     let view = ProcessView::open(ProcessViewId(5), second.pid()).unwrap();
     let modules2 = child_provider_modules(&view);
-    engine.view_table.next_view_id = engine.view_table.next_view_id.max(6);
+    engine.view_table.ids.set_next(engine.view_table.ids.next().max(6));
     engine.view_table.views.push(view);
     let mut pins = engine.publish.pinned.clone();
     let skipped = pins.absorb(pin_test_modules(&engine.view_table.views[1], &modules2[..1]));
@@ -743,8 +743,8 @@ fn shared_object_with_an_unproven_retiring_mapper_keeps_the_lossy_window() {
 #[test]
 fn reallocated_view_id_drops_its_exit_proof() {
     let mut engine = Engine::empty();
-    engine.view_table.next_view_id = 8;
-    engine.view_table.retired_view_ids.push(3);
+    engine.view_table.ids.set_next(8);
+    engine.view_table.ids.retire_rowless(ProcessViewId(3));
     engine.retire.exit_proven_views.insert(ProcessViewId(3));
     engine.retire.exit_proven_views.insert(ProcessViewId(4));
     let id = engine.allocate_view_id().unwrap();

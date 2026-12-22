@@ -707,7 +707,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
 
     let mut engine = Engine::empty();
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.publish.modules = vec![ReconciledModule {
         exports: Default::default(),
         getter_present: false,

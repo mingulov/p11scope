@@ -164,7 +164,7 @@ fn carried_fix5_clone_failure_refuses_deferred_file() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let view = ProcessView::open(ProcessViewId(65), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9997, 8406);
     engine.learn.fail_learned_stage_clone_for_test = true;
@@ -271,7 +271,7 @@ fn carried_fix5_stat_failure_refuses_deferred_file() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let view = ProcessView::open(ProcessViewId(66), me).expect("own view opens");
     fix5_queue_deferred_proof_with_tables(&mut engine, &view, 9998, 8407);
     engine.learn.fail_learned_stage_stat_for_test = true;

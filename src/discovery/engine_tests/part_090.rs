@@ -576,10 +576,10 @@ fn discovery_capacity_block_is_not_terminal_empty() {
 fn attach_live_loader_context(engine: &mut Engine, pid: u32) -> (ProcessViewId, LoaderContextId) {
     use scopekit_elf::SymbolFact;
 
-    let id = ProcessViewId(engine.view_table.next_view_id);
+    let id = ProcessViewId(engine.view_table.ids.next());
     let view = ProcessView::open(id, pid).expect("a live process view");
     engine.view_table.views.push(view);
-    engine.view_table.next_view_id += 1;
+    engine.view_table.ids.set_next(engine.view_table.ids.next() + 1);
     let prepared = engine
         .loader_registry
         .preflight(LoaderContextSpec {

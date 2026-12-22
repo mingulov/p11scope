@@ -2,10 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The process-view number and the one allocator of its values.
 //!
-//! The shipped engine still allocates through its own four fields; this
-//! allocator, checked against them by the application's differential tests,
-//! replaces them when the view table is built. The number's field stays public
-//! until then: it is constructed all over the application and its tests.
+//! The engine's view table holds one [`ViewIdAllocator`] and mints every
+//! number through it. The number's field stays public: it is constructed all
+//! over the application and its tests.
 
 use std::collections::BTreeSet;
 
@@ -267,6 +266,18 @@ impl ViewIdAllocator {
     #[cfg(feature = "test-hook")]
     pub fn set_next(&mut self, next: u32) {
         self.next = next;
+    }
+
+    /// Forget the holdback from another crate's test (a stale set).
+    #[cfg(feature = "test-hook")]
+    pub fn clear_held(&mut self) {
+        self.held.clear();
+    }
+
+    /// Add a stale named view from another crate's test.
+    #[cfg(feature = "test-hook")]
+    pub fn insert_named(&mut self, id: u32) {
+        self.named.insert(id);
     }
 }
 

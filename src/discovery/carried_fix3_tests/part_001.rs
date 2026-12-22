@@ -526,8 +526,8 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         !cached.built_by_full_rebuild || cached.modules_unchanged,
         "cached shape"
     );
-    let named_before = engine.view_table.named_view_ids.clone();
-    let held_before = engine.view_table.held_view_ids.clone();
+    let named_before = engine.view_table.ids.named().clone();
+    let held_before = engine.view_table.ids.held().clone();
     let mut additions = true;
     let outcome = engine
         .apply_candidate(
@@ -548,11 +548,11 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
         "the cached commit skips the rebuild"
     );
     assert_eq!(
-        engine.view_table.named_view_ids, named_before,
+        *engine.view_table.ids.named(), named_before,
         "the named set stays exact without a rebuild"
     );
     assert_eq!(
-        engine.view_table.held_view_ids, held_before,
+        *engine.view_table.ids.held(), held_before,
         "the held set stays exact without a rebuild"
     );
     // Control: a forced full rebuild refreshes (no skip).
@@ -611,7 +611,7 @@ fn carried_fix3_owned_learn_charges_naming_and_staging() {
     // files need no learning and skip): the owned pid is arbitrary
     // here, the proving view is live.
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let prover = ProcessView::open(ProcessViewId(0), me).expect("own view opens");
     engine.view_table.views.push(prover);
     // Unnamed live proofs: naming must happen under credit, via the
@@ -800,7 +800,7 @@ fn carried_fix3_watch_backlog_drains_after_member_exit() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     // A short-lived member proves the batch, then exits before the
     // next round.
     let mut child = std::process::Command::new("sleep")

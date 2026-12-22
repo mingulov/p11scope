@@ -15,7 +15,7 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
     let mut module_b = engine.publish.modules[0].clone();
     module_b.scanned.view = view_b;
     engine.publish.modules.push(module_b);
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     for pid in [child.pid(), me_pid] {
         assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     }
@@ -70,7 +70,7 @@ fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
     let mut module_b = engine.publish.modules[0].clone();
     module_b.scanned.view = view_b;
     engine.publish.modules.push(module_b);
-    engine.view_table.next_view_id = 5;
+    engine.view_table.ids.set_next(5);
     let candidates: Vec<(ProcessViewId, u32, bool)> = [view_a, view_b]
         .iter()
         .map(|id| {

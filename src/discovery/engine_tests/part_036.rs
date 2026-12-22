@@ -667,7 +667,7 @@ fn two_view_selection_claims_retire_independently() {
             .absorb(pin_test_module(&second_view, &second_module))
             .is_empty()
     );
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     let raw_modules = engine
         .publish.modules
         .iter()

@@ -465,7 +465,7 @@ fn exec_rearm_pid_route() -> (TabledSeedProvider, Engine, ScriptedSession) {
     let pid = view.pid();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::Pid(pid);
-    engine.view_table.next_view_id = 1;
+    engine.view_table.ids.set_next(1);
     engine.inputs.module_hints = vec![library];
     engine.view_table.views.push(view);
     let mut session = ScriptedSession::default();
@@ -528,7 +528,7 @@ fn exec_rearm_global_twin_route(
     } else {
         cgroup_engine.inputs.scope
     };
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.inputs.module_hints = vec![library0, library1];
     engine.view_table.views.push(view);
     engine.view_table.views.push(peer_view);
@@ -576,7 +576,7 @@ fn twin_route_setup_tick_arms_both_loaders_past_an_expired_quantum() {
     let (cgroup_engine, _scope_dir) = engine_over_cgroup_naming(&[pid0, pid1]);
     let mut engine = Engine::empty();
     engine.inputs.scope = cgroup_engine.inputs.scope;
-    engine.view_table.next_view_id = 2;
+    engine.view_table.ids.set_next(2);
     engine.inputs.module_hints = vec![library0, library1];
     engine.view_table.views.push(view);
     engine.view_table.views.push(peer_view);

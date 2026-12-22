@@ -15,7 +15,7 @@ fn carried_fix4_deferred_drain_harvests_from_proving_store() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -150,7 +150,7 @@ fn carried_fix4_staged_key_ignores_store_local_ids() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(424242);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -255,7 +255,7 @@ fn carried_fix4_deferred_drop_uses_proving_generation() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -355,7 +355,7 @@ fn carried_fix4_deferred_gap_uses_proving_retention() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -614,7 +614,7 @@ fn carried_fix4_paced_proof_without_prover_refuses_loudly() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut pins = PinnedObjects::empty();
     let mut proofs = Vec::with_capacity(PROOFS);
     for index in 0..PROOFS {
@@ -713,7 +713,7 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .spawn()

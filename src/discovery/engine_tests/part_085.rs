@@ -243,7 +243,7 @@ fn backlog_quantum_runs_one_pressure_transaction_then_yields() {
             .view_table.views
             .push(ProcessView::open(ProcessViewId(1 + index as u32), *peer).unwrap());
     }
-    engine.view_table.next_view_id = 3;
+    engine.view_table.ids.set_next(3);
     let unprotected_view = ProcessViewId(2);
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(decoy, Some(1_100)));

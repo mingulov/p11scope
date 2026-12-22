@@ -13,7 +13,7 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     assert_eq!(bound.len(), 2, "both live views bind");
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine.publish.plan = plan::build_from_reconciled_modules(&bound);
     engine.publish.pinned = pins;
     engine.publish.modules = bound;
@@ -115,7 +115,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;
@@ -343,7 +343,7 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         assert_eq!(bound.len(), 2, "both live views bind");
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;
@@ -417,7 +417,7 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
         engine.turnover.max_scan_pids = 2;
-        engine.view_table.next_view_id = 100;
+        engine.view_table.ids.set_next(100);
         engine.publish.plan = plan::build_from_reconciled_modules(&bound);
         engine.publish.pinned = pins;
         engine.publish.modules = bound;
@@ -534,7 +534,7 @@ fn carried_fix1_owned_learn_paces_sixty_four_per_apply() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -696,7 +696,7 @@ fn carried_fix1_exited_prover_stages_unknown_loader_as_transient() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 8;
+    engine.view_table.ids.set_next(8);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));
@@ -779,7 +779,7 @@ fn carried_fix1_owned_learn_never_restats_learned_carriers() {
         dir: Arc::new(File::open("/").expect("open root dir")),
     };
     engine.owned_run.owned_run_pid = Some(me);
-    engine.view_table.next_view_id = 100;
+    engine.view_table.ids.set_next(100);
     engine
         .view_table.views
         .push(ProcessView::open(ProcessViewId(0), me).expect("own view opens"));

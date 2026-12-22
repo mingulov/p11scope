@@ -237,9 +237,18 @@ impl CallerRegistry {
 
     /// Backfill one joined executable into every image set holding
     /// `cookie` (the EXEC arrived after the row staged). Unknown
-    /// cookies attach nowhere and refuse nothing.
-    pub(crate) fn attach_unbound_exe(&mut self, cookie: DomainCookie, exe: UnboundExe) {
-        if let Some(known) = self.unidentified.unidentified_images.get_mut(&cookie) {
+    /// cookies attach nowhere and refuse nothing. An image that called
+    /// before the exec at `exec_ns` ran another program then, and keeps
+    /// what it has.
+    pub(crate) fn attach_unbound_exe(
+        &mut self,
+        cookie: DomainCookie,
+        exec_ns: u64,
+        exe: UnboundExe,
+    ) {
+        if let Some(known) = self.unidentified.unidentified_images.get_mut(&cookie)
+            && exec_ns <= known.first_call_ns
+        {
             known.exe = exe.clone();
         }
         #[cfg(test)]
@@ -247,6 +256,7 @@ impl CallerRegistry {
         for module in self.records.modules_mut() {
             if let Some(unbound) = module.unbound_use.as_mut()
                 && let Some(known) = unbound.images.get_mut(&cookie)
+                && exec_ns <= known.first_call_ns
             {
                 known.exe = exe.clone();
             }

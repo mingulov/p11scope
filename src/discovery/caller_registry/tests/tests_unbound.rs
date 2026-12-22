@@ -408,7 +408,7 @@ pub(super) fn late_backfill_past_the_retention_window_keeps_the_honest_unknown()
         "the oldest image left the retained backfill index"
     );
     let exe = unbound_exe(8, 99, Some("/bin/x"), ExeResolution::SystemIndex);
-    registry.attach_unbound_exe(folded, exe);
+    registry.attach_unbound_exe(folded, 0, exe);
     assert_eq!(registry.unidentified_images(), 600);
     let summary = registry.unidentified_exe_summary();
     let provisional = summary

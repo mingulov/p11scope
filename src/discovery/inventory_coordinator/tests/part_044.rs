@@ -649,7 +649,7 @@ fn live_unadmitted_process_resolves_through_its_proc_reads() {
     native.scene.source.spawn(9, 0);
     let hook = crate::discovery::pause::boot_ns().expect("boottime reads");
     native.execs(vec![exec_record(41, 9, hook, 1, 100)]);
-    native.witness(vec![native.row(41, 1, 9, 210, 0)]);
+    native.witness(vec![native.row(41, 1, 9, hook + 1, 0)]);
     let pids = native.scene.coordinator.registry.unidentified_pids();
     assert_eq!(pids.len(), 1);
     assert_eq!(
@@ -679,7 +679,7 @@ fn live_process_resolves_through_maps_identity_not_stat() {
         .diverge_maps_exe(9, 7, 700, "/bin/maps-driver");
     let hook = crate::discovery::pause::boot_ns().expect("boottime reads");
     native.execs(vec![exec_record(41, 9, hook, 7, 700)]);
-    native.witness(vec![native.row(41, 1, 9, 210, 0)]);
+    native.witness(vec![native.row(41, 1, 9, hook + 1, 0)]);
     let pids = native.scene.coordinator.registry.unidentified_pids();
     assert_eq!(pids.len(), 1);
     assert_eq!(

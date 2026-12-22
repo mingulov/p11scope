@@ -206,6 +206,29 @@ fn row_before_exec_backfills_exe_pair_to_the_image() {
     assert_eq!(exes[0].resolution, ExeResolution::PathUnknown);
 }
 
+/// Program A calls and then runs B by exec, which keeps the ticket: B did
+/// not make the calls, in whichever order the two records arrive.
+#[test]
+fn an_exec_after_the_call_never_names_its_program() {
+    for exec_first in [false, true] {
+        let (mut native, _) = NativeScene::new();
+        native.scene.coordinator.set_exe_index_dirs(Vec::new());
+        let row = native.row(41, 1, 9, 210, 0);
+        let exec = exec_record(41, 9, 215, 8, 99);
+        if exec_first {
+            native.execs(vec![exec]);
+            native.witness(vec![row]);
+        } else {
+            native.witness(vec![row]);
+            native.execs(vec![exec]);
+        }
+        let exes = scene_unbound_exe(&native);
+        assert_eq!(exes.len(), 1);
+        assert_eq!((exes[0].dev, exes[0].ino), (0, 0), "exec first: {exec_first}");
+        assert_eq!(exes[0].resolution, ExeResolution::NoExecRecord);
+    }
+}
+
 /// Late EXEC past the retention window (R2 twin sr-F1): an image
 /// that folded out of the run-wide retained set before its EXEC
 /// arrived still resolves in the per-module detail and in JSON —

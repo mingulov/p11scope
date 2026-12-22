@@ -146,7 +146,17 @@ pub(super) fn attach_unbound_exe_backfills_every_image_set_holding_the_cookie() 
     }
     registry.publish();
     let exe = unbound_exe(8, 99, Some("/bin/x"), ExeResolution::SystemIndex);
-    registry.attach_unbound_exe(joined, exe.clone());
+    registry.attach_unbound_exe(
+        joined,
+        211,
+        unbound_exe(8, 7, Some("/bin/later"), ExeResolution::SystemIndex),
+    );
+    assert_eq!(
+        registry.unidentified_pids()[0].exe,
+        provisional,
+        "an exec after the call did not make it"
+    );
+    registry.attach_unbound_exe(joined, 210, exe.clone());
     let module = module_pids(&registry, &keys[0]);
     assert_eq!(module.len(), 2);
     assert_eq!(module[0].exe, exe, "pid order: oldest first call first");
@@ -156,7 +166,7 @@ pub(super) fn attach_unbound_exe_backfills_every_image_set_holding_the_cookie() 
     assert_eq!(wide[0].exe, exe);
     assert_eq!(wide[1].exe, provisional);
     // Unknown cookies attach nowhere and refuse nothing.
-    registry.attach_unbound_exe(DomainCookie::scripted(domain, 43), exe);
+    registry.attach_unbound_exe(DomainCookie::scripted(domain, 43), 210, exe);
     assert_eq!(registry.unidentified_pids().len(), 2);
 }
 

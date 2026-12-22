@@ -631,7 +631,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // image stays provisionally unjoined (a later EXEC
                 // backfills it, later loss flips it).
                 let exe = match self.exec_stash.exec_of(&cookie).copied() {
-                    Some(stashed) => {
+                    // A re-exec keeps the ticket: an exec after the first
+                    // call names a program that did not make it.
+                    Some(stashed) if stashed.hook_ts_ns <= row.recorded_at_ns => {
                         let (learned, all_learned) = learned.get_or_insert_with(|| {
                             Self::scan_exe_candidates_cached(
                                 &self.adapter,
@@ -642,7 +644,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         });
                         self.resolve_unbound_exe(stashed, learned, all_learned)
                     }
-                    None if self.exec_stash.exec_was_pruned(&cookie)
+                    _ if self.exec_stash.exec_was_pruned(&cookie)
                         || self.exec_evidence_lost(cookie.domain()) =>
                     {
                         UnboundExe {
@@ -653,7 +655,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             identity_candidates: Vec::new(),
                         }
                     }
-                    None => UnboundExe {
+                    _ => UnboundExe {
                         dev: 0,
                         ino: 0,
                         path: None,

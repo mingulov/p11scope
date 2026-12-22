@@ -284,7 +284,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::discovery::unbound_exe::real_maps_identity,
         );
         let exe = self.resolve_unbound_exe(exec, &learned, &all_learned);
-        self.registry.attach_unbound_exe(cookie, exe);
+        self.registry
+            .attach_unbound_exe(cookie, exec.hook_ts_ns, exe);
     }
 
     /// Resolve one stashed EXEC to its [`UnboundExe`] verdict. The

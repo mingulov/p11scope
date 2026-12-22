@@ -2812,6 +2812,24 @@ class StaticTestDiscoveryTests(unittest.TestCase):
                 result = self.checker.static_test_probe(root, {"path": "tests/x.rs", "test": wanted})
                 self.assertIs(result, expected)
 
+    def test_generated_include_parts_are_read_in_place(self):
+        cases = {
+            "test in the part": ("#[test]\nfn a() {}\n", "a", True),
+            "test the part lacks": ("#[test]\nfn a() {}\n", "b", False),
+            "planted attribute in the part": ("#[erase]\n#[test]\nfn a() {}\n", "a", None),
+            "missing part": (None, "a", None),
+        }
+        for name, (part, wanted, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "tests/x").mkdir(parents=True)
+                (root / "tests/x.rs").write_text(
+                    'include!("x/part_001.rs");\n', encoding="utf-8")
+                if part is not None:
+                    (root / "tests/x/part_001.rs").write_text(part, encoding="utf-8")
+                self.assertIs(self.checker.static_test_probe(
+                    root, {"path": "tests/x.rs", "test": wanted}), expected)
+
     def test_planted_attribute_macro_falls_back_to_cargo(self):
         planted = "use shape_macros::erase;\n#[erase]\n#[test]\nfn a() {}\n"
         with tempfile.TemporaryDirectory() as temporary:
@@ -6814,7 +6832,7 @@ LEDGER_READER_FILES = {
                                        "ck-downstream-path-readers",
                                        "ck-key-algebra"),
     "scripts/run-privileged-lib-tests.sh": ("run-privileged",),
-    "tests/prearm_witness_cli.rs": ("witness-predicate-row",),
+    "tests/prearm_witness_cli/part_001.rs": ("witness-predicate-row",),
     "tests/python/test_browser_cells.py": ("browser-signature",),
     "tests/python/test_cell_results.py": ("cell-witness-row",),
     "tests/python/test_known_failing.py": ("kf-result-identity", "kf-hygiene",
@@ -7059,7 +7077,7 @@ ROW_IDENTITY_SITES = (
                "signature; a re-identified row fails the lookup",
      "mutants": (), "mirror_mutants": (),
      "tests": ("WitnessKnownFailingTests.test_exact_shape_is_known_failing",)},
-    {"id": "witness-predicate-row", "file": "tests/prearm_witness_cli.rs",
+    {"id": "witness-predicate-row", "file": "tests/prearm_witness_cli/part_001.rs",
      "symbol": "committed_ki46_signature", "kind": "assertion",
      "guard": '.expect("KI-46 row")',
      "reason": "pins the predicate unit test to the committed KI-46 row "
@@ -7218,7 +7236,7 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
                     elif site["file"] == "tests/python/test_typed_filing_e2e.py":
                         self.assertIn(f"def {method}(", typed_text,
                                       f"missing killing test {dotted}")
-                    elif site["file"] == "tests/prearm_witness_cli.rs":
+                    elif site["file"] == "tests/prearm_witness_cli/part_001.rs":
                         self.assertIn(f"fn {method or cls}(", witness_text,
                                       f"missing killing test {dotted}")
                     elif site["file"] in ("scripts/ci/check-cell-results.py",

@@ -34,6 +34,8 @@ import yaml
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 PRIV_YML = ROOT / ".github" / "workflows" / "privileged-tests.yml"
 RELEASE_RUST_VERSION = ROOT / ".release-rust-version"
@@ -232,6 +234,10 @@ def stage_mirror_bytes(root, relative, source_base=ROOT):
     target = root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(source.read_bytes())
+    if relative.endswith(".rs"):
+        # A split file is only whole with its generated include! parts.
+        for part in splitsources.part_targets(source.read_text(encoding="utf-8")):
+            stage_mirror_bytes(root, str(Path(relative).parent / part), source_base)
     return target
 
 

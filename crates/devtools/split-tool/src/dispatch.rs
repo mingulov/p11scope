@@ -25,7 +25,7 @@ pub fn run() {
     if op == "test_ids" {
         let root = std::env::var("P11SCOPE_SOURCE_ROOT")
             .unwrap_or_else(|_| panic!("set P11SCOPE_SOURCE_ROOT=<root>"));
-        let text = std::fs::read_to_string(std::path::Path::new(&root).join(&path))
+        let text = crate::split_sources::load_joined(std::path::Path::new(&root), &path)
             .unwrap_or_else(|error| panic!("missing file {path}: {error}"));
         let payload =
             test_ids_response(&text, Some((std::path::Path::new(&root), &path))).to_string();
@@ -256,7 +256,7 @@ impl<'ast> syn::visit::Visit<'ast> for Refusals {
 /// inline-`mod` functions carrying a bare builtin `#[test]`, in a file
 /// whose every attribute is on the builtin allowlist (see
 /// `BUILTIN_ATTRS`; `cfg` only as exactly `cfg(test)`; std derives
-/// only). A file-backed `#[path = "..."] mod x;` is followed only when
+/// only), read with its generated `include!` parts in place. A file-backed `#[path = "..."] mod x;` is followed only when
 /// its file is a declared split child (`split-from:` header naming the
 /// root file) of a root-level declaration. Everything else (unknown
 /// attributes, aliases and glob imports of macros, `extern crate`, any
@@ -366,7 +366,8 @@ fn split_child_items(
     let directory = std::path::Path::new(root_file)
         .parent()
         .unwrap_or_else(|| std::path::Path::new(""));
-    let text = std::fs::read_to_string(root.join(directory).join(relative))
+    let child = directory.join(relative);
+    let text = crate::split_sources::load_joined(root, &child.to_string_lossy())
         .map_err(|_| format!("mod {name} child file unreadable"))?;
     let header = format!("split-from: {root_file}");
     if !text

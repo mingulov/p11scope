@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/pause.rs
 //!
 //! The pause authorization cell: the only userspace holder of the
 //! `PAUSE_PIDS` map. One key names the owned child's generation. Userspace

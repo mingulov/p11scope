@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/pause.rs
 //!
 //! Pause coordinator: the one remove-then-release path. Arm failure, the
 //! retry of an unproven disarm, failure cleanup and terminal cleanup all

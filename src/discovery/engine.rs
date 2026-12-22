@@ -235,7 +235,7 @@ pub(crate) use self::candidate::*;
 pub(crate) use self::candidate_order::{ScanPreference, select_scan_candidates};
 use self::collected_graph::*;
 use self::decoded_occurrence::*;
-pub(crate) use self::deep_scan::*;
+use self::deep_scan::*;
 use self::discovery_evidence::*;
 pub(crate) use self::drain_outcome::*;
 pub(crate) use self::loader_scan_key::*;

@@ -23,7 +23,7 @@ mod validated_scan;
 pub(in crate::discovery::engine) use outcome::{ArmDeferralSite, loader_arm_outcome};
 
 pub(in crate::discovery::engine) use self::arm_context::*;
-pub(crate) use self::fresh_candidates::*;
+pub(in crate::discovery::engine) use self::fresh_candidates::*;
 pub(in crate::discovery::engine) use self::loader_proof::*;
 pub(in crate::discovery::engine) use self::prearm_attach::*;
 pub(in crate::discovery::engine) use self::prepared::*;

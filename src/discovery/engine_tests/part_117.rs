@@ -723,7 +723,7 @@ fn non_owned_start_defers_loader_arming_past_session_return() {
         .find("owned_child.is_none()")
         .expect("the non-owned early return exists");
     let pend = route
-        .find("initial_arming_pending = true")
+        .find("self.loader.defer_initial_arming()")
         .expect("the start pends initial arming");
     let prearm = route
         .find("self.arm_owned_loader_before_release(")
@@ -751,11 +751,11 @@ fn owned_start_never_pends_initial_arming() {
     // Exactly one pending set, on the non-owned early return above the
     // owned block: the owned path reaches its pre-arm with no flag set.
     assert_eq!(
-        route.matches("initial_arming_pending = true").count(),
+        route.matches("self.loader.defer_initial_arming()").count(),
         1,
         "one pending set in the start"
     );
-    let pend = route.find("initial_arming_pending = true").unwrap();
+    let pend = route.find("self.loader.defer_initial_arming()").unwrap();
     let prearm = route
         .find("self.arm_owned_loader_before_release(")
         .expect("the owned pre-arm stays in the start");

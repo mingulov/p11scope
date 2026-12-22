@@ -393,7 +393,7 @@ fn prefault_call_site_precedes_attach_and_never_decodes_st_dev() {
     assert_eq!(getter.matches(call).count(), 1, "exactly one prefault call");
     let call_at = getter.find(call).expect("the prefault call");
     let attach_at = getter[call_at..]
-        .find("self.attach_export_work(view")
+        .find("self.attach_export_work(")
         .expect("the export attach after the prefault")
         + call_at;
     assert!(call_at < attach_at, "prefault runs before hooks attach");

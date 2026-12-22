@@ -222,7 +222,9 @@ fn self_type(ty: &syn::Type) -> String {
 
 /// The target of an `include!` of a generated test part.
 fn test_part(mac: &syn::ItemMacro) -> Option<String> {
-    let target = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()).ok()?.value();
+    let target = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone())
+        .ok()?
+        .value();
     crate::test_support::split_sources::is_part_file(&target).then_some(target)
 }
 

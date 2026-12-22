@@ -800,8 +800,8 @@ fn aggregate_policy_returns_before_both_events_reserves() {
 // Each listed file must carry the `//` form on line 1 instead,
 // and each entry pins its exact `include!` site, checked below,
 // so the exemption cannot silently rot or spread. The list is
-// currently empty: the joint_cells Driver home is inlined in
-// inventory/promotion_driver_tests.rs (see joint_cells_driver_tests_are_inline).
+// currently empty; generated parts carry no header at all and are
+// covered by REUSE.toml instead (see license_check_files).
 const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
     // (exempt file, include-site file, exact `include!` snippet).
 ];

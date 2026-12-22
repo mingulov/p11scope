@@ -335,48 +335,6 @@ pub(crate) fn item_body(path: &str, item: &str) -> &'static str {
     &file_text(&file)[from..upto]
 }
 
-/// Functions of `ty` (free ones for `""`) as one text for guards that
-/// cut a function out by its signature: each item, in the given order,
-/// under the signature lead the guard names, such as
-/// `"    pub(crate) fn attach("`. The lead's visibility and indentation
-/// are the guard's own spelling, never checked here, so moving a function
-/// to another child or widening it for a sibling changes nothing. Zero or
-/// several functions of one name panic like `item_body`.
-pub(crate) fn excerpt(path: &str, ty: &str, leads: &[&str]) -> String {
-    let mut out = String::new();
-    for lead in leads {
-        let name: String = lead
-            .rsplit_once("fn ")
-            .unwrap_or_else(|| panic!("split_sources: {lead:?} leads no fn"))
-            .1
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        let item = if ty.is_empty() {
-            format!("fn {name}")
-        } else {
-            format!("{ty}::{name}")
-        };
-        let body = item_body(path, &item);
-        let sig = item_sig(path, &item);
-        let sig_at = body.find(sig).expect("an item holds its signature");
-        let name_at = sig.find(&format!("fn {name}")).expect("a fn is named") + 3 + name.len();
-        let indent: String = lead.chars().take_while(|c| *c == ' ').collect();
-        out.push_str(&indent);
-        out.push_str(&body[..sig_at]);
-        out.push_str(
-            lead.trim_start()
-                .split_once(&name)
-                .expect("the lead names it")
-                .0,
-        );
-        out.push_str(&name);
-        out.push_str(&body[sig_at + name_at..]);
-        out.push_str("\n\n");
-    }
-    out
-}
-
 pub(super) fn join_texts(texts: &[String]) -> String {
     let mut out = String::new();
     for (index, text) in texts.iter().enumerate() {

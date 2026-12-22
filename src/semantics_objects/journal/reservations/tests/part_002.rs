@@ -514,7 +514,9 @@
     /// load appears as a direct read and fails the scan.
     #[test]
     fn budgeted_paths_use_only_the_debiting_accessor() {
-        let source = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
+        let source = crate::test_support::split_sources::read(
+            "src/semantics_objects/journal/reservations.rs",
+        );
         for name in [
             "fn release_single_step",
             "fn release_role_step",
@@ -663,13 +665,16 @@
     /// not debit subcursor work after it returns.
     #[test]
     fn budgeted_release_paths_share_one_gate() {
-        let reservations = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
+        let reservations = crate::test_support::split_sources::read(
+            "src/semantics_objects/journal/reservations.rs",
+        );
         let body = budgeted_fn_body(reservations, "fn release_single_step");
         assert!(
             !body.contains("LeafBudget::new"),
             "release_single_step must share the caller's gate, not mint one"
         );
-        let ledger = crate::test_support::split_sources::read("src/semantics_objects/journal/ledger.rs");
+        let ledger =
+            crate::test_support::split_sources::read("src/semantics_objects/journal/ledger.rs");
         let start = ledger
             .find("fn release_step")
             .expect("ledger release step present");
@@ -697,7 +702,9 @@
     /// `occ_unlink_known`, never from the re-reading `occ_unlink`.
     #[test]
     fn budgeted_release_paths_fold_slot_rereads_into_charged_visits() {
-        let source = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
+        let source = crate::test_support::split_sources::read(
+            "src/semantics_objects/journal/reservations.rs",
+        );
         for name in ["fn release_single_step", "fn release_role_step"] {
             let body = budgeted_fn_body(source, name);
             assert!(

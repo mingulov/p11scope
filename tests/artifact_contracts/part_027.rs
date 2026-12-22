@@ -615,7 +615,7 @@ fn keyops_corpus_oracle_refuses_unclosed_fence_at_opener() {
 /// of this contract.
 #[test]
 fn documented_scan_operation_cap_matches_the_code() {
-    let scan = split_sources::read("src/discovery/scan.rs").to_owned();
+    let scan = split_sources::item_inner("src/discovery/scan.rs", "ScanLimits::default");
     let expression = scan
         .lines()
         .find_map(|line| line.trim().strip_prefix("per_object_bytes: "))

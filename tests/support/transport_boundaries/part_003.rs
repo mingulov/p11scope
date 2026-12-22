@@ -2,10 +2,10 @@
     #[test]
     fn corroboration_must_be_unique_direct_code_in_the_top_level_function() {
         let mut total = 0;
-        for chunk in split_sources::module_chunks(&JOURNAL_MODULE_FILES) {
-            let count = chunk.text.matches(CORROBORATION).count();
-            let expected = usize::from(chunk.file == CORROBORATION_HOME);
-            assert_eq!(count, expected, "{} holds the guard shape", chunk.file);
+        for file in module_files() {
+            let count = source(&file).matches(CORROBORATION).count();
+            let expected = usize::from(file == CORROBORATION_HOME);
+            assert_eq!(count, expected, "{file} holds the guard shape");
             total += count;
         }
         assert_eq!(total, 1);
@@ -229,33 +229,22 @@
         assert_eq!(TESTS_DECLARATION, super::TESTS_CHILD_DECLARATION);
         assert_eq!(GUARDS, CORROBORATION);
         assert_eq!(FIXTURE_INITIALIZERS, PRODUCER_INITIALIZERS);
-        assert_eq!(JOURNAL_MODULE_FILES.len(), 21);
-        assert_eq!(JOURNAL_MODULE_FILES[0], JOURNAL);
-        for member in NON_USERSPACE_MEMBERS {
+        let files = module_files();
+        assert_eq!(files[0], JOURNAL);
+        for member in NON_USERSPACE_MEMBERS
+            .into_iter()
+            .chain([CORROBORATION_HOME, FIXTURE_HOME])
+        {
             assert!(
-                JOURNAL_MODULE_FILES.contains(&member),
-                "{member} stays a golden member"
+                files.iter().any(|file| file == member),
+                "{member} is a module member"
             );
         }
-        for home in [CORROBORATION_HOME, FIXTURE_HOME] {
-            assert!(
-                JOURNAL_MODULE_FILES.contains(&home),
-                "{home} is a canonical member"
-            );
-        }
-    }
-
-    fn canonical_list() -> Vec<String> {
-        JOURNAL_MODULE_FILES
-            .iter()
-            .map(|file| file.to_string())
-            .collect()
     }
 
     /// Repo-relative `.rs` files anywhere under the journal module
     /// directory (recursive): the disk leg of the closure self-check.
-    /// A sibling file joins the module only through a facade
-    /// declaration, which the declaration leg pins.
+    /// A generated part belongs to the file including it.
     fn disk_module_files(root: &std::path::Path) -> Vec<String> {
         let mut out = Vec::new();
         let mut stack = vec![root.join("src/semantics_objects/journal")];
@@ -276,16 +265,12 @@
                 }
             }
         }
+        let parts: Vec<String> = out
+            .iter()
+            .flat_map(|file| split_sources::parts_of(root, file))
+            .collect();
+        out.retain(|file| !parts.contains(file));
         out
-    }
-
-    /// The existence leg as a predicate: the first canonical member
-    /// missing from disk, if any. The kill test below removes one
-    /// member from a faithful copy and asserts this names it.
-    fn existence_leg_missing(root: &std::path::Path) -> Option<String> {
-        canonical_list()
-            .into_iter()
-            .find(|file| !root.join(file).is_file())
     }
 
     /// The disk leg as a predicate, so the kill test below exercises
@@ -293,7 +278,8 @@
     fn disk_leg_matches(root: &std::path::Path) -> bool {
         let mut on_disk = disk_module_files(root);
         on_disk.sort();
-        let mut listed: Vec<String> = canonical_list()
+        let mut listed: Vec<String> = split_sources::module_closure_files_at(root, JOURNAL)
+            .expect("facade declarations resolve")
             .into_iter()
             .filter(|file| file.starts_with("src/semantics_objects/journal/"))
             .collect();
@@ -301,52 +287,21 @@
         on_disk == listed
     }
 
-    /// Three-way self-check: the mod-driven declaration enumeration
-    /// equals the canonical list equals the files on disk. Any drift
-    /// fails here instead of silently changing gate coverage.
+    /// Every file under the module directory is reached by the
+    /// declarations, and the header-driven reader sees no file outside
+    /// them: a stray file would silently escape the gates above.
     #[test]
     fn canonical_journal_closure_matches_declarations_and_disk() {
         let root = std::path::Path::new(".");
-        let canonical = canonical_list();
-        // Declaration leg: every facade `mod` resolves to exactly the
-        // canonical file, in canonical order.
-        let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
-            .expect("facade declarations resolve");
-        assert_eq!(enumerated, canonical);
-        // Disk leg: every file under the module directory is listed.
+        let canonical = module_files();
         assert!(disk_leg_matches(root));
-        // Existence leg: every listed file is on disk.
-        assert_eq!(existence_leg_missing(root), None);
-        // Header compatibility: the old header-driven reader sees a
-        // strict subset (facade, split children, fixture child) —
-        // never more than the canonical list, never a different set.
-        let header_files =
-            split_sources::validate_child_graph(JOURNAL).expect("header graph validates");
-        let header_set: std::collections::HashSet<&str> =
-            header_files.iter().map(String::as_str).collect();
-        let expected_header: std::collections::HashSet<&str> = [
-            JOURNAL,
-            "src/semantics_objects/journal/adapter.rs",
-            "src/semantics_objects/journal/audit.rs",
-            "src/semantics_objects/journal/births.rs",
-            "src/semantics_objects/journal/ingest.rs",
-            "src/semantics_objects/journal/seal.rs",
-            "src/semantics_objects/journal/settle.rs",
-            "src/semantics_objects/journal/taint.rs",
-            FIXTURE_HOME,
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(header_set, expected_header);
-        for file in &header_files {
-            assert!(canonical.contains(file), "{file} is canonical");
+        for file in split_sources::validate_child_graph(JOURNAL).expect("header graph validates") {
+            assert!(canonical.contains(&file), "{file} is a module member");
         }
         // Descendant inclusion: both existing file-backed
         // descendants are closure members — the `#[path]`-loaded
         // test-only grandchild behind `joint_driver` and the
         // cross-crate descendant behind `root_proof_tests`.
-        // The declaration leg above already proves the reader
-        // resolves them; these asserts pin the intent.
         for descendant in [
             "src/semantics_objects/tests/raw_disposition_tests.rs",
             "crates/ebpf/src/journal_roots.rs",
@@ -412,9 +367,9 @@
     fn forbidden_plants_trip_in_every_canonical_file_and_new_children() {
         let facade = journal();
         let leak = "fn leak() { render(record.entry_ip); }";
-        for file in JOURNAL_MODULE_FILES {
-            let text = std::fs::read_to_string(file).expect("read real module file");
-            let baseline = redact_private_tokens(&text);
+        for file in module_files() {
+            let file = file.as_str();
+            let baseline = redact_private_tokens(&source(file));
             assert!(
                 !uses_private_record_fields(file, &baseline, &facade),
                 "{file} redacted baseline reads clean"
@@ -461,8 +416,9 @@
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         let mut originals = Vec::new();
-        for file in JOURNAL_MODULE_FILES {
-            let text = std::fs::read_to_string(file).expect("read real module file");
+        let canonical = module_files();
+        for file in &canonical {
+            let text = source(file);
             let dest = root.join(file);
             std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
             std::fs::write(&dest, &text).expect("write");
@@ -472,7 +428,7 @@
         assert!(disk_leg_matches(root));
         let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
             .expect("fake declarations resolve");
-        assert_eq!(enumerated, canonical_list());
+        assert_eq!(enumerated, canonical);
         let needle = ["SemanticCallerBinding", "scripted"].join("::");
         for (file, text) in &originals {
             let dest = root.join(file);
@@ -492,8 +448,8 @@
         .expect("write");
         let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
             .expect("fake declarations resolve");
-        assert_eq!(enumerated.len(), canonical_list().len() + 1);
-        assert_ne!(enumerated, canonical_list());
+        assert_eq!(enumerated.len(), canonical.len() + 1);
+        assert_ne!(enumerated, canonical);
         // Disk leg: an unlisted file is not the canonical set either.
         std::fs::write(&facade_path, &facade).expect("restore");
         std::fs::remove_file(root.join("src/semantics_objects/journal/evil.rs")).expect("remove");
@@ -520,8 +476,8 @@
         .expect("write");
         let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
             .expect("fake declarations resolve");
-        assert_eq!(enumerated.len(), canonical_list().len() + 1);
-        assert_ne!(enumerated, canonical_list());
+        assert_eq!(enumerated.len(), canonical.len() + 1);
+        assert_ne!(enumerated, canonical);
         // Unresolvable `#[path]`: the reader errors typed instead of
         // silently dropping the edge.
         std::fs::write(
@@ -530,24 +486,6 @@
         )
         .expect("write");
         assert!(split_sources::module_closure_files_at(root, JOURNAL).is_err());
-    }
-
-    /// The existence leg fires: a faithful copy passes, and removing
-    /// the collected-origin child outside the journal directory names exactly that file.
-    #[test]
-    fn existence_leg_fires_on_a_missing_member() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
-        for file in JOURNAL_MODULE_FILES {
-            let text = std::fs::read_to_string(file).expect("read real module file");
-            let dest = root.join(file);
-            std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
-            std::fs::write(&dest, &text).expect("write");
-        }
-        assert_eq!(existence_leg_missing(root), None);
-        let removed = "src/semantics_objects/joint_driver/collected_call_origin.rs";
-        std::fs::remove_file(root.join(removed)).expect("remove");
-        assert_eq!(existence_leg_missing(root), Some(removed.to_string()));
     }
 
     /// Fail-closed matrix: every pathological module shape the

@@ -334,35 +334,104 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), "parked_sleep_into_inner_transfers_custody_once".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "owned_mapper_rejects_bad_readiness_and_reaps_the_child".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "owned_mapper_bounds_partial_readiness_and_reaps_the_child".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "new".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_finish_pending_graph_retains_actual_view_and_id".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "new".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_session_requires_original_q".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "new".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "new".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_barrier_fences_records_and_assessments".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_native_error_is_contained".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_exec_refresh_is_disposed_once".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_rejection_only_requests_graph".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_unready_intent_is_disposed_once_at_q".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_empty_selection_finishes_without_copy".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "engine_with_ready_graph_intent".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "scanned_module_copy_is_exact".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_wedged_native_poll_reaches_finite_incomplete_stop".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "collected_graph_reclaim_refusal_retains_and_finishes".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "slot_copy_is_exact".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "facts_two_provider_engine".to_string()),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "parked_sleep_into_inner_transfers_custody_once".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "owned_mapper_rejects_bad_readiness_and_reaps_the_child".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "owned_mapper_bounds_partial_readiness_and_reaps_the_child".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "new".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_finish_pending_graph_retains_actual_view_and_id".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "new".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_session_requires_original_q".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "new".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "new".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_barrier_fences_records_and_assessments".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_native_error_is_contained".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_exec_refresh_is_disposed_once".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_rejection_only_requests_graph".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_unready_intent_is_disposed_once_at_q".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_empty_selection_finishes_without_copy".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "engine_with_ready_graph_intent".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "scanned_module_copy_is_exact".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_wedged_native_poll_reaches_finite_incomplete_stop".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_wedged_owed_cancel_reaches_finite_incomplete_stop".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "collected_graph_reclaim_refusal_retains_and_finishes".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "slot_copy_is_exact".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "facts_two_provider_engine".to_string()
+            ),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), "into_inner".to_string())],
+        [(
+            "src/discovery/engine_tests.rs".to_string(),
+            "into_inner".to_string()
+        )],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -372,7 +441,10 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             .find(|(entry, _)| *entry == file)
             .unwrap_or_else(|| panic!("allowlist names an unscanned file: {file}"))
             .1;
-        let owner = name.split("::").next().expect("a constructor names its type");
+        let owner = name
+            .split("::")
+            .next()
+            .expect("a constructor names its type");
         let defined = source
             .split_once(&format!("\nimpl {owner} {{\n"))
             .and_then(|(_, rest)| rest.split_once("\n}\n"))
@@ -389,15 +461,42 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), "spawn_inner".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "spawn_inner".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "spawn_unparked".to_string()),
-            ("src/discovery/engine_tests.rs".to_string(), "refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss".to_string()),
-            ("src/discovery/trace_system_seed_tests.rs".to_string(), "command".to_string()),
-            ("src/discovery/trace_system_seed_tests.rs".to_string(), "build".to_string()),
-            ("src/discovery/trace_system_seed_tests.rs".to_string(), "fresh_system_trace_provider_association_alone_cannot_grant_a_name".to_string()),
-            ("src/discovery/inventory_workload_tests.rs".to_string(), "inject_provider_mutation_case".to_string()),
-            ("src/discovery/inventory_workload_tests.rs".to_string(), "inject_provider_mutation_case".to_string()),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "spawn_inner".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "spawn_inner".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "spawn_unparked".to_string()
+            ),
+            (
+                "src/discovery/engine_tests.rs".to_string(),
+                "refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss".to_string()
+            ),
+            (
+                "src/discovery/trace_system_seed_tests.rs".to_string(),
+                "command".to_string()
+            ),
+            (
+                "src/discovery/trace_system_seed_tests.rs".to_string(),
+                "build".to_string()
+            ),
+            (
+                "src/discovery/trace_system_seed_tests.rs".to_string(),
+                "fresh_system_trace_provider_association_alone_cannot_grant_a_name".to_string()
+            ),
+            (
+                "src/discovery/inventory_workload_tests.rs".to_string(),
+                "inject_provider_mutation_case".to_string()
+            ),
+            (
+                "src/discovery/inventory_workload_tests.rs".to_string(),
+                "inject_provider_mutation_case".to_string()
+            ),
         ],
         "unexpected split-half configuration: {splits:?}"
     );

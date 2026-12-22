@@ -73,6 +73,21 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# Generated `include!` parts hold text moved out of the headed file that
+# includes them, and nothing else. Every directory with parts is listed:
+# crates under another license need their own annotation.
+[[annotations]]
+path = [
+    "src/**/part_*.rs",
+    "tests/**/part_*.rs",
+    "crates/discover/**/part_*.rs",
+    "crates/manifest/**/part_*.rs",
+    "crates/shared/**/part_*.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
 # Upstream CycloneDX schemas (project decision 2026-11-09):
 # byte-identical Apache-2.0 files from the CycloneDX specification (see
 # tests/fixtures/cbom/README.md); their $comment fields name no holder,

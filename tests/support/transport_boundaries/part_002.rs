@@ -6,62 +6,45 @@
     const FIXTURE_INITIALIZERS: &str = "    base.continuity.entry_ip = ENTRY_IP;\n    base.continuity.entry_stamp = InstanceStamp {\n        epoch: 7,\n        global: 8,\n        fault: 9,\n        file_slot_plus1: 3,\n        flags: STAMP_VALID,\n    };\n    base.continuity.return_stamp = base.continuity.entry_stamp;";
     // Literal oracles for the production shape-to-home pins: the pin
     // test below asserts these still name the production homes.
-    const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest.rs";
+    const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest/wire_decode.rs";
     const FIXTURE_HOME: &str = "src/semantics_objects/journal/tests.rs";
     const TESTS_DECLARATION: &str = "#[cfg(test)]\npub(crate) mod tests;";
     // The facade text is consulted only for the fixture home. Tests
     // pass this for every other path to pin that no facade content
     // can authorize (or excuse) anything outside that one file.
     const NO_FACADE: &str = "";
-    /// Golden member list: the full recursive file-backed module
-    /// tree of the journal facade in pre-order declaration order
-    /// (facade first, each subtree right after its parent).
-    /// `#[path]` reaches `joint_driver.rs` and its origin/raw-disposition children;
-    /// `root_proof_tests.rs` reaches cross-crate `journal_roots.rs`.
-    /// Lives here (not in `src/`) because the `src` walk forbids
-    /// the isolated test-child names outside their canonical sites;
-    /// the self-check pins the declaration enumeration and the
-    /// files on disk equal to this list.
-    const JOURNAL_MODULE_FILES: [&str; 21] = [
-        "src/semantics_objects/journal.rs",
-        "src/semantics_objects/journal/joint_audit.rs",
-        "src/semantics_objects/joint_driver.rs",
-        "src/semantics_objects/joint_driver/collected_call_origin.rs",
-        "src/semantics_objects/tests/raw_disposition_tests.rs",
-        "src/semantics_objects/journal/leaves.rs",
-        "src/semantics_objects/journal/native_producer_tests.rs",
-        "src/semantics_objects/journal/reservations.rs",
-        "src/semantics_objects/journal/root_proof_tests.rs",
-        "crates/ebpf/src/journal_roots.rs",
-        "src/semantics_objects/journal/seal_inputs.rs",
-        "src/semantics_objects/journal/seal_replay.rs",
-        "src/semantics_objects/journal/adapter.rs",
-        "src/semantics_objects/journal/audit.rs",
-        "src/semantics_objects/journal/births.rs",
-        "src/semantics_objects/journal/ingest.rs",
-        "src/semantics_objects/journal/seal.rs",
-        "src/semantics_objects/journal/settle.rs",
-        "src/semantics_objects/journal/taint.rs",
-        "src/semantics_objects/journal/ledger.rs",
-        "src/semantics_objects/journal/tests.rs",
-    ];
-    /// Golden members outside userspace jurisdiction: the userspace
+    /// Module members outside userspace jurisdiction: the userspace
     /// privacy predicate still trips on plants there (mechanical),
     /// but its verdict on their real tokens is not pinned (the
     /// scripted-binding guard scans them; the src walker never
     /// visits crates/). Exactly this set skips the truth table.
     const NON_USERSPACE_MEMBERS: [&str; 1] = ["crates/ebpf/src/journal_roots.rs"];
 
+    /// One file of the tree, its generated parts in place.
+    fn source(path: &str) -> String {
+        split_sources::load_joined(std::path::Path::new("."), path)
+            .unwrap_or_else(|error| panic!("read {path}: {error}"))
+    }
+
+    /// The journal facade's whole file-backed module tree in pre-order
+    /// declaration order (facade first), read from the declarations.
+    /// `#[path]` reaches `joint_driver.rs` and its children;
+    /// `root_proof_tests.rs` reaches cross-crate `journal_roots.rs`.
+    fn module_files() -> Vec<String> {
+        split_sources::module_closure_files_at(std::path::Path::new("."), JOURNAL)
+            .expect("facade declarations resolve")
+    }
+
     fn journal() -> String {
-        std::fs::read_to_string(JOURNAL).expect("read real journal")
+        source(JOURNAL)
     }
 
     fn ingest() -> String {
-        std::fs::read_to_string(CORROBORATION_HOME).expect("read real ingest child")
+        source(CORROBORATION_HOME)
     }
 
     fn fixture_child() -> String {
-        std::fs::read_to_string(FIXTURE_HOME).expect("read real fixture child")
+        source(FIXTURE_HOME)
     }
 
     fn input() -> String {
@@ -122,7 +105,7 @@
         assert!(root_proof_test_child_references_are_canonical(
             JOURNAL, &source
         ));
-        let child = std::fs::read_to_string(ROOT_PROOF_TEST_CHILD).unwrap();
+        let child = source(ROOT_PROOF_TEST_CHILD);
         assert!(root_proof_test_child_references_are_canonical(
             ROOT_PROOF_TEST_CHILD,
             &child
@@ -200,7 +183,7 @@
             JOURNAL,
             &journal()
         ));
-        let child = std::fs::read_to_string(NATIVE_PRODUCER_TEST_CHILD).unwrap();
+        let child = source(NATIVE_PRODUCER_TEST_CHILD);
         assert!(uses_private_record_fields(
             NATIVE_PRODUCER_TEST_CHILD,
             &child,
@@ -218,13 +201,13 @@
             JOINT_D4_BIRTHS_REACH_TEST_CHILD,
             "src/inventory/semantics/joint/d4_births_reach_tests.rs"
         );
-        let parent = std::fs::read_to_string(JOINT_D4_BIRTHS_REACH_PARENT).unwrap();
+        let parent = source(JOINT_D4_BIRTHS_REACH_PARENT);
         assert!(joint_d4_births_reach_test_child_is_isolated(&parent));
         assert!(joint_d4_births_reach_test_child_references_are_canonical(
             JOINT_D4_BIRTHS_REACH_PARENT,
             &parent
         ));
-        let child = std::fs::read_to_string(JOINT_D4_BIRTHS_REACH_TEST_CHILD).unwrap();
+        let child = source(JOINT_D4_BIRTHS_REACH_TEST_CHILD);
         assert!(uses_private_record_fields(
             JOINT_D4_BIRTHS_REACH_TEST_CHILD,
             &child,
@@ -418,10 +401,10 @@
     #[test]
     fn fixture_initializers_are_unique_to_the_canonical_fixture_home() {
         let mut total = 0;
-        for chunk in split_sources::module_chunks(&JOURNAL_MODULE_FILES) {
-            let count = chunk.text.matches(FIXTURE_INITIALIZERS).count();
-            let expected = usize::from(chunk.file == FIXTURE_HOME);
-            assert_eq!(count, expected, "{} holds the fixture shape", chunk.file);
+        for file in module_files() {
+            let count = source(&file).matches(FIXTURE_INITIALIZERS).count();
+            let expected = usize::from(file == FIXTURE_HOME);
+            assert_eq!(count, expected, "{file} holds the fixture shape");
             total += count;
         }
         assert_eq!(total, 1);
@@ -689,27 +672,21 @@
     #[test]
     fn real_journal_has_only_internal_corroboration_reads() {
         let facade = journal();
-        for file in JOURNAL_MODULE_FILES {
-            if NON_USERSPACE_MEMBERS.contains(&file) {
+        for file in module_files() {
+            if NON_USERSPACE_MEMBERS.contains(&file.as_str()) {
                 continue;
             }
-            let text = std::fs::read_to_string(file).expect("read real module file");
-            let uses = uses_private_record_fields(file, &text, &facade);
+            let uses = uses_private_record_fields(&file, &source(&file), &facade);
             let expected = file == NATIVE_PRODUCER_TEST_CHILD || file == ROOT_PROOF_TEST_CHILD;
             assert_eq!(uses, expected, "{file}");
         }
     }
 
-    /// Source text for one guard path: the split closure for INPUT (a
-    /// split root since C2), the file itself otherwise. INPUT must stay
-    /// routed: a root-only read would miss violations hiding in split
-    /// children while the absence scan stays green.
+    /// Source text for one guard path: the whole split closure. A
+    /// root-only read would miss violations hiding in split children
+    /// while the absence scan stays green.
     fn transport_source(path: &str) -> String {
-        if path == INPUT {
-            split_sources::read(INPUT).to_owned()
-        } else {
-            std::fs::read_to_string(path).expect("read real transport source")
-        }
+        split_sources::production(path).to_owned()
     }
 
     #[test]

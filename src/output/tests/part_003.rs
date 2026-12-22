@@ -5,8 +5,7 @@
 #[test]
 fn handover_probe_failure_aborts_before_capture_without_litter() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ =
-            crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
+        let _ = crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
         return;
     }
     let dir = private_tempdir();
@@ -145,8 +144,7 @@ fn commit_publish_failure_keeps_the_temp_naming_it() {
 #[test]
 fn commit_handover_and_publish_failures_fall_back_to_recovered_dir() {
     if unsafe { libc::geteuid() } == 0 {
-        let _ =
-            crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
+        let _ = crate::sink::try_stderr_line("skipped: needs a non-root caller (fchown must fail)");
         return;
     }
     let dir = private_tempdir();

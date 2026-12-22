@@ -82,7 +82,7 @@ fn capture_native_programs_match_classified_gate() {
     }
     assert!(
         crate::test_support::split_sources::read("crates/ebpf/src/main.rs")
-        .contains("#[cfg(feature = \"inventory-only\")]\nmod inventory;"),
+            .contains("#[cfg(feature = \"inventory-only\")]\nmod inventory;"),
         "the usage rows are owned by the inventory-only module line"
     );
     // The 4 counter-bank roots: the counts pair, gated on their

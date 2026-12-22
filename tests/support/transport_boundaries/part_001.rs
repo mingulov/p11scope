@@ -6,7 +6,7 @@ const JOURNAL: &str = "src/semantics_objects/journal.rs";
 const JOURNAL_TESTS: &str = "src/semantics_objects/journal/tests.rs";
 /// Sole authorized home of the corroboration shape: the file that
 /// really holds `end_agrees_with_begin` after the split.
-const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest.rs";
+const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest/wire_decode.rs";
 /// The facade's unique test-only declaration of the fixture child.
 /// Byte-exact: any gate change, redirect or duplicate revokes the
 /// fixture exemption.

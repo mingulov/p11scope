@@ -8,8 +8,7 @@ pub(crate) fn atomic_file_test_fixture(path: &Path) -> AtomicFile {
     validate_trusted_directory(&directory, directory_path).unwrap();
     let final_name = c_name(path.file_name().unwrap(), "test output name").unwrap();
     check_final_name(&directory, &final_name, path).unwrap();
-    let temp_name =
-        CString::new(format!(".p11scope.{}.fixture.tmp", std::process::id())).unwrap();
+    let temp_name = CString::new(format!(".p11scope.{}.fixture.tmp", std::process::id())).unwrap();
     let temp_file = openat_profile(&directory, &temp_name).unwrap();
     let identity = FileIdentity::from_metadata(&temp_file.metadata().unwrap());
     AtomicFile {

@@ -553,10 +553,23 @@ def present_suites(root):
         return set(), [f"{root / SUITE_DIR}: cannot list suite directory: {exc.strerror or exc}"]
 
 
+def _splitsources():
+    """The shared split-aware reader; loaded on use so a copy of this
+    script without `lib/` still runs the parts that read no source."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import splitsources
+    return splitsources
+
+
 def read_driver(root):
+    """`read(path)`: a driver with its generated `include!` parts in place."""
+    join_parts = _splitsources().join_parts
+
     def read(path):
         try:
-            return (root / path).read_text(encoding="utf-8")
+            return join_parts(root, path)
         except (FileNotFoundError, OSError, UnicodeDecodeError):
             return None
 

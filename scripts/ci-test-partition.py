@@ -1128,18 +1128,40 @@ def _self_pin_scan_function(body):
     return violations
 
 
+def _splitsources():
+    """The shared split-aware reader; loaded on use so a copy of this
+    script without `lib/` still runs the parts that read no source."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import splitsources
+    return splitsources
+
+
 def scan_self_pins(root):
-    """Every (file, line, function, gate) where a self path reaches a pin."""
+    """Every (file, line, function, gate) where a self path reaches a pin.
+
+    A generated `include!` part is read inside the file including it."""
     hits = []
+    reader = _splitsources()
     for top in ("src", "tests", "crates"):
         base = Path(root) / top
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*.rs")):
-            if "target" in path.parts:
+        paths = [path for path in sorted(base.rglob("*.rs"))
+                 if "target" not in path.parts]
+        included = set()
+        try:
+            for path in paths:
+                included.update(path.parent / part
+                                for part in reader.part_targets(path.read_text(encoding="utf-8")))
+        except Exception as error:
+            raise PartitionError(f"cannot scan {path}: {error}")
+        for path in paths:
+            if path in included:
                 continue
             try:
-                raw = path.read_text(encoding="utf-8")
+                raw = reader.join_parts(root, path.relative_to(root).as_posix())
                 if "current_exe" not in raw and "/proc/self/exe" not in raw:
                     continue
                 text = _self_pin_stripped(raw)

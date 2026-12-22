@@ -491,8 +491,10 @@ fn production_drain_derives_journal_linkage() {
     // test pairs, discounting their `-> Self` signatures). A
     // production `Self` constructor would break the balance; a fenced
     // test one keeps it.
-    let impl_body =
-        crate::test_support::split_sources::item_body("src/attach.rs", "impl SessionDrainProducers");
+    let impl_body = crate::test_support::split_sources::item_body(
+        "src/attach.rs",
+        "impl SessionDrainProducers",
+    );
     assert!(
         impl_body.contains("fn test_pair(") && impl_body.contains("fn test_pair_unlinked("),
         "impl slice covers both test pairs"

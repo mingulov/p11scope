@@ -480,58 +480,39 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         events.contains("fn poll_records_to_position"),
         "the sanctioned same-consumer drain spelling must stay deliberate"
     );
-    let mut stack = vec![std::path::PathBuf::from("src")];
     let mut users = Vec::new();
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).expect("walk src") {
-            let path = entry.expect("src entry").path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if path.extension().is_none_or(|extension| extension != "rs") {
-                continue;
-            }
-            let source = fs::read_to_string(&path).expect("read source");
-            assert!(
-                semantic_capture_private_test_child_references_are_canonical(
-                    &path.to_string_lossy(),
-                    &source,
-                ),
-                "{} references a private semantic fixture outside its canonical test inclusion",
-                path.display(),
-            );
-            assert!(
-                transport_boundaries::native_producer_test_child_references_are_canonical(
-                    &path.to_string_lossy(),
-                    &source,
-                ),
-                "{} references the native fixture outside its canonical test inclusion",
-                path.display(),
-            );
-            assert!(
-                transport_boundaries::root_proof_test_child_references_are_canonical(
-                    &path.to_string_lossy(),
-                    &source,
-                ),
-                "{} references the root proof outside its canonical test/proof inclusion",
-                path.display(),
-            );
-            assert!(
-                transport_boundaries::joint_d4_births_reach_test_child_references_are_canonical(
-                    &path.to_string_lossy(),
-                    &source,
-                ),
-                "{} references the joint d4 fixture outside its canonical test inclusion",
-                path.display(),
-            );
-            if transport_boundaries::uses_private_record_fields(
-                &path.to_string_lossy(),
-                &source,
-                &journal_facade,
-            ) {
-                users.push(path.to_string_lossy().into_owned());
-            }
+    for (path, source) in split_sources::source_files("src") {
+        // The header naming a file's parent is no inclusion of it.
+        let source: String = source
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("//! split-from: "))
+            .collect();
+        assert!(
+            semantic_capture_private_test_child_references_are_canonical(&path, &source,),
+            "{} references a private semantic fixture outside its canonical test inclusion",
+            path,
+        );
+        assert!(
+            transport_boundaries::native_producer_test_child_references_are_canonical(
+                &path, &source,
+            ),
+            "{} references the native fixture outside its canonical test inclusion",
+            path,
+        );
+        assert!(
+            transport_boundaries::root_proof_test_child_references_are_canonical(&path, &source,),
+            "{} references the root proof outside its canonical test/proof inclusion",
+            path,
+        );
+        assert!(
+            transport_boundaries::joint_d4_births_reach_test_child_references_are_canonical(
+                &path, &source,
+            ),
+            "{} references the joint d4 fixture outside its canonical test inclusion",
+            path,
+        );
+        if transport_boundaries::uses_private_record_fields(&path, &source, &journal_facade) {
+            users.push(split_sources::named_owner(&path, &allowed));
         }
     }
     users.sort();

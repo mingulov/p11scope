@@ -1,9 +1,52 @@
 
+// Every generated `include!` part of `paths`, and the license its
+// including file is under. A part holds moved text and no header.
+fn license_include_parts(
+    root: &std::path::Path,
+    paths: &[String],
+) -> std::collections::BTreeMap<String, &'static str> {
+    let mut parts = std::collections::BTreeMap::new();
+    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+        let license = license_expected_header(path)
+            .and_then(|header| header.rsplit(' ').next())
+            .expect("a Rust file has an expected license");
+        if root.join(path).is_file() {
+            for part in split_sources::parts_of(root, path) {
+                parts.insert(part, license);
+            }
+        }
+    }
+    parts
+}
+
 // Applies `license_header_error` to every `path` under `root`, skipping
-// symlinks (pinned separately on the tree; fixtures have none).
+// symlinks (pinned separately on the tree; fixtures have none). A
+// generated part needs no header, but REUSE.toml must give it its
+// including file's license, and no other.
 fn license_check_files(root: &std::path::Path, paths: &[String]) -> Vec<String> {
     let mut violations = Vec::new();
+    let parts = license_include_parts(root, paths);
+    let annotations =
+        license_reuse_annotations(&fs::read_to_string(root.join("REUSE.toml")).unwrap_or_default());
     for path in paths {
+        if let Some(license) = parts.get(path) {
+            let found: Vec<&str> = annotations
+                .iter()
+                .filter(|annotation| {
+                    annotation
+                        .paths
+                        .iter()
+                        .any(|pattern| license_reuse_pattern_matches(pattern, path))
+                })
+                .map(|annotation| annotation.license.as_str())
+                .collect();
+            if found != [*license] {
+                violations.push(format!(
+                    "{path}: REUSE.toml must annotate this part {license} once, found {found:?}"
+                ));
+            }
+            continue;
+        }
         let full = root.join(path);
         if full
             .symlink_metadata()
@@ -493,29 +536,46 @@ fn license_rust_include_exemption_is_exact_path() {
     );
 }
 
-/// The joint_cells Driver tests live inline in the promotion driver home (the old `include!` file is gone):
-/// the path stays absent, no include of it remains, and the home module still carries Driver cells.
+/// A part needs no header only while a tracked file includes it and
+/// REUSE.toml gives it that file's license.
 #[test]
-fn joint_cells_driver_tests_are_inline() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(
-        !root.join("src/inventory/joint_cells_tests.rs").exists(),
-        "the Driver home file stays inlined (no resurrection)"
+fn license_parts_need_an_includer_and_a_matching_annotation() {
+    let annotation = |license: &str| {
+        format!(
+            "[[annotations]]\npath = [\"src/**/part_*.rs\"]\nprecedence = \"aggregate\"\n\
+             SPDX-FileCopyrightText = \"x\"\nSPDX-License-Identifier = \"{license}\"\n"
+        )
+    };
+    let head = "//! SPDX-License-Identifier: GPL-3.0-or-later\n";
+    let includes = format!("{head}include!(\"a/part_001.rs\");\n");
+    let check = |owner: &str, reuse: &str| {
+        let root = tempfile::TempDir::new().expect("tempdir");
+        license_write_fixture(root.path(), "src/a.rs", owner.as_bytes());
+        license_write_fixture(root.path(), "src/a/part_001.rs", b"fn f() {}\n");
+        license_write_fixture(root.path(), "REUSE.toml", reuse.as_bytes());
+        let paths = ["src/a.rs".to_string(), "src/a/part_001.rs".to_string()];
+        license_check_files(root.path(), &paths)
+    };
+    assert_eq!(
+        check(&includes, &annotation("GPL-3.0-or-later")),
+        [String::new(); 0]
     );
-    let text = std::fs::read_to_string(root.join("src/inventory/promotion_driver_tests.rs"))
-        .expect("read driver home");
-    assert!(
-        !text.contains("joint_cells_tests.rs"),
-        "no include of the old file remains"
-    );
-    assert!(
-        text.contains("mod joint_cells {"),
-        "the joint_cells home module stays"
-    );
-    assert!(
-        text.contains("Driver home of the Joint state"),
-        "Driver cells stay in the home module"
-    );
+    for (case, owner, reuse) in [
+        ("nothing includes it", head, annotation("GPL-3.0-or-later")),
+        ("no annotation", includes.as_str(), String::new()),
+        (
+            "wrong license",
+            includes.as_str(),
+            annotation("GPL-2.0-only"),
+        ),
+    ] {
+        let found = check(owner, &reuse);
+        assert_eq!(found.len(), 1, "{case}: {found:?}");
+        assert!(
+            found[0].starts_with("src/a/part_001.rs: "),
+            "{case}: {found:?}"
+        );
+    }
 }
 
 #[test]

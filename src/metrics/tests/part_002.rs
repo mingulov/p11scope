@@ -207,12 +207,9 @@ fn image_transitions_derive_issuance_and_refuse_absence() {
         folded_issued: u64::MAX,
         ..bank_select()
     };
-    let linked = ImageTransitions::from_cells(
-        Some(full),
-        Some(bank_control(10)),
-        Some(bank_control(20)),
-    )
-    .unwrap();
+    let linked =
+        ImageTransitions::from_cells(Some(full), Some(bank_control(10)), Some(bank_control(20)))
+            .unwrap();
     assert_eq!(linked.tickets_issued, u64::MAX);
 }
 
@@ -268,12 +265,9 @@ fn image_transitions_hide_private_bank_words() {
         folds: 6003,
         ..bank_select()
     };
-    let linked = ImageTransitions::from_cells(
-        Some(select),
-        Some(bank_control(10)),
-        Some(bank_control(20)),
-    )
-    .unwrap();
+    let linked =
+        ImageTransitions::from_cells(Some(select), Some(bank_control(10)), Some(bank_control(20)))
+            .unwrap();
     let text = serde_json::to_value(&linked).unwrap().to_string();
     for private in ["6001", "6002", "6003"] {
         assert!(!text.contains(private), "{private} leaked: {text}");
@@ -314,10 +308,9 @@ fn image_transitions_refuse_invalid_controls() {
 fn production_build_selects_loader_gate_behind_env_switch() {
     // Runtime read, not `include_str!` (round-7 depcheck rule:
     // data-includes of Rust-shaped files refuse as ambiguous).
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"),
-    )
-    .expect("read build script source");
+    let source =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"))
+            .expect("read build script source");
     // Unset/0 = inactive default, 1 = production wiring, else refuse.
     assert!(
         source.contains("P11SCOPE_LOADER_GATE"),
@@ -336,10 +329,9 @@ fn production_build_selects_loader_gate_behind_env_switch() {
 #[test]
 fn production_flavors_compile_gate_unit_with_define() {
     // Runtime read, not `include_str!` (round-7 depcheck rule).
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"),
-    )
-    .expect("read build script source");
+    let source =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"))
+            .expect("read build script source");
     assert!(
         source.contains("\"loader_gate\""),
         "no flavor compiles the gate unit"

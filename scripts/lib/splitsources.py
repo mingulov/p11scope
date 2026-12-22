@@ -229,7 +229,7 @@ def _load_file(relative: str) -> str:
     `include!` parts back in place, and in a split child a path
     visibility spelled `pub(super)`."""
     try:
-        text = _join_parts(relative)
+        text = join_parts(source_root(), relative)
     except FileNotFoundError as error:
         raise FileNotFoundError(f"splitsources: missing file {relative}: {error}") from error
     if parse_split_parent(relative, text) is not None:
@@ -237,12 +237,22 @@ def _load_file(relative: str) -> str:
     return text
 
 
-def _join_parts(relative: str) -> str:
+def part_targets(text: str) -> list:
+    """The generated parts `text` includes, as written (relative to the
+    file's own directory)."""
+    return _PART_RE.findall(text)
+
+
+def join_parts(root: Path, relative: str) -> str:
+    """One file under `root` with its generated `include!` parts put
+    back in place, and nothing else: no split children, no tool. For
+    scripts that read a fixture tree or a driver of their own."""
+
     def body(match: re.Match) -> str:
-        part = _join_parts(os.path.join(os.path.dirname(relative), match.group(1)))
+        part = join_parts(root, os.path.join(os.path.dirname(relative), match.group(1)))
         return part if part.endswith("\n") else part + "\n"
 
-    text = (source_root() / relative).read_text(encoding="utf-8")
+    text = (Path(root) / relative).read_text(encoding="utf-8")
     return _PART_RE.sub(body, text)
 
 

@@ -626,7 +626,8 @@ fn module_only_semantic_slots_stay_unverified_at_seal() {
         "seal publishes the honest count"
     );
     assert!(!seal_source.contains("semantic_unverified_slots_module_only"));
-    let module_only_source = crate::test_support::split_sources::read("src/discovery/engine/module_only.rs");
+    let module_only_source =
+        crate::test_support::split_sources::read("src/discovery/engine/module_only.rs");
     assert!(!module_only_source.contains("fn semantic_unverified_slots_module_only"));
 }
 /// Module-only discovery pins the listed file and scans nothing: no

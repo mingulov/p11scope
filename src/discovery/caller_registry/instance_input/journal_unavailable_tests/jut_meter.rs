@@ -626,6 +626,7 @@ const BUMP_INVENTORY: &[&str] = &[
     "src/discovery/instances.rs|clear_carry|1",
     "src/discovery/instances.rs|clear_observations|1",
     "src/discovery/instances.rs|current_instances|1",
+    "src/discovery/instances.rs|end_task_scans|1",
     "src/discovery/instances.rs|evict_for_birth_reoffer|1",
     "src/discovery/instances.rs|fail_pending_into|1",
     "src/discovery/instances.rs|pending_facts|1",

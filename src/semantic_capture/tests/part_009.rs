@@ -656,7 +656,7 @@ fn production_consume_birth_validates_before_row_reads() {
         (
             "pub(crate) fn consume_birth(",
             "pub(crate) fn validate_current(",
-            "validate_birth_candidate(",
+            "validate_birth_even_if_ended(",
         ),
         (
             "    fn live_evidence(",

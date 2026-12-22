@@ -219,6 +219,8 @@ pub(crate) struct H0Delivery<'a> {
     pub(crate) positions: H0Positions<'a>,
     pub(crate) birth_cut: Option<super::JournalBirthCut>,
     pub(crate) quantum: RawQuantumIdentity,
+    /// The quantum's last poll left nothing behind in the ring.
+    pub(crate) drained: bool,
 }
 
 /// Immutable resource provenance from the actual retained END projection.

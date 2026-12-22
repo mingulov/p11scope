@@ -184,6 +184,27 @@ impl InstanceRouter {
         self.meter_router_visits(_dropped);
     }
 
+    /// The task's process ended, so no scan can resolve its pending calls
+    /// any more: those of admitted keys refuse as retired. What earlier
+    /// scans proved stays, and later records still join it by their stamps.
+    pub(crate) fn end_task_scans(&mut self, cookie: u64) -> Vec<(u64, Route)> {
+        #[cfg(test)]
+        self.meter_router_visits(self.observations.key_count());
+        let admitted: BTreeSet<(ImageKey, u32)> = self
+            .observations
+            .keys()
+            .filter(|(owner, _)| owner.cookie == cookie)
+            .copied()
+            .collect();
+        self.fail_pending(
+            |call| {
+                stamp_file(&call.facts)
+                    .is_some_and(|file| admitted.contains(&(call.facts.image.into(), file)))
+            },
+            UnknownReason::Retired,
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn retire_process(&mut self, cookie: u64) -> Vec<(u64, Route)> {
         self.retire_task_cookie(cookie)

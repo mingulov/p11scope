@@ -550,6 +550,16 @@ fn prepared_providers_share_original_process_custody_in_both_orders() {
     }
 }
 
+/// The scan proved the load through the very pin that now says the process
+/// ended, so the caller still binds and keeps that pin.
+#[test]
+fn prepared_provider_binds_a_process_that_ended_after_its_scan() {
+    let mut fixture = ProviderScene::new(false);
+    assert_eq!(fixture.admit_ended(0), Ok(()));
+    assert!(!fixture.pin().still_the_same());
+    assert!(fixture.pin().original_ended());
+}
+
 #[test]
 fn prepared_late_b_preserves_a_operation_and_one_tick_target() {
     let mut fixture = ProviderScene::new(false);

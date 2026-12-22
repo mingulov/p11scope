@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Provider preparation, custody refresh and publication for the shared test scene.
 
+use super::super::OwnedStoppedChild;
 use super::ProviderScene;
 use crate::process::PidPin;
 use crate::semantic_capture::{InvalidationScope, TickReport};
@@ -18,10 +19,35 @@ impl ProviderScene {
         self.admit_as(file, file)
     }
 
+    /// Admit from a scan of the live process that ended right after it.
+    pub(super) fn admit_ended(
+        &mut self,
+        file: u32,
+    ) -> Result<
+        (),
+        crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal,
+    > {
+        self.admit_after(file, file, |child| {
+            drop(std::mem::replace(child, OwnedStoppedChild::new()))
+        })
+    }
+
     pub(super) fn admit_as(
         &mut self,
         file: u32,
         module_file: u32,
+    ) -> Result<
+        (),
+        crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal,
+    > {
+        self.admit_after(file, module_file, |_| {})
+    }
+
+    fn admit_after(
+        &mut self,
+        file: u32,
+        module_file: u32,
+        between: impl FnOnce(&mut OwnedStoppedChild),
     ) -> Result<
         (),
         crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal,
@@ -48,6 +74,7 @@ impl ProviderScene {
                 },
             )
             .expect("H0 accepts this original-custody file scan");
+        between(&mut self.scene.child);
         let (receipt, result) = self
             .scene
             .coordinator

@@ -591,6 +591,13 @@ impl PidPin {
         matches!(self.generation_sameness(), GenerationProof::Current)
     }
 
+    /// Whether the held pidfd proves that the pinned process itself ended.
+    /// What was proven about it while it lived then stands for good: no
+    /// other process can be behind this pin.
+    pub(crate) fn original_ended(&self) -> bool {
+        self.pidfd.is_some() && self.original_exited() == Ok(true)
+    }
+
     /// Tri-state generation sameness without a metered admission: one
     /// pidfd poll, or one `/proc/<pid>/stat` start-time comparison on the
     /// fallback pin. A failed read is [`GenerationProof::Unknown`], never

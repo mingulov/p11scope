@@ -200,6 +200,27 @@ impl InstanceRouter {
             })
     }
 
+    /// What the newest scan of this key proved, while it still stands: its
+    /// epochs, the current fence and the instances it found.
+    pub(crate) fn standing_partition(
+        &self,
+        image: ImageIdentity,
+        file: u32,
+    ) -> Option<(CompleteEpochs, u64, Vec<InstanceId>)> {
+        let newest = self.observations.newest(&(image.into(), file))?;
+        let epochs = CompleteEpochs {
+            local: newest.epochs.local,
+            global: newest.epochs.global,
+            fault: newest.epochs.fault,
+            sticky: 0,
+            record_flags: 0,
+        };
+        let ids: Vec<_> = newest.partitions.iter().filter_map(|(_, id)| *id).collect();
+        let fence = self.standing.fence();
+        self.current_partition_matches(self.domain, image, file, epochs, fence, &ids)
+            .then_some((epochs, fence, ids))
+    }
+
     /// Drains the identities newly qualified since the last drain. Draining
     /// reports the qualification; it never clears the sticky entry taint.
     pub(crate) fn take_reload_not_excluded(&mut self) -> Vec<ReloadNotExcluded> {

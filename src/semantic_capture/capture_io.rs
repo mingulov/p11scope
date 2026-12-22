@@ -77,6 +77,12 @@ pub(super) trait CaptureIo {
     ) -> Result<u32, CurrentReceiptRefusal> {
         Ok(len)
     }
+    /// Calls the kernel side lost so far, over the whole capture. `None`
+    /// when they cannot be read, or when this capture's scope lets a call
+    /// go uncounted.
+    fn call_losses(&mut self) -> Option<u64> {
+        None
+    }
     /// One step of the stepped health read (at most one native read).
     /// Fixtures without a stepped audit read their whole health at once.
     fn health_stride(&mut self, _walk: &mut HealthWalk) -> HealthStep {
@@ -234,6 +240,27 @@ impl CaptureIo for SessionIo<'_> {
                 HealthReadError::StickyCell(MapCellError::from_read_error(&error))
             })?,
         })
+    }
+    fn call_losses(&mut self) -> Option<u64> {
+        // A process can leave a cgroup and call uncounted from outside.
+        let config: aya::maps::Array<_, u64> =
+            aya::maps::Array::try_from(self.session.ebpf.map("CONFIG")?).ok()?;
+        let flags = config.get(&p11scope_ebpf_common::CFG_FLAGS, 0).ok()?;
+        if flags & p11scope_ebpf_common::FLAG_CGROUP_FILTER != 0 {
+            return None;
+        }
+        let evidence = crate::metrics::kernel_evidence(self.session).ok()?;
+        [
+            evidence.ring_loss,
+            evidence.start_insert_failures,
+            evidence.unmatched_returns,
+            evidence.semantic_capture_failures,
+            evidence.template_tail_failures,
+            evidence.abi_refusals,
+            evidence.nest_untracked,
+        ]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
         self.session.instance_maps().raise_fault().map_err(|_| ())

@@ -349,6 +349,24 @@ impl SemanticCapture {
         Ok(tolerated)
     }
 
+    /// Validate a birth candidate against its live process, or, once that
+    /// process has provably ended, against everything but the process: the
+    /// scan that proved its load ran while it lived.
+    pub(super) fn validate_birth_even_if_ended(
+        &self,
+        io: &mut impl CaptureIo,
+        candidate: &H0BirthCandidate,
+    ) -> Result<(), crate::attach::BirthObservationRefusal> {
+        match self.validate_birth_candidate(io, candidate, false) {
+            Err(crate::attach::BirthObservationRefusal::CustodyLost)
+                if candidate.process_ended() =>
+            {
+                self.check_birth_standing(io, candidate, false).map(drop)
+            }
+            outcome => outcome.map(drop),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_birth(
         &mut self,
@@ -445,6 +463,10 @@ impl SemanticCapture {
             rows, binding, attachment, &admission, birth,
         ) {
             Ok(evidence) => evidence,
+            Err(Refusal::RowUnreadable | Refusal::CustodyLost) if candidate.process_ended() => {
+                birth = BirthKind::AttachObserved;
+                crate::attach::observe_ended_birth(rows, binding, attachment, &admission)?
+            }
             Err(refusal)
                 if birth == BirthKind::ExecMarker
                     && matches!(
@@ -525,6 +547,7 @@ impl SemanticCapture {
             last_live: std::cell::Cell::new(LastLiveBirth {
                 evidence,
                 through: adapter.consumed_frontier(),
+                losses: None,
             }),
             candidate,
             admission,
@@ -550,14 +573,18 @@ impl SemanticCapture {
         let deadline = Instant::now()
             .checked_add(self.limits.scan_slice)
             .ok_or(crate::attach::BirthObservationRefusal::TakeDeadline)?;
-        self.validate_birth_candidate(
+        self.validate_birth_even_if_ended(
             &mut SessionIo {
                 session,
                 targets: &[],
             },
             &candidate,
-            false,
         )?;
+        let losses = SessionIo {
+            session,
+            targets: &[],
+        }
+        .call_losses();
         let witness = {
             let maps = session.instance_maps();
             let mut rows = crate::attach::LiveBirthRows::over(&maps, binding);
@@ -565,17 +592,20 @@ impl SemanticCapture {
                 candidate, absence, admitted, binding, attachment, proof, adapter, &mut rows,
             )?
         };
-        self.validate_birth_candidate(
+        self.validate_birth_even_if_ended(
             &mut SessionIo {
                 session,
                 targets: &[],
             },
             &witness.candidate,
-            false,
         )?;
         if Instant::now() >= deadline {
             return Err(crate::attach::BirthObservationRefusal::TakeDeadline);
         }
+        witness.last_live.set(LastLiveBirth {
+            losses,
+            ..witness.last_live.get()
+        });
         Ok(witness)
     }
 
@@ -668,6 +698,18 @@ impl SemanticCapture {
                     },
                 );
                 return Err(Refusal::Audit);
+            }
+            // An ended process has no state to re-read, and nothing more
+            // can happen to the load its scan proved: only what the rest of
+            // this check covers can still take the proof away.
+            Err(Refusal::Custody) if receipt.pin.original_ended() => {
+                if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
+                    return Err(Refusal::Attachment);
+                }
+                if !self.receipt_partition_matches(receipt) {
+                    return Err(Refusal::Partition);
+                }
+                return Ok(());
             }
             result => result?,
         };

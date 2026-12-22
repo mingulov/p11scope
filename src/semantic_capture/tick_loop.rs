@@ -23,6 +23,9 @@ impl SemanticCapture {
         let mut report = TickReport::default();
         let mut owned;
         let is_collected = collected.is_some();
+        let ring_drained = collected
+            .as_ref()
+            .map(|input| (input.quantum, input.drained));
         let (records, status, mut positions, birth_cut, failed_permanent, quantum_audit) =
             match collected {
                 Some(input) => (
@@ -250,7 +253,7 @@ impl SemanticCapture {
         // Terminal retirement runs after the collected batch routes, so
         // already-collected calls join before their task's exit retires
         // the image; retiring first shed them as retired.
-        self.terminal_tasks(&mut report);
+        self.terminal_tasks(ring_drained, &mut report);
         self.batch_failed = false;
         self.prune_jobs();
         let expired: Vec<_> = self

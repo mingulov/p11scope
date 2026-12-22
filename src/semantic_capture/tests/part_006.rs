@@ -550,6 +550,7 @@ fn seed_tables_past_stride(harness: &mut JointBirthHarness, entries: u64) {
                 },
                 pin: Arc::new(PidPin::open(std::process::id()).unwrap()),
                 current: false,
+                ended: None,
             },
         );
     }

@@ -905,6 +905,7 @@ fn witness_over_child() -> (
     witness.last_live.set(LastLiveBirth {
         evidence,
         through: crate::semantics_objects::journal::SealCut::scripted(0, 10).consumed,
+        losses: Some(4),
     });
     let child = std::process::Command::new("sleep")
         .arg("60")
@@ -935,6 +936,7 @@ fn joint_take_after_exit_answers_only_up_to_the_last_live_read() {
             Ok(healthy),
             &harness.capture,
             crate::semantics_objects::journal::SealCut::scripted(frontier, 20),
+            None,
         )
     };
     // Alive: a lost custody stays lost, whatever was read before.
@@ -960,7 +962,7 @@ fn joint_take_after_exit_keeps_every_other_refusal() {
     };
     let cut = crate::semantics_objects::journal::SealCut::scripted(10, 20);
     let settle = |harness: &mut JointBirthHarness, live, control| {
-        witness.settle_take(Err(live), &mut harness.io, Ok(control), &harness.capture, cut)
+        witness.settle_take(Err(live), &mut harness.io, Ok(control), &harness.capture, cut, None)
     };
     assert_eq!(
         settle(&mut harness, Refusal::CustodyLost, tripped),

@@ -193,6 +193,7 @@ impl SemanticCapture {
                     image: job.image,
                     pin: job.pin.clone(),
                     current: true,
+                    ended: None,
                 },
             );
             let ids = self.router.current_instances(

@@ -27,6 +27,8 @@ include!("tests/part_012.rs");
 include!("tests/part_013.rs");
 include!("tests/part_014.rs");
 
+mod ended_tasks;
+
 mod custody_chain_tests {
     //! One custody Arc through H0 refresh, coordinator binding, tick and
     //! receipt validation: H0's `ptr_eq` gates refuse any re-duplication.

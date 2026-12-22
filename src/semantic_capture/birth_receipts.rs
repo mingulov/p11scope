@@ -318,6 +318,13 @@ impl ValidatedH0Birth {
     }
 }
 
+impl H0BirthCandidate {
+    /// Whether the held pin proves that the candidate's own process ended.
+    pub(super) fn process_ended(&self) -> bool {
+        self.receipt.pin.original_ended()
+    }
+}
+
 pub(crate) struct RetainedBirthWitness {
     pub(super) candidate: H0BirthCandidate,
     pub(super) admission: crate::attach::BirthAdmissionBinding,
@@ -330,11 +337,16 @@ pub(crate) struct RetainedBirthWitness {
 /// A birth proof read while the process lived, and how far it reaches.
 /// Records up to `through` had left the ring before the read, so the
 /// process made those calls before it. What the process did afterwards
-/// cannot change them, and is not covered.
+/// cannot change them. Later calls are covered only when `losses`, counted
+/// before the read, has not moved by the time the process ended: every call
+/// the kernel side loses is counted there, and a loss is the only thing that
+/// could have changed the proof (the process's own row ends with it).
 #[derive(Clone, Copy)]
 pub(super) struct LastLiveBirth {
     pub(super) evidence: crate::semantics_objects::journal::SessionBirthEvidence,
     pub(super) through: crate::semantics_objects::journal::ConsumptionOrdinal,
+    /// `None` when a lost call would leave no count.
+    pub(super) losses: Option<u64>,
 }
 
 impl RetainedBirthWitness {
@@ -445,6 +457,11 @@ impl RetainedBirthWitness {
         crate::semantics_objects::journal::SessionBirthEvidence,
         crate::attach::BirthObservationRefusal,
     > {
+        let losses = SessionIo {
+            session,
+            targets: &[],
+        }
+        .call_losses();
         let live = self.live_evidence(session, capture, attachment, binding);
         let control = {
             let maps = session.instance_maps();
@@ -461,7 +478,22 @@ impl RetainedBirthWitness {
             control,
             capture,
             cut,
+            losses,
         )
+    }
+
+    /// Whether the last live read still answers for calls from `frontier`
+    /// on, now that the process ended.
+    fn last_live_covers(
+        &self,
+        io: &mut impl CaptureIo,
+        frontier: crate::semantics_objects::journal::ConsumptionOrdinal,
+    ) -> bool {
+        let last = self.last_live.get();
+        // An attach-observed proof stands across lost calls, live as well.
+        last.through >= frontier
+            || self.receipt.birth() == BirthKind::AttachObserved
+            || last.losses.is_some() && last.losses == io.call_losses()
     }
 
     /// Keep a live read's result, or answer for an ended process from the
@@ -481,6 +513,7 @@ impl RetainedBirthWitness {
         >,
         capture: &SemanticCapture,
         cut: crate::semantics_objects::journal::SealCut,
+        losses: Option<u64>,
     ) -> Result<
         crate::semantics_objects::journal::SessionBirthEvidence,
         crate::attach::BirthObservationRefusal,
@@ -491,13 +524,12 @@ impl RetainedBirthWitness {
                 self.last_live.set(LastLiveBirth {
                     evidence,
                     through: cut.consumed,
+                    losses,
                 });
                 Ok(evidence)
             }
             Err(Refusal::CustodyLost)
-                if self.last_live.get().through >= cut.frontier
-                    && self.candidate.receipt.pin.pidfd().is_ok()
-                    && self.candidate.receipt.pin.original_exited() == Ok(true) =>
+                if self.candidate.process_ended() && self.last_live_covers(io, cut.frontier) =>
             {
                 capture.check_birth_standing(io, &self.candidate, true)?;
                 if control.map_err(|_| Refusal::RowUnreadable)?.failed != 0 {

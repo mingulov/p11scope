@@ -813,6 +813,9 @@ impl SemanticCapture {
         )>,
         report: &mut TickReport,
     ) -> JoinedScanOutcome {
+        if self.renew_ended_task(io, interest, birth_cut.as_ref(), report) {
+            return JoinedScanOutcome::Skipped;
+        }
         let (image, endpoint, slot, pid) = interest;
         let Some(pin) = io.target(pid) else {
             return JoinedScanOutcome::Skipped;
@@ -846,6 +849,7 @@ impl SemanticCapture {
             birth_cut,
         };
         report.scans += 1;
+        let proofs = report.current.len();
         let fence = self.router.fence();
         let attempt_deadline = slice_end.min(proof_deadline);
         let result = io.scan(&job, attempt_deadline, fence, &|| self.router.fence());
@@ -877,8 +881,22 @@ impl SemanticCapture {
                     report.scan_refusals.push(refusal);
                     #[cfg(test)]
                     self.last_refusal_by_key_for_test.insert(job.key(), refusal);
+                    // A process on its way out loses its maps before its
+                    // pin reads as ended: what is left of this scan's own
+                    // slice waits for that.
+                    if matches!(
+                        refusal,
+                        ImageQueryRefusal::Stream | ImageQueryRefusal::Custody
+                    ) {
+                        let left = attempt_deadline.saturating_duration_since(io.now());
+                        let _ = job.pin.wait_ready(Some(left));
+                    }
                 }
             }
+        }
+        // The process may have ended under this very scan.
+        if report.current.len() == proofs {
+            self.renew_ended_task(io, interest, job.birth_cut.as_ref(), report);
         }
         JoinedScanOutcome::Scanned
     }

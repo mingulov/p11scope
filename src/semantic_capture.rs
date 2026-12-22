@@ -40,6 +40,7 @@ mod birth_receipts;
 mod capture_io;
 mod collected;
 mod coverage;
+mod ended_task;
 mod health;
 mod live_discovery;
 mod refresh_queue;
@@ -187,6 +188,8 @@ struct TaskBinding {
     image: ImageIdentity,
     pin: Arc<PidPin>,
     current: bool,
+    /// Set once the pinned process was seen ended (collected ticks only).
+    ended: Option<ended_task::EndedTask>,
 }
 
 /// Only a retained owning binding can mint this proof, and only after the

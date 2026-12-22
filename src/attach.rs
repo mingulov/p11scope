@@ -125,8 +125,8 @@ pub(crate) use instance::{
     BirthAdmissionBinding, BirthObservationRefusal, BirthRowError, BirthRowReader,
     COPY_VMA_RET_PROGRAM, CopyVmaTarget, EXEC_RELEASE_MMAP_PROGRAM, ExecBirthSource,
     ExecReleaseTarget, HookStats, HookTargets, INSTANCE_PROGRAMS, InstanceMaps, InstanceTracking,
-    LiveBirthRows, SessionGrantToken, WatchedFile, active_instance_programs, observe_exec_birth,
-    observe_retained_birth,
+    LiveBirthRows, SessionGrantToken, WatchedFile, active_instance_programs, observe_ended_birth,
+    observe_exec_birth, observe_retained_birth,
 };
 pub(crate) mod bpf_sys;
 mod cleanup_worker;

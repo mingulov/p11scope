@@ -50,6 +50,8 @@ struct ScriptIo {
     fault_cell: Arc<std::sync::atomic::AtomicU64>,
     concurrent_raise: bool,
     storage_null: Option<u64>,
+    /// Scripted kernel-side count of lost calls.
+    call_losses: Option<u64>,
     /// Native-call spy for the budgeted cadence twins: every
     /// substituted native leaf counts here, so a twin can hold the
     /// leaves done against the credits spent.
@@ -204,6 +206,7 @@ impl ScriptIo {
             fault_cell: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             concurrent_raise: false,
             storage_null: None,
+            call_losses: None,
             spy: NativeSpy::default(),
             targets_absent: false,
             storage_advance: Duration::ZERO,
@@ -448,6 +451,9 @@ impl CaptureIo for ScriptIo {
         NativeSpy::bump(&self.spy.storage, 1);
         self.now += self.storage_advance;
         self.storage_null
+    }
+    fn call_losses(&mut self) -> Option<u64> {
+        self.call_losses
     }
     fn custody(&mut self, pin: &Arc<PidPin>) -> bool {
         NativeSpy::bump(&self.spy.custody, 1);

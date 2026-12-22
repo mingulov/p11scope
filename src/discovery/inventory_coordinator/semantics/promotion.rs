@@ -473,11 +473,11 @@ fn consume_in_storage<Source: ProcessSource>(
                     && receipt.original_pin().still_the_same()
                     && permit.finish_check()
             }
-            (AdmissionScope::Pid(pid), None) if pid == candidate.pin.pid() => {
-                candidate.pin.still_the_same() && receipt.original_pin().still_the_same()
-            }
-            (AdmissionScope::System, None) => {
-                candidate.pin.still_the_same() && receipt.original_pin().still_the_same()
+            (AdmissionScope::Pid(pid), None) if pid != candidate.pin.pid() => false,
+            // The scan behind this receipt read the live process through
+            // this very pin, so its end since then changes no owner.
+            (AdmissionScope::Pid(_) | AdmissionScope::System, None) => {
+                candidate.pin.still_the_same() || candidate.pin.original_ended()
             }
             _ => false,
         };

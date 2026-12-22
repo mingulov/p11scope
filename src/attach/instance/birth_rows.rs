@@ -182,6 +182,7 @@ pub(super) fn common_birth_words(
         binding,
         attachment,
         &BirthAdmissionBinding::from_admitted(admitted),
+        true,
     )
 }
 
@@ -190,6 +191,7 @@ pub(super) fn common_retained_birth_words(
     binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
     attachment: &super::super::AttachedSemanticSet,
     admitted: &BirthAdmissionBinding,
+    live: bool,
 ) -> std::result::Result<((u64, u64), u64), BirthObservationRefusal> {
     let (domain, image, caller) = (admitted.domain, admitted.image, admitted.caller);
     if attachment.domain() != domain {
@@ -207,7 +209,7 @@ pub(super) fn common_retained_birth_words(
     }
     let custody = binding.pin();
     match custody.original_generation_state() {
-        Ok(crate::process::OriginalGenerationState::Current) => {}
+        Ok(state) if (state == crate::process::OriginalGenerationState::Current) == live => {}
         _ => return Err(BirthObservationRefusal::CustodyLost),
     }
     let custody_word = custody
@@ -251,7 +253,8 @@ pub(crate) fn observe_retained_birth(
     } else {
         Some(record.map_err(|_| BirthObservationRefusal::RowUnreadable)?)
     };
-    let (image, custody) = common_retained_birth_words(&control, binding, attachment, admitted)?;
+    let (image, custody) =
+        common_retained_birth_words(&control, binding, attachment, admitted, true)?;
     let marker_word = if birth == BirthKind::AttachObserved {
         match record {
             Some(record) => {
@@ -308,6 +311,37 @@ pub(crate) fn observe_retained_birth(
         custody,
     );
     Ok(evidence)
+}
+
+/// Attach-observed birth evidence for a process that ended before its birth
+/// was read. Its marker row went with it, which reads as the unmarked word
+/// like the missing row of any process older than the attach: this kind
+/// claims nothing about the time before its cut. The held pin still names
+/// the process, and it must prove that very process ended.
+pub(crate) fn observe_ended_birth(
+    rows: &mut impl BirthRowReader,
+    binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+    attachment: &super::super::AttachedSemanticSet,
+    admitted: &BirthAdmissionBinding,
+) -> std::result::Result<
+    crate::semantics_objects::journal::SessionBirthEvidence,
+    BirthObservationRefusal,
+> {
+    let control = rows
+        .read_admission_control()
+        .map_err(|_| BirthObservationRefusal::RowUnreadable)?;
+    let (image, custody) =
+        common_retained_birth_words(&control, binding, attachment, admitted, false)?;
+    Ok(
+        crate::semantics_objects::journal::SessionBirthEvidence::issue(
+            &SessionGrantToken(()),
+            image,
+            0,
+            control.failed,
+            attachment.generation(),
+            custody,
+        ),
+    )
 }
 
 /// Session-owned exec-marker birth observation. The producers are

@@ -253,13 +253,29 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
             });
         }
         let mut group = SmallGroup::spawn(&fixtures, &fixtures.late, WHAT);
-        let deadline = Instant::now() + Duration::from_secs(40);
-        while Instant::now() < deadline {
+        let pid = group.children[0].pid();
+        let started = Instant::now();
+        let mut hooked = None;
+        let mut ticks = 0;
+        // The storm goes on for a while after the provider is hooked.
+        while started.elapsed() < Duration::from_secs(120)
+            && hooked.is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20))
+        {
             live_tick(&mut engine, &mut session, WHAT);
+            ticks += 1;
+            let planned = |slot: &crate::plan::Slot| slot.object_path.ends_with("early.so");
+            if hooked.is_none() && engine.plan().slots.iter().any(planned) {
+                hooked = Some(started.elapsed());
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let pid = group.children[0].pid();
+        println!(
+            "{WHAT}: hooked after {hooked:?}, {ticks} ticks, {} views, holder retained {}, {:?}",
+            engine.view_table.views.len(),
+            engine.view_table.views.iter().any(|view| view.pid() == pid),
+            engine.publish.counters.object_skips,
+        );
         assert_module_joined(&engine, pid, &early, WHAT);
         group.release_and_wait_ledgers(WHAT);
         group.terminate_all(WHAT);

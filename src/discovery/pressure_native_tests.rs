@@ -98,4 +98,6 @@ include!("pressure_native_tests/part_010.rs");
 include!("pressure_native_tests/part_011.rs");
 include!("pressure_native_tests/part_012.rs");
 include!("pressure_native_tests/part_013.rs");
+include!("pressure_native_tests/part_015.rs");
+include!("pressure_native_tests/part_016.rs");
 include!("pressure_native_tests/part_014.rs");

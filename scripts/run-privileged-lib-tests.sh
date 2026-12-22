@@ -532,6 +532,12 @@ discovery::engine::pressure_native_tests::cgroup_scope_probe_flags_in_scope_ambi
 # host vmlinux BTF, gcc-built fixtures, and a quiet window — any ambient
 # EXEC refuses the cell, so run it on a controlled host).
 discovery::engine::pressure_native_tests::pressure_live_ticket_spend_control_refuses_ambient
+# Busy machine: hooks skipped while additions were closed are attached later,
+# exits past the exit ledger's bound and a storm of unrelated short-lived
+# processes leave no gap.
+discovery::engine::pressure_native_tests::busy_host_load_during_closed_additions_is_hooked_later
+discovery::engine::pressure_native_tests::busy_host_exits_past_the_ledger_bound_leave_no_gap
+discovery::engine::pressure_native_tests::busy_host_storm_of_unrelated_processes_leaves_no_gap
 # life-1 (OD34 cell 3.6, loader half): 257 genuine provider loads in an
 # owned cgroup overflow the 256 view slots, so the 257th strands at the
 # view gate (views gate loader arms one to one and the loader refusal

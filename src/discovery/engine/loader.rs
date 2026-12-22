@@ -20,6 +20,16 @@ mod retained_scan;
 #[cfg(test)]
 pub(crate) use pin_probe::PinProbeAnswer;
 
+/// Whose turn it is when looks and the inventory tick want the same frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::discovery::engine) enum LookTurn {
+    Free,
+    /// Looks took more than their share of this frame.
+    Spent,
+    /// This frame made no looks, so its tick has all of it.
+    Ticks,
+}
+
 owned_state! {
     pub(in crate::discovery::engine) struct LoaderState {
         /// Views with at least one loader hit held by a pause stop, and views
@@ -55,6 +65,8 @@ owned_state! {
         /// One noncausal catch-up owed by each newly armed live PID context.
         /// Context retirement bounds and prunes this independently of RT_ADD work.
         pending_loader_arm_scans: BTreeSet<PendingLoaderScanKey>,
+        /// Whether the next frame may make looks.
+        look_turn: LookTurn,
         /// Loader-arm attempts driven by inventory (`arm_loader_or_partial`
         /// calls) — the hook half of the same oracle.
         loader_arms: u64,
@@ -163,6 +175,22 @@ owned_state! {
 }
 
 impl LoaderState {
+    /// A frame asks to make its looks. No, once earlier ones took more than
+    /// their share, until an inventory tick had a frame without looks.
+    fn take_look_turn(&mut self) -> bool {
+        if self.look_turn != LookTurn::Free {
+            self.look_turn = LookTurn::Ticks;
+        }
+        self.look_turn == LookTurn::Free
+    }
+
+    /// An inventory tick starts.
+    pub(in crate::discovery::engine) fn note_tick_turn(&mut self) {
+        if self.look_turn == LookTurn::Ticks {
+            self.look_turn = LookTurn::Free;
+        }
+    }
+
     /// Some process still waits for the look after its arm.
     pub(in crate::discovery::engine) fn arm_scans_pending(&self) -> bool {
         !self.pending_loader_arm_scans.is_empty()
@@ -276,6 +304,7 @@ impl LoaderState {
             exit_ended_by_route: [0, 0, 0],
             pending_loader_scans: BTreeMap::new(),
             pending_loader_arm_scans: BTreeSet::new(),
+            look_turn: LookTurn::Free,
             loader_arms: 0,
             initial_arming_pending: false,
             #[cfg(test)]

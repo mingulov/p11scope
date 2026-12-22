@@ -24,6 +24,7 @@ impl Engine {
         tail_settled: &mut bool,
     ) -> Result<bool> {
         self.tick.advance_serial();
+        self.loader.note_tick_turn();
         self.owned_watch.prune_retries(self.view_table.views());
         if self.poll_global_retirement_barrier(session).is_some() {
             closure.fail();

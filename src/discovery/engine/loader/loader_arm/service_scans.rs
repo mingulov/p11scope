@@ -61,7 +61,19 @@ impl Engine {
     ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
         let mut changed = false;
         let mut complete = true;
+        if !self.loader.take_look_turn() {
+            return Ok(DiscoveryRecordOutcome::applied(false, due.is_empty()));
+        }
+        // New processes wait for their hooks behind these looks. So one look
+        // always runs, more of them only within a quarter of the frame, and
+        // after looks that took longer the inventory tick has its turn first.
+        let share_ends = crate::attach::monotonic_ns()
+            .map(|now| now.saturating_add(self.frame.work_budget_ns() / 4));
         for key in due {
+            if self.loader.look_turn == LookTurn::Spent {
+                complete = false;
+                break;
+            }
             if !self.loader.pending_loader_arm_scans.contains(&key) {
                 continue;
             }
@@ -165,7 +177,7 @@ impl Engine {
                 break;
             }
             self.loader.unpaused_loader_views.insert(key.view);
-            let outcome = match self.process_validated_loader_scan(
+            let looked = self.process_validated_loader_scan(
                 position,
                 key.context,
                 None,
@@ -177,7 +189,14 @@ impl Engine {
                 additions_allowed,
                 pending_views,
                 None,
-            ) {
+            );
+            if share_ends
+                .zip(crate::attach::monotonic_ns())
+                .is_some_and(|(ends, now)| now >= ends)
+            {
+                self.loader.look_turn = LookTurn::Spent;
+            }
+            let outcome = match looked {
                 Ok(outcome) => outcome,
                 Err(LoaderStepError::PerProcess(gap)) => {
                     // Post-scan step failure (pin/apply; scan failures are

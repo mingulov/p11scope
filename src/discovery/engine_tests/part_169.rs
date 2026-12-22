@@ -170,3 +170,37 @@ fn an_owed_look_keeps_a_quiet_frame_from_being_skipped() {
     assert!(!engine.owes_a_look());
     assert!(engine.discovery_shallow_idle(), "nothing else was waiting");
 }
+
+/// Looks that took more than their share of a frame rest until an inventory
+/// tick had a whole frame. A frame whose tick is blocked does not count.
+#[test]
+fn long_looks_leave_the_next_tick_a_whole_frame() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let looks = |engine: &Engine| engine.loader.loader_memory_scan_attempts;
+    let before = looks(&engine);
+    engine.frame.frame_work_budget_ns = 2_000_000_000;
+    engine.loader.loader_arm_scan_after_scan = Some(|engine| {
+        let quarter = engine.frame.work_budget_ns() / 4;
+        std::thread::sleep(std::time::Duration::from_nanos(quarter));
+    });
+    engine
+        .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
+        .unwrap();
+    assert_eq!(looks(&engine), before + 1, "the first look always runs");
+
+    // Owed again. Frames without a tick pass by, then one has its tick.
+    engine.loader.pending_loader_arm_scans.insert(key);
+    for _ in 0..3 {
+        service_arm_catchup_only(&mut engine, &mut session, true, false);
+    }
+    assert_eq!(looks(&engine), before + 1, "no tick had its turn yet");
+    engine
+        .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
+        .unwrap();
+    assert_eq!(looks(&engine), before + 1, "this frame belongs to its tick");
+    engine
+        .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
+        .unwrap();
+    assert_eq!(looks(&engine), before + 2);
+    assert!(!engine.owes_a_look());
+}

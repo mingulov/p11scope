@@ -164,7 +164,6 @@ impl Engine {
                 complete = false;
                 break;
             }
-            self.loader.pending_loader_arm_scans.remove(&key);
             self.loader.unpaused_loader_views.insert(key.view);
             let outcome = match self.process_validated_loader_scan(
                 position,
@@ -194,6 +193,7 @@ impl Engine {
                                 gap.detail()
                             );
                         }
+                        self.loader.pending_loader_arm_scans.remove(&key);
                         continue;
                     }
                     if crate::run::capture_diagnostics_on() {
@@ -208,6 +208,7 @@ impl Engine {
                         "live loader discovery",
                         "the one-shot loader-arm catch-up scan did not complete",
                     );
+                    self.loader.pending_loader_arm_scans.remove(&key);
                     complete = false;
                     continue;
                 }
@@ -216,13 +217,19 @@ impl Engine {
                 }
             };
             if matches!(outcome, DiscoveryRecordOutcome::LoaderScanDeferred) {
-                // The table is full for every remaining key too: re-park
-                // this context, file one gap and end the service.
-                self.loader.pending_loader_arm_scans.insert(key);
+                // The table is full for every remaining key too: this
+                // context stays owed; file one gap and end the service.
                 self.file_handles_wait_gap();
                 complete = false;
                 break;
             }
+            if matches!(outcome, DiscoveryRecordOutcome::LoaderScanCut) {
+                // Whatever cut it stops the rest as well.
+                complete = false;
+                break;
+            }
+            // Applied: only now is the look no longer owed.
+            self.loader.pending_loader_arm_scans.remove(&key);
             changed |= outcome.changed();
             complete &= outcome.required_complete();
         }

@@ -133,18 +133,21 @@ impl Engine {
             if let Err(error) = &scan_result {
                 return Err(self.settle_scan_error(error, scan_counters));
             }
-            if scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete)
-                || self.budget.stopped_now().is_some()
-                || self.frame_work_exhausted()
+            // A spent frame does not count: it takes on no new look, but a
+            // finished scan is applied, or a look that needs more than one
+            // frame would never end.
+            let cut = self.budget.stopped_now().is_some()
                 || self.cancellation_requested()
-                || session.mutation_stopped()
-            {
-                // Incomplete/deferred scan: the scan ran, so its counters
-                // settle first (kept evidence); the gap covers only the
-                // unfinished rest.
+                || session.mutation_stopped();
+            if cut || scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete) {
+                // The scan ran, so its counters settle first (kept
+                // evidence); the gap covers only the unfinished rest.
                 let skipped = self.absorb_scan_counters(scan_counters);
                 for skip in skipped {
                     self.mark_partial(&skip.subject, &skip.reason);
+                }
+                if cut {
+                    return Ok(DiscoveryRecordOutcome::LoaderScanCut);
                 }
                 self.mark_partial(
                     "post-arm provider discovery",
@@ -222,18 +225,14 @@ impl Engine {
                         }
                         return Ok(DiscoveryRecordOutcome::applied(false, true));
                     }
-                    if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
+                    if self.budget.stopped_now().is_some() {
                         // Same absorb-first rule: the scan ran, so its
-                        // counters settle before the deferral gap.
+                        // counters settle before it is put off.
                         let skipped = self.absorb_scan_counters(scan_counters);
                         for skip in skipped {
                             self.mark_partial(&skip.subject, &skip.reason);
                         }
-                        self.mark_partial(
-                            "post-arm provider discovery",
-                            "the one-shot loader-arm catch-up scan did not complete",
-                        );
-                        return Ok(DiscoveryRecordOutcome::applied(false, false));
+                        return Ok(DiscoveryRecordOutcome::LoaderScanCut);
                     }
                 }
             }

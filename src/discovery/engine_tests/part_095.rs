@@ -510,8 +510,8 @@ fn automatic_exec_loader_arm_catchup_is_not_backlog_or_terminal_work() {
 }
 
 #[test]
-fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial() {
-    let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+fn automatic_exec_loader_arm_catchup_cut_scan_stays_owed_without_a_partial() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
     let before = engine.loader.loader_memory_scan_attempts;
     let losses = engine.intake.discovery_truncated;
     engine.loader.loader_arm_scan_after_scan = Some(|engine| {
@@ -520,7 +520,7 @@ fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial()
     let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert!(!outcome.required_complete());
     assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);
-    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert_eq!(engine.loader.pending_loader_arm_scans.iter().collect::<Vec<_>>(), [&key]);
     assert_eq!(engine.intake.discovery_truncated, losses);
     assert_eq!(
         engine
@@ -529,7 +529,7 @@ fn automatic_exec_loader_arm_catchup_started_scan_is_consumed_with_one_partial()
             .iter()
             .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
             .count(),
-        1
+        0
     );
     service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert_eq!(engine.loader.loader_memory_scan_attempts, before + 1);

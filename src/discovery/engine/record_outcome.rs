@@ -50,6 +50,9 @@ pub(super) enum DiscoveryRecordOutcome {
     /// context (a catch-up service re-queues the key; a record handler
     /// re-inserts its resolving stamps or restores its record).
     LoaderScanDeferred,
+    /// The look after an arm was cut short from outside, by the capture's
+    /// stop or a used-up allowance. It is still owed.
+    LoaderScanCut,
 }
 
 impl DiscoveryRecordOutcome {
@@ -66,7 +69,8 @@ impl DiscoveryRecordOutcome {
             Self::Rejected(_)
             | Self::TerminalSelectionHandoff { .. }
             | Self::HandlesDeferred
-            | Self::LoaderScanDeferred => false,
+            | Self::LoaderScanDeferred
+            | Self::LoaderScanCut => false,
         }
     }
 

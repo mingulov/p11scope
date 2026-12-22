@@ -182,6 +182,7 @@ impl PauseCoordinator {
     pub(crate) fn cleanup(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
         let owner_was_open = self.attempt_open;
         let result = self.terminal_cleanup(io);
+        let result = self.leave(io, result);
         if self.attempt_open && !owner_was_open {
             self.unserviced_stop_pending = true;
         }

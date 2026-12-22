@@ -16,7 +16,7 @@ impl PauseCoordinator {
     /// batch to apply it under the stop; once the call returns, only the
     /// engine can finish it. An engine whose batch is kept here waits for it
     /// for good and drops every later scan of the process.
-    fn leave<T>(
+    pub(super) fn leave<T>(
         &mut self,
         io: &mut impl PauseIo,
         result: Result<T, PauseError>,

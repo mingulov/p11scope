@@ -84,6 +84,7 @@
         apply_pause_owned: Vec<bool>,
         terminal_batches: Vec<TerminalBatch>,
         handed_back: Vec<TerminalBatch>,
+        keeps_failed_batch: bool,
         reconcile_results: VecDeque<Result<(), String>>,
         terminal_cleanup_results: VecDeque<Result<(), String>>,
         terminal_authority_pending: bool,
@@ -160,6 +161,7 @@
                 apply_pause_owned: Vec::new(),
                 terminal_batches: Vec::new(),
                 handed_back: Vec::new(),
+                keeps_failed_batch: false,
                 reconcile_results: VecDeque::new(),
                 terminal_cleanup_results: VecDeque::new(),
                 terminal_authority_pending: false,
@@ -385,7 +387,10 @@
             if result.is_ok() {
                 self.terminal_authority_pending = false;
             }
-            terminal_batch.take();
+            // The engine refuses before it takes the batch.
+            if result.is_ok() || !self.keeps_failed_batch {
+                terminal_batch.take();
+            }
             result
         }
 

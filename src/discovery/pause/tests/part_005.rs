@@ -764,12 +764,29 @@
     #[test]
     fn no_call_leaves_the_coordinator_holding_a_terminal_batch() {
         type Call = fn(&mut PauseCoordinator, &mut FakeIo) -> bool;
-        let calls: [(&str, Call); 4] = [
+        let calls: [(&str, Call); 6] = [
             ("idle service", |pause, io| pause.service(io).is_ok()),
             ("given-up cycle", |pause, io| {
                 pause.armed = true;
                 io.fallback_ring_loss = pause.ring_loss_baseline + 1;
                 pause.service(io).is_ok() && pause.counters().partial == 1
+            }),
+            ("failed service", |pause, io| {
+                pause.armed = true;
+                io.fail_terminal_apply = true;
+                io.terminal_cleanup_results
+                    .push_back(Err("cleanup".into()));
+                io.keeps_failed_batch = true;
+                io.queue.push_back(Err("dequeue".into()));
+                pause.service(io).is_err()
+            }),
+            ("failed cleanup", |pause, io| {
+                pause.armed = true;
+                io.fail_terminal_apply = true;
+                io.terminal_cleanup_results
+                    .push_back(Err("cleanup".into()));
+                io.keeps_failed_batch = true;
+                pause.cleanup(io).is_err()
             }),
             ("arm", |pause, io| pause.arm(io).is_ok()),
             ("revalidate", |pause, io| {

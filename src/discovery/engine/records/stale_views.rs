@@ -91,7 +91,7 @@ pub(in crate::discovery::engine) fn stale_views_all_dead(
             .chain(extra_views.iter().copied())
             .find(|view| view.id() == *id)
             .is_some_and(|view| {
-                view.original_exited() == Ok(true) && process::generation_dead(view.pid())
+                view.original_exited() == Ok(true) && process::ended_generation_dead(view.pid())
             })
     })
 }

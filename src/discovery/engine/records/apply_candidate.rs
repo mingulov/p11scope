@@ -39,7 +39,7 @@ impl Engine {
         ended: Option<&PendingEndedPidRetirement>,
         exit_proven: Option<&BTreeSet<plan::ModuleId>>,
     ) -> Result<ApplyOutcome> {
-        let outcome = self.apply_candidate_inner(
+        let mut outcome = self.apply_candidate_inner(
             session,
             candidate,
             additions_allowed,
@@ -48,6 +48,13 @@ impl Engine {
             ended,
             exit_proven,
         );
+        if let Ok(outcome) = &mut outcome {
+            let left = &outcome.left_newcomers;
+            outcome
+                .published_newcomers
+                .retain(|view| !left.contains(view));
+            outcome.unpublished_views.extend(left);
+        }
         // Every application funnels through here, so the revival
         // clearance the next merge reads is always fresh — including
         // after a failed application, whose links may still have moved.

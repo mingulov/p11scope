@@ -127,6 +127,61 @@ impl Engine {
         Some(left)
     }
 
+    /// Leaves the processes that ended out of a candidate that is about to be
+    /// applied: nothing new is attached for them. A retained one keeps its
+    /// rows until a tick retires it. A newcomer without a provider is not
+    /// published (returned), so the tick asks for it again and settles it as
+    /// ended. What stays stale refuses the candidate: `subject`, the process
+    /// it was built for, a newcomer that brought rows into it, and every
+    /// process that changed without a proven end. So does every change in a
+    /// capture that names one process.
+    pub(in crate::discovery::engine) fn leave_ended_out(
+        &mut self,
+        candidate: &mut LiveCandidate,
+        admission: &mut CandidateAdmission,
+        subject: Option<ProcessViewId>,
+        extra_views: &[&ProcessView],
+    ) -> BTreeSet<ProcessViewId> {
+        if admission.stale_views.is_empty() || matches!(self.inputs.scope(), Scope::Pid(_)) {
+            return BTreeSet::new();
+        }
+        let ended = |view: &ProcessView| {
+            Some(view.id()) != subject
+                && admission.stale_views.contains(&view.id())
+                && view.original_exited() == Ok(true)
+        };
+        let mut left: BTreeSet<_> = self
+            .view_table
+            .views()
+            .iter()
+            .filter(|view| ended(view))
+            .map(ProcessView::id)
+            .collect();
+        let newcomers: BTreeSet<_> = extra_views
+            .iter()
+            .filter(|view| ended(view))
+            .map(|view| view.id())
+            .filter(|view| {
+                let mut rows = candidate.modules.iter();
+                rows.all(|module| module.scanned.view != *view)
+            })
+            .collect();
+        let targets =
+            |candidate: &LiveCandidate| candidate.delta.new.len() + candidate.delta.replace.len();
+        let before = targets(candidate);
+        self.withhold_declined_retry_targets(candidate, &left);
+        if targets(candidate) < before {
+            self.mark_live_loss(
+                "live inventory generation",
+                "an exact retained or newly opened process generation changed during inventory preflight",
+            );
+        }
+        left.extend(&newcomers);
+        candidate.views.retain(|view| !left.contains(view));
+        admission.stale_views.retain(|view| !left.contains(view));
+        newcomers
+    }
+
     /// Leaves the other processes that ended out of a candidate that only arms
     /// one process's loader. They keep their rows until a tick retires them,
     /// and nothing new is attached for them. One of them would otherwise refuse

@@ -5,6 +5,7 @@ const LATE_LOADER_C: &str = r#"
 #include <stdio.h>
 #include <unistd.h>
 typedef unsigned long (*get_list)(void **);
+typedef unsigned long (*call)(void *);
 static void wait_for(const char *path) { while (access(path, F_OK)) usleep(2000); }
 int main(int argc, char **argv) {
     if (argc != 5 || !dlopen(argv[4], RTLD_NOW)) return 2;
@@ -17,6 +18,9 @@ int main(int argc, char **argv) {
     wait_for(argv[3]);
     void *list = 0;
     for (int i = 0; i < 5; i++) if (get(&list)) return 4;
+    /* C_Initialize, the first function behind the table's version. */
+    call function = *(call *)((char *)list + sizeof(void *));
+    for (int i = 0; i < 5; i++) if (function(0)) return 5;
     puts("CALLED"); fflush(stdout);
     pause();
     return 0;
@@ -107,6 +111,28 @@ impl LateLoader {
         self.child.child.kill().unwrap();
         self.child.child.wait().unwrap();
     }
+}
+
+/// Calls of the process that the hooks of the second provider reported.
+fn late_calls(engine: &Engine, session: &mut crate::attach::Session, pid: u32) -> usize {
+    let hooks: BTreeSet<_> = engine
+        .plan()
+        .slots
+        .iter()
+        .filter(|slot| slot.object_path.ends_with("late.so"))
+        .map(|slot| slot.index)
+        .collect();
+    let mut calls = 0;
+    let drain = session.event_drain().expect("the event drain");
+    let _ = drain.poll(Some(1 << 20), |event| {
+        calls += usize::from(
+            event.event_type == p11scope_ebpf_common::event_type::CALL
+                && (event.pid_tgid >> 32) as u32 == pid
+                && hooks.contains(&event.slot),
+        );
+        std::ops::ControlFlow::Continue(())
+    });
+    calls
 }
 
 /// Planned hooks of the second provider: how many, and how many are attached.
@@ -342,6 +368,9 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
         if hooked.is_none() && planned > 0 && planned == attached {
             hooked = Some(started.elapsed());
             program.call(WHAT);
+            // Five of the getter, and five through the table it returned.
+            let calls = late_calls(&engine, &mut session, program.child.pid());
+            assert_eq!(calls, 10, "{WHAT}: every call made once all hooks are in place");
         }
         std::thread::sleep(Duration::from_millis(10));
     }

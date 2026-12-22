@@ -32,6 +32,10 @@ impl Engine {
             bail!("{reason}");
         }
         #[cfg(test)]
+        if let Some(pid) = self.apply_knobs.end_pid_at_next_apply_for_test.take() {
+            Self::reap_pid_for_test_hook(pid);
+        }
+        #[cfg(test)]
         if self.apply_knobs.capture_candidates_for_test {
             // Pre-mutation apply seam: the exact candidate the entry
             // built, before the currency check or any mutation.
@@ -120,7 +124,7 @@ impl Engine {
         if !preflighted {
             self.lower_registered_retries(session, &mut candidate);
         }
-        let targets: Vec<_> = candidate
+        let mut targets: Vec<_> = candidate
             .delta
             .new
             .iter()
@@ -167,7 +171,7 @@ impl Engine {
             preflight_start,
             crate::attach::monotonic_ns(),
         );
-        let admission = candidate_admission(
+        let mut admission = candidate_admission(
             self.view_table.views(),
             extra_views,
             &candidate.views,
@@ -176,6 +180,16 @@ impl Engine {
             self.publish.pinned(),
             targets_ok,
         );
+        // The tick made this check a moment ago.
+        if preflighted {
+            outcome.left_newcomers =
+                self.leave_ended_out(&mut candidate, &mut admission, None, extra_views);
+            let delta = &candidate.delta;
+            targets.retain(|slot| {
+                let mut kept = delta.new.iter().chain(&delta.replace);
+                kept.any(|kept| kept.index == slot.index)
+            });
+        }
         if !candidate.has_exec_receipts() {
             outcome.changed |= self.latch_candidate_ambiguity(&candidate.plan);
         }

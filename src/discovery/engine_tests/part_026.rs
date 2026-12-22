@@ -631,6 +631,7 @@ fn apply_outcome_keeps_static_timing_and_generation_loss_ownership() {
         newly_rejected_keys: BTreeSet::new(),
         selection_authorized: false,
         unpublished_views: BTreeSet::new(),
+        left_newcomers: BTreeSet::new(),
         published_newcomers: BTreeSet::new(),
         detach_failed: false,
         silent_proven_exit_abort: false,

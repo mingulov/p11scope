@@ -107,6 +107,17 @@ pub(crate) fn generation_dead(pid: u32) -> bool {
     parse_stat(stat.as_bytes()).is_ok_and(|fields| fields.state_is_dead())
 }
 
+/// [`generation_dead`] for a process whose pidfd already says that it ended.
+/// Beside that proof, a stat file that was opened just before the reap counts
+/// too: its read finds no process (`ESRCH`).
+pub(crate) fn ended_generation_dead(pid: u32) -> bool {
+    generation_dead(pid) || read_proc_stat(pid).is_err_and(|error| stat_error_means_reaped(&error))
+}
+
+pub(super) fn stat_error_means_reaped(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
 /// Whether a member whose scan failed is gone for skip purposes. The pin's
 /// `original_exited` verdict stands, but a fallback pin (pidfd refused:
 /// FD pressure, seccomp) still matches an unreaped zombie's start time,

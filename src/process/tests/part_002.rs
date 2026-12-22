@@ -215,6 +215,22 @@
     }
 
     #[test]
+    fn a_stat_file_opened_before_the_reap_proves_the_exit() {
+        use std::io::Read;
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let mut stat = std::fs::File::open(format!("/proc/{}/stat", child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let error = stat.read_to_string(&mut String::new()).unwrap_err();
+        assert!(stat_error_means_reaped(&error), "{error:?}");
+        assert!(!stat_error_means_reaped(&io::Error::from(io::ErrorKind::PermissionDenied)));
+    }
+
+    #[test]
     fn generation_dead_covers_reaped_and_zombie_but_not_live() {
         assert!(!generation_dead(std::process::id()));
         assert!(generation_dead(u32::MAX));

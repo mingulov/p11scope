@@ -128,6 +128,9 @@ pub(super) struct ApplyOutcome {
     /// Inventory newcomers (`extra_views`) this apply left unpublished: none
     /// of their pins, modules or links were committed (U-07).
     pub(super) unpublished_views: BTreeSet<ProcessViewId>,
+    /// Inventory newcomers that ended before this apply and had no provider.
+    /// They are part of `unpublished_views`.
+    pub(super) left_newcomers: BTreeSet<ProcessViewId>,
     /// Inventory newcomers whose modules and links this apply committed. The
     /// caller must retain their views, whatever the disposition is.
     pub(super) published_newcomers: BTreeSet<ProcessViewId>,

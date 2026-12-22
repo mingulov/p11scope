@@ -4,7 +4,9 @@
 /// that ended had no provider, had one of its own, or was admitted before.
 #[test]
 fn a_process_that_ends_while_the_plan_is_built_does_not_hold_the_others_up() {
-    for (which, preflight) in [("plain", 0), ("plain", 1), ("provider", 0), ("provider", 1), ("retained", 0), ("retained", 1), ("retained provider", 0), ("retained provider", 1)] {
+    // Not in a preflight, but after the last one.
+    const AT_APPLY: usize = usize::MAX;
+    for (which, preflight) in [("plain", 0), ("plain", 1), ("provider", 0), ("provider", 1), ("retained", 0), ("retained", 1), ("plain", AT_APPLY), ("retained", AT_APPLY), ("retained provider", AT_APPLY), ("retained provider", 0), ("retained provider", 1)] {
         let what = format!("{which}, preflight {preflight}");
         let dir = tempfile::tempdir().expect("a fixture directory");
         let provider = system_scope_build_fixture(dir.path(), "ends-in-tick");
@@ -23,11 +25,24 @@ fn a_process_that_ends_while_the_plan_is_built_does_not_hold_the_others_up() {
 
         let holder = system_scope_spawn_loaded(&driver, &provider);
         u07_name_members(scope.path(), &[holder.pid(), ends]);
-        session.lose_generations_at_preflight((0..preflight).map(|_| None).chain([Some(ends)]));
+        if preflight == AT_APPLY {
+            engine.apply_knobs.end_pid_at_next_apply_for_test = Some(ends);
+        } else {
+            session.lose_generations_at_preflight((0..preflight).map(|_| None).chain([Some(ends)]));
+        }
         let mut additions = true;
         u07_tick(&mut engine, &mut session, &mut additions);
 
         assert!(additions, "{what}: the tick stays open: {:?}", engine.publish.counters.object_skips);
+        assert!(
+            engine
+                .publish
+                .counters
+                .object_skips
+                .iter()
+                .all(|skip| skip.subject != "live discovery generation"),
+            "{what}: no refused candidate"
+        );
         let view = engine
             .view_table
             .views

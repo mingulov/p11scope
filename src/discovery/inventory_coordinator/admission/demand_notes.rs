@@ -50,6 +50,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Some(DepartedExe { dev, ino, path })
     }
 
+    /// The process ended before it could be admitted. Its calls keep their
+    /// provider and their count, and get no caller row or key details.
+    /// What is missing is evidence only a live process gives: a pin (pidfd
+    /// and start time) taken while it ran, which ties the pid to one
+    /// process, and a scan of its mappings bracketed by the kernel's epoch
+    /// cells, which ties its calls to one loaded instance. The records kept
+    /// from the time of the call (image ticket, exec number, pid, probed
+    /// file, and the exec hook's file identity) prove which provider was
+    /// called, not that nothing was remapped between two calls.
     pub(super) fn note_demand_exited(
         &mut self,
         domain: NativeDomainId,

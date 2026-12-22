@@ -216,7 +216,9 @@ impl SealCut {
 /// observation per seal through this, never receiving a reusable
 /// evidence value. Each take re-runs the birth observation against
 /// live native state; a failed take refuses the seal and the next
-/// tick takes again. Production wires the Session attach side (live
+/// tick takes again. The one exception is a process that provably ended:
+/// its source may answer from its own last live read, for the records
+/// that read covers (see [`SealCut`]). Production wires the Session attach side (live
 /// map reads, UNRUN); tests wire single-shot scripted evidence or
 /// the real observation.
 pub(crate) trait BirthEvidenceSource {

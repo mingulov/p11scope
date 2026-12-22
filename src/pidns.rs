@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 use scopekit_procfs::ns::parse_pid_ns_link;
-use scopekit_procfs::status::nspid_field;
+use scopekit_procfs::status::nspid_words;
 use serde::Serialize;
 
 /// `PROC_PID_INIT_INO`: the nsfs inode of the initial PID namespace.
@@ -152,10 +152,9 @@ pub fn classify_proc_view(
         Ok(status) => status,
         Err(error) => return ProcView::Foreign(format!("/proc/{own}/status: {error}")),
     };
-    let Some(nspid) = nspid_field(&status) else {
+    let Some(fields) = nspid_words(&status) else {
         return ProcView::Foreign(format!("/proc/{own}/status has no NSpid line"));
     };
-    let fields: Vec<&str> = nspid.split_whitespace().collect();
     if fields != [own.as_str()] {
         return ProcView::Foreign(format!(
             "/proc/{own}/status NSpid is {:?}, not this namespace's {own} alone",

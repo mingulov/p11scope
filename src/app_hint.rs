@@ -9,6 +9,7 @@
 //! "App identity hints" rows and the Phase A design spec.
 
 use scopekit_procfs::cgroup::{cgroup_v2_path, read_cgroup_path};
+use scopekit_procfs::task_text::{read_cmdline_prefix, read_comm};
 
 /// Where an app hint came from. Rendered in `-v`/JSON, never in concise text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -722,43 +723,6 @@ pub(crate) fn app_hint_for(
     Some(hint)
 }
 
-/// `comm` of `pid` without its trailing newline, if readable.
-pub(crate) fn read_comm(pid: u32) -> Option<String> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    Some(text.trim_end_matches(['\n', '\0']).to_string())
-}
-
-/// One bounded `/proc/<pid>/cmdline` prefix read (at most
-/// `CMDLINE_PREFIX_BYTES` plus one probe byte). The whole file is never
-/// loaded: argv can approach `ARG_MAX`.
-fn read_cmdline_once(pid: u32) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
-    let mut prefix = Vec::new();
-    file.take((CMDLINE_PREFIX_BYTES + 1) as u64)
-        .read_to_end(&mut prefix)
-        .ok()?;
-    prefix.truncate(CMDLINE_PREFIX_BYTES);
-    Some(prefix)
-}
-
-/// Agreeing pair of cmdline reads, else nothing: one sample is
-/// several `read()` calls, so a title rewrite landing mid-sample can
-/// tear original argv bytes and title bytes into one token. Two
-/// byte-equal samples prove the title was stable across the reads.
-fn stable_cmdline_sample(first: Option<Vec<u8>>, second: Option<Vec<u8>>) -> Option<Vec<u8>> {
-    match (first, second) {
-        (Some(first), Some(second)) if first == second => Some(first),
-        _ => None,
-    }
-}
-
-/// Bounded prefix of `/proc/<pid>/cmdline`, sampled twice: the two
-/// samples must agree byte for byte, else there is no usable sample.
-pub(crate) fn read_cmdline_prefix(pid: u32) -> Option<Vec<u8>> {
-    stable_cmdline_sample(read_cmdline_once(pid), read_cmdline_once(pid))
-}
-
 /// Whether the sampled process generation is intact: the start time
 /// read before the comm/cmdline/cgroup reads must equal the one read
 /// after. Both must be present — an unreadable generation is dropped,
@@ -852,7 +816,7 @@ fn sample_for_pid_with_proc_hook(
     };
     let (cmdline, cgroup) = match interpreter {
         Some(_) => (
-            read_cmdline_prefix(proc_pid),
+            read_cmdline_prefix(proc_pid, CMDLINE_PREFIX_BYTES),
             read_cgroup_path(format!("/proc/{proc_pid}/cgroup")).ok(),
         ),
         None => (None, None),

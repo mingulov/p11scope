@@ -59,12 +59,18 @@ pub fn nspid_field(status: &str) -> Option<&str> {
     status.lines().find_map(|line| line.strip_prefix("NSpid:"))
 }
 
+/// The `NSpid` words as written (outermost first), or `None` when the line
+/// is missing. For a caller that must quote a value it rejects.
+pub fn nspid_words(status: &str) -> Option<Vec<&str>> {
+    Some(nspid_field(status)?.split_whitespace().collect())
+}
+
 /// Parsed `NSpid` values (outermost first) of a `/proc/<pid>/status`
 /// text, or `None` when the line is missing, empty or unparsable
 /// (kernels before 4.1 have no `NSpid`).
 pub fn parse_nspid(status: &str) -> Option<Vec<u32>> {
-    let values: Vec<u32> = nspid_field(status)?
-        .split_whitespace()
+    let values: Vec<u32> = nspid_words(status)?
+        .into_iter()
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
@@ -222,6 +228,14 @@ mod tests {
     use super::*;
 
     const STATUS: &str = "Name:\tp11scope\nTgid:\t42\nPid:\t43\nNSpid:\t42\nVmHWM:\t906112 kB\n";
+
+    #[test]
+    fn nspid_words_keep_what_was_written() {
+        let status = "Name:\tx\nNSpid:\t5\tno\n";
+        assert_eq!(nspid_words(status), Some(vec!["5", "no"]));
+        assert_eq!(parse_nspid(status), None);
+        assert_eq!(nspid_words("Name:\tx\n"), None);
+    }
 
     #[test]
     fn active_caps_need_all_four_masks() {

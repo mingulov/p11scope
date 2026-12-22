@@ -243,8 +243,8 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
 }
 
 /// U-11, the stale-generation exit. A process admitted this tick that ends
-/// before the inventory preflight reads the views makes the candidate stale:
-/// the tick re-requests the pid and returns, dropping the new view. The
+/// before the inventory preflight reads the views is left out of the candidate:
+/// the tick re-requests the pid and goes on without the new view. The
 /// request is keyed by pid, and a later tick opens a fresh view under a fresh
 /// ID, so the dropped view's ID has to come back even though its pid is
 /// queued again. Every tick loses its newcomer exactly inside that preflight,
@@ -257,7 +257,6 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
     let mut session = ScriptedSession::default();
 
     let ticks = 4;
-    let mut lost = Vec::new();
     for tick in 1..=ticks {
         // The preflight kills and reaps this child; the test never waits on it.
         let _pid_guard = spawn_execed_sleep();
@@ -269,7 +268,11 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
             engine.view_table.views.is_empty(),
             "tick {tick}: a generation lost before admission is not admitted"
         );
-        lost.push(pid);
+        assert_eq!(
+            engine.refresh_queue.keys().copied().collect::<Vec<_>>(),
+            [pid],
+            "tick {tick}: its lost newcomer is queued again, and the request for the one before is settled"
+        );
     }
 
     assert!(
@@ -283,19 +286,13 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
     );
     assert_eq!(
         session.preflight_targets.borrow().len(),
-        ticks,
-        "every tick returned at its first preflight"
+        2 * ticks,
+        "every tick went on after its first preflight"
     );
     assert_eq!(
         engine.publish.counters.object_skips,
         [],
         "a finished scan found no provider in these processes, so their end loses no call"
-    );
-    assert!(
-        lost.iter()
-            .all(|pid| engine.refresh_queue.contains_key(pid)),
-        "every lost newcomer's pid is queued again: {:?}",
-        engine.refresh_queue
     );
     assert_eq!(
         engine.view_table.ids.retired(),

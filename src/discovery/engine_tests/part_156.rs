@@ -553,7 +553,7 @@ fn every_converted_site_keeps_its_guard(source: &str) {
             1,
         ),
         (
-            "a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication",
+            "a_generation_lost_during_a_newcomers_attach_keeps_the_newcomers_that_are_whole",
             "spawn_execed_sleep()",
             1,
         ),

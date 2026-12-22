@@ -5,6 +5,7 @@
 use super::*;
 
 mod candidate_reuse;
+mod ended_in_tick;
 mod inventory_refresh;
 mod requests;
 mod tick_arming;

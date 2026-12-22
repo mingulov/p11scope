@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine/refresh.rs
 
 use super::candidate_reuse::CandidateInputState;
+use super::ended_in_tick::LeftOut;
 use super::tick_stages::TickRetirements;
 use super::*;
 
@@ -161,33 +162,7 @@ impl Engine {
                     .copied(),
             );
         }
-        let retirement_causes: BTreeMap<_, _> = self
-            .view_table
-            .views()
-            .iter()
-            .filter_map(|view| {
-                // H5 pressure: a view the owned records name gets no cause
-                // in a service pass — neither refreshed nor retired — and a
-                // selected transaction scopes causes to the selected pid.
-                if self.pressure_view_shielded(view.pid()) {
-                    return None;
-                }
-                if self
-                    .pressure
-                    .selected()
-                    .is_some_and(|selected| view.pid() != selected.pid)
-                {
-                    return None;
-                }
-                inventory_retirement_cause(
-                    view.still_the_same(),
-                    membership_authoritative,
-                    desired.contains(&view.pid()),
-                    self.refresh_queue.contains_key(&view.pid()),
-                )
-                .map(|cause| (view.id(), cause))
-            })
-            .collect();
+        let retirement_causes = self.tick_retirement_causes(&desired, membership_authoritative);
         let stale: BTreeSet<_> = retirement_causes
             .iter()
             .filter_map(|(view, (cause, _))| {
@@ -401,14 +376,14 @@ impl Engine {
         #[cfg(test)]
         let reuse_enabled = self.candidate_reuse_enabled();
         let first_removed = removed.clone();
-        let first_declined = declined.clone();
-        let first_new_view_ids: Vec<_> = new_views.iter().map(|(view, _, _)| view.id()).collect();
+        let mut first_new_view_ids: Vec<_> =
+            new_views.iter().map(|(view, _, _)| view.id()).collect();
         let first_pinned_fence = (
             self.publish.pinned().revision(),
             self.publish.pinned().copy_version(),
         );
         let first_pinned_changed = self.publish.pinned().changed_flags_snapshot();
-        let (candidate, first_direct) = match inventory_candidate_observed(
+        let (mut candidate, first_direct) = match inventory_candidate_observed(
             session,
             InventoryDiagnosticPass::First,
             || {
@@ -455,29 +430,13 @@ impl Engine {
                 }
             },
         };
-        let admission_start = crate::attach::monotonic_ns();
-        let admission = inventory_admission_observed(
+        let mut admission = self.preflight_tick_candidate(
             session,
             InventoryDiagnosticPass::First,
-            || {
-                [
-                    Some(candidate.delta.new.len() as u64),
-                    Some(candidate.delta.replace.len() as u64),
-                    Some(candidate.views.len() as u64),
-                    None,
-                ]
-            },
-            || {
-                self.inventory_candidate_admission(
-                    session, &candidate, &removed, new_views, &declined,
-                )
-            },
-        );
-        self.stage_timings.span(
-            crate::timing::StageKind::Attach,
-            "candidate_admission",
-            admission_start,
-            crate::attach::monotonic_ns(),
+            &candidate,
+            &removed,
+            new_views,
+            &declined,
         );
         let mut changed = if matches!(self.inputs.scope(), Scope::Pid(_))
             && !self.view_table.exec_rearm_views().is_empty()
@@ -493,6 +452,26 @@ impl Engine {
         let first_latch_changed = changed;
         self.retire
             .note_rejected(admission.newly_rejected_keys.iter().copied());
+        // Processes that ended since this tick read them; the next one retires
+        // those that had a view before.
+        let mut ended: BTreeSet<ProcessViewId> = BTreeSet::new();
+        let mut left_out = LeftOut::Clean;
+        if !admission.stale_views.is_empty()
+            && let Some(left) = self.leave_out_ended(
+                &mut admission,
+                &mut candidate,
+                new_views,
+                &mut new_view_pids,
+                &mut refreshed_scans,
+                &mut refreshed_ok,
+                &mut ended,
+                &mut failed_refresh_pids,
+                "an exact retained or newly opened process generation changed during inventory preflight",
+            )
+        {
+            left_out = left;
+            first_new_view_ids = new_views.iter().map(|(view, _, _)| view.id()).collect();
+        }
         if !admission.stale_views.is_empty() {
             changed |= self.settle_stale_admission(
                 &admission.stale_views,
@@ -508,7 +487,10 @@ impl Engine {
             )?;
             return Ok(changed);
         }
-        if !admission.targets_ok && admission.missing_contexts.is_empty() {
+        if !admission.targets_ok
+            && admission.missing_contexts.is_empty()
+            && left_out == LeftOut::Clean
+        {
             self.mark_partial(
                 "live inventory transaction",
                 "candidate preflight failed; canonical identity, plan, and links were unchanged",
@@ -526,7 +508,8 @@ impl Engine {
 
         let first_state = CandidateInputState::of(self);
         let mut reusable_first =
-            (reuse_enabled && first_direct && !first_latch_changed).then_some(candidate);
+            (reuse_enabled && first_direct && !first_latch_changed && left_out == LeftOut::Clean)
+                .then_some(candidate);
         for context_id in &admission.missing_contexts {
             let Some(context) = self.loader_registry.context(*context_id) else {
                 continue;
@@ -558,6 +541,8 @@ impl Engine {
             .filter(|view| !self.retire.intents().contains_key(*view))
             .copied()
             .collect();
+        let first_declined = ended.clone();
+        declined.extend(ended.iter().copied());
         if !declined.is_empty() {
             removed.retain(|view| !declined.contains(view));
             retirement_views.retain(|view| !declined.contains(view));
@@ -677,7 +662,7 @@ impl Engine {
         failed_refresh_pids.extend(deferred_rescan_pids);
         // On the reuse path the rescan skips are recorded directly (the
         // skipped Final build would have recorded them); keep a copy.
-        let rescan_skips_replay = if reusable_first.is_some() {
+        let mut rescan_skips_replay = if reusable_first.is_some() {
             rescan_skips.clone()
         } else {
             Vec::new()
@@ -744,84 +729,91 @@ impl Engine {
             && self.selection.claims().is_empty()
             && self.selection.tables().is_empty()
             && refreshed_scans_equal(&first_refreshed_scans, &refreshed_scans);
-        let mut candidate = match inventory_candidate_observed(
-            session,
-            InventoryDiagnosticPass::Final,
-            || {
-                [
-                    Some(removed.len() as u64),
-                    Some(refreshed_scans.len() as u64),
-                    Some(new_views.len() as u64),
-                    None,
-                ]
-            },
-            || {
-                if reuse_first {
-                    self.note_object_skips(rescan_skips_replay);
-                    Ok(reusable_first
-                        .take()
-                        .expect("reuse was fenced on a held First candidate"))
-                } else {
-                    self.inventory_candidate(
-                        &removed,
-                        &refreshed_scans,
-                        new_views,
-                        skipped,
-                        &declined,
-                    )
+        // A provider process that ends while the plan is built is left out and
+        // the plan is built again for the others. Each round has fewer
+        // processes than the one before.
+        let (candidate, lowered_exec_rearms, admission) = loop {
+            let mut candidate = match inventory_candidate_observed(
+                session,
+                InventoryDiagnosticPass::Final,
+                || {
+                    [
+                        Some(removed.len() as u64),
+                        Some(refreshed_scans.len() as u64),
+                        Some(new_views.len() as u64),
+                        None,
+                    ]
+                },
+                || {
+                    if reuse_first && reusable_first.is_some() {
+                        self.note_object_skips(std::mem::take(&mut rescan_skips_replay));
+                        Ok(reusable_first
+                            .take()
+                            .expect("reuse was fenced on a held First candidate"))
+                    } else {
+                        self.inventory_candidate(
+                            &removed,
+                            &refreshed_scans,
+                            new_views,
+                            skipped.clone(),
+                            &declined,
+                        )
+                    }
+                },
+            ) {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    self.note_dropped_tick(&error, &serviced_requests, &failed_refresh_pids);
+                    *additions_allowed = false;
+                    closure.fail();
+                    return Ok(changed);
                 }
-            },
-        ) {
-            Ok(candidate) => candidate,
-            Err(error) => {
-                self.note_dropped_tick(&error, &serviced_requests, &failed_refresh_pids);
-                *additions_allowed = false;
-                closure.fail();
-                return Ok(changed);
+            };
+            // Declined views stay in the candidate's pins and modules (the
+            // apply carries them over unchanged) but leave its currency set:
+            // the apply reads `candidate.views` raw for its admission,
+            // attach, and finalize staleness checks, and a known-stale
+            // deferral must not trip any of them.
+            candidate.views.retain(|view| !declined.contains(view));
+            // Exec-refreshed views whose rescan re-accepted the same static
+            // PID targets force them through detach/replace: PID-bound links may
+            // be dead while still recorded as attached. Global file links remain
+            // governed by the ordinary delta. Lowered before admission so
+            // the forced targets are preflighted like any other replacement.
+            self.lower_registered_retries(session, &mut candidate);
+            let lowered_exec_rearms =
+                self.lower_exec_rearms(session, &mut candidate, &refreshed_ok, &serviced_requests);
+            // Declined views keep their retained coverage but mint no fresh
+            // links: withhold their sole-owned retries before admission, so the
+            // currency exemption below cannot attach them unproven.
+            self.withhold_declined_retry_targets(&mut candidate, &declined);
+            let mut admission = self.preflight_tick_candidate(
+                session,
+                InventoryDiagnosticPass::Final,
+                &candidate,
+                &removed,
+                new_views,
+                &declined,
+            );
+            if !admission.stale_views.is_empty() {
+                let left = self.leave_out_ended(
+                    &mut admission,
+                    &mut candidate,
+                    new_views,
+                    &mut new_view_pids,
+                    &mut refreshed_scans,
+                    &mut refreshed_ok,
+                    &mut ended,
+                    &mut failed_refresh_pids,
+                    "an exact retained or newly opened process generation changed during post-retirement preflight",
+                );
+                declined.extend(ended.iter().copied());
+                if left == Some(LeftOut::Rebuild) {
+                    continue;
+                }
             }
+            break (candidate, lowered_exec_rearms, admission);
         };
-        // Declined views stay in the candidate's pins and modules (the
-        // apply carries them over unchanged) but leave its currency set:
-        // the apply reads `candidate.views` raw for its admission,
-        // attach, and finalize staleness checks, and a known-stale
-        // deferral must not trip any of them.
-        candidate.views.retain(|view| !declined.contains(view));
-        // Exec-refreshed views whose rescan re-accepted the same static
-        // PID targets force them through detach/replace: PID-bound links may
-        // be dead while still recorded as attached. Global file links remain
-        // governed by the ordinary delta. Lowered before admission so
-        // the forced targets are preflighted like any other replacement.
-        self.lower_registered_retries(session, &mut candidate);
-        let lowered_exec_rearms =
-            self.lower_exec_rearms(session, &mut candidate, &refreshed_ok, &serviced_requests);
-        // Declined views keep their retained coverage but mint no fresh
-        // links: withhold their sole-owned retries before admission, so the
-        // currency exemption below cannot attach them unproven.
-        self.withhold_declined_retry_targets(&mut candidate, &declined);
-        let admission_start = crate::attach::monotonic_ns();
-        let admission = inventory_admission_observed(
-            session,
-            InventoryDiagnosticPass::Final,
-            || {
-                [
-                    Some(candidate.delta.new.len() as u64),
-                    Some(candidate.delta.replace.len() as u64),
-                    Some(candidate.views.len() as u64),
-                    None,
-                ]
-            },
-            || {
-                self.inventory_candidate_admission(
-                    session, &candidate, &removed, new_views, &declined,
-                )
-            },
-        );
-        self.stage_timings.span(
-            crate::timing::StageKind::Attach,
-            "candidate_admission",
-            admission_start,
-            crate::attach::monotonic_ns(),
-        );
         if candidate.has_exec_receipts()
             && (!admission.targets_ok
                 || !admission.stale_views.is_empty()

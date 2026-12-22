@@ -130,7 +130,7 @@ impl Engine {
             .clone()
             .map_err(anyhow::Error::msg)?;
 
-        let (candidate, loader) = self
+        let (mut candidate, loader) = self
             .loader_candidate(
                 view_id,
                 &loader_module,
@@ -139,6 +139,7 @@ impl Engine {
                 skipped,
             )
             .map_err(LoaderArmFailure::invariant)?;
+        self.leave_ended_out_of_arm(&mut candidate, view_id);
         let Some(loader) = loader else {
             self.mark_partial(
                 "live loader arming",

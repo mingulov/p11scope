@@ -430,6 +430,41 @@ impl Engine {
         }
     }
 
+    /// Why each retained view leaves or is scanned again in this tick, and
+    /// whether that is ready to happen.
+    pub(super) fn tick_retirement_causes(
+        &self,
+        desired: &BTreeSet<u32>,
+        membership_authoritative: bool,
+    ) -> BTreeMap<ProcessViewId, (RetirementCause, bool)> {
+        self.view_table
+            .views()
+            .iter()
+            .filter_map(|view| {
+                // H5 pressure: a view the owned records name gets no cause
+                // in a service pass — neither refreshed nor retired — and a
+                // selected transaction scopes causes to the selected pid.
+                if self.pressure_view_shielded(view.pid()) {
+                    return None;
+                }
+                if self
+                    .pressure
+                    .selected()
+                    .is_some_and(|selected| view.pid() != selected.pid)
+                {
+                    return None;
+                }
+                inventory_retirement_cause(
+                    view.still_the_same(),
+                    membership_authoritative,
+                    desired.contains(&view.pid()),
+                    self.refresh_queue.contains_key(&view.pid()),
+                )
+                .map(|cause| (view.id(), cause))
+            })
+            .collect()
+    }
+
     /// A process generation changed before the first preflight finished: nothing
     /// was mutated, and what changed is retired or requested again.
     #[allow(clippy::too_many_arguments)]

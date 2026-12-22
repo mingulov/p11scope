@@ -18,6 +18,17 @@ fn btf_scan_rejects_malformed_blobs() {
         btf_has_struct_member(&bad_version, TASK_VMA_INFO_STRUCT, "mm"),
         Err(BtfScanError::BadHeader)
     ));
+    let mut flagged = good.clone();
+    flagged[3] = 0x01;
+    assert!(matches!(
+        btf_has_struct_member(&flagged, TASK_VMA_INFO_STRUCT, "mm"),
+        Err(BtfScanError::BadHeader)
+    ));
+    assert_eq!(
+        check_kernel_identity_btf(&flagged),
+        Err(KernelDeny::FixMissing),
+        "a flagged blob denies"
+    );
     let truncated = &good[..good.len() - 8];
     assert!(matches!(
         btf_has_struct_member(truncated, TASK_VMA_INFO_STRUCT, "mm"),

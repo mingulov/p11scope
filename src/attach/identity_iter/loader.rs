@@ -216,7 +216,8 @@ pub enum BtfScanError {
     TooShort,
     /// Not a BTF blob (magic `0xE_B9F`).
     BadMagic,
-    /// Wrong version, short header length, or incoherent offsets.
+    /// Wrong version, nonzero flags, short header length, or incoherent
+    /// offsets.
     BadHeader,
     /// A claimed region extends past the end of the bytes.
     Truncated,
@@ -303,7 +304,9 @@ pub(super) fn btf_sections(raw: &[u8]) -> Result<(&[u8], &[u8]), BtfScanError> {
     if u16::from_le_bytes(raw[0..2].try_into().unwrap_or([0; 2])) != BTF_MAGIC {
         return Err(BtfScanError::BadMagic);
     }
-    if raw[2] != 1 {
+    // Version 1 with no flags: the kernel refuses anything else, and the
+    // exact prototype checks of the other BTF users already do.
+    if raw[2] != 1 || raw[3] != 0 {
         return Err(BtfScanError::BadHeader);
     }
     let header_len = btf_u32_at(raw, 4) as usize;

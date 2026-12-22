@@ -127,6 +127,9 @@ pub(crate) struct DemandEntry {
     /// image unbound: those calls expired, unattributed.
     shed: u64,
     object: PinnedObjectId,
+    /// The module of that object. The probe that recorded the call sits in
+    /// this file, so the provider is known even when the process is gone.
+    provider: Option<ModuleId>,
     attempts: u8,
     first_seen_binding: u64,
 }

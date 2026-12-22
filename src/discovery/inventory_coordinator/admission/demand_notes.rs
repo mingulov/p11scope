@@ -69,7 +69,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.registry.record_gap(RegistryGap {
             caller: None,
-            module: None,
+            module: entry.provider,
             pid: Some(entry.pid),
             subject: "caller exited before it could be identified".into(),
             reason,
@@ -79,10 +79,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         exe
     }
 
+    /// The registry's module for a provider object the lane probes.
+    pub(super) fn provider_module(
+        &self,
+        lane: &AttestedSemanticLane,
+        object: PinnedObjectId,
+    ) -> Option<ModuleId> {
+        self.registry
+            .modules()
+            .find(|module| lane.subset().proves_provider_module(object, &module.key))
+            .map(|module| module.id)
+    }
+
     pub(super) fn note_demand_moved(&mut self, entry: &DemandEntry) {
         self.registry.record_gap(RegistryGap {
             caller: None,
-            module: None,
+            module: entry.provider,
             pid: Some(entry.pid),
             subject: "caller image moved before demand admission".into(),
             reason: format!(
@@ -102,7 +114,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         self.registry.record_gap(RegistryGap {
             caller: None,
-            module: None,
+            module: entry.provider,
             pid: Some(entry.pid),
             subject: "demand maps attribution failed".into(),
             reason: format!(

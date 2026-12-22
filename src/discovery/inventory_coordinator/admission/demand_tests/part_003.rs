@@ -657,3 +657,33 @@ fn demand_attempt_fallback_names_expired_calls_once() {
         )]
     );
 }
+
+/// A caller gone before admission still names the provider it called: the
+/// probe that recorded the calls sits in that provider's file.
+#[test]
+fn demand_exited_caller_names_the_provider_it_called() {
+    const DEAD: u32 = u32::MAX;
+    let mut coordinator = coordinator_for_demand();
+    let provider = self_mapped_shared_object();
+    let (lane, object) = lane_over_file(&provider, "demand-exited-test");
+    let own = std::process::id();
+    let live = preedge_caller_for_demand(&mut coordinator, &lane, own, object, NOW);
+    let module = coordinator
+        .registry()
+        .edges_of(live)
+        .next()
+        .expect("the live caller maps the provider")
+        .module;
+    let raw =
+        RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(DEAD, 11, 1, SLOT, 100)]);
+    coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    coordinator.registry_mut().publish();
+    let named: Vec<_> = coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.pid == Some(DEAD))
+        .map(|gap| (gap.module, gap.caller))
+        .collect();
+    assert_eq!(named, vec![(Some(module), None)]);
+}

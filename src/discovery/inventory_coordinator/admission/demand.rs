@@ -263,7 +263,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 });
                 continue;
             }
+            let provider = self.provider_module(lane, object);
             self.admission.queue.push_back(DemandEntry {
+                provider,
                 pid: source.pid,
                 image: source.image,
                 slot: source.slot,

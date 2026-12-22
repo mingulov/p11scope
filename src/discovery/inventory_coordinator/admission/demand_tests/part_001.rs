@@ -54,6 +54,7 @@ fn detected_now() -> impl FnMut() -> Option<u64> {
 
 fn entry_for(pid: u32, cookie: u64, attempts: u8, seen: u64) -> DemandEntry {
     DemandEntry {
+        provider: None,
         pid,
         image: ImageIdentity {
             task_cookie: cookie,

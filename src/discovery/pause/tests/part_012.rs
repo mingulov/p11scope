@@ -33,11 +33,9 @@ int main(void) {
         program
     }
 
-    /// `run --pause auto` over the loop, with one map step raced by a real
-    /// hook. The duration is far past the loop's end: a child left stopped
-    /// reaches it still running.
-    fn raced_run(cell: &str, point: cell::race::Point) -> crate::run::OwnedRunOutcome {
-        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
+    /// `run --pause auto` over the loop. The duration is far past the loop's
+    /// end: a child left stopped reaches it still running.
+    fn run_loader_loop(cell: &str) -> crate::run::OwnedRunOutcome {
         let dir = wrapper_work_dir(cell);
         let program = loader_loop(&dir);
         let argv: Vec<std::ffi::OsString> = vec![
@@ -54,14 +52,21 @@ int main(void) {
             panic!("expected an owned run");
         };
         assert_eq!(args.pause, PausePolicy::Auto);
-        cell::race::hold(point);
         let outcome = crate::run::run_owned(&args).expect("the race never ends the capture");
-        assert_eq!(cell::race::wins(), 1, "a real hook won inside the held step");
         assert_eq!(
             outcome.child_exit_code,
             Some(0),
             "the child ran to its own end"
         );
+        outcome
+    }
+
+    /// The loop with one map step raced by a real hook.
+    fn raced_run(cell: &str, point: cell::race::Point) -> crate::run::OwnedRunOutcome {
+        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
+        cell::race::hold(point);
+        let outcome = run_loader_loop(cell);
+        assert_eq!(cell::race::wins(), 1, "a real hook won inside the held step");
         outcome
     }
 
@@ -105,4 +110,164 @@ int main(void) {
             "{:?}",
             evidence.skipped
         );
+    }
+
+    /// Holds one SIGSTOP of the loop inside the kernel for 900 ms, between the
+    /// hook's exchange and the signal: a kprobe on `do_send_sig_info`, which
+    /// `bpf_send_signal` calls. Only signal 19 sent by an owned child is held:
+    /// the child is executed by descriptor, so its name is that number.
+    struct LateStop {
+        counter: std::os::fd::OwnedFd,
+        _program: std::os::fd::OwnedFd,
+        _event: std::os::fd::OwnedFd,
+    }
+
+    impl LateStop {
+        const HOLD_NS: i32 = 900_000_000;
+        /// The first stop comes with the exec, before the capture loop runs;
+        /// by the fourth the loop answers a win within a tick.
+        const HELD_STOP: i32 = 4;
+        /// One pass copies this much inside the map value, which is what takes
+        /// the time. The verifier accepts at most 8192 passes; together these
+        /// can take several seconds, and the clock ends them at `HOLD_NS`.
+        const COPY: i32 = 4_000_000;
+        const PASSES: i32 = 8_000;
+
+        fn owned(result: i64, step: &str) -> std::os::fd::OwnedFd {
+            use std::os::fd::FromRawFd as _;
+            assert!(result >= 0, "{step}: {}", std::io::Error::last_os_error());
+            // SAFETY: the call returned a new descriptor nobody else owns.
+            unsafe { std::os::fd::OwnedFd::from_raw_fd(result as i32) }
+        }
+
+        fn bpf(command: i32, attr: &mut [u64; 16]) -> i64 {
+            // SAFETY: `attr` is a live, zero-padded bpf_attr whose pointers
+            // stay valid for the call.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_bpf,
+                    command,
+                    attr.as_mut_ptr(),
+                    std::mem::size_of_val(attr),
+                )
+            }
+        }
+
+        fn install() -> Self {
+            use std::os::fd::AsRawFd as _;
+            let u32s = |low: u32, high: u32| u64::from(low) | (u64::from(high) << 32);
+            let insn = |code: u8, dst: u8, src: u8, off: i16, imm: i32| {
+                u64::from(code)
+                    | (u64::from(dst | (src << 4)) << 8)
+                    | (u64::from(off as u16) << 16)
+                    | (u64::from(imm as u32) << 32)
+            };
+            // BPF_MAP_CREATE: one array entry, a hit counter and the copy area.
+            let mut attr = [0u64; 16];
+            attr[0] = u32s(2, 4);
+            attr[1] = u32s(Self::COPY as u32 + 8, 1);
+            let counter = Self::owned(Self::bpf(0, &mut attr), "delay map");
+            let program = [
+                insn(0x61, 1, 1, 112, 0), // r1 = (u32) regs->di, the signal
+                insn(0x55, 1, 0, 32, 19), // not SIGSTOP: out
+                insn(0xbf, 1, 10, 0, 0),
+                insn(0x07, 1, 0, 0, -16),
+                insn(0xb7, 2, 0, 0, 16),
+                insn(0x85, 0, 0, 0, 16), // get_current_comm(fp - 16, 16)
+                insn(0x71, 1, 10, -16, 0),
+                insn(0x07, 1, 0, 0, -48),
+                insn(0x25, 1, 0, 25, 9), // the name starts with no digit: out
+                insn(0x62, 10, 0, -4, 0),
+                insn(0x18, 1, 1, 0, counter.as_raw_fd()),
+                0,
+                insn(0xbf, 2, 10, 0, 0),
+                insn(0x07, 2, 0, 0, -4),
+                insn(0x85, 0, 0, 0, 1),  // map_lookup_elem
+                insn(0x15, 0, 0, 18, 0), // no value: out
+                insn(0xbf, 7, 0, 0, 0),
+                insn(0xb7, 1, 0, 0, 1),
+                insn(0xdb, 7, 1, 0, 0),  // hits += 1
+                insn(0x79, 1, 7, 0, 0),
+                insn(0xa5, 1, 0, 13, Self::HELD_STOP), // an earlier stop: out
+                insn(0x85, 0, 0, 0, 5),                // ktime_get_ns
+                insn(0xbf, 8, 0, 0, 0),
+                insn(0x07, 8, 0, 0, Self::HOLD_NS),
+                insn(0xb7, 9, 0, 0, Self::PASSES),
+                insn(0xbf, 1, 7, 0, 0), // pass:
+                insn(0x07, 1, 0, 0, 8),
+                insn(0xb7, 2, 0, 0, Self::COPY),
+                insn(0xbf, 3, 1, 0, 0),
+                insn(0x85, 0, 0, 0, 113), // probe_read_kernel
+                insn(0x85, 0, 0, 0, 5),
+                insn(0x3d, 0, 8, 2, 0), // held long enough: out
+                insn(0x17, 9, 0, 0, 1),
+                insn(0x55, 9, 0, -9, 0),
+                insn(0xb7, 0, 0, 0, 0), // out:
+                insn(0x95, 0, 0, 0, 0),
+            ];
+            // BPF_PROG_LOAD of a kprobe program.
+            let mut attr = [0u64; 16];
+            attr[0] = u32s(2, program.len() as u32);
+            attr[1] = program.as_ptr() as u64;
+            attr[2] = c"GPL".as_ptr() as u64;
+            let program = Self::owned(Self::bpf(5, &mut attr), "delay program");
+            let kind: u32 = std::fs::read_to_string("/sys/bus/event_source/devices/kprobe/type")
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            // perf_event_attr: type and size, then the probed symbol (config1).
+            let mut attr = [0u64; 16];
+            attr[0] = u32s(kind, 128);
+            attr[2] = 1;
+            attr[7] = c"do_send_sig_info".as_ptr() as u64;
+            // SAFETY: a live perf_event_attr; the probe fires on every CPU.
+            let event = unsafe {
+                libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), -1, 0, -1, 8)
+            };
+            let event = Self::owned(event, "delay probe");
+            for (request, value) in [
+                (0x4004_2408u64, program.as_raw_fd()), // PERF_EVENT_IOC_SET_BPF
+                (0x2400, 0),                           // PERF_EVENT_IOC_ENABLE
+            ] {
+                // SAFETY: both requests take an integer argument.
+                let done = unsafe { libc::ioctl(event.as_raw_fd(), request, value) };
+                assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
+            }
+            Self {
+                counter,
+                _program: program,
+                _event: event,
+            }
+        }
+
+        fn hits(&self) -> u64 {
+            use std::os::fd::AsRawFd as _;
+            let key = 0u32;
+            let mut value = vec![0u64; Self::COPY as usize / 8 + 1];
+            let mut attr = [0u64; 16];
+            attr[0] = self.counter.as_raw_fd() as u64;
+            attr[1] = std::ptr::from_ref(&key) as u64;
+            attr[2] = value.as_mut_ptr() as u64;
+            assert_eq!(Self::bpf(1, &mut attr), 0, "delay counter");
+            value[0]
+        }
+    }
+
+    /// A real hook wins the key and sends its stop only 900 ms later, after
+    /// the cycle has given up on its record (500 ms). The release waits for
+    /// that hook. It used to resume the child first, and the late stop then
+    /// held it until the capture ended.
+    #[test]
+    #[ignore = "privileged: a real loader hook sends its stop after the pause cycle gave up, and the child still runs on (root, BPF, kprobe, cc)"]
+    fn privileged_pause_late_stop_is_released_lp64() {
+        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
+        let late = LateStop::install();
+        let outcome = run_loader_loop("late-stop");
+        let held = LateStop::HELD_STOP as u64;
+        assert_eq!(late.hits(), held, "the last stop was held in the kernel");
+        let evidence = &outcome.evidence;
+        assert_eq!(evidence.pause, "partial");
+        assert_eq!(evidence.pause_partial, 1);
+        assert_eq!(evidence.pause_confirmed, held - 1);
     }

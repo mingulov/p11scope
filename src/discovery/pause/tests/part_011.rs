@@ -302,6 +302,86 @@
         }
     }
 
+    /// REQUESTED was read, but its hook has not sent the stop yet: every path
+    /// that withdraws the key waits for that hook before it resumes the
+    /// child.
+    #[test]
+    fn a_seen_win_is_released_after_its_hook_finished() {
+        let requested = || FakeIo {
+            authorization: Some(PAUSE_REQUESTED),
+            stop_on_its_way: true,
+            ..FakeIo::default()
+        };
+        let released = |case: &str, coordinator: &PauseCoordinator, io: &FakeIo| {
+            assert!(!io.child_stopped && !io.stop_on_its_way, "{case}");
+            assert!(resumes(io) >= 1, "{case}");
+            assert_eq!(io.authorization, None, "{case}");
+            assert_eq!(io.stop_doubt_notes, 0, "{case}: the win is certain");
+            assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
+        };
+
+        // No record within the cycle's 500 ms.
+        let mut io = requested();
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.key_issued = true;
+        coordinator.service(&mut io).unwrap();
+        released("no record", &coordinator, &io);
+
+        // Ring loss seen by the idle pass, and then by the open cycle.
+        let (mut coordinator, mut io) = failing_epoch(PausePolicy::Auto, requested());
+        coordinator.service(&mut io).unwrap();
+        released("idle ring loss", &coordinator, &io);
+        let (mut coordinator, mut io) = failing_epoch(PausePolicy::Auto, requested());
+        io.ring_losses.push_front(Ok(0));
+        coordinator.service(&mut io).unwrap();
+        released("cycle ring loss", &coordinator, &io);
+
+        // The final cleanup, before any service pass.
+        let mut io = requested();
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.key_issued = true;
+        coordinator.cleanup(&mut io).unwrap();
+        released("cleanup", &coordinator, &io);
+
+        // A re-arm refused by a changed generation, over an old key.
+        let mut io = FakeIo {
+            same_generation: false,
+            ..requested()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.key_issued = true;
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
+        released("refused re-arm", &coordinator, &io);
+    }
+
+    /// The accepted record of a finished cycle settles that cycle's stop, not
+    /// one of the successor armed after it.
+    #[test]
+    fn a_successor_win_waits_for_its_own_hook() {
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+        coordinator.key_issued = true;
+        coordinator.epoch = PauseEpoch {
+            authorization_consumed: true,
+            accepted: true,
+            successor_installed: true,
+            successor_unresolved: true,
+            ..PauseEpoch::default()
+        };
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_REQUESTED),
+            child_stopped: true,
+            stop_on_its_way: true,
+            ..FakeIo::default()
+        };
+
+        let _ = coordinator.cleanup(&mut io);
+
+        assert!(!io.child_stopped && !io.stop_on_its_way);
+    }
+
     /// Without a provable wait the stop may still come, so the release stays
     /// owed and the next pass repeats it.
     #[test]

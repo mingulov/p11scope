@@ -59,6 +59,10 @@ impl PauseCoordinator {
             Ok(removed) => {
                 self.disarm_owed = false;
                 self.key_withdrawn |= removed.state != Authorization::Absent;
+                // Also for the callers that only repeat a removal: the win
+                // is known, so its stop is owed a release.
+                self.epoch.authorization_consumed |=
+                    removed.state == Authorization::WonByHook && !self.epoch.rejected;
                 if removed.may_hide_win {
                     self.doubt_stop(io);
                 }
@@ -116,13 +120,23 @@ impl PauseCoordinator {
         self.release_owed || (!self.epoch.rejected && (stopped || self.epoch.stop_doubt))
     }
 
-    /// Resumes the child when a stop of ours may hold it. A doubted stop may
-    /// still be on its way: its hook won the key but has not sent the signal
-    /// yet, and a resume before that signal changes nothing. So the resume
-    /// first waits until every hook that could have read the key has
-    /// finished; without that proof the release stays owed and the next pass
-    /// repeats it. A failed resume stays owed too. A child that is gone owes
-    /// nothing.
+    /// Whether a hook may have won the key without having sent its stop yet.
+    /// REQUESTED proves only the exchange: the signal comes later in the same
+    /// hook, and the winner's record after the signal. So a win is settled
+    /// only by its accepted record, and an accepted record says nothing about
+    /// a win of the successor armed after it.
+    fn stop_may_follow(&self) -> bool {
+        let successor = self.epoch.successor_installed && self.epoch.successor_unresolved;
+        self.epoch.stop_doubt
+            || (self.epoch.authorization_consumed && (!self.epoch.accepted || successor))
+    }
+
+    /// Resumes the child when a stop of ours may hold it. A stop may still be
+    /// on its way (`stop_may_follow`), and a resume before that signal changes
+    /// nothing. So the resume first waits until every hook that could have
+    /// read the key has finished; without that proof the release stays owed
+    /// and the next pass repeats it. A failed resume stays owed too. A child
+    /// that is gone owes nothing.
     pub(super) fn pay_release(&mut self, io: &mut impl PauseIo) -> Result<(), String> {
         if !self.release_is_due() {
             return Ok(());
@@ -133,7 +147,8 @@ impl PauseCoordinator {
             self.release_failures = 0;
             return Ok(());
         }
-        let stop_may_follow = self.epoch.stop_doubt && !io.wait_hooks_out();
+        let stop_may_follow =
+            self.stop_may_follow() && io.hooks_quiet().is_none() && !io.wait_hooks_out();
         if let Err(error) = io.resume(&AUTHORITY)
             && !matches!(io.original_exited(), Ok(true))
         {

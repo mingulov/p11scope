@@ -624,6 +624,7 @@
             budget: &mut CaptureWorkBudget,
         ) -> Result<Vec<MapEntry>, String> {
             read_maps_or_refuse(self.open_maps(pid).unwrap(), budget, || self.maps_now())
+                .map_err(|error| error.to_string())
         }
 
         fn gone(&self, _pid: u32) -> bool {

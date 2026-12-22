@@ -45,15 +45,14 @@ use crate::discovery::refresh_queue::{
     RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
 };
 use crate::discovery::scan::{
-    CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MapsReadBuffers, MapsReadLimits,
-    NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry,
-    ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
-    decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
-    exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,
-    is_provider_mapping, no_table_found_reason, published_walk, read_elf_snapshot,
-    read_maps_or_refuse, read_maps_or_refuse_with_buffers, scan_process_view,
-    scan_process_view_examined, scan_process_view_without_memory, scan_skip_truncates,
-    table_evidence_score, table_has_only_opaque_interfaces, table_linkage, target_layout,
+    CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, NO_TABLE_FOUND_MARKER, ObjectExports,
+    ScanLimits, ScanOutcome, ScanRequest, ScannedEntry, ScannedInterface, ScannedModule,
+    ScannedTable, Skipped, decode_exact_table, decode_observed_words, decoded_table_addresses,
+    exact_legacy_prefix_bytes, exact_table_addresses_n, exact_table_bytes, export_agreement,
+    index_maps_or_refuse, is_provider_mapping, no_table_found_reason, published_walk,
+    read_elf_snapshot, scan_process_view, scan_process_view_examined,
+    scan_process_view_without_memory, scan_skip_truncates, table_evidence_score,
+    table_has_only_opaque_interfaces, table_linkage, target_layout,
 };
 use crate::discovery::scheduler::{
     DiscoveryScheduler, InventoryCadence, MAX_NEWCOMER_ADMISSIONS_PER_TICK, MAX_PENDING_REFRESH,
@@ -97,6 +96,9 @@ use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };
 use scopekit_procfs::maps::{Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved};
+use scopekit_procfs::maps_read::{
+    MapsReadBuffers, MapsReadLimits, read_maps_or_refuse, read_maps_or_refuse_with_buffers,
+};
 use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;

@@ -45,7 +45,7 @@ fn maps_reuse_timing_per_thousand_reads() {
         )
         .unwrap();
         assert!(reasons.is_empty());
-        assert_eq!(bufs.bytes.len(), input.len());
+        assert_eq!(bufs.bytes().len(), input.len());
     }
     let reused = start.elapsed();
 

@@ -4,7 +4,8 @@
         PATH, SHA, large_owned_object, module, view_pin,
     };
     use crate::discovery::identity::{FileIdentity, MappedFile};
-    use crate::discovery::scan::{CollectionWork, read_maps_or_refuse};
+    use crate::discovery::scan::CollectionWork;
+    use scopekit_procfs::maps_read::read_maps_or_refuse;
     use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, ConfirmedRead, MappedIdentities, RangeProof, SegmentPolicy};
     use scopekit_hostenv::lease::{ReservationOwner};
     use scopekit_procfs::maps::{Device, ObjectKey};

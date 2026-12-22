@@ -10,9 +10,7 @@
 use crate::discovery::identity::PinnedObjects;
 use crate::discovery::overlay_witness::SweepWitness;
 use crate::discovery::retained_member::RetainedGroupMember;
-use crate::discovery::scan::{
-    CaptureWorkBudget, ConfirmMark, MapsReadBudget, MapsReadBuffers, MapsReadLimits,
-};
+use crate::discovery::scan::{CaptureWorkBudget, ConfirmMark};
 use crate::discovery::sweep_attribution::{
     AttributeGate, AttributionLoss, ConfirmIo, Confirmation, FD_RESOURCE_REASON, KnownKeyIndex,
     MappedIdentities, MemberProbe, PreparationKind, PreparedConfirmation, RangeProof, ReservedPin,
@@ -23,6 +21,7 @@ use crate::discovery::sweep_attribution::{
 use crate::discovery::sweep_shards::{Transcript, record_read, replay_one};
 use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
 use scopekit_procfs::maps::{MapEntry, ObjectKey};
+use scopekit_procfs::maps_read::{MapsReadBudget, MapsReadBuffers, MapsReadLimits};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::sync::Arc;

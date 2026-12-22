@@ -1,7 +1,5 @@
-use crate::discovery::scan::{
-    InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId,
-    read_maps_or_refuse,
-};
+use crate::discovery::scan::{InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId};
+use scopekit_procfs::maps_read::{read_maps_or_refuse};
 use crate::discovery::sweep_attribution::{
     AttributeGate, AttributionLoss, Confirmation, FD_RESOURCE_REASON, MappedIdentities,
     ObjectChecks, PreparationKind, RANGE_NOT_MAPPED, RangeProof, attribute_unselected,
@@ -194,7 +192,7 @@ impl ConfirmIo for FakeIo<'_> {
 
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
         let file = self.open_maps(pid).map_err(|error| error.to_string())?;
-        read_maps_or_refuse(file, budget, || self.maps_now())
+        read_maps_or_refuse(file, budget, || self.maps_now()).map_err(|error| error.to_string())
     }
 
     fn gone(&self, pid: u32) -> bool {

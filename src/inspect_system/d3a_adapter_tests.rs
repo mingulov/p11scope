@@ -7,13 +7,14 @@ use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::confirm_shards::{ShardableIo, attribute_unselected_with_policy};
 use crate::discovery::identity::{FileIdentity, MappedFile, PinnedObjectId};
 use crate::discovery::proof_stats::MIN_PARALLEL_BATCH;
-use crate::discovery::scan::{CaptureWorkBudget, read_maps_or_refuse};
+use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
     AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, OsConfirmIo, ProofTrace, SegmentPolicy,
 };
 use crate::fixture_guard::DieWithParent as _;
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
+use scopekit_procfs::maps_read::read_maps_or_refuse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -63,6 +64,7 @@ impl ConfirmIo for AdapterIo<'_> {
     }
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
         read_maps_or_refuse(self.open_maps(pid).unwrap(), budget, || self.maps_now())
+            .map_err(|error| error.to_string())
     }
     fn gone(&self, _pid: u32) -> bool {
         false

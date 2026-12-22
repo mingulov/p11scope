@@ -310,7 +310,8 @@ impl ConfirmIo for SegmentIo<'_> {
     ) -> Result<Vec<scopekit_procfs::maps::MapEntry>, String> {
         let file =
             <Self as super::super::confirm_shards::ShardableIo>::open_maps(self, pid).unwrap();
-        crate::discovery::scan::read_maps_or_refuse(file, budget, crate::attach::monotonic_ns)
+        scopekit_procfs::maps_read::read_maps_or_refuse(file, budget, crate::attach::monotonic_ns)
+            .map_err(|error| error.to_string())
     }
     fn gone(&self, _: u32) -> bool {
         false

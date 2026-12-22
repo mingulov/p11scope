@@ -243,13 +243,17 @@ impl SegmentProof for KernelPassProof<'_, '_, '_> {
                 return self.userspace(batch, reason);
             }
             examined_entries = match examined_entries.checked_add(request.entries().len()) {
-                Some(total) if total <= super::super::scan::MapsReadLimits::LIVE.max_entries => {
+                Some(total)
+                    if total <= scopekit_procfs::maps_read::MapsReadLimits::LIVE.max_entries =>
+                {
                     total
                 }
                 _ => return self.userspace(batch, RunFailure::FdHeadroom),
             };
             requested_ranges = match requested_ranges.checked_add(request.ranges().len()) {
-                Some(total) if total <= super::super::scan::MapsReadLimits::LIVE.max_entries => {
+                Some(total)
+                    if total <= scopekit_procfs::maps_read::MapsReadLimits::LIVE.max_entries =>
+                {
                     total
                 }
                 _ => return self.userspace(batch, RunFailure::FdHeadroom),

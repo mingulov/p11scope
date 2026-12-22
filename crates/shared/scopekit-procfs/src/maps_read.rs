@@ -144,6 +144,47 @@ impl MapsReadBuffers {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+
+    /// The reserved sizes of the snapshot and chunk buffers, for tests
+    /// that prove reuse does not reallocate.
+    #[cfg(any(test, feature = "test-hook"))]
+    pub fn capacities(&self) -> (usize, usize) {
+        (self.bytes.capacity(), self.chunk.capacity())
+    }
+}
+
+/// Per-thread observer of the byte count every maps read returned.
+#[cfg(any(test, feature = "test-hook"))]
+pub mod test_hook {
+    use std::cell::RefCell;
+
+    type Observer = Box<dyn FnMut(usize)>;
+    thread_local! {
+        static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+    }
+
+    struct Restore(Option<Observer>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OBSERVER.with(|observer| observer.replace(self.0.take()));
+        }
+    }
+
+    /// Run `run` with `observer` seeing each read, then restore the
+    /// previous observer.
+    pub fn observe<T>(observer: impl FnMut(usize) + 'static, run: impl FnOnce() -> T) -> T {
+        let previous = OBSERVER.with(|current| current.replace(Some(Box::new(observer))));
+        let _restore = Restore(previous);
+        run()
+    }
+
+    pub(super) fn returned(bytes: usize) {
+        OBSERVER.with(|observer| {
+            if let Some(observer) = observer.borrow_mut().as_mut() {
+                observer(bytes);
+            }
+        });
+    }
 }
 
 /// Every budget interaction a live maps read makes, and nothing else: the
@@ -203,7 +244,11 @@ pub fn read_maps_with_limits<R: Read, F: FnMut() -> Option<u64>, B: MapsReadBudg
     Ok((std::mem::take(&mut bufs.bytes), stops))
 }
 
-fn read_maps_bytes_with_buffers<R: Read, F: FnMut() -> Option<u64>, B: MapsReadBudget + ?Sized>(
+pub fn read_maps_bytes_with_buffers<
+    R: Read,
+    F: FnMut() -> Option<u64>,
+    B: MapsReadBudget + ?Sized,
+>(
     mut reader: R,
     budget: &mut B,
     max_bytes: u64,
@@ -248,6 +293,8 @@ fn read_maps_bytes_with_buffers<R: Read, F: FnMut() -> Option<u64>, B: MapsReadB
         // A lying reader reports more than it was offered: clamp to
         // the request before the count sizes any slice or charge.
         let read = read.min(allowed);
+        #[cfg(any(test, feature = "test-hook"))]
+        test_hook::returned(read);
         if read == 0 {
             break;
         }

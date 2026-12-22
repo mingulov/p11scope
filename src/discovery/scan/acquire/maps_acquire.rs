@@ -5,6 +5,7 @@
 //! Acquiring the maps a scan works on.
 
 use super::*;
+use scopekit_procfs::maps_read::{MAX_MAP_ENTRIES, MAX_MAPS_BYTES, read_maps_with_limits};
 
 /// Failure of [`acquire_scan_maps`]: the refusal reason plus whether the
 /// snapshot itself read successfully but carried no mappings — the shape a
@@ -66,7 +67,11 @@ pub(in crate::discovery::scan) fn read_and_parse_maps(
         maps_now,
     )
     .map_err(|error| AcquireMapsError::refused(error.to_string()))?;
-    if let Some(reason) = reasons.first().copied().or(budget.stopped_now()) {
+    if let Some(reason) = reasons
+        .first()
+        .map(|stop| stop.reason())
+        .or(budget.stopped_now())
+    {
         return Err(AcquireMapsError::refused(reason.into()));
     }
     if bytes.is_empty() {

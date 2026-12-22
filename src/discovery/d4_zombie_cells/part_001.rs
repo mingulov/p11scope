@@ -787,7 +787,7 @@ fn zombie_group_with_live_survivor_prepares_through_member() {
     let file = std::fs::File::open(format!("/proc/{}/task/{}/maps", group.tgid, group.survivor))
         .expect("survivor maps open");
     let mut reread_budget = CaptureWorkBudget::default();
-    let expect = crate::discovery::scan::read_maps_or_refuse(
+    let expect = scopekit_procfs::maps_read::read_maps_or_refuse(
         file,
         &mut reread_budget,
         crate::attach::monotonic_ns,

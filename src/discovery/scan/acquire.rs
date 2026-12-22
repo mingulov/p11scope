@@ -15,10 +15,6 @@ pub(crate) use self::scan_io::*;
 
 pub(super) const READ_CHUNK: usize = 1024 * 1024;
 
-pub(super) const MAX_MAPS_BYTES: u64 = 64 * 1024 * 1024;
-
-pub(super) const MAX_MAP_ENTRIES: usize = 1_048_576;
-
 pub(super) const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) const MAX_MOUNTINFO_ENTRIES: usize = 1_048_576;
@@ -36,11 +32,10 @@ pub(crate) const MOUNTINFO_STRIDE: usize = 64;
 /// normal 64-line strides (~2-4 KiB) never hit it.
 pub(crate) const MOUNTINFO_BYTE_STRIDE: usize = 8 * 1024;
 
-pub(crate) const MAPS_CEILING_REASON: &str =
-    "capture /proc maps byte ceiling reached; remaining mappings were not read";
+pub(crate) const MAPS_CEILING_REASON: &str = scopekit_procfs::maps_read::MAPS_CEILING_REASON;
 
 pub(crate) const MAPS_ENTRY_CEILING_REASON: &str =
-    "capture /proc maps entry ceiling reached; remaining mappings were not read";
+    scopekit_procfs::maps_read::MAPS_ENTRY_CEILING_REASON;
 
 pub(crate) const MOUNTINFO_CEILING_REASON: &str =
     "capture mountinfo byte ceiling reached; the incomplete mount table was refused";

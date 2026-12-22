@@ -2,6 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/scan.rs
 
+use scopekit_procfs::maps_read::{
+    MAX_MAP_ENTRIES, MAX_MAPS_BYTES, MapsReadBuffers, MapsReadLimits, read_maps_bytes_with_buffers,
+    read_maps_checked, read_maps_or_refuse, read_maps_or_refuse_with_buffers,
+    read_maps_with_limits,
+};
+
 mod mountinfo_interrupt;
 mod proof_meter;
 mod resume_matrix;

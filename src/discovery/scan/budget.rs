@@ -57,8 +57,7 @@ pub(crate) const INVENTORY_WINDOW_IO_BYTES: u64 = 64 << 20;
 /// production window refuses cached per object, without draining.
 pub(crate) const DETAILED_CAPTURE_IO_BYTES: u64 = 512 << 20;
 
-pub(crate) const IO_CEILING_REASON: &str =
-    "capture attempted-I/O ceiling reached; remaining provider bytes were not read";
+pub(crate) const IO_CEILING_REASON: &str = scopekit_procfs::maps_read::MAPS_IO_CEILING_REASON;
 
 /// A single object outgrew its own allowance while the capture window
 /// still admits: the object is refused, never the pass. Stays distinct

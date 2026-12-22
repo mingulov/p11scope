@@ -805,9 +805,13 @@ fn maps_sweep_distinguishes_successful_eof_from_failed_io() {
     let mut sweep = MapsSweep::default();
     sweep.record(
         1,
-        read_maps_or_refuse(std::io::Cursor::new([]), &mut budget, || Some(1)),
+        read_maps_or_refuse(std::io::Cursor::new([]), &mut budget, || Some(1))
+            .map_err(|error| error.to_string()),
     );
-    sweep.record(2, read_maps_or_refuse(FailedRead, &mut budget, || Some(1)));
+    sweep.record(
+        2,
+        read_maps_or_refuse(FailedRead, &mut budget, || Some(1)).map_err(|error| error.to_string()),
+    );
     assert!(matches!(&sweep.snapshots[0].1, MapsSnapshot::Read(entries) if entries.is_empty()));
     assert!(matches!(sweep.snapshots[1].1, MapsSnapshot::Unavailable));
     assert_eq!(sweep.read(), 1);

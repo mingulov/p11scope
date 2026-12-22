@@ -63,6 +63,7 @@ impl Engine {
         view.with_filesystem(budget, |filesystem, budget| {
             let maps = filesystem.open_maps().map_err(|error| error.to_string())?;
             read_maps_or_refuse(maps, budget, crate::attach::monotonic_ns)
+                .map_err(|error| error.to_string())
         })
         .map_err(anyhow::Error::msg)
     }

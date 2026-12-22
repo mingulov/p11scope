@@ -358,7 +358,7 @@ impl ConfirmIo for D3aIo<'_> {
 
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
         let file = self.open_maps(pid).map_err(|error| error.to_string())?;
-        read_maps_or_refuse(file, budget, || self.maps_now())
+        read_maps_or_refuse(file, budget, || self.maps_now()).map_err(|error| error.to_string())
     }
 
     fn gone(&self, _pid: u32) -> bool {

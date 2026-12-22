@@ -364,7 +364,8 @@ impl ConfirmIo for OsConfirmIo<'_> {
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
         use crate::discovery::confirm_shards::ShardableIo as _;
         let file = self.open_maps(pid).map_err(|e| e.to_string())?;
-        crate::discovery::scan::read_maps_or_refuse(file, budget, || self.maps_now())
+        scopekit_procfs::maps_read::read_maps_or_refuse(file, budget, || self.maps_now())
+            .map_err(|error| error.to_string())
     }
 
     fn gone(&self, pid: u32) -> bool {

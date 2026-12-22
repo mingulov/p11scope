@@ -457,6 +457,10 @@ fn maps_reader_distinguishes_eof_byte_entry_io_and_deadline_bounds() {
             4,
             || clock.next().unwrap_or(Some(0)),
         )
+        .map(|(bytes, stops)| {
+            let reasons: Vec<&str> = stops.into_iter().map(|stop| stop.reason()).collect();
+            (bytes, reasons)
+        })
         .unwrap()
     };
 
@@ -571,7 +575,10 @@ fn maps_reader_trims_incomplete_lines_on_deadline_and_clock_failure() {
             })
             .unwrap();
         assert_eq!(bytes, b"aa\n");
-        assert!(reasons.contains(&reason), "{reasons:?}");
+        assert!(
+            reasons.iter().any(|stop| stop.reason() == reason),
+            "{reasons:?}"
+        );
     }
 }
 
@@ -590,6 +597,7 @@ fn live_maps_snapshot_is_refused_whole_at_every_bound() {
         read_maps_or_refuse(Cursor::new(input), budget, || {
             clock.next().unwrap_or(Some(0))
         })
+        .map_err(|error| error.to_string())
     };
 
     // Lines long enough that the byte ceiling lands before the entry ceiling.
@@ -756,7 +764,8 @@ fn reused_maps_buffers_match_fresh_reads_at_every_ceiling() {
         let mut fresh_clock = case.script.clone().into_iter();
         let fresh = read_maps_or_refuse(Cursor::new(case.input), &mut fresh_budget, || {
             fresh_clock.next().unwrap_or(Some(0))
-        });
+        })
+        .map_err(|error| error.to_string());
         let fresh_io = fresh_budget.attempted_io_bytes();
 
         let mut reused_budget = make_budget(&case.kind);
@@ -766,7 +775,8 @@ fn reused_maps_buffers_match_fresh_reads_at_every_ceiling() {
             &mut reused_budget,
             || reused_clock.next().unwrap_or(Some(0)),
             &mut bufs,
-        );
+        )
+        .map_err(|error| error.to_string());
         let reused_io = reused_budget.attempted_io_bytes();
 
         assert_eq!(
@@ -799,7 +809,7 @@ fn reused_maps_buffer_is_truncated_between_reads() {
         read_maps_or_refuse_with_buffers(Cursor::new(long), &mut budget, || Some(0), &mut bufs)
             .unwrap();
     assert_eq!(first.len(), 3);
-    let (bytes_cap, chunk_cap) = (bufs.bytes.capacity(), bufs.chunk.capacity());
+    let (bytes_cap, chunk_cap) = bufs.capacities();
 
     let mut budget = CaptureWorkBudget::default();
     let second =
@@ -814,12 +824,12 @@ fn reused_maps_buffer_is_truncated_between_reads() {
     );
     assert_eq!(second.len(), 1);
     assert_eq!(
-        bufs.bytes.capacity(),
+        bufs.capacities().0,
         bytes_cap,
         "the bytes buffer reallocated between reads"
     );
     assert_eq!(
-        bufs.chunk.capacity(),
+        bufs.capacities().1,
         chunk_cap,
         "the chunk buffer reallocated between reads"
     );
@@ -872,7 +882,7 @@ fn maps_reuse_allocation_count_per_thousand_reads() {
             )
             .unwrap();
             assert!(reasons.is_empty());
-            assert_eq!(bufs.bytes.len(), input.len());
+            assert_eq!(bufs.bytes().len(), input.len());
         }
     });
 

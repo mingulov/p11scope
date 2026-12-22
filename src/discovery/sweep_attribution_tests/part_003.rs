@@ -301,7 +301,7 @@ impl SwapChild {
 
     fn maps(&self) -> Vec<MapEntry> {
         let file = std::fs::File::open(format!("/proc/{}/maps", self.pid)).unwrap();
-        crate::discovery::scan::read_maps_or_refuse(
+        scopekit_procfs::maps_read::read_maps_or_refuse(
             file,
             &mut CaptureWorkBudget::default(),
             crate::attach::monotonic_ns,

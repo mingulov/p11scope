@@ -740,6 +740,7 @@ impl Engine {
                         crate::attach::monotonic_ns,
                         &mut bufs,
                     )
+                    .map_err(|error| error.to_string())
                 });
             slice.record(
                 pid,

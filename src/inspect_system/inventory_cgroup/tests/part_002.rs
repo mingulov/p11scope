@@ -305,7 +305,7 @@ fn deadline_after_a_returning_sweep_read_stops_later_member_work() {
     let read_stage = entered_deep.clone();
     let read_count = reads.clone();
     let deep_read_count = deep_reads.clone();
-    let collection = crate::discovery::scan::maps_read_test::observe(
+    let collection = scopekit_procfs::maps_read::test_hook::observe(
         move |bytes| {
             if bytes > 0 {
                 read_count.fetch_add(1, Ordering::SeqCst);

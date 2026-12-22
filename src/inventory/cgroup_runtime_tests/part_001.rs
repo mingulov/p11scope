@@ -261,7 +261,7 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
             let mut first = true;
-            let collection = crate::discovery::scan::maps_read_test::observe(
+            let collection = scopekit_procfs::maps_read::test_hook::observe(
                 move |bytes| {
                     if bytes > 0 {
                         worker_reads.fetch_add(1, Ordering::SeqCst);
@@ -423,7 +423,7 @@ fn cgroup_short_timed_run_publishes_scanned_pass0() {
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
             let mut first = true;
-            crate::discovery::scan::maps_read_test::observe(
+            scopekit_procfs::maps_read::test_hook::observe(
                 move |bytes| {
                     if bytes > 0 {
                         worker_reads.fetch_add(1, Ordering::SeqCst);
@@ -656,7 +656,7 @@ fn cgroup_short_timed_run_keeps_live_pass_with_attach_gap() {
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
             let mut first = true;
-            crate::discovery::scan::maps_read_test::observe(
+            scopekit_procfs::maps_read::test_hook::observe(
                 move |bytes| {
                     if bytes > 0 {
                         worker_reads.fetch_add(1, Ordering::SeqCst);

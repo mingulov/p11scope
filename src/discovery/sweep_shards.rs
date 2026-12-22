@@ -27,11 +27,11 @@
 //! Nothing crosses passes: a sweep's transcripts live until its replay
 //! ends (R-C56-1). Shards hold no identity: they only read maps text.
 
-use crate::discovery::scan::{
-    CaptureWorkBudget, MapsReadBudget, MapsReadBuffers, MapsReadLimits, MapsShadowBudget,
-    read_maps_checked,
-};
+use crate::discovery::scan::{CaptureWorkBudget, MapsShadowBudget};
 use scopekit_procfs::maps::{MapEntry, parse_maps};
+use scopekit_procfs::maps_read::{
+    MapsReadBudget, MapsReadBuffers, MapsReadLimits, read_maps_checked,
+};
 use std::io::Read;
 use std::ops::Range;
 
@@ -234,6 +234,7 @@ pub(crate) fn sweep_maps_serial<R, O, C>(
             .map_err(|error| error.to_string())
             .and_then(|maps| {
                 read_maps_checked(maps, budget, limits, now, &mut bufs)
+                    .map_err(|error| error.to_string())
                     .and_then(|()| parse_maps(bufs.bytes()).map_err(|error| error.to_string()))
             });
         record(pid, result);
@@ -416,6 +417,7 @@ where
     );
     let reached_eof = matches!(reader.reads.last(), Some(Recorded::Eof));
     let clean = checked.is_ok() && reached_eof;
+    let checked = checked.map_err(|error| error.to_string());
     let here = checked.and_then(|()| parse_maps(bufs.bytes()).map_err(|error| error.to_string()));
     let (clean, unclean, bytes) = if clean {
         (Some(here), None, Vec::new())
@@ -539,7 +541,8 @@ pub(crate) fn replay_one<C: Fn() -> Option<u64> + ?Sized>(
             None => last.unwrap_or_else(now),
         },
         bufs,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     match clean {
         Some(parsed) if reader.reached_eof => parsed,
         // A read that did not end cleanly kept its bytes: parse what the

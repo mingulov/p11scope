@@ -5,12 +5,13 @@
 
 use super::*;
 use crate::discovery::engine::sweep_process_maps_with;
-use crate::discovery::scan::{CollectionWork, MapsReadLimits};
+use crate::discovery::scan::CollectionWork;
 use scopekit_cgroup::walk::{
     CandidateBatch, CandidateQuota, CgroupIncomplete, CgroupWalkBudget, CgroupWalkLimits,
     CgroupWalkState, CollectionControl, CollectionOutcome, CollectionStop, MemberLocator,
     MembershipOutcome, MembershipSamples, next_candidates, sample_members,
 };
+use scopekit_procfs::maps_read::MapsReadLimits;
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

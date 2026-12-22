@@ -94,7 +94,7 @@ fn zombie_group_maps_independent_of_sibling_temp_unmap() {
         std::fs::File::open(format!("/proc/{}/task/{}/maps", group.tgid, group.survivor))
             .expect("survivor maps open");
     let mut reread_budget = CaptureWorkBudget::default();
-    let expect = crate::discovery::scan::read_maps_or_refuse(
+    let expect = scopekit_procfs::maps_read::read_maps_or_refuse(
         maps_file,
         &mut reread_budget,
         crate::attach::monotonic_ns,
@@ -322,7 +322,7 @@ impl ZombieMapperGroup {
     fn maps(&self) -> Vec<MapEntry> {
         let file = std::fs::File::open(format!("/proc/{}/task/{}/maps", self.tgid, self.survivor))
             .expect("survivor maps open");
-        crate::discovery::scan::read_maps_or_refuse(
+        scopekit_procfs::maps_read::read_maps_or_refuse(
             file,
             &mut CaptureWorkBudget::default(),
             crate::attach::monotonic_ns,

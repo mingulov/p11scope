@@ -393,7 +393,7 @@
             let fresh = ViewFilesystem::open(&pin, &mut retry_work).unwrap();
             assert_eq!(fresh.namespace(), namespace);
             fresh.validate(&mut retry_work).unwrap();
-            let maps = crate::discovery::scan::read_maps_or_refuse(
+            let maps = scopekit_procfs::maps_read::read_maps_or_refuse(
                 fresh.open_maps().unwrap(),
                 &mut retry_work,
                 crate::attach::monotonic_ns,
@@ -407,11 +407,12 @@
         warm_view
             .with_filesystem(&mut retry_work, |filesystem, budget| {
                 assert!(!filesystem.is_cold());
-                let maps = crate::discovery::scan::read_maps_or_refuse(
+                let maps = scopekit_procfs::maps_read::read_maps_or_refuse(
                     filesystem.open_maps().unwrap(),
                     budget,
                     crate::attach::monotonic_ns,
-                )?;
+                )
+                .map_err(|error| error.to_string())?;
                 assert!(!maps.is_empty());
                 Ok(())
             })

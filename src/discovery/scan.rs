@@ -517,9 +517,6 @@ pub(crate) fn reset_lower_proven_resolved_for_test() {
 }
 
 #[cfg(test)]
-pub(crate) mod maps_read_test;
-
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MapsSweepBudgetState {
     pub(crate) attempted_io_bytes: u64,

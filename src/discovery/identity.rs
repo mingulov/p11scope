@@ -69,9 +69,9 @@ use crate::discovery::scan::{
     COLLECTION_STOP_REASON, CaptureWorkBudget, INTERFACE_WINDOW_CEILING_REASON, IO_CEILING_REASON,
     InspectedFileKey, MOUNTINFO_BYTE_STRIDE, MOUNTINFO_PARK_REFUSED_REASON, MOUNTINFO_STRIDE,
     SCAN_CLOCK_REASON, SCAN_DEADLINE_REASON, ScannedEntry, ScannedModule, Skipped,
-    TABLE_WINDOW_CEILING_REASON, WORK_CEILING_REASON, read_maps_or_refuse, read_mountinfo,
-    standard_function_names,
+    TABLE_WINDOW_CEILING_REASON, WORK_CEILING_REASON, read_mountinfo, standard_function_names,
 };
+use scopekit_procfs::maps_read::read_maps_or_refuse;
 
 #[cfg(test)]
 thread_local! {

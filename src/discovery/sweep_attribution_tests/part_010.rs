@@ -190,7 +190,7 @@ impl D4ZombieObservation {
 
     fn maps(&self, ready: &D4ZombieReady) -> Vec<MapEntry> {
         self.validate(ready);
-        let snapshot = crate::discovery::scan::read_maps_or_refuse(
+        let snapshot = scopekit_procfs::maps_read::read_maps_or_refuse(
             std::fs::File::from(
                 d4_zombie_open_at(self.full_member(), c"maps")
                     .expect("fixture: retained full member maps"),

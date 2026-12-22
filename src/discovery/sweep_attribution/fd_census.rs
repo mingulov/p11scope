@@ -187,7 +187,7 @@ impl SegmentPolicy {
             headroom,
             workers,
             retained,
-            max_ranges: crate::discovery::scan::MapsReadLimits::LIVE.max_entries,
+            max_ranges: scopekit_procfs::maps_read::MapsReadLimits::LIVE.max_entries,
         }
     }
 

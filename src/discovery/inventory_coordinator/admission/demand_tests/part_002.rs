@@ -172,7 +172,12 @@ fn demand_t1a_mapped_provider_admits_with_edge() {
         &mut detected_now(),
         &mut allowance(4),
     );
-    assert!(admission.outcomes.is_empty());
+    assert!(
+        admission.outcomes.is_empty(),
+        "{:?} for {}",
+        admission.outcomes,
+        provider.display()
+    );
     assert_eq!(admission.attempted.len(), 1);
     let caller = admission.attempted[0].caller();
     assert_eq!(coordinator.adapter().live_id(pid), Some(caller));

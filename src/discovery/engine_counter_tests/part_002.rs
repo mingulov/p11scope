@@ -75,7 +75,9 @@ fn counter_readmission_sites_share_the_demote_helper() {
         "src/discovery/engine.rs",
         "Engine::restore_counters_policy_after_retain",
     );
-    check_demote_site(start_route, restore_route).unwrap();
+    let owner =
+        split_sources::item_inner("src/discovery/engine.rs", "PublishState::admit_counters");
+    check_demote_site(owner, start_route, restore_route).unwrap();
 }
 
 /// Startup T3 twin 5 (counter neighbour): bank staging stays in the start

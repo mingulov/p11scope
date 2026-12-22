@@ -759,11 +759,16 @@ fn check_readmission_route(route: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_demote_site(start_route: &str, restore_route: &str) -> Result<(), String> {
-    if !start_route.contains("admit_counters_under_budget") {
+fn check_demote_site(owner: &str, start_route: &str, restore_route: &str) -> Result<(), String> {
+    // The publish owner holds the plan: both sites reach the shared helper
+    // through its one method.
+    if !owner.contains(".admit_counters_under_budget(") {
+        return Err("the owner's admission calls the shared helper".into());
+    }
+    if !start_route.contains("self.publish.admit_counters(") {
         return Err("the start site funnels through the shared helper".into());
     }
-    if !restore_route.contains("admit_counters_under_budget") {
+    if !restore_route.contains("self.publish.admit_counters(") {
         return Err("the restore site funnels through the shared helper".into());
     }
     Ok(())
@@ -808,7 +813,7 @@ fn demote_check_rejects_helper_outside_restore() {
     write_fixture_file(
         &dir,
         "src/fx.rs",
-        "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn restore_counters_policy_after_retain(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        admit_counters_under_budget();\n    }\n}\n",
+        "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn restore_counters_policy_after_retain(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        self.publish.admit_counters(budget);\n    }\n}\n",
     );
     let start = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
     let restore = split_sources::item_inner_at(
@@ -816,7 +821,12 @@ fn demote_check_rejects_helper_outside_restore() {
         "src/fx.rs",
         "Engine::restore_counters_policy_after_retain",
     );
-    assert!(check_demote_site(&start, &restore).is_err());
+    let owner = "self.plan.admit_counters_under_budget(budget)";
+    let site = "self.publish.admit_counters(budget)";
+    assert!(check_demote_site(owner, site, site).is_ok());
+    assert!(check_demote_site(owner, &start, site).is_err());
+    assert!(check_demote_site(owner, site, &restore).is_err());
+    assert!(check_demote_site("", site, site).is_err());
 }
 
 /// Killing fixture: bank staging sits in a third item while the

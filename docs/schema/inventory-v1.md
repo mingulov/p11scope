@@ -795,7 +795,8 @@ and never proves an app identity. See the app identity rows of
   sanitized summary, counts only —
   `{status, admitted_endpoints, refused_endpoints, continuity_cuts,
   unrouted_returns, events_lost, length_insert_failures,
-  length_stash_mismatches, stop_quiescence, final_drain}`.
+  length_stash_mismatches, hook_misses, continued_across_misses,
+  stop_quiescence, final_drain}`.
   `status` is `disabled` (no manifests, no lane), `active`,
   `partial` (live with refused endpoints, declared loss, or
   `events_lost` above zero), `unavailable` (startup failed) or
@@ -809,7 +810,11 @@ and never proves an app identity. See the app identity rows of
   double counted with it). While the `native capture events loss
   unknown` gap is present, `events_lost` may undercount; the kernel
   counter is cumulative, so the next good read restores the exact
-  total. `length_insert_failures`/`length_stash_mismatches` count
+  total. `hook_misses` counts mapping-hook runs the kernel skipped
+  because the same hook was already running on that CPU;
+  `continued_across_misses` counts the observations of a load kept
+  across such misses, whose reload cannot be excluded.
+  `length_insert_failures`/`length_stash_mismatches` count
   length-stash retention losses under `--key-sizes` (a full stash
   map, a stale row deleted instead of trusted); both stay zero
   without the flag. While the `key sizes loss unknown` gap is

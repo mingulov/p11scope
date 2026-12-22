@@ -349,6 +349,8 @@ impl AttestedSemanticLane {
                 events_lost: self.events_ring_loss,
                 length_insert_failures: self.length_stash_loss_disclosed().0,
                 length_stash_mismatches: self.length_stash_loss_disclosed().1,
+                hook_misses: 0,
+                continued_across_misses: 0,
                 stop_quiescence,
                 final_drain: self.is_finished().then_some(self.final_drain),
             };
@@ -367,6 +369,8 @@ impl AttestedSemanticLane {
             events_lost: self.events_ring_loss,
             length_insert_failures: self.length_stash_loss_disclosed().0,
             length_stash_mismatches: self.length_stash_loss_disclosed().1,
+            hook_misses: live.capture.hook_misses(),
+            continued_across_misses: live.capture.router().counters().continued_across_miss_era,
             stop_quiescence,
             final_drain: live.finished.then_some(self.final_drain),
         }

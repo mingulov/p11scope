@@ -578,13 +578,114 @@ fn kernel_release() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// What one capture without churn says about a reload of the providers.
+#[derive(Debug, PartialEq, Eq)]
+enum Unchurned {
+    /// The kernel ran every mapping hook, and nothing is in doubt.
+    Clean,
+    /// The kernel skipped hook runs, and the document says so.
+    HooksMissed(u64),
+}
+
+/// Judge a capture without churn by the document's own counts: `Err` when
+/// they and the disclosure disagree, or when a load was kept across a
+/// mapping change that nobody made.
+fn judge_unchurned(document: &serde_json::Value) -> Result<Unchurned> {
+    let summary = &document["observation"]["semantic_capture"];
+    let missed = summary["hook_misses"].as_u64().context("hook_misses")?;
+    let kept = summary["continued_across_misses"]
+        .as_u64()
+        .context("continued_across_misses")?;
+    let key = document.get("instance_reload_not_excluded");
+    let moved = match key {
+        Some(key) => key["continued_across_global"]
+            .as_u64()
+            .context("continued_across_global")?,
+        None => 0,
+    };
+    ensure!(
+        moved == 0,
+        "the capture itself changed a mapping of a watched file: {key:?}"
+    );
+    // A miss before a load was first observed puts nothing in doubt.
+    ensure!(
+        missed > 0 || kept == 0,
+        "{kept} loads kept across misses that were not counted"
+    );
+    ensure!(
+        key.is_some() == (kept > 0),
+        "{missed} missed hook runs, {kept} loads kept across them, disclosure {key:?}"
+    );
+    Ok(if missed == 0 {
+        Unchurned::Clean
+    } else {
+        Unchurned::HooksMissed(missed)
+    })
+}
+
+/// Repeat the capture until the kernel ran every hook, so the rule under
+/// test is checked and not only the wording of a doubt.
+fn capture_without_missed_hooks(
+    churn: bool,
+    judge: impl Fn(&serde_json::Value) -> Result<Unchurned>,
+) -> Result<Leg2Outcome> {
+    const ATTEMPTS: usize = 5;
+    let mut missed = Vec::new();
+    for _ in 0..ATTEMPTS {
+        let outcome = run_leg2_capture(churn)?;
+        match judge(&outcome.document)? {
+            Unchurned::Clean => return Ok(outcome),
+            Unchurned::HooksMissed(count) => missed.push(count),
+        }
+    }
+    anyhow::bail!(
+        "the kernel skipped mapping hooks in each of {ATTEMPTS} captures ({missed:?} runs), \
+         so none could show the rule; repeat on a quieter machine"
+    )
+}
+
+#[test]
+fn unchurned_captures_are_judged_by_their_counts() {
+    let document = |missed: u64, kept: u64, moved: Option<u64>| {
+        let mut document = serde_json::json!({"observation": {"semantic_capture": {
+            "hook_misses": missed, "continued_across_misses": kept}}});
+        if let Some(moved) = moved {
+            document["instance_reload_not_excluded"] =
+                serde_json::json!({"continued_across_global": moved});
+        }
+        document
+    };
+    let judged = |missed, kept, moved| judge_unchurned(&document(missed, kept, moved)).ok();
+    assert_eq!(judged(0, 0, None), Some(Unchurned::Clean));
+    assert_eq!(judged(40, 2, Some(0)), Some(Unchurned::HooksMissed(40)));
+    assert_eq!(judged(3, 0, None), Some(Unchurned::HooksMissed(3)));
+    // A counted move fails, whatever else happened.
+    assert_eq!(judged(0, 0, Some(1)), None);
+    assert_eq!(judged(40, 2, Some(1)), None);
+    // A doubt without a cause, and a cause without its doubt.
+    assert_eq!(judged(0, 0, Some(0)), None);
+    assert_eq!(judged(40, 2, None), None);
+    assert_eq!(judged(0, 2, Some(0)), None);
+    // A document without the counts decides nothing.
+    assert!(judge_unchurned(&serde_json::json!({})).is_err());
+}
+
 /// Leg 2, churn run: the disclosure names the churned provider's module
 /// with its instance, carries both capture counts, and never names the
 /// clean control. One artifact, both directions.
 #[test]
 #[ignore = "privileged: loads BPF, runs an installed inventory capture over a fixture"]
 fn privileged_inventory_reload_disclosure_lists_churned_identity() -> Result<()> {
-    let outcome = run_leg2_capture(true)?;
+    // A missed hook puts the control in doubt too.
+    let outcome = capture_without_missed_hooks(true, |document| {
+        let missed = document["observation"]["semantic_capture"]["hook_misses"]
+            .as_u64()
+            .context("hook_misses")?;
+        Ok(match missed {
+            0 => Unchurned::Clean,
+            missed => Unchurned::HooksMissed(missed),
+        })
+    })?;
     let document = &outcome.document;
     let key = &document["instance_reload_not_excluded"];
     ensure!(
@@ -663,18 +764,15 @@ fn privileged_inventory_reload_disclosure_lists_churned_identity() -> Result<()>
     Ok(())
 }
 
-/// Leg 2, clean-control run: without churn the key stays absent, and the
-/// absence means "no disclosure" — proven by the lane being live
-/// (`instances[]` carries both providers) — never bare absence.
+/// Leg 2, clean-control run: without churn and with every hook run counted
+/// the key stays absent, and the absence means "no disclosure" — proven by
+/// the lane being live (`instances[]` carries both providers) — never bare
+/// absence.
 #[test]
 #[ignore = "privileged: loads BPF, runs an installed inventory capture over a fixture"]
 fn privileged_inventory_reload_disclosure_omits_key_without_churn() -> Result<()> {
-    let outcome = run_leg2_capture(false)?;
+    let outcome = capture_without_missed_hooks(false, judge_unchurned)?;
     let document = &outcome.document;
-    ensure!(
-        document.get("instance_reload_not_excluded").is_none(),
-        "the clean capture must omit the disclosure key (absent, never null)"
-    );
     let module_a = module_label_for(document, &outcome.provider_a)?;
     let module_b = module_label_for(document, &outcome.provider_b)?;
     let instances_a = instance_labels_for(document, outcome.driver_pid, &module_a)?;

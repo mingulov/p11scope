@@ -8,6 +8,14 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Added
+
+- The inventory JSON gives two counts that explain the note about a
+  library reload that cannot be excluded: `hook_misses`, the mapping
+  hook runs the kernel skipped, and `continued_across_misses`, the
+  observations of a load kept across them. Both are in
+  `observation.semantic_capture`.
+
 ### Fixed
 
 - Functions of a library that loaded while p11scope was closing its

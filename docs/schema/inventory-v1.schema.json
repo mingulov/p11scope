@@ -3458,6 +3458,9 @@
             "continuity_cuts": {
               "type": "integer"
             },
+            "continued_across_misses": {
+              "type": "integer"
+            },
             "events_lost": {
               "type": "integer"
             },
@@ -3466,6 +3469,9 @@
                 "boolean",
                 "null"
               ]
+            },
+            "hook_misses": {
+              "type": "integer"
             },
             "length_insert_failures": {
               "type": "integer"

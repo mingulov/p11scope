@@ -75,6 +75,12 @@ pub(crate) struct SemanticCaptureSummary {
     pub events_lost: u64,
     pub length_insert_failures: u64,
     pub length_stash_mismatches: u64,
+    /// Mapping-hook runs the kernel skipped: it runs one copy of a hook per
+    /// CPU, and a preempted one makes the next event pass unseen.
+    pub hook_misses: u64,
+    /// Observations of a load kept across such misses: a reload among the
+    /// unseen events cannot be excluded for them.
+    pub continued_across_misses: u64,
     pub stop_quiescence: SemanticStopQuiescence,
     pub final_drain: Option<bool>,
 }
@@ -83,7 +89,8 @@ impl SemanticCaptureSummary {
     /// The exact `observation.semantic_capture` shape: `{status,
     /// admitted_endpoints, refused_endpoints, continuity_cuts,
     /// unrouted_returns, events_lost, length_insert_failures,
-    /// length_stash_mismatches, stop_quiescence, final_drain}`.
+    /// length_stash_mismatches, hook_misses, continued_across_misses,
+    /// stop_quiescence, final_drain}`.
     /// `final_drain` is null before stop, then a boolean.
     pub(crate) fn json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -95,6 +102,8 @@ impl SemanticCaptureSummary {
             "events_lost": self.events_lost,
             "length_insert_failures": self.length_insert_failures,
             "length_stash_mismatches": self.length_stash_mismatches,
+            "hook_misses": self.hook_misses,
+            "continued_across_misses": self.continued_across_misses,
             "stop_quiescence": self.stop_quiescence.label(),
             "final_drain": self.final_drain,
         })

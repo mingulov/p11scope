@@ -318,10 +318,6 @@ impl EngineSession for ScriptedSession {
         Ok(self.counters)
     }
 
-    fn events_domain(&self) -> crate::events::EventsDomain {
-        crate::events::EventsDomain::test_standin(1)
-    }
-
     fn read_selection_table(
         &mut self,
         view: &ProcessView,

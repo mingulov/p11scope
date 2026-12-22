@@ -517,8 +517,7 @@ pub fn scan_process_view(
     view: &ProcessView,
     budget: &mut CaptureWorkBudget,
 ) -> Result<ScanOutcome, String> {
-    let result = scan_process_view_with_io(request, view, budget, &mut ProcScanIo::new());
-    result
+    scan_process_view_with_io(request, view, budget, &mut ProcScanIo::new())
 }
 
 /// The real scan over `view` with one scripted maps line and a

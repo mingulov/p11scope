@@ -193,12 +193,6 @@ impl FdReserveTick {
         self.0.opened()
     }
 
-    /// The sampled open count (test seam for the snapshot tests).
-    #[cfg(test)]
-    pub(crate) fn open_for_test(&self) -> u64 {
-        self.0.open()
-    }
-
     /// The sampled soft limit (test seam for the snapshot tests).
     #[cfg(test)]
     pub(crate) fn soft_for_test(&self) -> u64 {

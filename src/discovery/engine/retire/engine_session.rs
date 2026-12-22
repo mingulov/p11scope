@@ -199,12 +199,6 @@ pub(crate) trait EngineSession {
         true
     }
     fn counter_snapshot(&self) -> Result<CounterSnapshot>;
-    /// The session's EVENTS domain, for first-use loss sampling across the
-    /// startup split (startup T3): the sampler takes the trait now that the
-    /// arming stages run against `&mut dyn EngineSession` past the ready
-    /// line. The scripted session answers a test stand-in.
-    #[cfg(test)]
-    fn events_domain(&self) -> crate::events::EventsDomain;
     fn process_creation_tracking_unavailable(&self) -> Option<&str>;
     fn read_selection_table(
         &mut self,
@@ -539,11 +533,6 @@ impl EngineSession for Session {
 
     fn counter_snapshot(&self) -> Result<CounterSnapshot> {
         Session::counter_snapshot(self)
-    }
-
-    #[cfg(test)]
-    fn events_domain(&self) -> crate::events::EventsDomain {
-        Session::events_domain(self)
     }
 
     fn process_creation_tracking_unavailable(&self) -> Option<&str> {

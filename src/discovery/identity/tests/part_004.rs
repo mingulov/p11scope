@@ -258,18 +258,6 @@
         entry.abi = abi;
     }
 
-    /// The backing identity a pre-6.8 kernel prints for an overlay mapping:
-    /// `00:15` is 0:21, the measured 6.1 rendering of the `overlay(41)` fd.
-    fn backing_key() -> ObjectKey {
-        ObjectKey {
-            device: Device {
-                major: 0,
-                minor: 21,
-            },
-            inode: INODE,
-        }
-    }
-
     fn probe_tempfile() -> (tempfile::TempDir, std::fs::File) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("probed.so");

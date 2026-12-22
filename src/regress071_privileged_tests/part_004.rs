@@ -812,10 +812,3 @@ fn shortlived_stream_finish_fails_without_writing_when_unset() {
     }
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
-
-/// This file's own source, for the cell-activation pin (see the
-/// `host_btf` self-pin idiom), read through the split-source helper
-/// so the pin follows file moves.
-fn r071c_cell_file() -> &'static str {
-    crate::test_support::split_sources::read("src/regress071_privileged_tests.rs")
-}

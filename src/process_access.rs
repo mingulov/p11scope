@@ -50,8 +50,6 @@ pub(crate) struct AccessBlock {
     pub attempted: usize,
 }
 
-#[cfg(test)]
-pub(crate) use scopekit_hostenv::label::parse_label;
 pub(crate) use scopekit_hostenv::label::{is_unconfined, own_label};
 
 /// Whether `CAP_SYS_PTRACE` is in the observer's current effective set (the

@@ -10,7 +10,7 @@ use super::*;
 use crate::discovery::caller_registry::SuccessorAdmission;
 use crate::discovery::engine::sweep_process_maps;
 use crate::discovery::sweep_attribution::{
-    MemberProbe, PinnedMemberOutcome, SweepAttribution, attribute_pinned_member,
+    MemberProbe, PinnedMemberOutcome, SweepAttribution, WatchedChecks, attribute_pinned_member,
 };
 use crate::semantics_objects::journal::joint_driver::PendingCallSource;
 
@@ -209,7 +209,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             entry.object,
             summary.path,
             summary.key,
-            pins,
+            &WatchedChecks(pins),
             probe,
             budget,
         ) == PinnedMemberOutcome::PathAbsent
@@ -268,6 +268,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // The capture owns the identity session mid-pass:
                     // fall back, never block .
                     AttributionLoss::OverlayKernelUnavailable => {
+                        return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
+                            pid: entry.pid,
+                            slot: entry.slot,
+                            calls: entry.calls,
+                        });
+                    }
+                    // No identity was proven at pin time, and only the
+                    // pass may map the file to learn it.
+                    AttributionLoss::MapFilesUnavailable
+                        if pins.pinned_mapped_identity(entry.object).is_none() =>
+                    {
                         return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
                             pid: entry.pid,
                             slot: entry.slot,

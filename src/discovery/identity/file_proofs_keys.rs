@@ -30,10 +30,23 @@ pub(crate) struct HeldExaminedObject {
     pub _lease: scopekit_hostenv::lease::FdLease,
 }
 
+#[cfg(test)]
+thread_local! {
+    static SELF_MAPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: how often this thread mapped a file to read its identity.
+#[cfg(test)]
+pub(crate) fn self_maps_for_test() -> u64 {
+    SELF_MAPS.with(std::cell::Cell::get)
+}
+
 /// The held fd's self-mapped `vm_file` (see
 /// [`scopekit_identity::file::map_files::self_mapped_file`]). A refused
 /// `map_files` read is reported once as the missing capability.
 pub(crate) fn self_mapped_file(file: &std::fs::File) -> Result<MappedFile, String> {
+    #[cfg(test)]
+    SELF_MAPS.with(|maps| maps.set(maps.get() + 1));
     scopekit_identity::file::map_files::self_mapped_file(file, &mut note_map_files_lacking)
 }
 

@@ -453,6 +453,8 @@ pub(super) fn prove_prearm_requests_in_views(
             continue;
         };
         let input_path = raw.path.clone();
+        // Read once here, as for manifest objects.
+        let held = self_mapped_file(&file).ok();
         let mut proved = match ProvedEntry::prove(
             file,
             pin,
@@ -460,7 +462,7 @@ pub(super) fn prove_prearm_requests_in_views(
             &inspected,
             raw,
             mapping,
-            None,
+            held,
             verified_ns,
         ) {
             Ok(proved) => proved,

@@ -588,6 +588,45 @@ fn demand_t9_exec_hook_order_decides_moved() {
     ));
 }
 
+/// Mapping a provider some capture watches ends every process's load of it,
+/// so admission takes the identity proven when the provider was pinned. A
+/// provider pinned without one goes to the scan pass, unmapped.
+#[test]
+fn demand_admission_never_maps_the_provider() {
+    use crate::discovery::identity::self_maps_for_test;
+    let provider = self_mapped_shared_object();
+    let before = self_maps_for_test();
+    let (lane, object) = lane_over_file(&provider, "demand-no-map-test");
+    assert_eq!(self_maps_for_test(), before + 1, "pinning proves it once");
+    let proven = lane
+        .subset()
+        .pins()
+        .pinned_mapped_identity(object)
+        .is_some();
+    let mut coordinator = coordinator_for_demand();
+    let pid = std::process::id();
+    let first_call = crate::attach::monotonic_ns().expect("a test clock reads");
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, first_call,
+    )]);
+    let mapped = self_maps_for_test();
+    let admission = coordinator.admit_demand_sources(
+        &lane,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
+    assert_eq!(admission.attempted.len() + admission.outcomes.len(), 1);
+    assert_eq!(self_maps_for_test(), mapped, "admission mapped the provider");
+    if !proven {
+        assert!(matches!(
+            admission.outcomes[..],
+            [DemandOutcome::FallbackToPass { .. }]
+        ));
+    }
+}
+
 /// T7: nine sources intaked in one quantum attempt 4 + 4 + 1
 /// over three quanta in first-seen order, with the unreached
 /// rest reported deferred each quantum. Dead pids keep it

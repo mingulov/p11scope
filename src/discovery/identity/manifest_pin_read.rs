@@ -418,9 +418,17 @@ pub(super) fn pin_manifest_objects_with_read_policy(
             });
             continue;
         };
-        let held = meter_identity
+        let retained = meter_identity
             .then(|| budget.retained_mapped_identity(&file))
             .flatten();
+        // The kernel's own name for the file, read once here: mapping the
+        // file later, while a capture watches it, would end every
+        // process's load of it.
+        let held = if meter_identity {
+            retained
+        } else {
+            self_mapped_file(&file).ok()
+        };
         let mut entry = match ProvedEntry::prove(
             file,
             pin,
@@ -478,7 +486,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
         // the fd key stays primary, and no caller stays unbound silently.
         // Never a second manifest raw: the one-manifest-raw-per-path
         // invariant behind `id_for_path` holds.
-        match if held.is_some() {
+        match if retained.is_some() {
             SelfMappedFallback::Agrees
         } else {
             self_mapped_fallback_detailed(&entry.file, key, budget, probe)

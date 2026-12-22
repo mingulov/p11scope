@@ -135,6 +135,27 @@ impl ObjectChecks for crate::discovery::identity::PinnedObjects {
     }
 }
 
+/// The checks of a file a capture may be watching: the identity is the one
+/// proven when the object was pinned. Mapping the file here would end every
+/// process's load of it.
+pub(crate) struct WatchedChecks<'a>(pub &'a crate::discovery::identity::PinnedObjects);
+
+impl ObjectChecks for WatchedChecks<'_> {
+    fn nonunique_inodes(&self, object: PinnedObjectId) -> Result<Option<&'static str>, String> {
+        self.0.nonunique_inodes(object)
+    }
+
+    fn unchanged(&self, object: PinnedObjectId) -> Result<bool, String> {
+        self.0.unchanged(object)
+    }
+
+    fn mapped_identity(&self, object: PinnedObjectId) -> Result<MappedFile, String> {
+        self.0
+            .pinned_mapped_identity(object)
+            .ok_or_else(|| "the pinned file has no stored mapping identity".into())
+    }
+}
+
 /// This pass's attributable keys: exact maps keys a deep scan bound to one
 /// pinned object (with that object's `vm_file` identity), the keys
 /// a deep scan saw as modules that cannot attribute, and the

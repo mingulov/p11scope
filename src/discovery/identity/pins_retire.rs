@@ -235,6 +235,13 @@ impl PinnedObjects {
         }
     }
 
+    /// [`Self::object_mapped_identity`] as proven when the object was
+    /// pinned, or `None`. Never maps the file, so it is safe on a file a
+    /// capture watches.
+    pub(crate) fn pinned_mapped_identity(&self, id: PinnedObjectId) -> Option<MappedFile> {
+        self.by_id.get(&id)?.reusable_mapped_file()
+    }
+
     /// Every pinned object, for `discovery[]`.
     pub fn pinned(&self) -> impl Iterator<Item = PinnedSummary<'_>> {
         self.by_id.iter().map(|(id, entry)| PinnedSummary {

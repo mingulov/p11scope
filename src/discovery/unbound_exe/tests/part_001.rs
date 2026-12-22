@@ -730,6 +730,23 @@ fn index_skips_final_component_symlinks() {
     assert_eq!(resolver.index_len(), 1);
 }
 
+/// The walk reads directories only: a file whose inode cannot be read
+/// (a listable directory that refuses lookups) is indexed all the same.
+#[test]
+fn index_reads_no_inode_per_entry() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("bin");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("tool"), b"tool").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut resolver = ExeResolver::new();
+    resolver.set_index_dirs(vec![locked.clone()]);
+    resolver.refresh_index_if_stale();
+    assert_eq!(resolver.index_len(), 1);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// LIM-1: the index cap is pinned from measurement (5,675
 /// entries walked on the build host) and is never lowered.
 #[test]

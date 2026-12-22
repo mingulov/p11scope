@@ -5,5 +5,6 @@
 use super::*;
 use scopekit_procfs::maps::Device;
 use std::cell::Cell;
+use std::os::unix::fs::MetadataExt as _;
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");

@@ -16,7 +16,7 @@
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
 use std::collections::HashMap;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirEntryExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 /// Fixed system binary dirs for source (c): never the user's PATH
@@ -36,8 +36,8 @@ pub(crate) const SYSTEM_BINARY_DIRS: [&str; 7] = [
 const LIBEXEC_SUBDIR_ROOT: &str = "/usr/libexec";
 
 /// LIM-1: the system index never holds more entries than this;
-/// measured 5,675 stat-able entries across the fixed roots on the
-/// build host (~60 ms to walk), so the cap carries an order of
+/// measured 5,675 entries across the fixed roots on the build host,
+/// so the cap carries an order of
 /// magnitude of headroom and is never lowered.
 pub(crate) const DEFAULT_MAX_SYSTEM_INDEX_ENTRIES: usize = 65_536;
 
@@ -456,29 +456,22 @@ impl ExeResolver {
         self.built_at = Some(self.now_ns().unwrap_or(0));
     }
 
+    /// The names, inode numbers and types all come from the directory
+    /// itself. A stat per entry would read thousands of inodes on the
+    /// thread that also admits callers, and hold it for as long as a slow
+    /// file system needs: calls of a process that ends meanwhile stay
+    /// unattributed.
     fn index_dir(&mut self, dir: &Path, depth: usize) {
-        let mut names: Vec<PathBuf> = match std::fs::read_dir(dir) {
-            Ok(read) => read
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .collect(),
+        let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
+            Ok(read) => read.filter_map(Result::ok).collect(),
             Err(_) => return,
         };
-        names.sort();
-        for path in &names {
-            // Final-component symlinks are never indexed: the
-            // confirmation probe opens with O_NOFOLLOW and would
-            // refuse them, so indexing them only spends cap and
-            // probes on dead candidates.
-            match std::fs::symlink_metadata(path) {
-                Ok(link) if link.is_symlink() => continue,
-                Ok(_) => {}
-                Err(_) => continue,
-            }
-            let meta = match std::fs::metadata(path) {
-                Ok(meta) => meta,
-                Err(_) => continue,
-            };
-            if !meta.is_file() {
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in &entries {
+            // Symlinks are never indexed: the confirmation probe opens
+            // with O_NOFOLLOW and would refuse them, so indexing them only
+            // spends cap and probes on dead candidates.
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 continue;
             }
             if self.paths >= self.cap {
@@ -487,17 +480,20 @@ impl ExeResolver {
             }
             self.paths += 1;
             self.entries
-                .entry(meta.ino())
+                .entry(entry.ino())
                 .or_default()
-                .push(path.to_string_lossy().into_owned());
+                .push(entry.path().to_string_lossy().into_owned());
         }
         if depth == 0 && dir == Path::new(LIBEXEC_SUBDIR_ROOT) {
-            for path in &names {
+            for entry in &entries {
                 if self.paths >= self.cap {
                     break;
                 }
-                if path.is_dir() {
-                    self.index_dir(path, 1);
+                let is_dir = entry.file_type().is_ok_and(|kind| {
+                    kind.is_dir() || (kind.is_symlink() && entry.path().is_dir())
+                });
+                if is_dir {
+                    self.index_dir(&entry.path(), 1);
                 }
             }
         }

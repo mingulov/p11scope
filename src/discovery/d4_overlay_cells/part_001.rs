@@ -295,7 +295,7 @@ fn mount_overlay(opts: &str, mountpoint: &std::path::Path) -> Result<(), String>
     // (a stale mount, the wrong fstype) fails here instead of running
     // the cell against the wrong filesystem.
     let magic = statfs_magic(&mountpoint.to_string_lossy())?;
-    if magic != p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC {
+    if magic != scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC {
         return Err(format!(
             "overlay mount {} is not overlayfs (statfs magic {magic:#x})",
             mountpoint.display()

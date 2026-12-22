@@ -292,7 +292,7 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                         key,
                         path,
                         &mut collection.budget,
-                        &crate::discovery::identity::KernelSelfMappingProbe,
+                        &scopekit_identity::file::probe::KernelSelfMappingProbe,
                     );
                 }
             }

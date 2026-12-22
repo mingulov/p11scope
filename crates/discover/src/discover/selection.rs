@@ -598,10 +598,10 @@ pub(super) fn stable_selection_maps_with_probe(
     // On pre-6.8 kernels the overlay fd key never appears in maps; accept
     // only when the kernel renders this exact fd at a key the snapshot
     // contains.
-    if let Some(probed) = self_mapped_fallback_key(&file, current_key, budget, probe)
+    if let Some(probed) = self_mapped_fallback_key(&file, maps_file_key(current_key), budget, probe)
         && current_maps
             .iter()
-            .any(|mapping| ObjectKey::of(mapping) == probed)
+            .any(|mapping| maps_file_key(ObjectKey::of(mapping)) == probed)
     {
         return Ok(current_maps);
     }

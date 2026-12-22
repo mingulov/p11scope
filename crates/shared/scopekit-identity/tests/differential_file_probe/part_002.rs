@@ -18,7 +18,7 @@ struct CountingBudget {
     recorded: u64,
 }
 
-impl scopekit_identity::file::probe::ProbeBudget for CountingBudget {
+impl scopekit_heldfile::ProbeBudget for CountingBudget {
     fn probe_expired(&mut self) -> bool {
         false
     }
@@ -81,7 +81,7 @@ impl RefusingBudget {
     }
 }
 
-impl scopekit_identity::file::probe::ProbeBudget for RefusingBudget {
+impl scopekit_heldfile::ProbeBudget for RefusingBudget {
     fn probe_expired(&mut self) -> bool {
         self.expired
     }
@@ -220,24 +220,17 @@ fn mappable_bytes_matches_oracle_on_empty_and_full() {
 }
 
 #[test]
-fn kernel_render_matches_oracle_and_live_manifest() {
+fn kernel_render_matches_oracle() {
     let (path, file) = probe_tempfile("render");
     let mut budget = UnboundedProbeBudget;
     let mut oracle_budget = oracle::UnboundedProbeBudget;
-    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
     let got = kernel_maps_key_for(&file, &mut budget);
     let want = oracle::kernel_maps_key_for(&file, &mut oracle_budget);
-    let live = p11scope_manifest::identity::kernel_maps_key_for(&file, &mut live_budget);
     let got = got.expect("a mapped temp file must render");
     let want = want.expect("the oracle must render the same file");
-    let live = live.expect("the live manifest probe must render too");
     assert_eq!(
         (got.dev.major, got.dev.minor, got.ino),
         (want.device.major, want.device.minor, want.inode)
-    );
-    assert_eq!(
-        (got.dev.major, got.dev.minor, got.ino),
-        (live.device.major, live.device.minor, live.inode)
     );
     use std::os::unix::fs::MetadataExt as _;
     assert_eq!(got.ino, file.metadata().unwrap().ino());
@@ -246,7 +239,7 @@ fn kernel_render_matches_oracle_and_live_manifest() {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     let path_text = path.to_str().unwrap().to_string();
     assert!(!maps.lines().any(|line| line.contains(&path_text)));
-    // An empty file renders nothing on all three.
+    // An empty file renders nothing on either side.
     let empty_path = path.with_extension("empty");
     std::fs::write(&empty_path, b"").unwrap();
     let empty = std::fs::File::open(&empty_path).unwrap();

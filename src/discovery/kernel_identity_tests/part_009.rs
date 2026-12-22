@@ -385,7 +385,7 @@ mod partial_kernel_mixed {
             if object == self.overlay {
                 Ok(MappedFile {
                     identity: vm_file(OVERLAY_INO),
-                    fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+                    fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
                 })
             } else {
                 Ok(MappedFile {

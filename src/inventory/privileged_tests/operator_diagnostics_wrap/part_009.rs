@@ -316,7 +316,7 @@ fn operator_diagnostics_wrap_twin_paired_parity_altered_primary_fail() -> Result
 
 #[test]
 fn operator_diagnostics_wrap_twin_schedule_requires_32_objects() -> Result<()> {
-    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_identity::file::probe::kernel_maps_key_for;
     use scopekit_heldfile::UnboundedProbeBudget;
     let dir = tempfile::tempdir()?;
     // 32 genuinely distinct objects.
@@ -325,7 +325,7 @@ fn operator_diagnostics_wrap_twin_schedule_requires_32_objects() -> Result<()> {
         let path = dir.path().join(format!("libdemotion-common-{index:02}.so"));
         std::fs::write(&path, vec![index as u8; 64])?;
         let file = std::fs::File::open(&path)?;
-        keys.push(kernel_maps_key_for(&file, &mut UnboundedProbeBudget).context("twin file key")?);
+        keys.push(kernel_maps_key_for(&file, &mut UnboundedProbeBudget).map(p11scope_manifest::identity::maps_object_key).context("twin file key")?);
     }
     let rows: Vec<_> = keys
         .iter()

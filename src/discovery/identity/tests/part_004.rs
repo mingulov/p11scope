@@ -456,7 +456,7 @@
         let mut budget = CaptureWorkBudget::default();
         let io_before = budget.attempted_io_bytes();
         let probed = KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget))
+            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key)
             .expect("a plain temp file probes");
         assert!(
             budget.attempted_io_bytes() > io_before,
@@ -592,7 +592,7 @@
         let file = std::fs::File::open(empty.path()).unwrap();
         let mut budget = CaptureWorkBudget::default();
         assert_eq!(
-            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)),
+            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key),
             None
         );
     }
@@ -611,7 +611,7 @@
         let mut budget = CaptureWorkBudget::default();
         assert_eq!(
             KernelSelfMappingProbe
-                .kernel_maps_key(&unmappable, &mut super::BudgetAdapter(&mut budget)),
+                .kernel_maps_key(&unmappable, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key),
             None
         );
     }
@@ -625,14 +625,14 @@
             "an oversized charge trips the ceiling"
         );
         assert_eq!(
-            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)),
+            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key),
             None
         );
         // Ruling 11:38: the tripped interval renews — the probe
         // admits again instead of stalling permanently.
         assert_eq!(budget.pass_owner().end_pass(), Some(WORK_CEILING_REASON));
         KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget))
+            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key)
             .expect("the renewed interval readmits the probe");
     }
 

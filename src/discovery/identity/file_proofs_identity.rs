@@ -22,7 +22,7 @@ pub(super) fn on_overlayfs(fd: RawFd) -> Result<bool, String> {
     // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
     #[allow(clippy::unnecessary_cast)]
     Ok(unsafe {
-        buf.assume_init().f_type as u64 == p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC
+        buf.assume_init().f_type as u64 == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC
     })
 }
 
@@ -352,12 +352,12 @@ pub(crate) fn unresolved_fd_matches_maps(
     maps_key: ObjectKey,
     budget: &mut CaptureWorkBudget,
 ) -> bool {
-    if fd_key == maps_key {
-        return true;
-    }
-    KernelSelfMappingProbe
-        .kernel_maps_key(file, &mut BudgetAdapter(budget))
-        .is_some_and(|probed| probed == maps_key)
+    scopekit_identity::file::probe::unresolved_fd_matches_maps(
+        file,
+        maps_file_key(fd_key),
+        maps_file_key(maps_key),
+        &mut BudgetAdapter(budget),
+    )
 }
 
 /// Whether one opened fd may stand for a maps identity: equal keys accept
@@ -370,10 +370,10 @@ pub(crate) fn opened_file_matches_maps(
     budget: &mut CaptureWorkBudget,
     probe: &impl SelfMappingProbe,
 ) -> bool {
-    p11scope_manifest::identity::opened_file_matches_maps(
+    scopekit_identity::file::probe::opened_file_matches_maps(
         file,
-        fd_key,
-        maps_key,
+        maps_file_key(fd_key),
+        maps_file_key(maps_key),
         &mut BudgetAdapter(budget),
         probe,
     )
@@ -388,12 +388,13 @@ pub(crate) fn self_mapped_fallback_key(
     budget: &mut CaptureWorkBudget,
     probe: &impl SelfMappingProbe,
 ) -> Option<ObjectKey> {
-    p11scope_manifest::identity::self_mapped_fallback_key(
+    scopekit_identity::file::probe::self_mapped_fallback_key(
         file,
-        fd_key,
+        maps_file_key(fd_key),
         &mut BudgetAdapter(budget),
         probe,
     )
+    .map(maps_object_key)
 }
 
 /// [`self_mapped_fallback_key`] with the full probe answer: the pin-time
@@ -405,9 +406,9 @@ pub(crate) fn self_mapped_fallback_detailed(
     budget: &mut CaptureWorkBudget,
     probe: &impl SelfMappingProbe,
 ) -> SelfMappedFallback {
-    p11scope_manifest::identity::self_mapped_fallback_detailed(
+    scopekit_identity::file::probe::self_mapped_fallback_detailed(
         file,
-        fd_key,
+        maps_file_key(fd_key),
         &mut BudgetAdapter(budget),
         probe,
     )

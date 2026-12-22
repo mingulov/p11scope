@@ -75,7 +75,7 @@ pub(crate) const NINE_P_MAGIC: u64 = 0x0102_1997;
 /// the existing open-first flow byte-identical.
 pub(crate) fn preopen_consult_eligible(fs_magic: Option<u64>, read_only: bool) -> bool {
     fs_magic.is_some_and(|magic| {
-        magic == p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC
+        magic == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC
             || (magic == NINE_P_MAGIC && read_only)
     })
 }

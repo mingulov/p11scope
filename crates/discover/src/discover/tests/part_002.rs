@@ -474,9 +474,9 @@ impl SelfMappingProbe for FakeSelfMappingProbe {
         self.btrfs
     }
 
-    fn kernel_maps_key(&self, _file: &File, _budget: &mut dyn ProbeBudget) -> Option<ObjectKey> {
+    fn kernel_maps_key(&self, _file: &File, _budget: &mut dyn ProbeBudget) -> Option<scopekit_identity::file::keys::MapsFileKey> {
         self.probes.set(self.probes.get() + 1);
-        self.key
+        self.key.map(maps_file_key)
     }
 }
 

@@ -73,7 +73,7 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
                 actual,
                 expected,
                 &mut budget,
-                &crate::discovery::identity::KernelSelfMappingProbe,
+                &scopekit_identity::file::probe::KernelSelfMappingProbe,
             ) {
                 return Err("executable identity mismatch");
             }

@@ -78,41 +78,6 @@ fn check_seams_accept_match_and_name_mismatch() {
     std::fs::remove_file(&path).ok();
 }
 
-#[test]
-fn live_manifest_agrees_on_probe_outcomes() {
-    let (path, file) = probe_tempfile("live-manifest");
-    // The live manifest probe renders this file; the crate agrees.
-    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
-    let live = p11scope_manifest::identity::kernel_maps_key_for(&file, &mut live_budget)
-        .expect("live render");
-    let mut budget = UnboundedProbeBudget;
-    let got = kernel_maps_key_for(&file, &mut budget).expect("crate render");
-    assert_eq!(
-        (got.dev.major, got.dev.minor, got.ino),
-        (live.device.major, live.device.minor, live.inode)
-    );
-    // Equal keys accept on the live matcher too.
-    let key = MapsFileKey::from_row(live.device.major, live.device.minor, live.inode);
-    let live_key = p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
-            major: live.device.major,
-            minor: live.device.minor,
-        },
-        inode: live.inode,
-    };
-    let mut budget = UnboundedProbeBudget;
-    let mut live_budget = scopekit_heldfile::UnboundedProbeBudget;
-    assert!(unresolved_fd_matches_maps(&file, key, key, &mut budget));
-    assert!(p11scope_manifest::identity::opened_file_matches_maps(
-        &file,
-        live_key,
-        live_key,
-        &mut live_budget,
-        &p11scope_manifest::identity::KernelSelfMappingProbe,
-    ));
-    std::fs::remove_file(&path).ok();
-}
-
 // --- the checked membership methods (v0.8.1 `2dd604d02`) --------------
 
 use scopekit_identity::file::probe::{KernelSelfMappingProbe, SelfMappingProbe, fd_fstatfs_type};
@@ -187,13 +152,12 @@ fn a_scripted_error_is_not_a_scripted_negative_on_both_sides() {
 
 #[test]
 fn kernel_checked_answers_are_the_fstatfs_magic_comparisons() {
-    use p11scope_manifest::identity::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
+    use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
     let (path, file) = probe_tempfile("checked-kernel");
     let magic = fd_fstatfs_type(&file).expect("fstatfs on a real file");
-    let live = p11scope_manifest::identity::KernelSelfMappingProbe;
     let overlay = Ok(magic == OVERLAYFS_SUPER_MAGIC);
     let btrfs = Ok(magic & 0xffff_ffff == BTRFS_SUPER_MAGIC);
-    // crate kernel probe, oracle kernel probe, live owner probe: one answer.
+    // crate kernel probe and oracle kernel probe: one answer.
     assert_eq!(
         KernelSelfMappingProbe.fd_is_on_overlayfs_checked(&file),
         overlay
@@ -208,14 +172,6 @@ fn kernel_checked_answers_are_the_fstatfs_magic_comparisons() {
     );
     assert_eq!(
         oracle::SelfMappingProbe::fd_is_on_btrfs_checked(&oracle::KernelSelfMappingProbe, &file),
-        btrfs
-    );
-    assert_eq!(
-        p11scope_manifest::identity::SelfMappingProbe::fd_is_on_overlayfs_checked(&live, &file),
-        overlay
-    );
-    assert_eq!(
-        p11scope_manifest::identity::SelfMappingProbe::fd_is_on_btrfs_checked(&live, &file),
         btrfs
     );
     // The plain answers agree with the checked ones on a healthy fd.
@@ -233,10 +189,9 @@ fn kernel_checked_answers_are_the_fstatfs_magic_comparisons() {
 #[test]
 fn kernel_checked_answers_propagate_the_fstatfs_error_while_plain_answers_collapse_it() {
     let file = never_open_file();
-    let live = p11scope_manifest::identity::KernelSelfMappingProbe;
     let want = fd_fstatfs_type(&file).expect_err("EBADF");
     assert!(want.starts_with("fstatfs failed"), "{want}");
-    // Checked: the error, on the crate, oracle and owner probes alike.
+    // Checked: the error, on the crate and oracle probes alike.
     for (side, answer) in [
         (
             "crate overlay",
@@ -259,14 +214,6 @@ fn kernel_checked_answers_propagate_the_fstatfs_error_while_plain_answers_collap
                 &oracle::KernelSelfMappingProbe,
                 &file,
             ),
-        ),
-        (
-            "owner overlay",
-            p11scope_manifest::identity::SelfMappingProbe::fd_is_on_overlayfs_checked(&live, &file),
-        ),
-        (
-            "owner btrfs",
-            p11scope_manifest::identity::SelfMappingProbe::fd_is_on_btrfs_checked(&live, &file),
         ),
     ] {
         let error = answer.expect_err(side);

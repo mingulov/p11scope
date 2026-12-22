@@ -170,7 +170,7 @@ fn k1_sweep_witness_fresh_row(
         std::fs::File::open(&merged).map_err(|error| format!("k1 fresh held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k1 fresh held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k1 fresh held file is not on overlayfs: {held:?}"));
     }
     let (mut pins, object) = overlay_pin(&merged, key)?;
@@ -423,7 +423,7 @@ fn k1_sweep_witness_stale_row(
         std::fs::File::open(&merged).map_err(|error| format!("k1 stale held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k1 stale held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k1 stale held file is not on overlayfs: {held:?}"));
     }
     let anchor = SwapChild::spawn(&merged);
@@ -652,7 +652,7 @@ fn k2_sweep_stale_row(
         std::fs::File::open(&merged).map_err(|error| format!("k2 stale held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k2 stale held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k2 stale held file is not on overlayfs: {held:?}"));
     }
     let anchor = SwapChild::spawn(&merged);
@@ -789,7 +789,7 @@ fn k2_sweep_fresh_row(
         std::fs::File::open(&merged).map_err(|error| format!("k2 fresh held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k2 fresh held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k2 fresh held file is not on overlayfs: {held:?}"));
     }
     let (pins, object) = overlay_pin(&merged, key)?;

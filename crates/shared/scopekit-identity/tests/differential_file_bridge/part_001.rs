@@ -44,7 +44,7 @@ mod discovery {
 /// crate takes the `is_caller` bit, and the differential tests drive
 /// both values).
 mod oracle {
-    use p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
+    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::MetadataExt as _;
 
@@ -106,7 +106,7 @@ mod oracle {
         /// (`src/discovery/identity/file_proofs_keys.rs:157`).
         pub fn is_overlay_or_unproven(&self) -> bool {
             self.fs_magic
-                .is_none_or(|magic| magic == p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC)
+                .is_none_or(|magic| magic == OVERLAYFS_SUPER_MAGIC)
         }
 
         /// Copy of `MappedFile::key_is_identity`
@@ -652,17 +652,9 @@ fn allowlist_const_matches_the_transcribed_matrix() {
 }
 
 #[test]
-fn overlay_btrfs_and_tmpfs_magics_match_live_values() {
-    assert_eq!(
-        OVERLAYFS_SUPER_MAGIC,
-        p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC
-    );
-    assert_eq!(
-        BTRFS_SUPER_MAGIC,
-        p11scope_manifest::identity::BTRFS_SUPER_MAGIC
-    );
-    // Tmpfs has no in-tree const to compare against; the value is the
-    // kernel's `TMPFS_MAGIC`, used by the bridge corpus as a refusal.
+fn overlay_btrfs_and_tmpfs_magics_are_the_kernel_values() {
+    assert_eq!(OVERLAYFS_SUPER_MAGIC, 0x794c_7630);
+    assert_eq!(BTRFS_SUPER_MAGIC, 0x9123_683e);
     assert_eq!(TMPFS_SUPER_MAGIC, 0x0102_1994);
 }
 

@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
+scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
 
 [dev-dependencies]
 # Temporary differential-test oracle for the kernel-word conversions
@@ -23,4 +24,3 @@ libc = "0.2"
 # differential tests become recorded corpora. Needs its row in
 # architecture/crates.toml (baseline lane) naming that packet.
 p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }
-scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }

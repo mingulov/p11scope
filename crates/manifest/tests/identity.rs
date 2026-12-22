@@ -2,15 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
 use p11scope_manifest::identity::{
-    IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, identify,
-    inspect_file, inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
-    self_mapped_fallback_detailed,
+    IdentityKind, MappingFileKey, identify, inspect_file, inspect_file_with_reader_bounded,
+    inspect_file_with_reader_exporting,
 };
-use p11scope_manifest::maps::{Device, ObjectKey, executable_file_keys, parse_maps};
+use p11scope_manifest::maps::{executable_file_keys, parse_maps};
 use scopekit_elf::{ElfAbi, ElfSnapshot};
-use scopekit_heldfile::{UnboundedProbeBudget, open_object};
+use scopekit_heldfile::open_object;
 use std::os::unix::fs::FileExt as _;
-use std::os::unix::io::FromRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -584,41 +582,6 @@ fn oversized_and_empty_build_ids_fall_back_to_sha256() {
             "{case}: the fallback names the length cap, not a parser error: {note:?}"
         );
     }
-}
-
-#[test]
-fn self_mapped_fallback_reports_inconclusive_on_stat_errors() {
-    // A fd whose metadata cannot be read (EBADF here): the probe's
-    // `false` answers are untrustworthy, so the fallback is
-    // inconclusive (disclosed) rather than agreeing. A high fd
-    // number is deterministically closed (`-1` trips the
-    // `OwnedFd` constructor assert); the file is forgotten, never
-    // closed, and only stat-like calls touch it.
-    let bad = unsafe { std::fs::File::from_raw_fd(987_654) };
-    assert!(bad.metadata().is_err(), "the bad fd must fail metadata");
-    let key = ObjectKey {
-        device: Device { major: 0, minor: 0 },
-        inode: 0,
-    };
-    let mut budget = UnboundedProbeBudget;
-    assert_eq!(
-        self_mapped_fallback_detailed(&bad, key, &mut budget, &KernelSelfMappingProbe),
-        SelfMappedFallback::Inconclusive,
-        "a stat failure leaves the maps rendering unproven"
-    );
-    std::mem::forget(bad);
-
-    // Control: a real file on a working filesystem never reports
-    // inconclusive from the live probe.
-    let d = tmpdir("identity-fallback-control");
-    let path = d.join("plain.so");
-    std::fs::write(&path, "p11scope-fallback-control").unwrap();
-    let file = std::fs::File::open(&path).unwrap();
-    assert_ne!(
-        self_mapped_fallback_detailed(&file, key, &mut budget, &KernelSelfMappingProbe),
-        SelfMappedFallback::Inconclusive,
-        "a statable file decides (agree or split), never inconclusive"
-    );
 }
 
 /// Fifty gibibytes, sparse: the hostile shape is a valid ELF header

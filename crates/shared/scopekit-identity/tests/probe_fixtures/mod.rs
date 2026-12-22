@@ -13,7 +13,7 @@
 use crate::oracle::{
     ObjectKey, fd_fstatfs_type, fd_is_on_btrfs, fd_is_on_overlayfs, kernel_maps_key_for,
 };
-use p11scope_manifest::identity::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
+use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
 use scopekit_identity::file::keys::MapsFileKey;
 use scopekit_identity::file::probe::SelfMappingProbe as CrateProbe;
 
@@ -165,7 +165,7 @@ impl CrateProbe for FakeProbe {
     fn kernel_maps_key(
         &self,
         _file: &std::fs::File,
-        _budget: &mut dyn scopekit_identity::file::probe::ProbeBudget,
+        _budget: &mut dyn scopekit_heldfile::ProbeBudget,
     ) -> Option<MapsFileKey> {
         self.render_calls.set(self.render_calls.get() + 1);
         self.key
@@ -221,7 +221,7 @@ impl CrateProbe for ErrProbe {
     fn kernel_maps_key(
         &self,
         _file: &std::fs::File,
-        _budget: &mut dyn scopekit_identity::file::probe::ProbeBudget,
+        _budget: &mut dyn scopekit_heldfile::ProbeBudget,
     ) -> Option<MapsFileKey> {
         None
     }

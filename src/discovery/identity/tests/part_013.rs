@@ -346,7 +346,7 @@
         let (key, path, raw, held) = pin_proof_setup();
         let held_file = MappedFile {
             identity: held,
-            fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         let entries = [pin_proof_entry(0x1000, key, Some(&path), b"r-xp")];
         let selected = proof_selection(&entries, &raw);
@@ -389,7 +389,7 @@
         let (key, path, raw, held) = pin_proof_setup();
         let held_file = MappedFile {
             identity: held,
-            fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         let entries = [
             pin_proof_entry(0x1000, key, Some(&path), b"r-xp"),
@@ -445,7 +445,7 @@
         let (key, path, raw, held) = pin_proof_setup();
         let held_file = MappedFile {
             identity: held,
-            fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         let entries = [
             pin_proof_entry(0x1000, key, Some(&path), b"r--p"),
@@ -566,7 +566,7 @@
         let (key, path, raw, held) = pin_proof_setup();
         let held_file = MappedFile {
             identity: held,
-            fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         let entries = [
             pin_proof_entry(0x1000, key, Some(&path), b"r--p"),

@@ -74,7 +74,7 @@ fn preopen_consult_skips_ineligible_filesystem_when_unforced() {
     let (magic, read_only) =
         preopen_target_fs(&path).expect("the premise probe reads the host filesystem");
     assert!(
-        magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC)
+        magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC)
             && !(magic == Some(NINE_P_MAGIC) && read_only),
         "premise: this host's filesystem is consult-ineligible (magic={magic:?} \
              read_only={read_only}); on overlayfs or 9p read-only this twin cannot pin the gate"

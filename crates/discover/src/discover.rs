@@ -6,13 +6,13 @@
 
 use crate::maps::{self, Device, MappedPath, ObjectKey};
 use libloading::Library;
-use p11scope_manifest::identity::{
-    self, KernelSelfMappingProbe, ObjectIdentity, SelfMappingProbe, opened_file_matches_maps,
-    self_mapped_fallback_key,
-};
+use p11scope_manifest::identity::{self, ObjectIdentity, maps_file_key};
 use p11scope_manifest::manifest::*;
 use pkcs11_module::{RawInterface, Surface, TableSet, function_list, interface_list, tables_for};
 use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
+use scopekit_identity::file::probe::{
+    KernelSelfMappingProbe, SelfMappingProbe, opened_file_matches_maps, self_mapped_fallback_key,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;

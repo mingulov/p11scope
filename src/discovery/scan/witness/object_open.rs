@@ -484,7 +484,7 @@ pub(in crate::discovery::scan) fn check_opened_key(
         actual,
         expected,
         budget,
-        &crate::discovery::identity::KernelSelfMappingProbe,
+        &scopekit_identity::file::probe::KernelSelfMappingProbe,
     ) {
         return Ok(());
     }

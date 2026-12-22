@@ -75,7 +75,13 @@ pub(super) fn loaded_module_key_with_probe(
             // legitimately carry different keys (overlay vs backing
             // device); the self-mapping probe asks the kernel how it
             // renders this exact fd before refusing.
-            if opened_file_matches_maps(module_file, module_file_key, maps_key, budget, probe) {
+            if opened_file_matches_maps(
+                module_file,
+                maps_file_key(module_file_key),
+                maps_file_key(maps_key),
+                budget,
+                probe,
+            ) {
                 if let MappedPath::Usable(path) = path {
                     // When the kernel-reported path is reachable, require the
                     // same exact fd identity and whole-file identity too.
@@ -272,7 +278,13 @@ pub(super) fn validated_file_identity_with_probe_and_reader(
     // carry different keys (overlay vs backing device); the self-mapping
     // probe asks the kernel how it renders this exact fd before refusing.
     // A same-file revalidation (`actual == expected`) never probes.
-    if !opened_file_matches_maps(file, actual, expected, budget, probe) {
+    if !opened_file_matches_maps(
+        file,
+        maps_file_key(actual),
+        maps_file_key(expected),
+        budget,
+        probe,
+    ) {
         return Err(format!(
             "device/inode mismatch for {}: mapped {:?}, path {:?}",
             path.display(),

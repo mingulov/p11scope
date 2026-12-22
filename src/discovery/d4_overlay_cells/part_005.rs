@@ -22,7 +22,7 @@ fn k1_stale_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Re
         std::fs::File::open(&merged).map_err(|error| format!("k1 stale held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k1 stale held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k1 stale held file is not on overlayfs: {held:?}"));
     }
     // Anchor stand-in: a fresh upper mapping provides the anchor maps
@@ -181,7 +181,7 @@ fn k1_fresh_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Re
         std::fs::File::open(&merged).map_err(|error| format!("k1 fresh held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k1 fresh held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k1 fresh held file is not on overlayfs: {held:?}"));
     }
     let pid = target.pid as u32;
@@ -298,7 +298,7 @@ fn k1_budget_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> R
         std::fs::File::open(&merged).map_err(|error| format!("k1 budget held open: {error}"))?;
     let held = crate::discovery::identity::self_mapped_file(&held_file)
         .map_err(|error| format!("k1 budget held identity: {error}"))?;
-    if held.fs_magic != Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC) {
+    if held.fs_magic != Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC) {
         return Err(format!("k1 budget held file is not on overlayfs: {held:?}"));
     }
     let pid = target.pid as u32;

@@ -20,9 +20,9 @@
 //!   `Engine::start_file_learning` (first, before any arming step) and
 //!   its single production call site. Control: the gate predicate fails
 //!   a gate-less sample.
-use p11scope_manifest::identity::{KernelSelfMappingProbe, SelfMappingProbe};
 use p11scope_manifest::maps::Device;
 use scopekit_heldfile::UnboundedProbeBudget;
+use scopekit_identity::file::probe::{KernelSelfMappingProbe, SelfMappingProbe};
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::io::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
@@ -415,6 +415,7 @@ fn held_fd_pin_survives_ancestor_swap() {
     let mut budget = UnboundedProbeBudget;
     let key = probe
         .kernel_maps_key(&held, &mut budget)
+        .map(p11scope_manifest::identity::maps_object_key)
         .expect("the probe maps the held fd");
     assert_eq!(
         (key.device.major, key.device.minor, key.inode),
@@ -445,7 +446,9 @@ fn held_fd_pin_survives_ancestor_swap() {
         "held-fd maps anchor is swap-immune",
     );
     assert_eq!(
-        probe.kernel_maps_key(&held, &mut budget),
+        probe
+            .kernel_maps_key(&held, &mut budget)
+            .map(p11scope_manifest::identity::maps_object_key),
         Some(key),
         "held-fd probe key is swap-immune",
     );

@@ -21,13 +21,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use p11scope_manifest::identity::{
-    IdentityKind, InspectedObject, MappingFileKey, SelfMappedFallback, fd_mount_id,
-    inspect_file_with_reader_exporting, is_missing_mount_id_error, mapping_file_key_in_mountinfo,
+    IdentityKind, InspectedObject, MappingFileKey, fd_mount_id, inspect_file_with_reader_exporting,
+    is_missing_mount_id_error, mapping_file_key_in_mountinfo, maps_file_key, maps_object_key,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
+use scopekit_identity::file::probe::{
+    KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
+};
 
 use super::handle_table::{AcquireOutcome, DeferredReason, Filing, HandleTable, Held, TableHandle};
 use super::refresh_queue::RetirementProof;
@@ -279,10 +282,10 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         &self,
         file: &std::fs::File,
         budget: &mut dyn scopekit_heldfile::ProbeBudget,
-    ) -> Option<ObjectKey> {
+    ) -> Option<scopekit_identity::file::keys::MapsFileKey> {
         use std::io::Read as _;
         use std::os::fd::AsRawFd as _;
-        if !p11scope_manifest::identity::has_mappable_bytes(file) {
+        if !scopekit_identity::file::probe::has_mappable_bytes(file) {
             return None;
         }
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -309,12 +312,15 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         let padding = synthetic_maps_padding(self.padding_bytes);
         let mut recording = RecordingProbeBudget::new(budget);
         let mut input = padding.as_bytes().chain(maps.as_slice());
-        let answer = p11scope_manifest::identity::read_self_maps_key_for_reader(
+        let answer = scopekit_identity::file::probe::read_self_maps_key_for_reader(
             base as u64,
             &mut recording,
             &mut input,
         );
-        prearm_pin_test::record_overlay_probe_answer(answer, recording.bytes());
+        prearm_pin_test::record_overlay_probe_answer(
+            answer.map(maps_object_key),
+            recording.bytes(),
+        );
         answer
     }
 }
@@ -794,8 +800,6 @@ fn identity_of_in_mountinfo_with_reread(
 /// delegates 1:1 — deadline poll, per-chunk and per-line work units, bytes
 /// recorded — in the same order the inlined probe used, and every refusal
 /// keeps its byte-identical message.
-pub(crate) use p11scope_manifest::identity::{KernelSelfMappingProbe, SelfMappingProbe};
-
 /// [`pin_manifest_objects_deferred_in_views_with_budget`] charging
 /// already-retained capture-level pins (packet 6.13 round-3, finding 3):
 /// inventory retains `--prearm-module` pins before manifests pin, so the

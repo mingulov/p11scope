@@ -13,6 +13,7 @@
 //! observed shape on both arms (split or agree, granted or denied)
 //! so no arm passes vacuously.
 
+use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use scopekit_identity::dev::{MapsDev, StatDev};
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS};
 use scopekit_identity::file::change::pin_of;
@@ -22,9 +23,7 @@ use scopekit_identity::file::guard::{
 use scopekit_identity::file::keys::{MapsFileKey, StatFileId};
 use scopekit_identity::file::map_files::MapFilesDir;
 use scopekit_identity::file::mapped::MappedFile;
-use scopekit_identity::file::probe::{
-    ProbeBudget, UnboundedProbeBudget, has_mappable_bytes, read_self_maps_key_for_reader,
-};
+use scopekit_identity::file::probe::{has_mappable_bytes, read_self_maps_key_for_reader};
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
 

@@ -126,7 +126,7 @@ pub(super) fn witness_overlay_refused(
 ) {
     use crate::discovery::identity::MappedFile;
     use crate::discovery::overlay_witness::WitnessVerdict;
-    use p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
+    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
 
     let by_range: BTreeMap<(u64, u64), ObjectKey> = entries
         .iter()

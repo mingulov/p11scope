@@ -179,6 +179,7 @@ pub(super) fn preexec_object_key_with(
     }
     probe
         .kernel_maps_key(file, &mut BudgetAdapter(budget))
+        .map(maps_object_key)
         .ok_or_else(|| "the retained pre-exec interpreter maps identity was unavailable".into())
 }
 

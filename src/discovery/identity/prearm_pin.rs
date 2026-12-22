@@ -499,7 +499,7 @@ pub(super) fn prove_prearm_requests_in_views(
             self_mapped_fallback_detailed(&proved.file, key, budget, &KernelSelfMappingProbe);
         match fallback {
             SelfMappedFallback::Split(probed) => {
-                proved.meta.probed_maps_key = Some(probed);
+                proved.meta.probed_maps_key = Some(maps_object_key(probed));
             }
             SelfMappedFallback::Agrees => {}
             SelfMappedFallback::Inconclusive => {

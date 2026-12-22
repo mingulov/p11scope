@@ -283,7 +283,7 @@ fn k2_ladder_below_threshold_overlay_attempts_kernel() {
         ],
         None,
         Some(2),
-        Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+        Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
     );
     assert!(
         observation.attempts > 0,
@@ -343,7 +343,7 @@ fn k2_ladder_failed_run_overlay_yields_loss_without_reads() {
         vec![FixtureTarget::Bytes(bad)],
         None,
         None,
-        Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+        Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
     );
     assert!(
         observation.out.members.is_empty(),
@@ -380,7 +380,7 @@ fn k1_r2_unvisited_overlay_refuses_without_reads() {
         vec![FixtureTarget::Bytes(segment_target(&[6101], 0))],
         None,
         None,
-        Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+        Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
     );
     assert_eq!(
         observation

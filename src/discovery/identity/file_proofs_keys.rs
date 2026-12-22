@@ -195,7 +195,7 @@ impl MappedFile {
     /// proof; the sweep never falls back to userspace identity for them.
     pub(crate) fn is_overlay_or_unproven(&self) -> bool {
         self.fs_magic
-            .is_none_or(|magic| magic == p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC)
+            .is_none_or(|magic| magic == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC)
     }
 
     /// Whether the maps key `key` is this file's identity, so a range

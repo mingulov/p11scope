@@ -665,11 +665,11 @@ fn resolve_probe_split_maps_answers_against_the_pin() {
         inode: 6,
     };
     assert_eq!(
-        resolve_probe_split(pin, SelfMappedFallback::Split(pin)),
+        resolve_probe_split(pin, SelfMappedFallback::Split(p11scope_manifest::identity::maps_file_key(pin))),
         ProbeSplit::Match
     );
     assert_eq!(
-        resolve_probe_split(pin, SelfMappedFallback::Split(other)),
+        resolve_probe_split(pin, SelfMappedFallback::Split(p11scope_manifest::identity::maps_file_key(other))),
         ProbeSplit::Mismatch
     );
     assert_eq!(

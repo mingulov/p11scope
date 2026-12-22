@@ -679,7 +679,7 @@ fn scripted_scan_io_never_mints_cold_member_for_real_zombie() {
 /// range requires a kernel original-file verdict, and anything but a
 /// same-file verdict refuses with the finite gap
 /// `original_file_unproven` — never a join.
-const K1_RED_OVERLAY_MAGIC: u64 = p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
+const K1_RED_OVERLAY_MAGIC: u64 = scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
 const K1_RED_EXT4_MAGIC: u64 = 0xef53;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

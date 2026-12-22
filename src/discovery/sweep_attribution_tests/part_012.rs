@@ -153,7 +153,7 @@ fn k2_sweep_overlay_userspace_equality_refuses() {
     let checks = Checks {
         fs_magic: BTreeMap::from([(
             OBJECT,
-            Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         )]),
         ..Checks::default()
     };
@@ -281,7 +281,7 @@ fn k2_sweep_mixed_overlay_and_plain_keys_split() {
         fs_magic: BTreeMap::from([
             (
                 OBJECT,
-                Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+                Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
             ),
             (PLAIN_OBJECT, Some(EXT4_MAGIC)),
         ]),

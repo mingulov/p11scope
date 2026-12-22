@@ -19,8 +19,9 @@
 //! octal-decode idea stays unported: the ported behavior keys on
 //! `(dev, ino)` only).
 
+use scopekit_heldfile::UnboundedProbeBudget;
 use scopekit_identity::file::keys::MapsFileKey;
-use scopekit_identity::file::probe::{UnboundedProbeBudget, read_self_maps_key_for_reader};
+use scopekit_identity::file::probe::read_self_maps_key_for_reader;
 
 /// `maps_valid.bin` (207 bytes): six rows, mixed devices, an
 /// anonymous row, a `[stack]` row, and a row whose path carries a

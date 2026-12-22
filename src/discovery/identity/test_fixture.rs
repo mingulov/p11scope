@@ -795,8 +795,8 @@ impl super::SelfMappingProbe for FakeSelfMappingProbe {
         &self,
         _file: &std::fs::File,
         _budget: &mut dyn scopekit_heldfile::ProbeBudget,
-    ) -> Option<ObjectKey> {
+    ) -> Option<scopekit_identity::file::keys::MapsFileKey> {
         self.probes.set(self.probes.get() + 1);
-        self.key
+        self.key.map(maps_file_key)
     }
 }

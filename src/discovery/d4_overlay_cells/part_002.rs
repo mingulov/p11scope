@@ -590,7 +590,7 @@ fn overlay_truth_recording_names_maps_and_map_files() {
         maps_line: "7f2b4c000000-7f2b4c001000 r-xp 00000000 07:02 13 /merged/lib.so".into(),
         map_files_dev: 42,
         map_files_ino: 7,
-        statfs_magic: p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC,
+        statfs_magic: scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC,
         held_fstat: (42, 7),
         xino_effective: true,
         xino_auto: "N".into(),
@@ -611,7 +611,7 @@ fn overlay_truth_recording_names_maps_and_map_files() {
     );
     assert_eq!(
         pre.statfs_magic,
-        p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC
+        scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC
     );
     assert_eq!(pre.held_fstat, (42, 7));
     assert!(pre.xino_effective);
@@ -621,7 +621,7 @@ fn overlay_truth_recording_names_maps_and_map_files() {
         maps_line: "7f2b4c000000-7f2b4c001000 r-xp 00000000 00:2a 7 /merged/lib.so".into(),
         map_files_dev: 42,
         map_files_ino: 7,
-        statfs_magic: p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC,
+        statfs_magic: scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC,
         held_fstat: (42, 7),
         xino_effective: true,
         xino_auto: "N".into(),
@@ -678,7 +678,7 @@ fn overlay_xino_off_collision_rejects_join() {
         maps_line: line.into(),
         map_files_dev: 42,
         map_files_ino: 101,
-        statfs_magic: p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC,
+        statfs_magic: scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC,
         held_fstat: (42, 101),
         xino_effective: false,
         xino_auto: "N".into(),
@@ -755,7 +755,7 @@ fn overlay_k2_divergence_needs_kernel_edge_and_userspace_loss() {
         maps_line: "7f2b4c000000-7f2b4c001000 r-xp 00000000 00:2a 12 /merged/lib.so".into(),
         map_files_dev: 42,
         map_files_ino: 12,
-        statfs_magic: p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC,
+        statfs_magic: scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC,
         held_fstat: (42, 12),
         xino_effective: true,
         xino_auto: "Y".into(),

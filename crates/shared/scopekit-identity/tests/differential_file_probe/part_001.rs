@@ -1,5 +1,6 @@
+use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, UnboundedProbeBudget};
 use scopekit_identity::file::probe::{
-    MAX_CONSECUTIVE_INTERRUPTED_READS, SelfMappedFallback, UnboundedProbeBudget, fd_is_on_btrfs,
+    SelfMappedFallback, fd_is_on_btrfs,
     fd_is_on_overlayfs, has_mappable_bytes, kernel_maps_key_for, opened_file_matches_maps,
     read_self_maps_key_for, read_self_maps_key_for_reader, self_mapped_fallback_detailed,
     self_mapped_fallback_key, unresolved_fd_matches_maps,
@@ -12,7 +13,7 @@ use scopekit_identity::file::probe::{
 /// probe and budget adapter live in the fixtures module (see the
 /// re-export note below).
 mod oracle {
-    use p11scope_manifest::identity::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
+    use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
     // The probe traits, kernel probe and budget adapter live in the
     // fixtures module: redeclaring them here would collide with the
     // free-function copies in file-wide whole-item resolution (the

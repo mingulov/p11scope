@@ -23,7 +23,7 @@ use p11scope_ebpf_common::{
     DISCOVERY_STATUS_EXIT_MAP_HOOKS_REFUSED, DISCOVERY_STATUS_EXIT_MAP_LOCAL_FAULT,
     DISCOVERY_STATUS_EXIT_MAP_OVERFLOW, DISCOVERY_STATUS_EXIT_MAP_SHARED_MM,
 };
-use p11scope_manifest::identity::SelfMappedFallback;
+use scopekit_identity::file::probe::SelfMappedFallback;
 use p11scope_manifest::manifest::{
     Acquisition, AliasEntry, AliasGroup, FunctionRecord, InterfaceClassification, SurfaceRecord,
     SurfaceSource, Version, WalkOutcome,

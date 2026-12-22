@@ -558,7 +558,7 @@ fn native_target_files(
     targets: &[&serde_json::Value],
     dir: &Path,
 ) -> Result<Vec<p11scope_manifest::maps::ObjectKey>> {
-    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_identity::file::probe::kernel_maps_key_for;
     use scopekit_heldfile::UnboundedProbeBudget;
     ensure!(targets.len() == 32, "need exactly32 native targets");
     let slots: BTreeSet<_> = targets
@@ -574,7 +574,7 @@ fn native_target_files(
         let slot = row["slot"].as_u64().context("target slot")?;
         let path = dir.join(format!("libdemotion-common-{:02}.so", slot - 4));
         let file = std::fs::File::open(&path)?;
-        let key = kernel_maps_key_for(&file, &mut UnboundedProbeBudget)
+        let key = kernel_maps_key_for(&file, &mut UnboundedProbeBudget).map(p11scope_manifest::identity::maps_object_key)
             .context("target file kernel maps key")?;
         let length = file.metadata()?.len();
         ensure!(
@@ -669,13 +669,13 @@ fn check_native_target_mapping(
 
 #[test]
 fn operator_diagnostics_native_target_mapping_uses_kernel_maps_key() -> Result<()> {
-    use p11scope_manifest::identity::kernel_maps_key_for;
+    use scopekit_identity::file::probe::kernel_maps_key_for;
     use scopekit_heldfile::UnboundedProbeBudget;
     use std::os::unix::fs::MetadataExt;
     let mut file = tempfile::tempfile()?;
     file.write_all(&[0u8; 64])?;
     let metadata = file.metadata()?;
-    let expected = kernel_maps_key_for(&file, &mut UnboundedProbeBudget)
+    let expected = kernel_maps_key_for(&file, &mut UnboundedProbeBudget).map(p11scope_manifest::identity::maps_object_key)
         .context("actual held-FD kernel maps key")?;
     let rows: Vec<_> = (0..32)
         .map(|offset| {

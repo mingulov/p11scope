@@ -26,7 +26,8 @@ use crate::file::allowlist::OVERLAYFS_SUPER_MAGIC;
 use crate::file::keys::{MapsFileKey, StatFileId};
 use crate::file::map_files::MapFilesRefusal;
 use crate::file::mapped::MappedFile;
-use crate::file::probe::{ProbeBudget, SelfMappingProbe};
+use crate::file::probe::SelfMappingProbe;
+use scopekit_heldfile::ProbeBudget;
 
 /// What one range's `map_files` identity proves against the held
 /// file: the per-range verdict shared by the scan-side guard and the

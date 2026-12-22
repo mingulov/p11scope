@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine/loader_arm.rs
 
 use super::*;
+use p11scope_manifest::identity::maps_object_key;
 
 /// A scan gap is contradicted only when the capture ends up attaching a full
 /// table for the same path. This covers a module that was not mapped and one
@@ -99,7 +100,9 @@ pub(in crate::discovery::engine) fn resolve_probe_split(
     fallback: SelfMappedFallback,
 ) -> ProbeSplit {
     match fallback {
-        SelfMappedFallback::Split(probed) if probed == pin_key => ProbeSplit::Match,
+        SelfMappedFallback::Split(probed) if maps_object_key(probed) == pin_key => {
+            ProbeSplit::Match
+        }
         SelfMappedFallback::Split(_) | SelfMappedFallback::Agrees => ProbeSplit::Mismatch,
         SelfMappedFallback::Inconclusive => ProbeSplit::Unknown,
     }

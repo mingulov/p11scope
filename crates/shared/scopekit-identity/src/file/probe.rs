@@ -3,68 +3,32 @@
 //!
 //! The self-mapping probe: how the kernel renders one held fd in maps.
 //!
-//! Ports the `SelfMappingProbe` trait, `KernelSelfMappingProbe`,
-//! `ProbeBudget`, `UnboundedProbeBudget` (and the two checked
-//! `fd_is_on_*_checked` methods of the trait and the kernel probe),
-//! `fd_fstatfs_type`,
-//! `fd_is_on_overlayfs`, `fd_is_on_btrfs`, `fstatfs_failed`,
-//! `has_mappable_bytes`, `kernel_maps_key_for`,
-//! `read_self_maps_key_for`, `opened_file_matches_maps`,
-//! `self_mapped_fallback_detailed`, `self_mapped_fallback_key` and the
-//! probed-line parser (`crates/manifest/src/identity/mapping.rs`), plus
-//! `unresolved_fd_matches_maps`
-//! (`src/discovery/identity/file_proofs_identity.rs`): the
-//! split-identity seams for overlayfs and btrfs. The observer's
-//! `CaptureWorkBudget` adapter stays app-side; the crate's budget
-//! surface is the domain-free [`ProbeBudget`] trait.
+//! The split-identity seams for overlayfs and btrfs.
 //!
-//! One `crate::` note: the in-tree probe lives in the manifest crate
-//! behind the `identify` feature; the port drops the feature gate
-//! (this crate has no features) and the `MappedProbe` guard merges
-//! into the shared
-//! [`ProbeMapping`](crate::file::map_files::ProbeMapping) guard.
+//! Before 6.8, overlayfs installs the real (backing) file in the VMA, so
+//! `/proc/<pid>/maps` prints the backing `s_dev:i_ino` while the opened fd,
+//! resolved through mountinfo, names the overlay device. Both name the same
+//! physical file, yet every maps-key-vs-opened-fd comparison refuses it.
+//! Since 6.8 maps prints the overlay identity and the keys agree. Btrfs
+//! splits the same way on every kernel.
+//!
+//! The self-mapping probe closes the split without weakening the proof: when
+//! the keys differ and the fd is on overlayfs or btrfs, mmap one page of the
+//! already-opened fd (`PROT_READ`, `MAP_PRIVATE`, never `PROT_EXEC`), read
+//! this process's own `/proc/self/maps` line for that address, and accept
+//! only if the kernel-rendered `(device, inode)` exactly equals the target's
+//! maps key. The same kernel code produces both lines, so the accept is exact
+//! physical identity, not a heuristic. Every other outcome (another
+//! filesystem, unmappable, probe failure, mismatch) refuses, with the
+//! caller's own message.
+//!
+//! The read charges the shared [`ProbeBudget`]; the observer adapts its
+//! capture budget to it, the discover helper passes the unbounded one.
 
 use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
 use crate::file::keys::MapsFileKey;
+use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
 use std::os::fd::AsRawFd as _;
-
-/// The accounting surface the probe's `/proc/self/maps` read charges.
-/// The observer adapts `CaptureWorkBudget` 1:1 (deadline, per-chunk
-/// and per-line units, bytes); callers without a budget pass
-/// [`UnboundedProbeBudget`]. The 1 MiB single-line cap and
-/// stop-at-match bound apply in both.
-pub trait ProbeBudget {
-    /// True when the caller is already stopped (deadline or ceiling).
-    fn probe_expired(&mut self) -> bool;
-    /// Bytes the read may take this chunk, honouring the caller's ceilings.
-    fn probe_allowed_io(&mut self, operation_bytes: u64, wanted: usize) -> usize;
-    /// Spend one work unit; false refuses (exhausted).
-    fn probe_spend(&mut self) -> bool;
-    /// Record bytes actually read.
-    fn probe_record_io(&mut self, bytes: usize);
-}
-
-/// [`ProbeBudget`] for callers without a capture budget: never expires,
-/// always allows, always spends, records nothing. The probe's own bounds
-/// (stop at the mapping's line, 1 MiB single-line cap, fail closed) still
-/// apply.
-pub struct UnboundedProbeBudget;
-
-impl ProbeBudget for UnboundedProbeBudget {
-    fn probe_expired(&mut self) -> bool {
-        false
-    }
-
-    fn probe_allowed_io(&mut self, _operation_bytes: u64, wanted: usize) -> usize {
-        wanted
-    }
-
-    fn probe_spend(&mut self) -> bool {
-        true
-    }
-
-    fn probe_record_io(&mut self, _bytes: usize) {}
-}
 
 /// How the kernel renders one held fd in `/proc` maps.
 pub trait SelfMappingProbe {
@@ -207,13 +171,6 @@ pub fn read_self_maps_key_for(addr: u64, budget: &mut dyn ProbeBudget) -> Option
     let mut reader = std::fs::File::open("/proc/self/maps").ok()?;
     read_self_maps_key_for_reader(addr, budget, &mut reader)
 }
-
-/// Bound on consecutive `EINTR` reports from one maps read: a signal
-/// storm (or a hostile reader) reports `Interrupted` forever, so the
-/// reader stops instead of spinning. Ports
-/// `MAX_CONSECUTIVE_INTERRUPTED_READS` (`crates/manifest/src/io_capped.rs`;
-/// the differential probe suite pins the two equal).
-pub const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
 
 /// [`read_self_maps_key_for`] over an explicit maps input: the same
 /// bounded, budget-charged, stop-at-match read line by line.
@@ -465,18 +422,13 @@ fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<MapsFileKey>,
 }
 
 #[cfg(test)]
+#[path = "probe_tests.rs"]
+mod split_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unbounded_budget_never_refuses() {
-        let mut budget = UnboundedProbeBudget;
-        assert!(!budget.probe_expired());
-        assert_eq!(budget.probe_allowed_io(0, 4096), 4096);
-        assert_eq!(budget.probe_allowed_io(u64::MAX, 7), 7);
-        assert!(budget.probe_spend());
-        budget.probe_record_io(4096);
-    }
+    use scopekit_heldfile::UnboundedProbeBudget;
 
     #[test]
     fn fallback_key_maps_only_the_split() {

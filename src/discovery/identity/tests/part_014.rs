@@ -19,7 +19,7 @@
         let text = pin_proof_entry(0x3000, key, Some("/lib/plain"), b"r-xp");
         let overlay = MappedFile {
             identity: held,
-            fs_magic: Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         let unknown = MappedFile {
             identity: held,

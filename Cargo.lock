@@ -614,6 +614,7 @@ dependencies = [
  "scopekit-elf",
  "scopekit-heldfile",
  "scopekit-hostenv",
+ "scopekit-identity",
  "scopekit-procfs",
  "scopekit-uprobe-multi",
  "serde",
@@ -637,6 +638,7 @@ dependencies = [
  "pkcs11-module",
  "scopekit-elf",
  "scopekit-heldfile",
+ "scopekit-identity",
  "serde",
  "serde_json",
 ]
@@ -660,6 +662,7 @@ dependencies = [
  "pkcs11-module",
  "scopekit-elf",
  "scopekit-heldfile",
+ "scopekit-identity",
  "serde",
  "serde_json",
  "sha2",

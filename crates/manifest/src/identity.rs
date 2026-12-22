@@ -27,7 +27,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 #[cfg(feature = "identify")]
-use crate::maps::ObjectKey;
+use crate::maps::{Device, ObjectKey};
 #[cfg(feature = "identify")]
 use scopekit_elf::ProofMeter;
 #[cfg(feature = "identify")]
@@ -41,20 +41,13 @@ use scopekit_elf::{
 };
 #[cfg(feature = "identify")]
 use scopekit_heldfile::{
-    CappedRead, ProbeBudget, hex, read_object_bytes_capped_with_digest,
-    read_object_bytes_with_digest,
+    CappedRead, hex, read_object_bytes_capped_with_digest, read_object_bytes_with_digest,
 };
+#[cfg(feature = "identify")]
+use scopekit_identity::file::keys::MapsFileKey;
 
 #[cfg(feature = "identify")]
-mod mapping;
-#[cfg(feature = "identify")]
 mod proof_gaps;
-#[cfg(feature = "identify")]
-pub use mapping::{
-    SelfMappedFallback, fd_fstatfs_type, fd_is_on_btrfs, fd_is_on_overlayfs, has_mappable_bytes,
-    kernel_maps_key_for, opened_file_matches_maps, read_self_maps_key_for,
-    read_self_maps_key_for_reader, self_mapped_fallback_detailed, self_mapped_fallback_key,
-};
 #[cfg(all(test, feature = "identify"))]
 mod tests;
 
@@ -353,97 +346,24 @@ fn unavailable(note: String) -> ObjectIdentity {
     }
 }
 
-/// The pre-6.8 overlayfs maps-identity split, and its exact fallback.
-///
-/// Before 6.8, overlayfs installs the real (backing) file in the VMA, so
-/// `/proc/<pid>/maps` prints the backing `s_dev:i_ino` while the opened fd —
-/// resolved through mountinfo — names the overlay device. Both name the same
-/// physical file, yet every maps-key-vs-opened-fd comparison refuses it.
-/// Since 6.8 maps prints the overlay identity and the keys agree.
-///
-/// The self-mapping identity probe closes the split without weakening the
-/// proof: when the keys differ and the fd is on overlayfs, mmap one page of
-/// the already-opened fd (`PROT_READ`, `MAP_PRIVATE`, never `PROT_EXEC`),
-/// read this process's own `/proc/self/maps` line for that address, and
-/// accept iff the kernel-rendered `(device, inode)` exactly equals the
-/// target's maps key. The same kernel code produces both lines, so the
-/// accept is exact physical identity, not a heuristic. Every other outcome —
-/// non-overlay, unmappable, probe failure, mismatch — refuses exactly as
-/// before, with the caller's own message unchanged.
-///
-/// One implementation serves the observer and `p11scope-discover`: the trait
-/// and seam, the real mmap probe, and the bounded maps reader with its
-/// parser all live here. Budget accounting is the caller's: the observer
-/// passes a thin adapter over `CaptureWorkBudget` (identical charging), the
-/// helper passes [`UnboundedProbeBudget`].
+/// The identity owner's form of a parsed maps row key: the split-identity
+/// proofs in `scopekit_identity::file::probe` take and return it.
 #[cfg(feature = "identify")]
-pub const OVERLAYFS_SUPER_MAGIC: u64 = 0x794c_7630;
-/// Btrfs `f_type`: files reached directly (not through overlay) whose
-/// mount-table device can differ from the maps-rendered device, like the
-/// overlay split, so the same self-mapping proof applies.
-#[cfg(feature = "identify")]
-pub const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
-
-#[cfg(feature = "identify")]
-pub trait SelfMappingProbe {
-    /// Whether `file` was reached through an overlay mount (`fstatfs` magic).
-    fn fd_is_on_overlayfs(&self, file: &std::fs::File) -> bool;
-    /// Whether `file` was reached directly on btrfs (`fstatfs` magic, not
-    /// through overlay: overlay reports its own magic). Like overlay, the
-    /// mount-table device can differ from the maps rendering, so the same
-    /// proof applies.
-    fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool;
-    /// The checked overlay answer: `Err` when the membership could
-    /// not be asked, so callers that must not mistake "could not
-    /// ask" for "not overlay" fail closed. Defaults to the plain
-    /// answer; the kernel probe asks for real.
-    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        Ok(self.fd_is_on_overlayfs(file))
-    }
-    /// The checked btrfs answer, like the overlay one.
-    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        Ok(self.fd_is_on_btrfs(file))
-    }
-    /// How the kernel renders `file` in `/proc` maps: one private read-only
-    /// page of the fd, then its own maps line. `None` is inconclusive and
-    /// always refuses. The read is charged to `budget` and stops at the
-    /// mapping's line.
-    fn kernel_maps_key(
-        &self,
-        file: &std::fs::File,
-        budget: &mut dyn ProbeBudget,
-    ) -> Option<ObjectKey>;
+pub fn maps_file_key(key: ObjectKey) -> MapsFileKey {
+    MapsFileKey::from_row(key.device.major, key.device.minor, key.inode)
 }
 
-/// [`SelfMappingProbe`] against the live kernel.
+/// The maps row key for a probed kernel rendering.
 #[cfg(feature = "identify")]
-pub struct KernelSelfMappingProbe;
-
-#[cfg(feature = "identify")]
-impl SelfMappingProbe for KernelSelfMappingProbe {
-    fn fd_is_on_overlayfs(&self, file: &std::fs::File) -> bool {
-        fd_is_on_overlayfs(file)
-    }
-
-    fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool {
-        fd_is_on_btrfs(file)
-    }
-
-    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
-    }
-
-    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        fd_fstatfs_type(file).map(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
-    }
-
-    fn kernel_maps_key(
-        &self,
-        file: &std::fs::File,
-        budget: &mut dyn ProbeBudget,
-    ) -> Option<ObjectKey> {
-        kernel_maps_key_for(file, budget)
+pub fn maps_object_key(key: MapsFileKey) -> ObjectKey {
+    ObjectKey {
+        device: Device {
+            major: key.dev.major,
+            minor: key.dev.minor,
+        },
+        inode: key.ino,
     }
 }
+
 #[cfg(feature = "identify")]
 pub use crate::identity::proof_gaps::{ProofGapReason, proof_gap_reason};

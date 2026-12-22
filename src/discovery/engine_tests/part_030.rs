@@ -769,7 +769,7 @@ fn owned_tree_watch_repeat_getter_match_takes_full_path() {
 #[test]
 fn preopen_consult_gate_admits_overlay_and_nine_p_read_only() {
     use crate::discovery::scan::{NINE_P_MAGIC, preopen_consult_eligible};
-    use p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
+    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
     assert!(preopen_consult_eligible(Some(OVERLAYFS_SUPER_MAGIC), true));
     assert!(preopen_consult_eligible(Some(OVERLAYFS_SUPER_MAGIC), false));
     assert!(preopen_consult_eligible(Some(NINE_P_MAGIC), true));

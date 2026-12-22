@@ -685,6 +685,8 @@ inventory::privileged_tests::privileged_joint_rearm_wrapper_roundtrips_live_mach
 # Print JOINT_R16 lines.
 inventory::privileged_tests::privileged_joint_first_birth_q2_and_stop_lp64
 inventory::privileged_tests::privileged_joint_absence_and_s1only_siblings_lp64
+# A birth inside the publish transaction moves the pin by one receipt.
+inventory::privileged_tests::privileged_joint_publish_pin_tolerates_birth
 inventory::privileged_tests::privileged_joint_promotion_a_to_b_lp64
 # Joint init linkage latch: a linked lane latches its producers'
 # linkage at init and reads bootstrap before any traffic, an

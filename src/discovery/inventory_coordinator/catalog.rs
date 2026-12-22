@@ -856,8 +856,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        if scan_pinned > 0 && !self.authority_gap_recorded {
-            self.authority_gap_recorded = true;
+        if scan_pinned > 0 && self.coverage.say_scan_only_identity() {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,

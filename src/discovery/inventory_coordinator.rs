@@ -241,7 +241,6 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     stop: stop::StopState,
     newcomers: newcomers::Newcomers,
     cgroup_pass: cgroup_pass::CgroupPass,
-    authority_gap_recorded: bool,
     diag: diagnostics::DiagnosticsState,
 }
 

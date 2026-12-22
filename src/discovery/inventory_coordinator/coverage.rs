@@ -31,6 +31,9 @@ owned_state! {
         /// pre-arm terminal cause reads `Stop` (6.13 maps errors to stop), never
         /// a deadline `ScopeEnd`. Set by `note_scope_gap` on that pinned subject.
         capture_failed: bool,
+        /// The run already said that its callers carry no kernel image
+        /// identity.
+        scan_only_identity_said: bool,
     }
 }
 
@@ -41,7 +44,14 @@ impl CoverageState {
             stop_reprojection: BTreeMap::new(),
             diagnostic_refresh_loss: false,
             capture_failed: false,
+            scan_only_identity_said: false,
         }
+    }
+
+    /// Whether to say now that callers carry no kernel image identity: true
+    /// once per run.
+    pub(crate) fn say_scan_only_identity(&mut self) -> bool {
+        !std::mem::replace(&mut self.scan_only_identity_said, true)
     }
 
     /// What native capture proves, once it runs.

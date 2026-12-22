@@ -117,7 +117,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             stop: stop::StopState::new(),
             newcomers: newcomers::Newcomers::new(),
             cgroup_pass: cgroup_pass::CgroupPass::new(),
-            authority_gap_recorded: false,
             diag: diagnostics::DiagnosticsState::new(),
         })
     }

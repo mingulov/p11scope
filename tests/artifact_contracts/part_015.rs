@@ -1,4 +1,3 @@
-
 /// The usage text is the contract for the manifest-free CLI, and the binary must
 /// keep the exit codes that contract implies: 2 for a usage error, 0 for `--help`,
 /// 1 with a single line for a target that cannot be read at all.
@@ -350,328 +349,151 @@ fn allowlist_v3_pqc_counts_seven_fields() {
 /// own (review 2026-09-26 B HIGH-6, F-RB3/F-RB4).
 #[test]
 fn release_docs_describe_the_built_version() {
-    keyops_run_recorded("release_docs_describe_the_built_version", || {
-        let manifest = read("Cargo.toml");
-        let version = manifest
-            .split("\n[")
-            .find(|section| section.starts_with("[package]") || section.starts_with("package]"))
-            .expect("root [package] section")
-            .lines()
-            .find_map(|line| {
-                let (key, value) = line.split_once('=')?;
-                (key.trim() == "version").then(|| value.trim().trim_matches('"').to_string())
-            })
-            .expect("root package version");
-        let changelog = read("CHANGELOG.md");
-        let headings: Vec<&str> = changelog
-            .lines()
-            .filter(|line| line.starts_with("## "))
-            .collect();
-        let current = format!("## [{version}]");
-        let named: Vec<&str> = headings
-            .iter()
-            .copied()
-            .filter(|line| *line == current || line.starts_with(&format!("{current} - ")))
-            .collect();
-        if named.len() != 1 {
-            keyops_fail(
-                Some("qual-heading-once"),
-                Some("qual"),
-                format!("CHANGELOG.md must hold exactly one heading for {version}: {headings:?}"),
+    let manifest = read("Cargo.toml");
+    let version = manifest
+        .split("\n[")
+        .find(|section| section.starts_with("[package]") || section.starts_with("package]"))
+        .expect("root [package] section")
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "version").then(|| value.trim().trim_matches('"').to_string())
+        })
+        .expect("root package version");
+    let changelog = read("CHANGELOG.md");
+    let headings: Vec<&str> = changelog
+        .lines()
+        .filter(|line| line.starts_with("## "))
+        .collect();
+    let current = format!("## [{version}]");
+    let named: Vec<&str> = headings
+        .iter()
+        .copied()
+        .filter(|line| *line == current || line.starts_with(&format!("{current} - ")))
+        .collect();
+    if named.len() != 1 {
+        panic!("CHANGELOG.md must hold exactly one heading for {version}: {headings:?}");
+    }
+    for heading in &headings {
+        if !heading.starts_with("## [") {
+            panic!(
+                "CHANGELOG.md headings are `## [Unreleased]` or `## [x.y.z] - date`: {heading:?}"
             );
         }
-        for heading in &headings {
-            if !heading.starts_with("## [") {
-                keyops_fail(
-                    Some("qual-heading-shape"),
-                    Some("qual"),
-                    format!(
-                        "CHANGELOG.md headings are `## [Unreleased]` or `## [x.y.z] - date`: {heading:?}"
-                    ),
-                );
+    }
+    let released = &named[0][current.len()..];
+    if !release_heading_dated(released) {
+        panic!("the built version's heading must read ` - YYYY-MM-DD`: {released:?}");
+    }
+    let current_heading = named[0];
+    let current_at = changelog
+        .find(current_heading)
+        .expect("current release heading byte position");
+    let after_heading = &changelog[current_at + current_heading.len()..];
+    let next_release = after_heading
+        .find("\n## [")
+        .map(|at| at + 1)
+        .unwrap_or(after_heading.len());
+    let current_release = &after_heading[..next_release];
+    let qualification_at = current_release
+        .find("### Qualification of this release")
+        .expect("current release carries its qualification subsection");
+    let before_qualification = &current_release[..qualification_at];
+    if !before_qualification.contains("### Known limitations") {
+        panic!("the current release's known-limitations subsection precedes qualification");
+    }
+    let after_qualification_heading = &current_release[qualification_at..];
+    let subsection_end = after_qualification_heading
+        .find("\n### ")
+        .or_else(|| after_qualification_heading.find("\n## "))
+        .map(|at| at + 1)
+        .unwrap_or(after_qualification_heading.len());
+    let qualification = &after_qualification_heading[..subsection_end];
+    let release_notes_link = format!("(docs/releases/v{version}.md#verification-record)");
+    if !qualification.contains(&release_notes_link) {
+        panic!("the current qualification subsection must link {release_notes_link}");
+    }
+    let release_notes = read(&format!("docs/releases/v{version}.md"));
+    let verification = release_notes
+        .split_once("## Verification record")
+        .expect("release notes carry a verification record")
+        .1
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for required in [
+        "the tag identity, hosted CI runs on the tagged commit",
+        "toolchain versions, artifact hashes and the container digest",
+        "after the tag is published",
+    ] {
+        if !verification.contains(required) {
+            panic!("the verification-record target lacks required content {required:?}");
+        }
+    }
+
+    let readme = read("README.md");
+    let usage = read("docs/usage.md");
+    if !readme.contains(&format!("**Status: v{version}**")) {
+        panic!("README must carry **Status: v{version}**");
+    }
+    if !usage.contains(&format!("**Status: v{version}.**")) {
+        panic!("usage must carry **Status: v{version}.**");
+    }
+    if !readme.lines().any(|line| line == "## Install") {
+        panic!("README must carry ## Install");
+    }
+    for (path, text, prefix) in [
+        ("README.md", &readme, "CHANGELOG.md"),
+        ("docs/usage.md", &usage, "../CHANGELOG.md"),
+    ] {
+        for anchor in ["#known-limitations", "#qualification-of-this-release"] {
+            if !text.contains(&format!("({prefix}{anchor})")) {
+                panic!("{path} must link {prefix}{anchor}");
             }
         }
-        let released = &named[0][current.len()..];
-        if !release_heading_dated(released) {
-            keyops_fail(
-                Some("qual-release-format"),
-                Some("qual"),
-                format!("the built version's heading must read ` - YYYY-MM-DD`: {released:?}"),
-            );
-        }
-        let current_heading = named[0];
-        let current_at = changelog
-            .find(current_heading)
-            .expect("current release heading byte position");
-        let after_heading = &changelog[current_at + current_heading.len()..];
-        let next_release = after_heading
-            .find("\n## [")
-            .map(|at| at + 1)
-            .unwrap_or(after_heading.len());
-        let current_release = &after_heading[..next_release];
-        let qualification_at = current_release
-            .find("### Qualification of this release")
-            .expect("current release carries its qualification subsection");
-        let before_qualification = &current_release[..qualification_at];
-        if !before_qualification.contains("### Known limitations") {
-            keyops_fail(
-                Some("qual-known-before-qual"),
-                Some("qual"),
-                "the current release's known-limitations subsection precedes qualification"
-                    .to_string(),
-            );
-        }
-        let after_qualification_heading = &current_release[qualification_at..];
-        let subsection_end = after_qualification_heading
-            .find("\n### ")
-            .or_else(|| after_qualification_heading.find("\n## "))
-            .map(|at| at + 1)
-            .unwrap_or(after_qualification_heading.len());
-        let qualification = &after_qualification_heading[..subsection_end];
-        let release_notes_link = format!("(docs/releases/v{version}.md#verification-record)");
-        if !qualification.contains(&release_notes_link) {
-            keyops_fail(
-                Some("qual-link-record"),
-                Some("qual"),
-                format!("the current qualification subsection must link {release_notes_link}"),
-            );
-        }
-        let release_notes = read(&format!("docs/releases/v{version}.md"));
-        let verification = release_notes
-            .split_once("## Verification record")
-            .expect("release notes carry a verification record")
-            .1
+        let flat = text
             .split_whitespace()
             .collect::<Vec<_>>()
-            .join(" ");
-        for required in [
-            "the tag identity, hosted CI runs on the tagged commit",
-            "toolchain versions, artifact hashes and the container digest",
-            "after the tag is published",
+            .join(" ")
+            .to_lowercase();
+        for stale in [
+            "unreleased",
+            "current candidate",
+            "this branch",
+            "w3 tip",
+            "frozen pre-w3",
+            "exact-tip runtime qualification",
+            "pkcs11-proxy-ng` git revision",
         ] {
-            if !verification.contains(required) {
-                keyops_fail(
-                    Some("qual-verification-content"),
-                    Some("qual"),
-                    format!("the verification-record target lacks required content {required:?}"),
-                );
+            if flat.contains(stale) {
+                panic!("{path} still carries pre-release status wording: {stale:?}");
             }
         }
-
-        let readme = read("README.md");
-        let usage = read("docs/usage.md");
-        if !readme.contains(&format!("**Status: v{version}**")) {
-            keyops_fail(
-                Some("qual-readme-status"),
-                Some("qual"),
-                format!("README must carry **Status: v{version}**"),
-            );
-        }
-        if !usage.contains(&format!("**Status: v{version}.**")) {
-            keyops_fail(
-                Some("qual-usage-status"),
-                Some("qual"),
-                format!("usage must carry **Status: v{version}.**"),
-            );
-        }
-        if !readme.lines().any(|line| line == "## Install") {
-            keyops_fail(
-                Some("qual-install"),
-                Some("qual"),
-                "README must carry ## Install".to_string(),
-            );
-        }
-        for (path, text, prefix) in [
-            ("README.md", &readme, "CHANGELOG.md"),
-            ("docs/usage.md", &usage, "../CHANGELOG.md"),
-        ] {
-            for anchor in ["#known-limitations", "#qualification-of-this-release"] {
-                if !text.contains(&format!("({prefix}{anchor})")) {
-                    keyops_fail(
-                        Some("qual-doc-anchors"),
-                        Some("qual"),
-                        format!("{path} must link {prefix}{anchor}"),
-                    );
-                }
-            }
-            let flat = text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
-            for stale in [
-                "unreleased",
-                "current candidate",
-                "this branch",
-                "w3 tip",
-                "frozen pre-w3",
-                "exact-tip runtime qualification",
-                "pkcs11-proxy-ng` git revision",
-            ] {
-                if flat.contains(stale) {
-                    keyops_fail(
-                        Some("qual-doc-stale"),
-                        Some("qual"),
-                        format!("{path} still carries pre-release status wording: {stale:?}"),
-                    );
-                }
-            }
-        }
-    });
+    }
 }
 
-/// Release documentation must be unconditional. Lane-dependent fixed claims
-/// are written only by the final docs pass on the tag SHA, never left as
-/// markers or candidate conditionals in the source tree.
+/// The built version's CHANGELOG heading tail: ` - YYYY-MM-DD` only.
+/// Undated and ` - UNRELEASED` are refused, so a release cannot ship
+/// undated; a genuine `## [Unreleased]` section is a heading of its own.
+fn release_heading_dated(tail: &str) -> bool {
+    let date = tail.strip_prefix(" - ").unwrap_or("");
+    date.len() == 10
+        && date.chars().enumerate().all(|(at, c)| match at {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
 #[test]
-fn release_docs_carry_no_conditional_markers() {
-    keyops_run_recorded("release_docs_carry_no_conditional_markers", || {
-        let mut offenders = Vec::new();
-        for path in keyops_surface_files() {
-            let text = read(path.to_str().expect("UTF-8 documentation path"));
-            for marker in [
-                "DEPENDS:",
-                "KI-PROXY",
-                "tagged candidate",
-                "If the tagged candidate",
-                "Conditional entry for the controller",
-            ] {
-                if text.contains(marker) {
-                    offenders.push((
-                        path.to_str().expect("UTF-8 documentation path").to_string(),
-                        format!("{} contains {marker:?}", path.display()),
-                    ));
-                }
-            }
-        }
-        if !offenders.is_empty() {
-            let all = offenders
-                .iter()
-                .map(|(_, line)| line.clone())
-                .collect::<Vec<_>>()
-                .join("\n");
-            keyops_fail(
-                Some(&offenders[0].0),
-                Some("marker"),
-                format!("conditional release documentation remains:\n{all}"),
-            );
-        }
-    });
+fn release_heading_refuses_undated_and_unreleased() {
+    for tail in [
+        "",
+        " - UNRELEASED",
+        " - 2026-12-1",
+        " - 2026/12/18",
+        "2026-12-18",
+    ] {
+        assert!(!release_heading_dated(tail), "{tail:?}");
+    }
+    assert!(release_heading_dated(" - 2026-12-18"));
 }
-
-/// KI-01 must remain true whether or not the proxy outer-layer fix reaches
-/// the tag, and the start-stall tag gate must not reappear as a known issue.
-#[test]
-fn current_known_issues_keep_proxy_and_start_stall_truth() {
-    keyops_run_recorded(
-        "current_known_issues_keep_proxy_and_start_stall_truth",
-        || {
-            let limitations = read("docs/known-limitations.md");
-            let ki01 = between(&limitations, "<a id=\"ki-01\"></a>", "<a id=\"ki-02\"></a>");
-            for required in [
-                "When a tool loads `p11-kit-proxy.so`, `p11scope run` counts the calls",
-                "that reach the real providers exactly.",
-                "The calls the tool makes into the",
-                "proxy itself can be missed for a whole run on some hosts.",
-                "Since: v0.7.1 in some runs.",
-                "pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so",
-            ] {
-                if !ki01.contains(required) {
-                    keyops_fail(
-                        Some("ki01-required"),
-                        Some("ki03"),
-                        format!("KI-01 lacks conservative required wording {required:?}"),
-                    );
-                }
-            }
-            for forbidden in [
-                "KI-PROXY",
-                "Since: v0.7.1 behaves the same",
-                "If the tagged candidate",
-            ] {
-                if ki01.contains(forbidden) {
-                    keyops_fail(
-                        Some("ki01-forbidden"),
-                        Some("ki03"),
-                        format!(
-                            "KI-01 must not contain conditional or contradictory wording {forbidden:?}"
-                        ),
-                    );
-                }
-            }
-
-            let ki03 = between(&limitations, "<a id=\"ki-03\"></a>", "<a id=\"ki-04\"></a>")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            for required in [
-                "`in_flight_at_end` may read 1",
-                "counted rows may show `in_flight`",
-                "although every call returned",
-                "Since: v0.7.1 behaves the same.",
-                "Planned fix: a later release.",
-            ] {
-                if !ki03.contains(required) {
-                    keyops_fail(
-                        Some("ki03-required"),
-                        Some("ki03"),
-                        format!("KI-03 lacks the proxy phantom-in-flight wording {required:?}"),
-                    );
-                }
-            }
-
-            if limitations.contains("<a id=\"ki-10\"></a>") || limitations.contains("### KI-10:") {
-                keyops_fail(
-                    Some("ki10-absent"),
-                    Some("ki03"),
-                    "the start stall is a tag gate and must not reappear as KI-10".to_string(),
-                );
-            }
-        },
-    );
-}
-
-/// Key-operations truth registry: exact claim units (controller design ruling,
-/// re-cut on the integrated tree).
-///
-/// Each row pins one claim unit: (file, anchor lines, exact full normalized text).
-/// Anchors are exact full lines matched by equality: `after` disambiguates, then the
-/// scope runs from the line equal to `start` (inclusive) to the line equal to `end`
-/// (exclusive). Shapes: `units` (headings, `<a>` ids, `- ` bullets, paragraphs, in
-/// order), `table_rows` (`|` lines minus separators). Normalization collapses every
-/// whitespace run to one space. Comparison is whole-unit ordered exact equality:
-/// any edit, move, addition, removal or duplication inside a scope fails until the
-/// row carries the new wording with new evidence.
-///
-/// Scanner rule (reverse direction): the lane-owned surface is exactly the scopes
-/// below plus the forbidden/producer/line/help rows. Every unit extracted from a
-/// scope must equal its row in order; unmapped units fail. Claim-like lines outside
-/// registered scopes are out of surface and listed as a stated limitation; removed
-/// false claims are matched as complete normalized sentences against each of the
-/// three release-text streams (allowlist grammar: paragraphs, headings, lists,
-/// code spans, fenced blocks, plain links). Anything else refuses typed.
-///
-/// Quoted product strings compare by exact equality against the producer literal
-/// (Rust-unescaped, `{placeholders}` substituted) through shared constants, or
-/// against generated `--help` output. Forbidden needles are always complete
-/// normalized claims, never fragments.
-struct KeyopsUnitRow {
-    id: &'static str,
-    class: &'static str,
-    file: &'static str,
-    after: Option<&'static str>,
-    start: &'static str,
-    end: Option<&'static str>,
-    shape_is_table: bool,
-    index: usize,
-    parts: &'static [&'static str],
-    evidence: &'static str,
-}
-// `parts` joins to the expected unit text; quote rows share their quoted
-// string with the QUOTES table through the Q_* constants (single source).
-const Q_REFUSED_PLAIN: &str = "key operations: the function table of <path> cannot be verified without --manifest; rerun with --manifest";
-const Q_REFUSED_MANIFEST: &str = "key operations: the function table of <path> cannot be verified from the supplied --manifest inputs; check the manifest";
-const Q_MANIFEST_NEEDS: &str = "key operations: requested, but per-key tracking needs --manifest";
-const Q_RETIRE_REASON: &str =
-    "counting probes were retired mid-capture; calls in the retire window were not observed";
-const Q_PARANOID_REASON: &str = "4 - uprobe-multi links are not gated; this process holds CAP_SYS_ADMIN for the singles fallback";

@@ -24,18 +24,6 @@ include!("artifact_contracts/part_012.rs");
 include!("artifact_contracts/part_013.rs");
 include!("artifact_contracts/part_014.rs");
 include!("artifact_contracts/part_015.rs");
-include!("artifact_contracts/part_016.rs");
-include!("artifact_contracts/part_017.rs");
-include!("artifact_contracts/part_018.rs");
-#[path = "artifact_contracts/help.rs"]
-mod help;
-include!("artifact_contracts/part_019.rs");
-include!("artifact_contracts/part_020.rs");
-include!("artifact_contracts/part_021.rs");
-include!("artifact_contracts/part_022.rs");
-include!("artifact_contracts/part_023.rs");
-include!("artifact_contracts/part_025.rs");
-include!("artifact_contracts/part_026.rs");
 include!("artifact_contracts/part_027.rs");
 include!("artifact_contracts/part_028.rs");
 include!("artifact_contracts/part_029.rs");

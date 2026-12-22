@@ -723,6 +723,17 @@ fn learn_loader_exe_brackets_pidfd_liveness() {
         .arg("30")
         .spawn()
         .unwrap();
+    // The child is this program until its exec completes.
+    let own = std::env::current_exe().unwrap();
+    let link = format!("/proc/{}/exe", child.id());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::fs::read_link(&link).is_ok_and(|exe| exe == own) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the child never ran sleep"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let pidfd = test_pidfd(child.id());
     let (exe, reason) = super::loader_exe_for_pidfd(pidfd.as_fd());
     assert_eq!(reason, None, "live loader names without a reason");

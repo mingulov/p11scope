@@ -12,6 +12,13 @@ impl PublishState {
     /// into the published history, so any marker (even a dedup hit after a
     /// real mutation, like a repeated eviction message) counts as a change.
     pub(in crate::discovery::engine) fn file_skip(&mut self, skip: Skipped) {
+        // The report folds these steps into one row. Their texts are fixed and
+        // name no process, so the explicit diagnostics switch can say which.
+        if crate::run::capture_diagnostics_env_on()
+            && crate::render::capture_skipped_out(&skip).reason == "process exited mid-flight"
+        {
+            eprintln!("p11scope: gap filed: {}: {}", skip.subject, skip.reason);
+        }
         skip_dedup::object_skips_upsert(&mut self.counters.object_skips, skip);
         self.note_mutation();
     }

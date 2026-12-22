@@ -38,12 +38,12 @@ impl Engine {
                 || !self.view_table.views[position].still_the_same()
                 || !self
                     .publish
-                    .pinned
+                    .pinned()
                     .view_claims(spec.view)
                     .is_some_and(|claims| claims.pins.contains(&spec.loader))
                 || !self
                     .publish
-                    .pinned
+                    .pinned()
                     .object_unchanged(spec.loader)
                     .unwrap_or(false)
                 || !session.has_dynamic_loader(id, spec.loader, spec.hook.file_offset, cookie)
@@ -57,10 +57,10 @@ impl Engine {
             };
             let pin_key = self
                 .publish
-                .pinned
+                .pinned()
                 .summary(spec.loader)
                 .map(|loader| loader.key);
-            let loader_file = self.publish.pinned.file_for(spec.loader);
+            let loader_file = self.publish.pinned().file_for(spec.loader);
             let keys_agree = match (pin_key, loader_file) {
                 (Some(pin_key), Some(file)) => loader_pin_matches_locator(
                     pin_key,
@@ -87,7 +87,7 @@ impl Engine {
                 && self.view_table.views[position].still_the_same()
                 && self
                     .publish
-                    .pinned
+                    .pinned()
                     .object_unchanged(spec.loader)
                     .unwrap_or(false)
             {

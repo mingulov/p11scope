@@ -310,8 +310,7 @@ impl Engine {
             attribution::note(&skipped);
             self.cgroup.base_counters.object_skips.push(skipped.clone());
         }
-        if !self.publish.counters.object_skips.contains(&skipped) {
-            self.publish.counters.object_skips.push(skipped);
+        if self.publish.file_exact_skip(skipped) {
             self.note_facts_mutated();
         }
     }

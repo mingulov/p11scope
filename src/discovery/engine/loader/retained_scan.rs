@@ -18,7 +18,7 @@ impl Engine {
     /// builds cannot duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| {
                 module.scanned.table_decode_attempted
@@ -27,7 +27,7 @@ impl Engine {
                     && !module.scanned.tables_decode_stopped
             })
             .filter(|module| {
-                !self.publish.plan.skipped.iter().any(|skip| {
+                !self.publish.plan().skipped.iter().any(|skip| {
                     skip.subject == module.scanned.path
                         && skip.reason.contains(NO_TABLE_FOUND_MARKER)
                 })
@@ -46,7 +46,7 @@ impl Engine {
     /// discovery history's, or `gone` while a held exit-rescan record
     /// still latches.
     pub(crate) fn scan_unavailable_now(&self) -> Option<&str> {
-        self.publish.discovery.scan_unavailable.as_deref().or(self
+        self.publish.discovery().scan_unavailable.as_deref().or(self
             .budget
             .exit_rescans()
             .latches()
@@ -209,17 +209,7 @@ impl Engine {
         &mut self,
         counters: DiscoveryCounters,
     ) -> Vec<Skipped> {
-        self.publish.counters.scan_unavailable = self
-            .publish
-            .counters
-            .scan_unavailable
-            .or(counters.scan_unavailable);
-        self.publish.counters.scan_ms = self
-            .publish
-            .counters
-            .scan_ms
-            .saturating_add(counters.scan_ms);
-        self.publish.counters.noise.merge(&counters.noise);
+        self.publish.absorb_scan(&counters);
         // A scan ran: its time and availability feed the published history
         // through the batch tail, so the publication inputs are dirty even
         // when the scan found nothing new.
@@ -249,20 +239,7 @@ impl Engine {
         &mut self,
         counters: DiscoveryCounters,
     ) {
-        let unavailable_new =
-            counters.scan_unavailable.is_some() && self.publish.counters.scan_unavailable.is_none();
-        self.publish.counters.scan_unavailable = self
-            .publish
-            .counters
-            .scan_unavailable
-            .or(counters.scan_unavailable);
-        self.publish.counters.scan_ms = self
-            .publish
-            .counters
-            .scan_ms
-            .saturating_add(counters.scan_ms);
-        self.publish.counters.noise.merge(&counters.noise);
-        if unavailable_new {
+        if self.publish.absorb_scan(&counters) {
             self.note_facts_mutated();
         }
     }

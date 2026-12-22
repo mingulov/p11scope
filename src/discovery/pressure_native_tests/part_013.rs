@@ -177,7 +177,7 @@ impl BlockedTwin {
             .unwrap_or_else(|error| panic!("{WHAT}: cgroup scope failed: {error:#}"));
         let mut engine = Engine::discover(&cgroup_args(hints, cgroup.path.clone()), &scope, None)
             .expect("live cgroup discovery");
-        let mut session = engine
+        let session = engine
             .start_session(
                 CapturePolicy::Allowlisted,
                 None,

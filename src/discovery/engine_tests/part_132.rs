@@ -233,19 +233,19 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            "replace:&mut engine.pinned",
+            "replace:&mut engine.publish.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
             "non-custody: PinnedObjects swap; old value moves into the new struct, still owned",
         ),
         (
             "src/discovery/engine_tests.rs",
-            "replace:&mut engine.pinned",
+            "replace:&mut engine.publish.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
             "non-custody: PinnedObjects swap; old value moves into the new struct, still owned",
         ),
         (
             "src/discovery/engine_tests.rs",
-            "replace:&mut engine.pinned",
+            "replace:&mut engine.publish.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
             "non-custody: PinnedObjects swap; old value moves into the new struct, still owned",
         ),

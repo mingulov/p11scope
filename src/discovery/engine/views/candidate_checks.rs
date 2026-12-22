@@ -23,7 +23,7 @@ impl Engine {
         // (E25): proves exactly what `merge_current` would fail on without
         // cloning or walking the history. `merge_current` re-runs the same
         // checks first and keeps its own, so proof and merge agree.
-        self.publish.capture_facts.resolve_merge_inputs(
+        self.publish.capture_facts().resolve_merge_inputs(
             &candidate.plan,
             &candidate.pinned,
             &candidate.modules,
@@ -36,15 +36,7 @@ impl Engine {
         &mut self,
         candidate: &plan::AttachPlan,
     ) -> bool {
-        if !self.publish.plan.latch_ambiguity_from(candidate) {
-            return false;
-        }
-        self.note_facts_mutated();
-        // The latch mutates plan state outside commits; the committed plan
-        // is no longer rebuild output, so stability must not survive it.
-        self.publish.note_plan_moved();
-        self.publish.discovery.module_ambiguous = self.publish.plan.module_ambiguous as u64;
-        true
+        self.publish.latch_ambiguity_from(candidate)
     }
 
     /// Whether every object this view owns still has the pin it was pinned
@@ -54,7 +46,7 @@ impl Engine {
     /// Manifest objects stay in the subset — a changed manifest fails
     /// closed into replacement.
     pub(in crate::discovery::engine) fn view_pins_unchanged(&self, view: ProcessViewId) -> bool {
-        let mut subset = self.publish.pinned.clone();
+        let mut subset = self.publish.pinned().clone();
         for other in self
             .view_table
             .views
@@ -87,12 +79,12 @@ impl Engine {
     /// arm loop.
     pub(in crate::discovery::engine) fn view_owns_provider(&self, view_id: ProcessViewId) -> bool {
         self.publish
-            .modules
+            .modules()
             .iter()
             .any(|module| module.scanned.view == view_id)
             || self
                 .publish
-                .pinned
+                .pinned()
                 .view_claims(view_id)
                 .is_some_and(|claims| {
                     !(claims.tables.is_empty()
@@ -116,13 +108,13 @@ impl Engine {
                     continue;
                 };
                 if let Some(id) = capture_manifest_object_key(manifest, *object)
-                    .and_then(|(key, path)| self.publish.pinned.id_for_manifest(key, path))
+                    .and_then(|(key, path)| self.publish.pinned().id_for_manifest(key, path))
                 {
                     objects.insert(id);
                 }
             }
         }
-        self.publish.modules.iter().any(|module| {
+        self.publish.modules().iter().any(|module| {
             module.scanned.view == view
                 && objects.contains(&module.object)
                 && module.scanned.tables.iter().any(|table| !table.live_return)

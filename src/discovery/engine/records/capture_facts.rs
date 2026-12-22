@@ -26,7 +26,7 @@ impl Engine {
         // 6.14 Option A: stamp the exit-mapping carrier from live
         // engine state on every read, so the projection is always
         // current without depending on projection timing.
-        let mut discovery = self.publish.discovery.clone();
+        let mut discovery = self.publish.discovery().clone();
         // A process held for its failed memory re-scan and never proven
         // exited (or a record the full ledger refused) keeps the
         // capture-wide latch, judged at every read: it clears once the
@@ -40,7 +40,10 @@ impl Engine {
         // The host-sized ceiling rides every read the same way: present
         // only when the budget trimmed the compiled ceiling, absent
         // otherwise, and never wiped by a live re-projection.
-        discovery.slot_sizing = self.publish.slot_sizing.filter(|sizing| sizing.downsized());
+        discovery.slot_sizing = self
+            .publish
+            .slot_sizing()
+            .filter(|sizing| sizing.downsized());
         // View-collapse fix1: the initial deep-scan selection snapshot
         // rides every read the same way, so a live re-projection never
         // wipes the counted gap.
@@ -86,11 +89,11 @@ impl Engine {
         }
         render::CaptureFacts {
             discovery,
-            table_entries: self.publish.plan.entries_seen,
-            slots: self.publish.plan.slots.len(),
+            table_entries: self.publish.plan().entries_seen,
+            slots: self.publish.plan().slots.len(),
             // U-14: mirrors how `slots` reads the plan, but counts only what
             // `plan.is_active` still has attached right now.
-            active_slots: self.publish.plan.active_slot_count(),
+            active_slots: self.publish.plan().active_slot_count(),
             attach_gap_ms: if self.intake.physical_gap.open
                 || self.intake.physical_gap.unknown
                 || self.timings.invalidated
@@ -312,13 +315,9 @@ impl Engine {
     /// its gate proves the merge a no-op; every other path runs it.
     pub(in crate::discovery::engine) fn merge_and_project_capture_facts(&mut self) -> Result<()> {
         let merge_start = crate::attach::monotonic_ns();
-        let merged = self.publish.capture_facts.merge_current(
-            &self.publish.plan,
-            &self.publish.pinned,
-            &self.publish.modules,
+        let merged = self.publish.merge_into_history(
             &self.inputs.manifests,
             &self.inputs.manifest_ordinals,
-            &self.publish.counters,
             self.prearm_watch.watches(),
             self.learn.notes(),
         );
@@ -329,7 +328,7 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
         merged?;
-        if self.publish.capture_facts.staged.is_some() {
+        if self.publish.is_staged() {
             return Ok(());
         }
         self.project_capture_facts();
@@ -349,7 +348,7 @@ impl Engine {
         // Every batch owner ends here, outside any tick: the loader-record
         // scan's closed skips are requested now (`getter/skipped_exports.rs`).
         self.request_batch_tail_skips();
-        if !self.publish.is_current() || self.publish.capture_facts.staged.is_some() {
+        if !self.publish.is_current() || self.publish.is_staged() {
             match self.publish_current_capture_facts() {
                 Ok(()) => {
                     self.publish.note_tail(true);
@@ -371,38 +370,13 @@ impl Engine {
     pub(in crate::discovery::engine) fn project_capture_facts(&mut self) {
         self.publish.forget_loader_plan();
         let project_start = crate::attach::monotonic_ns();
-        self.publish
-            .capture_facts
-            .apply_to_plan(&mut self.publish.plan);
-        // Borrow the budget's exclusion records before the mutable plan borrow
-        // ends: clone the small vecs (excluded files are few).
-        let excluded_records = self.budget.excluded().to_vec();
-        let excludes = self.budget.excludes().to_vec();
-        let forwarding = self.budget.forwarding().to_vec();
-        self.publish.discovery = self.publish.capture_facts.discovery(
-            &self.publish.plan,
-            &excluded_records,
-            &excludes,
-            &forwarding,
-        );
-        // The capture facts own no `--module` inputs, so the unmatched
-        // narrowing disclosure matches here, against the projected
-        // modules, rather than inside `discovery()`. With no hints the
-        // match is empty: skip cloning every module path.
-        self.publish.discovery.unmatched_modules = if self.inputs.module_hints.is_empty() {
-            Vec::new()
-        } else {
-            let module_keys: Vec<(plan::ModuleId, String, (u64, u64), u64)> = self
-                .publish
-                .discovery
-                .modules
-                .iter()
-                .map(|module| (module.id, module.path.clone(), module.dev, module.ino))
-                .collect();
-            render::match_module_inputs(&self.inputs.module_hints, &module_keys)
-        };
-        self.publish.discovery.discovery_mode =
-            self.module_only_active().then(|| "module-only".to_string());
+        self.publish.project(ProjectionInputs {
+            excluded: self.budget.excluded(),
+            excludes: self.budget.excludes(),
+            forwarding: self.budget.forwarding(),
+            module_hints: &self.inputs.module_hints,
+            module_only: !self.inputs.module_only.is_empty(),
+        });
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
             "project_facts",

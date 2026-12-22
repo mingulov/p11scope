@@ -59,27 +59,19 @@ impl Engine {
     ) -> Result<T> {
         match result {
             Ok(value) => {
-                self.publish.capture_facts.commit_stage()?;
+                self.publish.keep_start()?;
                 self.project_capture_facts();
                 self.publish.mark_published();
                 Ok(value)
             }
             Err(error) => {
-                self.publish.capture_facts.rollback_stage();
+                self.publish.void_start();
                 self.restore_start_publication(snapshot);
                 self.owned_run.owned_initial_exec = None;
                 self.settle_all_pending_loader_scans(
                     "a deferred loader memory scan was unresolved when capture start was cancelled",
                 );
-                record_object_skips(
-                    &mut self.publish.plan,
-                    &self.publish.counters.object_skips,
-                    &mut self
-                        .publish
-                        .capture_facts
-                        .visible_history_mut()
-                        .scan_gap_tombstones,
-                );
+                self.publish.fold_skips();
                 Err(error)
             }
         }

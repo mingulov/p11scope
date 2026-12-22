@@ -173,8 +173,8 @@ impl Engine {
             GraphPhase::Intake => self.step_graph_intake(graph),
             GraphPhase::Freeze => {
                 graph.epoch = self.graph.graph_inputs_epoch;
-                graph.pins_revision = self.publish.pinned.revision();
-                graph.plan_slots = self.publish.plan.slots.len();
+                graph.pins_revision = self.publish.pinned().revision();
+                graph.plan_slots = self.publish.plan().slots.len();
                 graph.phase = GraphPhase::Selection;
                 Self::graph_idle(true)
             }
@@ -385,7 +385,7 @@ impl Engine {
             self.refuse_graph_before_native(graph);
             return Self::graph_idle(true);
         };
-        match self.publish.pinned.poll_conservative_copy(
+        match self.publish.pinned().poll_conservative_copy(
             &mut graph.pins,
             selection,
             reserve,

@@ -138,17 +138,17 @@ impl Engine {
         }
         let objects: BTreeSet<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| views.contains(&module.scanned.view))
             .map(|module| module.object)
             .collect();
         self.publish
-            .plan
+            .plan()
             .provisional_objects()
             .filter(|object| objects.contains(object))
             .any(|object| {
-                !self.publish.modules.iter().any(|module| {
+                !self.publish.modules().iter().any(|module| {
                     module.object == object
                         && views.contains(&module.scanned.view)
                         && module
@@ -184,7 +184,7 @@ impl Engine {
 
     pub(super) fn mark_owned_selection_pending(&mut self, generation: NonZeroU64) {
         let prior_selection_loss = {
-            let history = self.publish.capture_facts.visible_history();
+            let history = self.publish.capture_facts().visible_history();
             history.selection_truncated
                 || history
                     .losses
@@ -432,7 +432,7 @@ impl Engine {
             candidate
                 .pinned
                 .summary(id)
-                .or_else(|| self.publish.pinned.summary(id))
+                .or_else(|| self.publish.pinned().summary(id))
                 .map(|summary| summary.sha256)
                 .filter(|sha256| !sha256.is_empty())
         };
@@ -446,7 +446,7 @@ impl Engine {
         // objects bound yet (they bind in a later candidate), while the
         // static pre-arm slots it supersedes sit on the module file itself.
         self.publish
-            .modules
+            .modules()
             .iter()
             .chain(&candidate.modules)
             .any(|module| {
@@ -529,10 +529,10 @@ impl Engine {
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
-                        && (self.publish.pinned.summary(context.spec.loader).is_none()
+                        && (self.publish.pinned().summary(context.spec.loader).is_none()
                             || self
                                 .publish
-                                .pinned
+                                .pinned()
                                 .check_object_unchanged(context.spec.loader)
                                 .unwrap_or(false))
                 })
@@ -572,10 +572,10 @@ impl Engine {
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
-                        && (self.publish.pinned.summary(context.spec.loader).is_none()
+                        && (self.publish.pinned().summary(context.spec.loader).is_none()
                             || self
                                 .publish
-                                .pinned
+                                .pinned()
                                 .check_object_unchanged(context.spec.loader)
                                 .unwrap_or(false))
                 })

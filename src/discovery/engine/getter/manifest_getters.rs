@@ -25,7 +25,7 @@ impl Engine {
                     continue;
                 };
                 let Some(id) = capture_manifest_object_key(manifest, *object)
-                    .and_then(|(key, path)| self.publish.pinned.id_for_manifest(key, path))
+                    .and_then(|(key, path)| self.publish.pinned().id_for_manifest(key, path))
                 else {
                     continue;
                 };
@@ -53,7 +53,7 @@ impl Engine {
         // maps rendering of it (they differ on Btrfs and old overlays).
         sites.retain(|(id, _, _)| {
             mapped.iter().any(|key| {
-                self.publish.pinned.object_matches_key(
+                self.publish.pinned().object_matches_key(
                     *id,
                     key.device.major,
                     key.device.minor,
@@ -140,7 +140,7 @@ impl Engine {
             }
             if !self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .any(|module| module.scanned.view == view_id && !module.scanned.exports.is_empty())
             {
@@ -429,7 +429,7 @@ impl Engine {
             }
         };
         self.prefault_manifest_getter_data(view, &sites);
-        let pinned = self.publish.pinned.clone();
+        let pinned = self.publish.pinned().clone();
         let mut collected = CollectedExportWork {
             dynamic: Vec::new(),
             count_only_seeds: Vec::new(),
@@ -557,13 +557,11 @@ impl Engine {
     /// rows: retired rows leave the live plan while their rendered
     /// history and sticky loss records persist.
     pub(in crate::discovery::engine) fn settle_healed_pin_omissions(&mut self) {
-        self.publish
-            .capture_facts
-            .observe_pin_rejoins(&self.publish.plan, &self.publish.pinned);
+        self.publish.observe_pin_rejoins();
         // Settled after the sweep above, so its stamp never precedes a
         // rejoin the sweep just recorded.
         let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
-        let windows = std::mem::take(&mut self.publish.capture_facts.pin_omission_windows);
+        let windows = self.publish.take_omission_windows();
         if windows.is_empty() {
             return;
         }
@@ -587,24 +585,10 @@ impl Engine {
                 }
             }
             if !healed {
-                self.publish
-                    .capture_facts
-                    .pin_omission_windows
-                    .extend(group);
+                self.publish.keep_omission_windows(group);
                 continue;
             }
-            // Staging is a capture-start transaction, always resolved
-            // before the capture runs; at settle only .history holds gaps.
-            debug_assert!(self.publish.capture_facts.staged.is_none());
-            self.publish.capture_facts.history.losses.remove(&key);
-            self.publish
-                .plan
-                .skipped
-                .retain(|skip| scan_gap_key(skip) != key);
-            self.publish
-                .capture_facts
-                .settled_pin_omission_notes
-                .extend(notes);
+            self.publish.heal_omission(&key, notes);
         }
     }
 

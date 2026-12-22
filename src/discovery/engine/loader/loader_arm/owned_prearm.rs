@@ -168,7 +168,7 @@ impl Engine {
                     && prepared_executable.unchanged().unwrap_or(false)
                     && self
                         .publish
-                        .pinned
+                        .pinned()
                         .check_object_unchanged(loader)
                         .unwrap_or(false)
             },
@@ -179,7 +179,7 @@ impl Engine {
                     loader,
                     hook.file_offset,
                     cookie,
-                    &self.publish.pinned,
+                    self.publish.pinned(),
                 )
             },
         );

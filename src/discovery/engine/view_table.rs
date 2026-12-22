@@ -43,6 +43,20 @@ pub(in crate::discovery::engine) struct ViewTable {
 }
 
 impl ViewTable {
+    /// A record a scan filed is withdrawn from the kept scan inputs.
+    pub(in crate::discovery::engine) fn withdraw_scan_skip(&mut self, record: &Skipped) {
+        for input in self.scan_inputs.values_mut() {
+            input.counters.object_skips.retain(|skip| skip != record);
+        }
+    }
+
+    /// The kept scan inputs' retry noise was reported: counting starts anew.
+    pub(in crate::discovery::engine) fn clear_scan_noise(&mut self) {
+        for input in self.scan_inputs.values_mut() {
+            input.counters.noise.clear();
+        }
+    }
+
     /// Retired numbers a committed row still names.
     pub(in crate::discovery::engine) fn held(&self) -> usize {
         self.held_view_ids.len()
@@ -74,7 +88,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn refresh_held_view_ids(&mut self) {
         let named: BTreeSet<u32> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .map(|module| module.scanned.view.0)
             .collect();
@@ -229,7 +243,7 @@ impl Engine {
         // refusal marks alike — so a reused ID never inherits the
         // previous generation's proof or refusals. Inventory and
         // collected paths above never reuse IDs.
-        self.publish.pinned.clear_view_scan_records(id);
+        self.publish.forget_scan_records(id);
         self.detach_leader_exit_state_for_reuse(id);
         // Skip-if-present: a duplicate retired entry would mint one ID to
         // two live views, so a double release is a silent no-op rather than
@@ -247,7 +261,7 @@ impl Engine {
         // row names anything); the lazy rebuild heals modules assigned
         // without a refresh (test seams only — production assigns
         // modules only beside a refresh) once per bypass.
-        if !self.publish.modules.is_empty() {
+        if !self.publish.modules().is_empty() {
             if self.view_table.named_view_ids.is_empty() {
                 self.refresh_held_view_ids();
             }

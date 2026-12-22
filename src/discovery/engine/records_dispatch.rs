@@ -770,10 +770,10 @@ impl Engine {
                     // double release is a silent no-op.
                     let still_named = self
                         .publish
-                        .modules
+                        .modules()
                         .iter()
                         .any(|module| module.scanned.view == view)
-                        || self.publish.pinned.view_claims(view).is_some();
+                        || self.publish.pinned().view_claims(view).is_some();
                     if !still_named {
                         self.release_view_id(view);
                     }
@@ -883,7 +883,7 @@ impl Engine {
                 {
                     let slots: Vec<_> = self
                         .publish
-                        .plan
+                        .plan()
                         .slots
                         .iter()
                         .filter(|slot| session.has_slot_link(slot.index))
@@ -938,7 +938,7 @@ impl Engine {
         self.finalize_expected_target_exit();
         if named_generation_lost {
             let witness = self
-                .publish.counters
+                .publish.scan_counters()
                 .object_skips
                 .iter()
                 .find(|skip| {

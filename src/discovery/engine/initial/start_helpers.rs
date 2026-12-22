@@ -190,15 +190,10 @@ pub(crate) struct PinEvidenceGap {
 /// first (folding base and scan-input noise into the aggregate), then
 /// flush here — one site pins both.
 pub(in crate::discovery::engine) fn flush_rebuilt_noise_to_totals(discovered: &mut Engine) {
-    discovered
-        .losses
-        .noise_totals
-        .merge(&discovered.publish.counters.noise);
-    discovered.publish.counters.noise.clear();
+    let noise = discovered.publish.take_noise();
+    discovered.losses.add_noise(&noise);
     discovered.cgroup.base_noise_mut().clear();
-    for input in discovered.view_table.scan_inputs.values_mut() {
-        input.counters.noise.clear();
-    }
+    discovered.view_table.clear_scan_noise();
 }
 
 pub(in crate::discovery::engine) fn start_retained_with<S>(
@@ -236,7 +231,7 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
         remove_stale_views(discovered, &stale)?;
     }
 
-    let session = start(&discovered.publish.plan, &discovered.publish.pinned)?;
+    let session = start(discovered.publish.plan(), discovered.publish.pinned())?;
     let stale = stale_views(&discovered.view_table.views);
     if stale.is_empty() {
         return Ok(session);

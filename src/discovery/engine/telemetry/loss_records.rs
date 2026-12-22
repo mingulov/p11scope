@@ -6,7 +6,7 @@ use super::*;
 
 impl Engine {
     pub(in crate::discovery::engine) fn record_selection_loss(&mut self, reason: &str) {
-        self.publish.capture_facts.record_selection_loss(reason);
+        self.publish.record_selection_loss(reason);
         self.invalidate_silent_selection_coverage();
         // Selection history feeds the merge: recording dirties the
         // publication inputs like any other merge-input mutation.
@@ -18,7 +18,7 @@ impl Engine {
         id: u64,
         reason: &str,
     ) {
-        self.publish.capture_facts.record_selection_loss(reason);
+        self.publish.record_selection_loss(reason);
         self.invalidate_selection_coverage(id);
         self.note_facts_mutated();
     }
@@ -177,23 +177,14 @@ impl Engine {
     /// newly visible loss, so the commit must publish.
     pub(in crate::discovery::engine) fn record_publication_skips(&mut self) -> bool {
         let skips_start = crate::attach::monotonic_ns();
-        let before = self.publish.plan.skipped.clone();
-        record_object_skips(
-            &mut self.publish.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        let changed = self.publish.fold_skips();
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
             "record_publication_skips",
             skips_start,
             crate::attach::monotonic_ns(),
         );
-        self.publish.plan.skipped != before
+        changed
     }
 
     pub(in crate::discovery::engine) fn update_counter_snapshot(
@@ -341,45 +332,10 @@ impl Engine {
         provider: PinnedTimingKey,
         table: &ScannedTable,
     ) {
-        let Some(table_file_offset) = table.file_offset else {
-            return;
-        };
-        let mut invalidates = false;
+        if self
+            .publish
+            .record_selection_occurrences(module, provider, table)
         {
-            let history = self.publish.capture_facts.visible_history_mut();
-            let mut record = |name: &'static str, object: Option<(PinnedTimingKey, u64)>| {
-                let Some(ordinal) =
-                    crate::kinds::function_id(name).and_then(|ordinal| u16::try_from(ordinal).ok())
-                else {
-                    history.selection_truncated = true;
-                    insert_selection_loss(
-                        history,
-                        "a selection table contained an unknown canonical function name",
-                    );
-                    invalidates = true;
-                    return;
-                };
-                history.decoded.insert(DecodedOccurrence::Selection {
-                    module,
-                    provider: provider.clone(),
-                    table_file_offset,
-                    version: table.version,
-                    ordinal,
-                    name,
-                    object,
-                });
-            };
-            for name in &table.null_entries {
-                record(name, None);
-            }
-            for entry in &table.entries {
-                record(entry.name, Some((provider.clone(), entry.file_offset)));
-            }
-        }
-        // Recording mutates merge-input history unconditionally (a
-        // re-recorded occurrence still re-inserts), so it dirties.
-        self.note_facts_mutated();
-        if invalidates {
             self.invalidate_selection_provider_coverage(module);
         }
     }

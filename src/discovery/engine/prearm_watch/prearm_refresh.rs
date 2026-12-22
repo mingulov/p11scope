@@ -21,22 +21,7 @@ impl Engine {
     /// rendered state; attach keys are never touched here (assembly owns
     /// them).
     pub(in crate::discovery::engine) fn rerender_prearm_watches(&mut self) {
-        let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
-            .publish
-            .plan
-            .modules
-            .iter()
-            .map(|module| (module.id, module.object))
-            .collect();
-        for record in &mut self.publish.discovery.modules {
-            if let Some(object) = objects.get(&record.id) {
-                record.watch = self
-                    .prearm_watch
-                    .prearm
-                    .get(*object)
-                    .map(|watch| watch.render());
-            }
-        }
+        self.publish.render_watches(&self.prearm_watch.prearm);
     }
 
     /// Whether this capture holds any pre-arm watch (packet 6.13): only
@@ -129,7 +114,7 @@ impl Engine {
         };
         self.prearm_watch.prearm_witness = Some(Self::map_verdict_slots_to_objects(
             self.prearm_watch.prearm.watches(),
-            &self.publish.pinned,
+            self.publish.pinned(),
             &verdict,
         ));
     }

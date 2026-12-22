@@ -297,11 +297,13 @@ impl Engine {
         excludes: Vec<PathBuf>,
     ) -> Result<Self> {
         let mut engine = Self::empty();
-        engine.publish.plan = plan::AttachPlan::from_slots_with_policy(
-            Vec::new(),
-            plan::AdmissionPolicy::Inventory(config.admission),
-        )
-        .map_err(anyhow::Error::msg)?;
+        engine.publish.start_from(
+            plan::AttachPlan::from_slots_with_policy(
+                Vec::new(),
+                plan::AdmissionPolicy::Inventory(config.admission),
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
         engine.budget = CaptureWorkBudget::for_inventory(config.work);
         engine.budget.set_excludes(excludes);
         engine.inventory = Some(InventoryState::new(config));
@@ -317,7 +319,7 @@ impl Engine {
             .inventory
             .as_ref()
             .ok_or_else(|| anyhow!("engine is not Inventory"))?;
-        if self.publish.plan.admission_policy()
+        if self.publish.plan().admission_policy()
             != plan::AdmissionPolicy::Inventory(state.config.admission)
             || self.budget.policy() != DiscoveryPolicy::Inventory(state.config.work)
         {

@@ -59,9 +59,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn note_object_skips(&mut self, skipped: Vec<Skipped>) {
         attribution::note_all(&skipped);
         for skip in skipped {
-            if skip_dedup::object_skips_upsert(&mut self.publish.counters.object_skips, skip) {
-                self.note_facts_mutated();
-            }
+            self.publish.file_scan_skip(skip);
         }
     }
 
@@ -119,7 +117,7 @@ impl Engine {
             HEAP_HISTORY_VALUE, HEAP_MAP_ENTRY, HistoryLens, HistoryRows, counter_row,
         };
         use std::mem::size_of;
-        let history = self.publish.capture_facts.visible_history();
+        let history = self.publish.capture_facts().visible_history();
         HistoryLens {
             rows: HistoryRows {
                 modules: counter_row(

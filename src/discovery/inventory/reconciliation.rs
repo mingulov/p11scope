@@ -76,8 +76,8 @@ impl Engine {
                 && skipped
                     .reason
                     .contains(crate::discovery::identity::PIN_BUDGET_STOP_DETAIL);
-            if budget_stop && !self.publish.counters.object_skips.contains(&skipped) {
-                self.publish.counters.object_skips.push(skipped);
+            if budget_stop {
+                self.publish.file_exact_skip(skipped);
             }
         }
         self.check_inventory_image(&identity, guard)?;
@@ -139,7 +139,7 @@ impl Engine {
         {
             bail!("inventory reconciliation pins changed or unavailable; existing claims retained");
         }
-        let mut pins = self.publish.pinned.clone();
+        let mut pins = self.publish.pinned().clone();
         let preserve: Vec<_> = if complete {
             Vec::new()
         } else {
@@ -174,7 +174,7 @@ impl Engine {
         }
         let mut modules: Vec<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| !complete || module.scanned.view != id)
             .map(|module| module.scanned.clone())
@@ -350,16 +350,8 @@ impl Engine {
             complete,
             mut candidate,
         } = prepared;
-        record_object_skips(
-            &mut candidate.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
-        let changed = candidate.plan != self.publish.plan;
+        self.publish.fold_skips_into(&mut candidate.plan);
+        let changed = candidate.plan != *self.publish.plan();
         // Fallible eligibility before any fact mutation: a stale or
         // retired receipt refuses here and replaces nothing.
         {
@@ -372,18 +364,18 @@ impl Engine {
                 bail!("inventory owner serviced a refresh newer than the committed receipt");
             }
         }
-        self.publish.pinned = candidate.pinned;
-        self.publish.modules = candidate.modules;
-        self.publish.plan = candidate.plan;
         // The commit replaces the whole publication input set even when
         // the plan compares equal, so it dirties the inputs
-        // unconditionally — the batch tail republishes on the revision.
-        self.note_facts_mutated();
-
-        self.publish.counters.corroboration = candidate.corroboration;
-        self.publish.counters.manifest_fallbacks = candidate.manifest_fallbacks;
+        // unconditionally: the batch tail republishes on the revision.
+        self.publish.commit(CommittedState {
+            plan: candidate.plan,
+            pinned: candidate.pinned,
+            modules: candidate.modules,
+            corroboration: candidate.corroboration,
+            manifest_fallbacks: candidate.manifest_fallbacks,
+        });
         self.selection.commit(
-            &self.publish.plan.modules,
+            &self.publish.plan().modules,
             candidate.selection_claims,
             candidate.selection_tables,
         );

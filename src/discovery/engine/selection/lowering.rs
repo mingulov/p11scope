@@ -35,7 +35,7 @@ impl Engine {
                             name.to_string(),
                             binding.object,
                             self.publish
-                                .pinned
+                                .pinned()
                                 .summary(binding.object)
                                 .map(|owner| (owner.key, owner.path.to_string())),
                         )
@@ -111,7 +111,7 @@ impl Engine {
                             &index,
                             &self.inputs.hooks,
                             record,
-                            &self.publish.modules,
+                            self.publish.modules(),
                             &mut self.budget,
                             gi_hook,
                         ) {
@@ -128,7 +128,7 @@ impl Engine {
                                 // stability proves heap-table attribution.
                                 if let Some((key, path)) = binding_owner.clone().filter(|_| {
                                     self.publish
-                                        .pinned
+                                        .pinned()
                                         .check_object_unchanged(binding_object)
                                         .unwrap_or(false)
                                 }) {
@@ -190,12 +190,7 @@ impl Engine {
         key: &SelectionTableKey,
         reason: &str,
     ) {
-        {
-            let history = self.publish.capture_facts.visible_history_mut();
-            history.selection_truncated = true;
-            insert_selection_loss(history, reason);
-        }
-        self.note_facts_mutated();
+        self.publish.record_selection_loss(reason);
         self.invalidate_selection_table_coverage(key);
     }
 
@@ -238,15 +233,9 @@ impl Engine {
                 || known.file_offset != table_file_offset
                 || !same_selection_target_set(&known.targets, &targets)
             {
-                {
-                    let history = self.publish.capture_facts.visible_history_mut();
-                    history.selection_truncated = true;
-                    insert_selection_loss(
-                        history,
-                        "conflicting selection tables shared one returned version and flags",
-                    );
-                }
-                self.note_facts_mutated();
+                self.publish.record_selection_loss(
+                    "conflicting selection tables shared one returned version and flags",
+                );
                 self.invalidate_selection_coverage(binding.id);
                 return None;
             }
@@ -483,8 +472,8 @@ impl Engine {
         };
         let module = match self
             .publish
-            .capture_facts
-            .module_id_for_object(&self.publish.pinned, binding.object)
+            .capture_facts()
+            .module_id_for_object(self.publish.pinned(), binding.object)
         {
             Ok(module) => module,
             Err(_) => {
@@ -533,19 +522,19 @@ impl Engine {
                     .ok_or(())?;
                 let provider = self
                     .publish
-                    .pinned
+                    .pinned()
                     .owned_timing_key(binding.object)
                     .ok_or(())?;
                 let provider_key = self
                     .publish
-                    .pinned
+                    .pinned()
                     .summary(binding.object)
                     .map(|summary| summary.key);
                 // Provider-scoped: an unrelated pinned object changing in
                 // another process does not invalidate this assessment.
                 if !self
                     .publish
-                    .pinned
+                    .pinned()
                     .check_object_unchanged(binding.object)
                     .unwrap_or(false)
                 {
@@ -563,7 +552,7 @@ impl Engine {
                     || view.still_the_same(),
                     || {
                         self.publish
-                            .pinned
+                            .pinned()
                             .check_object_unchanged(binding.object)
                             .unwrap_or(false)
                     },
@@ -577,7 +566,7 @@ impl Engine {
                     && provider_key == Some(ObjectKey { device, inode })
                 {
                     self.publish
-                        .capture_facts
+                        .capture_facts()
                         .visible_history()
                         .selection_inventory
                         .get(&ExactSelectionTable {
@@ -665,7 +654,7 @@ impl Engine {
                     // proves the decoded table's attribution.
                     if !self
                         .publish
-                        .pinned
+                        .pinned()
                         .check_object_unchanged(binding.object)
                         .unwrap_or(false)
                     {
@@ -673,7 +662,7 @@ impl Engine {
                     }
                     let layout = self
                         .publish
-                        .pinned
+                        .pinned()
                         .abi_for(binding.object)
                         .map(target_layout)
                         .ok_or(())?;
@@ -694,13 +683,13 @@ impl Engine {
                     };
                     if !self
                         .publish
-                        .pinned
+                        .pinned()
                         .check_object_unchanged(binding.object)
                         .unwrap_or(false)
                     {
                         return Err(());
                     }
-                    let provider = self.publish.pinned.summary(binding.object).ok_or(())?.key;
+                    let provider = self.publish.pinned().summary(binding.object).ok_or(())?.key;
                     let table_owned = ObjectKey::of(&mapping) == provider
                         && table.entries.iter().all(|entry| entry.object == provider);
                     table_owned.then_some(table).ok_or(())
@@ -732,7 +721,7 @@ impl Engine {
         let claim_will_truncate = matches_truncated
             || !self
                 .publish
-                .capture_facts
+                .capture_facts()
                 .can_record_selection_claim(&tuple);
         let unmatched = result.is_some() && inventory_matches.is_empty() && !assessment_loss;
         let mut claim_authorized = false;
@@ -748,7 +737,7 @@ impl Engine {
             && self.publish.counters().abi_refusals == 0
             && !self
                 .publish
-                .capture_facts
+                .capture_facts()
                 .visible_history()
                 .selection_truncated
             && authority_shape
@@ -760,21 +749,21 @@ impl Engine {
             && let (Some(table), Some(result), Some(provider)) = (
                 decoded_table.as_ref(),
                 result.as_ref(),
-                self.publish.pinned.owned_timing_key(binding.object),
+                self.publish.pinned().owned_timing_key(binding.object),
             )
             && let Some((claims, tables, pending)) =
                 self.propose_selection_claim(&binding, provider, table, result)
         {
             let raw_modules: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect();
             // No tick events here: committed carried views ride through
             // this rebuild and the choke denies them (spec §3).
             let candidate = match self.live_candidate_with_selection(
-                self.publish.pinned.clone(),
+                self.publish.pinned().clone(),
                 raw_modules,
                 claims,
                 tables,
@@ -815,7 +804,7 @@ impl Engine {
                 if claim_authorized
                     && let (Some(table), Some(provider)) = (
                         decoded_table.as_ref(),
-                        self.publish.pinned.owned_timing_key(binding.object),
+                        self.publish.pinned().owned_timing_key(binding.object),
                     )
                 {
                     self.record_selection_occurrences(module, provider, table);
@@ -830,10 +819,7 @@ impl Engine {
         if claim_authorized {
             tuple.authority = SelectionAuthority::SelectionCountOnly;
         }
-        let selection_became_truncated = self
-            .publish
-            .capture_facts
-            .record_selection(tuple, matches_truncated);
+        let selection_became_truncated = self.publish.record_selection(tuple, matches_truncated);
         // Recording always mutates history (a re-recorded tuple still
         // bumps its count), so selection evidence dirties the inputs.
         self.note_facts_mutated();

@@ -71,15 +71,15 @@ impl Engine {
     }
 
     pub fn plan(&self) -> &plan::AttachPlan {
-        &self.publish.plan
+        self.publish.plan()
     }
 
     pub fn pinned(&self) -> &PinnedObjects {
-        &self.publish.pinned
+        self.publish.pinned()
     }
 
     pub fn discovery(&self) -> &render::DiscoveryEvidence {
-        &self.publish.discovery
+        self.publish.discovery()
     }
 
     /// The capture's `--exclude-module` records and inputs, for inventory

@@ -25,6 +25,16 @@ pub(in crate::discovery::engine) struct LossTallies {
 }
 
 impl LossTallies {
+    /// Retry noise that was reported and cleared where it was counted.
+    pub(in crate::discovery::engine) fn add_noise(&mut self, noise: &DiscoveryNoiseAggregator) {
+        self.noise_totals.merge(noise);
+    }
+
+    /// All retry noise reported so far.
+    pub(in crate::discovery::engine) fn noise(&self) -> &DiscoveryNoiseAggregator {
+        &self.noise_totals
+    }
+
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {

@@ -26,7 +26,7 @@ impl Engine {
             .map(|id| {
                 (
                     *id,
-                    IdentityRecheck::of(self.publish.pinned.check_object_unchanged(*id)),
+                    IdentityRecheck::of(self.publish.pinned().check_object_unchanged(*id)),
                 )
             })
             .collect()
@@ -49,7 +49,7 @@ impl Engine {
                 continue;
             }
             let id = *id;
-            let bracket = self.publish.pinned.change_bracket(id);
+            let bracket = self.publish.pinned().change_bracket(id);
             if let Some(watch) = self.prearm_watch.prearm.get_mut(id) {
                 let was_ended = watch.is_ended();
                 match bracket {
@@ -100,7 +100,7 @@ impl Engine {
             .keys()
             .map(|object| {
                 let own_attach_failures = module_of.get(object).is_some_and(|module| {
-                    self.publish.plan.slots.iter().any(|slot| {
+                    self.publish.plan().slots.iter().any(|slot| {
                         slot.module_ids.contains(module) && failed_slots.contains(&slot.index)
                     })
                 });

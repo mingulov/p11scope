@@ -96,9 +96,9 @@ impl Engine {
                     .collect(),
             ),
         };
-        let receipt = session.apply_receipt(&self.publish.plan, &hooks);
+        let receipt = session.apply_receipt(self.publish.plan(), &hooks);
         self.attach_debt
-            .settle(&receipt, exporter, &self.publish.pinned);
+            .settle(&receipt, exporter, self.publish.pinned());
     }
 
     /// An export attach of `view` cannot list its hooks yet: skipped, and
@@ -145,12 +145,15 @@ impl Engine {
         for target in blocked {
             let views: Vec<(ProcessViewId, Option<u32>)> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| {
                     module.object == target.publisher.object
                         || target.publisher.key.as_ref().is_some_and(|key| {
-                            self.publish.pinned.owned_timing_key(module.object).as_ref()
+                            self.publish
+                                .pinned()
+                                .owned_timing_key(module.object)
+                                .as_ref()
                                 == Some(key)
                         })
                 })
@@ -200,11 +203,11 @@ impl Engine {
                 continue;
             }
             for seed in &debt.static_seeds {
-                let Some(module) = self.publish.modules.iter().find(|module| {
+                let Some(module) = self.publish.modules().iter().find(|module| {
                     module.scanned.view == *view
                         && match (
                             &seed.key,
-                            self.publish.pinned.owned_timing_key(module.object),
+                            self.publish.pinned().owned_timing_key(module.object),
                         ) {
                             (Some(want), Some(have)) => *want == have,
                             _ => module.object == seed.object,

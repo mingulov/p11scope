@@ -217,10 +217,6 @@ impl Engine {
             reason: reason.into(),
         };
         attribution::note(&skipped);
-        skip_dedup::object_skips_upsert(&mut self.publish.counters.object_skips, skipped);
-        // The batch-tail merge folds `object_skips` into the published
-        // history: any marker (even a dedup hit after a real mutation, like
-        // a repeated eviction message) dirties the publication inputs.
-        self.note_facts_mutated();
+        self.publish.file_skip(skipped);
     }
 }

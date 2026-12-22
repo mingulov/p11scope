@@ -218,10 +218,10 @@ impl Engine {
             } else {
                 let inventory_keys: BTreeSet<_> = self
                     .publish
-                    .plan
+                    .plan()
                     .slots
                     .iter()
-                    .filter(|slot| self.publish.plan.is_active(slot.index))
+                    .filter(|slot| self.publish.plan().is_active(slot.index))
                     .map(|slot| plan::AttachKey {
                         object: slot.object,
                         file_offset: slot.file_offset,
@@ -234,7 +234,7 @@ impl Engine {
                     };
                     if target_keys.contains(&key)
                         && inventory_keys.contains(&key)
-                        && let Some(previous) = self.publish.plan.slots.iter().find(|previous| {
+                        && let Some(previous) = self.publish.plan().slots.iter().find(|previous| {
                             previous.object == key.object && previous.file_offset == key.file_offset
                         })
                     {
@@ -438,19 +438,11 @@ impl Engine {
         if !new_targets_attached {
             candidate
                 .plan
-                .withdraw_unlinked_additions(self.publish.plan.slots.len());
+                .withdraw_unlinked_additions(self.publish.plan().slots.len());
         }
         let withdrew = candidate.plan.slots.len() != slots_before_withdraw;
-        record_object_skips(
-            &mut candidate.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
-        let plan_reproduced = candidate.plan == self.publish.plan;
+        self.publish.fold_skips_into(&mut candidate.plan);
+        let plan_reproduced = candidate.plan == *self.publish.plan();
         outcome.changed |= !plan_reproduced;
         // Publication-deferral leg 2: this commit reproduces every merge
         // input it installs, compared after all finalize mutations
@@ -462,7 +454,7 @@ impl Engine {
         // inventory candidates skip them entirely.
         let stabilizes_provenance = candidate.built_by_full_rebuild
             && !withdrew
-            && candidate.plan.matches_for_stability(&self.publish.plan);
+            && candidate.plan.matches_for_stability(self.publish.plan());
         let commit_provenance = loader_plan.is_some();
         let (
             modules_reproduced,
@@ -472,9 +464,9 @@ impl Engine {
             tables_reproduced,
         ) = if stabilizes_provenance || commit_provenance {
             (
-                candidate.modules == self.publish.modules,
-                candidate.corroboration == self.publish.counters.corroboration,
-                candidate.manifest_fallbacks == self.publish.counters.manifest_fallbacks,
+                candidate.modules == self.publish.modules(),
+                candidate.corroboration == self.publish.scan_counters().corroboration,
+                candidate.manifest_fallbacks == self.publish.scan_counters().manifest_fallbacks,
                 candidate.selection_claims == *self.selection.claims(),
                 candidate.selection_tables == *self.selection.tables(),
             )
@@ -486,9 +478,9 @@ impl Engine {
         // retains merge-invisible extras). Each runs under its own
         // provenance so neither side pays for the other.
         let pins_reproduced = commit_provenance
-            && Self::pins_match_for_deferral(&candidate.pinned, &self.publish.pinned);
+            && Self::pins_match_for_deferral(&candidate.pinned, self.publish.pinned());
         let table_flags_reproduced = commit_provenance
-            && Self::table_flags_match_for_deferral(&candidate.modules, &self.publish.modules);
+            && Self::table_flags_match_for_deferral(&candidate.modules, self.publish.modules());
         let commit_reproduced = commit_provenance
             && plan_reproduced
             && modules_reproduced
@@ -509,7 +501,7 @@ impl Engine {
             && fallbacks_reproduced
             && claims_reproduced
             && tables_reproduced
-            && Self::pins_match_for_stability(&candidate.pinned, &self.publish.pinned);
+            && Self::pins_match_for_stability(&candidate.pinned, self.publish.pinned());
         if crate::run::capture_diagnostics_on()
             && candidate
                 .modules
@@ -527,8 +519,13 @@ impl Engine {
         // the carrier-drop cache stays qualified. Any full rebuild
         // refreshes both sets as before.
         let modules_unchanged = candidate.modules_unchanged;
-        self.publish.pinned = candidate.pinned;
-        self.publish.modules = candidate.modules;
+        self.publish.commit(CommittedState {
+            plan: candidate.plan,
+            pinned: candidate.pinned,
+            modules: candidate.modules,
+            corroboration: candidate.corroboration,
+            manifest_fallbacks: candidate.manifest_fallbacks,
+        });
         if modules_unchanged {
             #[cfg(test)]
             {
@@ -538,25 +535,8 @@ impl Engine {
         } else {
             self.refresh_held_view_ids();
         }
-        self.publish.plan = candidate.plan;
-        // The commit replaces the whole publication input set (plan, pins,
-        // modules, and below corroboration and fallbacks) even when the plan
-        // compares equal, so it dirties the inputs unconditionally.
-        self.note_facts_mutated();
-        // Commit point for positive rejoin proof: canonical pins/plan now
-        // hold exactly what this candidate installed (post-retirement),
-        // so a sweep here observes committed truth. Every refusal path
-        // returns before `finalize_candidate`, and trial/isolation
-        // candidates never reach it, so an uncommitted rejoin can never
-        // be recorded.
-        self.publish
-            .capture_facts
-            .observe_pin_rejoins(&self.publish.plan, &self.publish.pinned);
-
-        self.publish.counters.corroboration = candidate.corroboration;
-        self.publish.counters.manifest_fallbacks = candidate.manifest_fallbacks;
         self.selection.commit(
-            &self.publish.plan.modules,
+            &self.publish.plan().modules,
             candidate.selection_claims,
             candidate.selection_tables,
         );
@@ -579,18 +559,18 @@ impl Engine {
         let deferral_disabled = self.publish_deferral_disabled();
         let defer_publication = commit_reproduced
             && revision_before_commit == self.publish.published_revision()
-            && self.publish.capture_facts.staged.is_none()
+            && !self.publish.is_staged()
             && outcome.stale_views.is_empty()
             && outcome.unpublished_views.is_empty()
             && new_targets_attached
             && !skips_changed
             && self
                 .publish
-                .capture_facts
+                .capture_facts()
                 .resolve_merge_inputs(
-                    &self.publish.plan,
-                    &self.publish.pinned,
-                    &self.publish.modules,
+                    self.publish.plan(),
+                    self.publish.pinned(),
+                    self.publish.modules(),
                     &self.inputs.manifests,
                     &self.inputs.manifest_ordinals,
                 )
@@ -635,11 +615,11 @@ impl Engine {
             && outcome.disposition == ApplyDisposition::Accepted
             && new_targets_attached
             && extra_views.is_empty()
-            && self.publish.capture_facts.staged.is_none()
+            && !self.publish.is_staged()
             && self.publish.is_current()
             && self.publish.revision() == proof.revision.saturating_add(1)
-            && self.publish.plan == proof.published_plan
-            && self.publish.discovery == proof.discovery
+            && *self.publish.plan() == proof.published_plan
+            && *self.publish.discovery() == proof.discovery
         {
             // Publication invalidates first. Only this proved unchanged
             // accepted transaction can carry the exact raw plan forward.

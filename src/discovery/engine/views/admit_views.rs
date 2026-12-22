@@ -268,11 +268,10 @@ impl Engine {
                     // A zombie is an exited generation: silent like a reaped
                     // exit instead of an unreadable-member skip.
                     let gone = process::generation_dead(pid);
-                    skipped.extend(unreadable_member_skip(
+                    skipped.extend(self.publish.unreadable_member(
                         pid,
                         gone,
                         &format!("the process generation could not be retained: {error}"),
-                        &mut self.publish.counters.noise,
                     ));
                     continue;
                 }
@@ -471,11 +470,10 @@ impl Engine {
                     // back to /proc identity: silent like a reaped exit
                     // instead of an unreadable-member skip.
                     let gone = process::scan_failure_gone(view.original_exited() == Ok(true), pid);
-                    skipped.extend(unreadable_member_skip(
+                    skipped.extend(self.publish.unreadable_member(
                         pid,
                         gone,
                         &format!("the process generation could not be scanned: {error:#}"),
-                        &mut self.publish.counters.noise,
                     ));
                 }
             }
@@ -516,10 +514,10 @@ impl Engine {
             let id = view.id();
             let still_named = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .any(|module| module.scanned.view == id)
-                || self.publish.pinned.view_claims(id).is_some()
+                || self.publish.pinned().view_claims(id).is_some()
                 || self.retire.intents().contains_key(&id);
             if !still_named {
                 self.release_view_id(id);

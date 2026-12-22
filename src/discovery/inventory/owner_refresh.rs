@@ -346,7 +346,7 @@ impl Engine {
                 bail!("scoped release owner holds a scan lease; release refused");
             }
         }
-        let mut pinned = self.publish.pinned.clone();
+        let mut pinned = self.publish.pinned().clone();
         // E8 keeps every still-referenced object: live riders keep
         // theirs through their own claims, but carried views ride
         // claimless by design, so the riding modules' required objects
@@ -357,7 +357,7 @@ impl Engine {
         // below), so owner-only pins still drain.
         let keep: BTreeSet<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view != owner)
             .flat_map(|module| module.required_objects())
@@ -377,7 +377,7 @@ impl Engine {
         pinned.debug_assert_keep_respected(&keep);
         let modules: Vec<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view != owner)
             .map(|module| module.scanned.clone())
@@ -397,24 +397,16 @@ impl Engine {
             None,
         )?;
         self.preflight_candidate_publication(&candidate)?;
-        record_object_skips(
-            &mut candidate.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
-        self.publish.pinned = candidate.pinned;
-        self.publish.modules = candidate.modules;
-        self.publish.plan = candidate.plan;
-        self.note_facts_mutated();
-
-        self.publish.counters.corroboration = candidate.corroboration;
-        self.publish.counters.manifest_fallbacks = candidate.manifest_fallbacks;
+        self.publish.fold_skips_into(&mut candidate.plan);
+        self.publish.commit(CommittedState {
+            plan: candidate.plan,
+            pinned: candidate.pinned,
+            modules: candidate.modules,
+            corroboration: candidate.corroboration,
+            manifest_fallbacks: candidate.manifest_fallbacks,
+        });
         self.selection.commit(
-            &self.publish.plan.modules,
+            &self.publish.plan().modules,
             candidate.selection_claims,
             candidate.selection_tables,
         );

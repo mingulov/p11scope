@@ -14,7 +14,7 @@ impl Engine {
         backend: BackendSelection,
     ) -> Result<Session> {
         if let Some(mode) = policy.counter_mode() {
-            self.preflight_counter_start(mode, self.publish.plan.slots.len())?;
+            self.preflight_counter_start(mode, self.publish.plan().slots.len())?;
         }
         self.seed_initial_cgroup_views();
         let snapshot = self.begin_start_capture_attempt()?;
@@ -37,11 +37,7 @@ impl Engine {
             // authority counters never use, keeping identities and
             // names; the budget refuses before any mutation, so a
             // refusal leaves the plan untouched.
-            self.publish
-                .plan
-                .admit_counters_under_budget(budget)
-                .map_err(|refusal| anyhow!("{refusal}"))?;
-            self.publish.note_plan_moved();
+            self.publish.admit_counters(budget)?;
             Some(budget)
         } else {
             None
@@ -254,15 +250,7 @@ impl Engine {
                 &mut collect,
                 &mut closure,
             )?;
-            record_object_skips(
-                &mut self.publish.plan,
-                &self.publish.counters.object_skips,
-                &mut self
-                    .publish
-                    .capture_facts
-                    .visible_history_mut()
-                    .scan_gap_tombstones,
-            );
+            self.publish.fold_skips();
             self.publish_current_capture_facts()?;
             // No stage span here: the batch records its own spans inside,
             // and stages never overlap.
@@ -341,7 +329,7 @@ impl Engine {
         // not counting calls before it appeared.
         let slots_before: BTreeSet<(u32, PinnedObjectId, u64)> = self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
             .map(|slot| (slot.index, slot.object, slot.file_offset))
@@ -467,14 +455,14 @@ impl Engine {
             #[cfg(not(test))]
             let window_ms = ms(arming_start, armed_ns).filter(|window| *window > 0);
             let slot_added =
-                self.publish.plan.slots.iter().any(|slot| {
+                self.publish.plan().slots.iter().any(|slot| {
                     !slots_before.contains(&(slot.index, slot.object, slot.file_offset))
                 });
             if slot_added
                 && let Some(window_ms) = window_ms
                 && !self
                     .publish
-                    .counters
+                    .scan_counters()
                     .object_skips
                     .iter()
                     .any(|skip| skip.subject == INITIAL_ARMING_SUBJECT)
@@ -490,15 +478,7 @@ impl Engine {
                 }
             }
         }
-        record_object_skips(
-            &mut self.publish.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        self.publish.fold_skips();
         if let Err(error) = self.publish_current_capture_facts() {
             self.mark_partial(INITIAL_ARMING_SUBJECT, &format!("{error:#}"));
         }

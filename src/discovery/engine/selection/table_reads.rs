@@ -393,7 +393,7 @@ impl Engine {
                 complete = false;
                 skipped = true;
                 skipped_hooks.insert(BlockedHookIdentity::of(
-                    &self.publish.pinned,
+                    self.publish.pinned(),
                     work.object,
                     work.file_offset,
                 ));
@@ -419,7 +419,7 @@ impl Engine {
                         (work.object, work.file_offset),
                         work.cookie,
                         work.abi,
-                        &self.publish.pinned,
+                        self.publish.pinned(),
                     )
                 },
             );

@@ -83,13 +83,13 @@ pub(super) fn file_unproven_module_only_gaps(engine: &mut Engine) {
     }
     // Collect first: the filing mutates `discovery`/`plan` below.
     let mut subjects: Vec<(String, bool)> = Vec::new();
-    for module in &engine.publish.plan.modules {
+    for module in &engine.publish.plan().modules {
         if module.source != "prearm" {
             continue;
         }
         let proven = engine
             .publish
-            .discovery
+            .discovery()
             .modules
             .iter()
             .find(|record| record.id == module.id)
@@ -108,22 +108,9 @@ pub(super) fn file_unproven_module_only_gaps(engine: &mut Engine) {
             subject: subject.clone(),
             reason: MODULE_ONLY_UNPROVEN_REASON.into(),
         };
-        if !engine.publish.plan.modules_skipped.contains(&gap) {
-            engine.publish.plan.modules_skipped.push(gap.clone());
-            if restore_uncorroborated {
-                engine.publish.counters.uncorroborated =
-                    engine.publish.counters.uncorroborated.saturating_add(1);
-                engine.publish.discovery.uncorroborated =
-                    engine.publish.discovery.uncorroborated.saturating_add(1);
-            }
-        }
-        let rendered = crate::render::SkippedOut {
-            name: gap.subject.clone(),
-            reason: gap.reason.clone(),
-        };
-        if !engine.publish.discovery.modules_skipped.contains(&rendered) {
-            engine.publish.discovery.modules_skipped.push(rendered);
-        }
+        engine
+            .publish
+            .file_unproven_module(gap, restore_uncorroborated);
     }
 }
 
@@ -247,25 +234,25 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
         .record_initial_modules(
             discovered
                 .publish
-                .plan
+                .plan()
                 .modules
                 .iter()
                 .map(|module| module.object),
         );
-    discovered.publish.counters.report_notes();
+    discovered.publish.scan_counters().report_notes();
     // Task 3.2 (S1): one categorical summary per noise class instead of one
     // line per skipped view. Cleared here so live accumulation starts fresh
     // and a later rebuild cannot re-merge initial noise. The rebuild above
     // already folded base and scan-input noise into the aggregate, so one
     // merge retains the whole initial breakdown for the report.
     if crate::run::capture_diagnostics_on() {
-        discovered.publish.counters.noise.report();
+        discovered.publish.scan_counters().noise.report();
     }
     flush_rebuilt_noise_to_totals(discovered);
     // The concise report already names refused providers with the
     // `--module` remedy; the per-module repeats are diagnostics.
     if crate::run::capture_diagnostics_on() {
-        for refused in &discovered.publish.plan.modules_skipped {
+        for refused in &discovered.publish.plan().modules_skipped {
             eprintln!(
                 "{}",
                 format_module_refusal(&refused.subject, &refused.reason)
@@ -277,7 +264,7 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     {
         let refused: Vec<&str> = discovered
             .publish
-            .plan
+            .plan()
             .refused_modules_typed()
             .filter(|(_, _, kind)| matches!(kind, plan::RefusalKind::CapacityWhole))
             .map(|(_, skipped, _)| skipped.subject.as_str())
@@ -288,12 +275,15 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     }
     // A host-sized ceiling says so once, in one plain line; an unchanged
     // ceiling stays silent.
-    if let Some(sizing) = discovered.publish.slot_sizing.as_ref()
+    if let Some(sizing) = discovered.publish.slot_sizing().as_ref()
         && let Some(line) = format_slot_sizing_summary(sizing)
     {
         eprintln!("{line}");
     }
-    discovered.publish.counters.report(&discovered.publish.plan);
+    discovered
+        .publish
+        .scan_counters()
+        .report(discovered.publish.plan());
     Ok(())
 }
 

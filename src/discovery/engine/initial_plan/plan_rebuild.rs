@@ -488,15 +488,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     // Host-sized Detailed ceiling, once per capture: the first rebuild
     // computes it and later rebuilds reuse it, so the plan, the loaded
     // STATS map and the disclosure cannot disagree mid-capture.
-    if discovered.publish.slot_sizing.is_none() {
-        discovered.publish.slot_sizing =
-            Some(crate::capacity::sizing_for_host().map_err(|error| anyhow!("{error}"))?);
-    }
-    let detailed_slots = discovered
-        .publish
-        .slot_sizing
-        .map(|sizing| sizing.effective_slots)
-        .expect("sized above");
+    let detailed_slots = discovered.publish.size_slots()?;
     let prearm_pieces = resolve_prearm_pieces(discovered.inputs.prearm_input.as_ref(), &pinned);
     let mut plan = build_current_plan(
         &modules,
@@ -504,11 +496,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         &prearm_pieces,
         &pinned,
         &mut counters,
-        &mut discovered
-            .publish
-            .capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
+        discovered.publish.gap_tombstones(),
         &corroborated,
         identity_mismatches,
         manifest_fallbacks,
@@ -532,8 +520,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     }
     let binding_losses = discovered
         .publish
-        .capture_facts
-        .bind_plan_module_ids(&mut plan, &modules, &accepted, &pinned)?;
+        .number_modules(&mut plan, &modules, &accepted, &pinned)?;
     for loss in &binding_losses {
         let skip = slot_binding_loss_skip(loss);
         attribution::note(&skip);
@@ -558,11 +545,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     record_object_skips(
         &mut plan,
         &counters.object_skips,
-        &mut discovered
-            .publish
-            .capture_facts
-            .visible_history_mut()
-            .scan_gap_tombstones,
+        discovered.publish.gap_tombstones(),
     );
     if let Some(fallback) = counters
         .manifest_fallbacks
@@ -600,41 +583,23 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         discovered.prearm_watch.watches(),
         &BTreeMap::new(),
     );
-    for gap in pin_gaps {
-        if let Some(provenance) = gap.provenance {
-            discovered.publish.capture_facts.record_pin_omission(
-                &plan,
-                provenance,
-                &gap.skip,
-                gap.slot_baseline,
-                gap.dropped_slot,
-            );
-        }
-        discovered
-            .publish
-            .capture_facts
-            .visible_history_mut()
-            .losses
-            .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
-            .or_insert(gap.skip);
-    }
+    discovered.publish.file_pin_gaps(&plan, pin_gaps);
     discovered.stage_timings.span(
         crate::timing::StageKind::Projection,
         "build_initial_evidence",
         evidence_start,
         crate::attach::monotonic_ns(),
     );
-    discovered.publish.plan = plan;
-    discovered.publish.pinned = pinned;
-    discovered.publish.discovery = discovery;
-    discovered.publish.modules = modules;
     discovered.inputs.manifests = accepted;
     discovered.inputs.manifest_ordinals = accepted_ordinals;
-    discovered.publish.counters = counters;
-    discovered.publish.identity_mismatches = identity_mismatches;
-    // Initial discovery bypasses the rebuild: the first tick's full build
-    // re-establishes stability when it commits.
-    discovered.publish.note_plan_moved();
+    discovered.publish.install_initial(
+        plan,
+        pinned,
+        modules,
+        discovery,
+        counters,
+        identity_mismatches,
+    );
     Ok(())
 }
 

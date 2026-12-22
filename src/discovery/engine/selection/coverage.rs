@@ -6,7 +6,7 @@ use super::*;
 
 impl Engine {
     pub(crate) fn interface_selection(&self) -> render::InterfaceSelection {
-        let history = self.publish.capture_facts.visible_history();
+        let history = self.publish.capture_facts().visible_history();
         let public_modules: BTreeMap<_, _> = history
             .modules
             .keys()
@@ -24,7 +24,7 @@ impl Engine {
             .filter_map(|surface| {
                 let stable = self
                     .publish
-                    .capture_facts
+                    .capture_facts()
                     .module_ids
                     .get(&surface.base.provider)
                     .copied();
@@ -285,7 +285,7 @@ impl Engine {
                 binding.view == key.view
                     && self
                         .publish
-                        .pinned
+                        .pinned()
                         .owned_timing_key(binding.object)
                         .is_some_and(|provider| provider == key.provider)
             })
@@ -316,7 +316,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn names_view_bounded(&self, view: ProcessViewId) -> bool {
         #[cfg(test)]
         self.retire.names_inspected.set(0);
-        if self.publish.pinned.view_claims(view).is_some()
+        if self.publish.pinned().view_claims(view).is_some()
             || self.view_table.scan_inputs.contains_key(&view)
             || self
                 .retire
@@ -325,7 +325,7 @@ impl Engine {
         {
             return true;
         }
-        if self.publish.modules.len()
+        if self.publish.modules().len()
             + self.selection.selection_claims.len()
             + self.selection.selection_bindings.len()
             + self.selection.selection_tables.len()
@@ -334,7 +334,7 @@ impl Engine {
             return true;
         }
         let mut inspected = 0usize;
-        let found = self.publish.modules.iter().any(|module| {
+        let found = self.publish.modules().iter().any(|module| {
             inspected += 1;
             module.scanned.view == view
         }) || self.selection.selection_claims.keys().any(|key| {

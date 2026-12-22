@@ -262,7 +262,7 @@ impl Engine {
                     crate::discovery::identity::learned_pin_stage(&skip.reason),
                     crate::render::escape_controls(&skip.reason)
                 ));
-                self.publish.counters.object_skips.push(skip);
+                self.publish.append_skip(skip);
                 self.note_learned_settled(identity);
                 self.member_stops.note_refused(identity);
                 self.learn.learned_load_tally.remove(&identity);
@@ -405,7 +405,7 @@ impl Engine {
         // first-run gap for it would mislead); only genuinely new keys
         // stage, count, and file the gap. A replaced file (same path,
         // new key) always stages as new.
-        let scan_covered = self.publish.pinned.sweep_match_keys();
+        let scan_covered = self.publish.pinned().sweep_match_keys();
         let mut fresh = 0usize;
         let mut row_owed = false;
         {
@@ -419,10 +419,14 @@ impl Engine {
             let committed = pinning.pins.clone();
             let absorbed = staged.pins.absorb(pinning.pins);
             attribution::note_all(&absorbed);
-            self.publish.counters.object_skips.extend(absorbed);
-            let joined = self.publish.pinned.absorb(committed);
+            for skip in absorbed {
+                self.publish.append_skip(skip);
+            }
+            let joined = self.publish.absorb_pins(committed);
             attribution::note_all(&joined);
-            self.publish.counters.object_skips.extend(joined);
+            for skip in joined {
+                self.publish.append_skip(skip);
+            }
             for input in &pinning.inputs {
                 // The staged identity's key, so a later key rejection
                 // refuses the holds on it (attach impossible, never at the
@@ -585,10 +589,10 @@ impl Engine {
             return;
         }
         let applied = self.with_live_frame(|engine| {
-            let candidate_pins = engine.publish.pinned.clone();
+            let candidate_pins = engine.publish.pinned().clone();
             let raw_modules: Vec<_> = engine
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect();

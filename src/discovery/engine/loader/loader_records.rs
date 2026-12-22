@@ -192,12 +192,12 @@ impl Engine {
         // an unrelated pinned object changing elsewhere does not reject it.
         if !self
             .publish
-            .pinned
+            .pinned()
             .check_object_unchanged(loader)
             .unwrap_or(false)
             || self
                 .publish
-                .pinned
+                .pinned()
                 .summary(loader)
                 .is_none_or(|summary| summary.key != ObjectKey::of(mapping))
         {

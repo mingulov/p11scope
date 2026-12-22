@@ -57,9 +57,9 @@ impl Engine {
             baseline_keys.push(module.maps_key());
         }
         for key in baseline_keys {
-            if self.publish.pinned.rejects(key)
-                || self.publish.pinned.supersedes(key)
-                || self.publish.pinned.key_is_ambiguous(key)
+            if self.publish.pinned().rejects(key)
+                || self.publish.pinned().supersedes(key)
+                || self.publish.pinned().key_is_ambiguous(key)
             {
                 return None;
             }
@@ -67,7 +67,7 @@ impl Engine {
         if window.last_seen_entries_skipped != window.entries_skipped {
             return None;
         }
-        let history = self.publish.capture_facts.visible_history();
+        let history = self.publish.capture_facts().visible_history();
         let skips_now: BTreeMap<DecodedOccurrence, Skipped> = history
             .skips
             .iter()

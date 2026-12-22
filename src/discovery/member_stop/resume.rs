@@ -257,7 +257,7 @@ impl Engine {
             .staged_keys
             .get(&identity)
             .is_some_and(|key| {
-                self.publish.pinned.rejects(*key) || self.retire.rejected_keys().contains(key)
+                self.publish.pinned().rejects(*key) || self.retire.rejected_keys().contains(key)
             })
     }
 
@@ -275,7 +275,8 @@ impl Engine {
             .staged_keys
             .get(&identity)
             .is_some_and(|key| {
-                self.publish.pinned.supersedes(*key) || self.retire.superseded_keys().contains(key)
+                self.publish.pinned().supersedes(*key)
+                    || self.retire.superseded_keys().contains(key)
             })
     }
 
@@ -295,14 +296,14 @@ impl Engine {
         let mut any = false;
         for slot in self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
-            .filter(|slot| self.publish.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan().is_active(slot.index))
         {
             let of_file = *objects.entry(slot.object).or_insert_with(|| {
                 self.publish
-                    .pinned
+                    .pinned()
                     .file_for(slot.object)
                     .and_then(|file| file.metadata().ok())
                     .is_some_and(|meta| (meta.dev(), meta.ino()) == identity)

@@ -77,12 +77,13 @@ impl Engine {
         exited_views: &BTreeSet<ProcessViewId>,
         omission_gaps: &mut Vec<Skipped>,
     ) {
+        let mut omitted = Vec::new();
         for slot in self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
-            .filter(|slot| self.publish.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan().is_active(slot.index))
         {
             if candidate_plan
                 .slots
@@ -125,14 +126,12 @@ impl Engine {
             };
             // The candidate is pinless for this slot (checked above);
             // the committed slot pin it replaces is the baseline.
-            let baseline = self.publish.pinned.owned_timing_key(slot.object);
-            self.publish.capture_facts.file_pin_omission_gap(
-                &self.publish.plan,
-                provenance,
-                skip,
-                omission_gaps,
-                baseline,
-            );
+            let baseline = self.publish.pinned().owned_timing_key(slot.object);
+            omitted.push((provenance, skip, baseline));
+        }
+        for (provenance, skip, baseline) in omitted {
+            self.publish
+                .open_omission(provenance, skip, omission_gaps, baseline);
         }
     }
 }

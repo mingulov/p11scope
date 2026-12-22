@@ -7,64 +7,121 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(in crate::discovery::engine) struct PublishState {
-    pub(in crate::discovery::engine) plan: plan::AttachPlan,
-    pub(in crate::discovery::engine) pinned: PinnedObjects,
-    pub(in crate::discovery::engine) discovery: render::DiscoveryEvidence,
-    /// Host-sized Detailed slot ceiling, computed once at the first
-    /// rebuild and reused by every later one: possible CPUs and MemTotal
-    /// are boot-constant, and the plan, the loaded STATS map and the
-    /// disclosure must agree on one value for the whole capture.
-    pub(in crate::discovery::engine) slot_sizing: Option<crate::capacity::SlotSizing>,
-    pub(in crate::discovery::engine) capture_facts: CaptureFacts,
-    pub(in crate::discovery::engine) modules: Vec<ReconciledModule>,
-    pub(in crate::discovery::engine) counters: DiscoveryCounters,
-    pub(in crate::discovery::engine) identity_mismatches: usize,
-    /// Test-only kill switch for per-commit publication deferral. The
-    /// equivalence twin compares both modes engine against engine.
-    #[cfg(test)]
-    pub(in crate::discovery::engine) disable_publish_deferral_for_test: bool,
-    /// Test-only: named/held rebuilds skipped because the committed
-    /// candidate carried its rows unchanged, cumulative per engine.
-    #[cfg(test)]
-    pub(in crate::discovery::engine) held_refresh_skipped_for_test: u64,
-    /// Whether the committed plan, modules, pins and evidence equal what a
-    /// full rebuild would produce, as verified by comparison at the last
-    /// commit. The rebuild reads committed-plan reuse state, so a commit can
-    /// move it and the next rebuild may differ; only a commit whose
-    /// candidate compares equal establishes this, and every direct write,
-    /// loader-context mutation, cached or hand-built commit, withdrawal or
-    /// withholding clears it. The unchanged-tick fast path runs only while
-    /// it holds.
-    pub(in crate::discovery::engine) plan_rebuild_stable: bool,
-    pub(in crate::discovery::engine) counter_snapshot: CounterSnapshot,
-    /// Publication-input revision: bumped on every live-batch mutation of
-    /// plan, pins, modules, corroboration, fallback, skips or scan time.
-    pub(in crate::discovery::engine) facts_revision: u64,
-    /// The revision whose complete facts were successfully projected publicly.
-    /// A staged merge is private and cannot advance this marker.
-    pub(in crate::discovery::engine) published_facts_revision: u64,
-    /// One stationary full loader transaction's exact pre-projection plan.
-    /// Historical public surfaces can differ, so the projected plan is not
-    /// a substitute for the next unchanged planner result.
-    pub(in crate::discovery::engine) loader_plan_cache: Option<LoaderPlanCache>,
-    /// Batch-tail publications executed (counter, not timing: the B1 proof).
-    pub(in crate::discovery::engine) tail_publishes: u64,
-    /// Batch-tail publications skipped as provably redundant (same proof).
-    pub(in crate::discovery::engine) tail_skips: u64,
-    /// Test-only one-shot: the next live-candidate build fails, modelling
-    /// an internal candidate-construction failure inside per-process work.
-    /// Consumed on use. Drives observer-wide fatal coverage: the failure
-    /// must stay typed fatal, never degrade to a per-process gap.
-    #[cfg(test)]
-    pub(in crate::discovery::engine) fail_next_live_candidate_for_test: bool,
-    /// Replaces the injected candidate failure's text when set (fail-closed
-    /// coverage for unmarked build errors).
-    #[cfg(test)]
-    pub(in crate::discovery::engine) fail_next_live_candidate_reason_for_test: Option<&'static str>,
+mod commit;
+mod evidence;
+mod facts;
+mod pins;
+mod skips;
+
+pub(in crate::discovery::engine) use self::commit::CommittedState;
+pub(in crate::discovery::engine) use self::facts::ProjectionInputs;
+
+owned_state! {
+    pub(in crate::discovery::engine) struct PublishState {
+        plan: plan::AttachPlan,
+        pinned: PinnedObjects,
+        discovery: render::DiscoveryEvidence,
+        /// Host-sized Detailed slot ceiling, computed once at the first
+        /// rebuild and reused by every later one: possible CPUs and MemTotal
+        /// are boot-constant, and the plan, the loaded STATS map and the
+        /// disclosure must agree on one value for the whole capture.
+        slot_sizing: Option<crate::capacity::SlotSizing>,
+        capture_facts: CaptureFacts,
+        modules: Vec<ReconciledModule>,
+        counters: DiscoveryCounters,
+        identity_mismatches: usize,
+        /// Test-only kill switch for per-commit publication deferral. The
+        /// equivalence twin compares both modes engine against engine.
+        #[cfg(test)]
+        disable_publish_deferral_for_test: bool,
+        /// Test-only: named/held rebuilds skipped because the committed
+        /// candidate carried its rows unchanged, cumulative per engine.
+        #[cfg(test)]
+        held_refresh_skipped_for_test: u64,
+        /// Whether the committed plan, modules, pins and evidence equal what a
+        /// full rebuild would produce, as verified by comparison at the last
+        /// commit. The rebuild reads committed-plan reuse state, so a commit can
+        /// move it and the next rebuild may differ; only a commit whose
+        /// candidate compares equal establishes this, and every direct write,
+        /// loader-context mutation, cached or hand-built commit, withdrawal or
+        /// withholding clears it. The unchanged-tick fast path runs only while
+        /// it holds.
+        plan_rebuild_stable: bool,
+        counter_snapshot: CounterSnapshot,
+        /// Publication-input revision: bumped on every live-batch mutation of
+        /// plan, pins, modules, corroboration, fallback, skips or scan time.
+        facts_revision: u64,
+        /// The revision whose complete facts were successfully projected publicly.
+        /// A staged merge is private and cannot advance this marker.
+        published_facts_revision: u64,
+        /// One stationary full loader transaction's exact pre-projection plan.
+        /// Historical public surfaces can differ, so the projected plan is not
+        /// a substitute for the next unchanged planner result.
+        loader_plan_cache: Option<LoaderPlanCache>,
+        /// Batch-tail publications executed (counter, not timing: the B1 proof).
+        tail_publishes: u64,
+        /// Batch-tail publications skipped as provably redundant (same proof).
+        tail_skips: u64,
+        /// Test-only one-shot: the next live-candidate build fails, modelling
+        /// an internal candidate-construction failure inside per-process work.
+        /// Consumed on use. Drives observer-wide fatal coverage: the failure
+        /// must stay typed fatal, never degrade to a per-process gap.
+        #[cfg(test)]
+        fail_next_live_candidate_for_test: bool,
+        /// Replaces the injected candidate failure's text when set (fail-closed
+        /// coverage for unmarked build errors).
+        #[cfg(test)]
+        fail_next_live_candidate_reason_for_test: Option<&'static str>,
+    }
 }
 
 impl PublishState {
+    /// The committed attach plan.
+    pub(in crate::discovery::engine) fn plan(&self) -> &plan::AttachPlan {
+        &self.plan
+    }
+
+    /// The committed pins.
+    pub(in crate::discovery::engine) fn pinned(&self) -> &PinnedObjects {
+        &self.pinned
+    }
+
+    /// The committed module rows.
+    pub(in crate::discovery::engine) fn modules(&self) -> &[ReconciledModule] {
+        &self.modules
+    }
+
+    /// The rendered discovery evidence.
+    pub(in crate::discovery::engine) fn discovery(&self) -> &render::DiscoveryEvidence {
+        &self.discovery
+    }
+
+    /// What the scans counted, filed and proved.
+    pub(in crate::discovery::engine) fn scan_counters(&self) -> &DiscoveryCounters {
+        &self.counters
+    }
+
+    /// The published history.
+    pub(in crate::discovery::engine) fn capture_facts(&self) -> &CaptureFacts {
+        &self.capture_facts
+    }
+
+    /// The host-sized Detailed slot ceiling, once a rebuild needed it.
+    pub(in crate::discovery::engine) fn slot_sizing(&self) -> Option<crate::capacity::SlotSizing> {
+        self.slot_sizing
+    }
+
+    /// The ceiling every rebuild of this capture uses: computed once, so the
+    /// plan, the loaded STATS map and the disclosure cannot disagree.
+    pub(in crate::discovery::engine) fn size_slots(&mut self) -> Result<u32> {
+        let sizing = match self.slot_sizing {
+            Some(sizing) => sizing,
+            None => crate::capacity::sizing_for_host().map_err(|error| anyhow!("{error}"))?,
+        };
+        self.slot_sizing = Some(sizing);
+        Ok(sizing.effective_slots)
+    }
+
     /// The producer counters as last read.
     pub(in crate::discovery::engine) fn counters(&self) -> &CounterSnapshot {
         &self.counter_snapshot

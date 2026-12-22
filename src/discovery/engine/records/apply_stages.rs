@@ -190,16 +190,14 @@ impl Engine {
         for index in ticket.retired_slots() {
             if !self
                 .publish
-                .plan
+                .plan()
                 .slots
                 .iter()
                 .any(|slot| slot.index == *index)
             {
                 self.mark_partial("global native retirement", "a retired original registration has no historical plan slot; its ownership cannot grant replacement authority");
             }
-            if self.publish.plan.is_active(*index) {
-                self.publish.plan.deactivate(*index);
-                self.publish.note_plan_moved();
+            if self.publish.deactivate_slot(*index) {
                 outcome.changed = true;
             }
         }
@@ -208,7 +206,7 @@ impl Engine {
         // requests keep their exact owner, serial and first arrival time.
         let owners: BTreeSet<_> = self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
             .filter(|slot| ticket.retired_slots().contains(&slot.index))
@@ -216,7 +214,7 @@ impl Engine {
             .collect();
         let objects: BTreeSet<_> = self
             .publish
-            .plan
+            .plan()
             .modules
             .iter()
             .filter(|module| owners.contains(&module.id))
@@ -224,7 +222,7 @@ impl Engine {
             .collect();
         let views: BTreeSet<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| objects.contains(&module.object))
             .map(|module| module.scanned.view)
@@ -245,7 +243,7 @@ impl Engine {
             .plan
             .slots
             .iter()
-            .skip(self.publish.plan.slots.len())
+            .skip(self.publish.plan().slots.len())
             .map(|slot| slot.index)
             .collect();
         for index in unlinked {
@@ -253,7 +251,7 @@ impl Engine {
         }
         candidate
             .plan
-            .withdraw_unlinked_additions(self.publish.plan.slots.len());
+            .withdraw_unlinked_additions(self.publish.plan().slots.len());
         if outcome.changed {
             self.note_facts_mutated();
         }

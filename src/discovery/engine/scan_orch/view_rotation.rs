@@ -183,12 +183,7 @@ impl Engine {
                     );
                     failed_pids.insert(pid);
                     let detail = format!("{failure}: {error:#}");
-                    skipped.extend(unreadable_member_skip(
-                        pid,
-                        gone,
-                        &detail,
-                        &mut self.publish.counters.noise,
-                    ));
+                    skipped.extend(self.publish.unreadable_member(pid, gone, &detail));
                 }
             }
         }
@@ -222,7 +217,7 @@ impl Engine {
         }
         if self
             .publish
-            .modules
+            .modules()
             .iter()
             .any(|module| module.scanned.view == id)
         {
@@ -231,7 +226,7 @@ impl Engine {
         if !self.loader_registry.ids_for_view(id).is_empty() {
             return false;
         }
-        if self.publish.pinned.view_claims(id).is_some_and(|claims| {
+        if self.publish.pinned().view_claims(id).is_some_and(|claims| {
             !(claims.tables.is_empty() && claims.targets.is_empty() && claims.pins.is_empty())
         }) {
             return false;
@@ -485,9 +480,7 @@ impl Engine {
             let proof = self
                 .retirement_proof_for(*id)
                 .unwrap_or(RetirementProof::OperatorRemoval);
-            self.publish
-                .pinned
-                .retire_view_only_if_proven_gone(*id, proof);
+            self.publish.retire_evicted_view(*id, proof);
             self.view_table.scan_inputs.remove(id);
         }
         self.getter.drop_contexts(&victims);

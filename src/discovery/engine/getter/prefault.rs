@@ -147,10 +147,10 @@ impl Engine {
         let Ok(maps) = Self::read_maps(&self.view_table.views[position], &mut self.budget) else {
             return;
         };
-        let mut ranges = prefault_getter_ranges(&maps, &objects, &self.publish.pinned);
+        let mut ranges = prefault_getter_ranges(&maps, &objects, self.publish.pinned());
         let mut expected: Vec<(PinnedObjectId, FileIdentity)> = Vec::new();
         for object in &objects {
-            if let Ok(mapped) = self.publish.pinned.object_mapped_identity(*object) {
+            if let Ok(mapped) = self.publish.pinned().object_mapped_identity(*object) {
                 expected.push((*object, mapped.identity));
             }
         }

@@ -589,11 +589,11 @@ impl Engine {
     ) {
         let failed_views: BTreeSet<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter_map(|module| {
                 self.publish
-                    .pinned
+                    .pinned()
                     .owned_timing_key(module.object)
                     .filter(|key| outcome.static_failures.contains(key))
                     .map(|_| module.scanned.view)

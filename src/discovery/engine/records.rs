@@ -173,7 +173,7 @@ impl Engine {
             &candidate.views,
             &self.loader_registry,
             &candidate.pinned,
-            &self.publish.pinned,
+            self.publish.pinned(),
             targets_ok,
         );
         if !candidate.has_exec_receipts() {
@@ -300,7 +300,7 @@ impl Engine {
                 // The refusal disclosed nothing and mutated nothing.
                 outcome.silent_proven_exit_abort = true;
                 self.publish.forget_loader_plan();
-                self.publish.counters.noise.note_skip(
+                self.publish.note_noise(
                     "live discovery generation",
                     "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
                 );
@@ -786,7 +786,7 @@ impl Engine {
                                 .collect();
                             let old_to_new = candidate
                                 .plan
-                                .excise_unlinked_tail_cells(self.publish.plan.slots.len(), &safe);
+                                .excise_unlinked_tail_cells(self.publish.plan().slots.len(), &safe);
                             for slot in candidate
                                 .delta
                                 .new

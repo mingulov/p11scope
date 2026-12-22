@@ -19,7 +19,7 @@ impl Engine {
             self.refuse_graph_before_native(graph);
             return Self::graph_idle(true);
         };
-        let facts = &self.publish.capture_facts;
+        let facts = self.publish.capture_facts();
         let mut stable_id = |object: PinnedObjectId| facts.module_id_for_object(pins, object).ok();
         let sources = plan::ConservativePlanSources::new(
             modules,
@@ -27,7 +27,7 @@ impl Engine {
             pins,
             self.selection.broad_admit(),
         );
-        match self.publish.plan.poll_conservative_rebuild(
+        match self.publish.plan().poll_conservative_rebuild(
             sources,
             &mut stable_id,
             &mut graph.plan,

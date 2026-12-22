@@ -281,7 +281,7 @@ use self::inv_tick::TickState;
 use self::losses::LossTallies;
 use self::owned_run::OwnedRunState;
 use self::prearm_watch::EnginePrearmState;
-use self::publish::PublishState;
+use self::publish::{CommittedState, ProjectionInputs, PublishState};
 use self::turnover::TurnoverState;
 use self::view_table::ViewTable;
 pub struct Engine {

@@ -68,7 +68,7 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.removed_measure.is_none() {
-            match RetainedInputMeasure::new(self.publish.plan.slots.len()) {
+            match RetainedInputMeasure::new(self.publish.plan().slots.len()) {
                 Ok(measure) => {
                     graph.removed_measure = Some(measure);
                     graph.removed_index = 0;
@@ -83,10 +83,11 @@ impl Engine {
         if graph.removed_storage.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.publish.plan.slots.get(graph.removed_index) else {
+                let Some(source) = self.publish.plan().slots.get(graph.removed_index) else {
                     break;
                 };
-                if Self::graph_slot_removed(graph, graph.removed_index, &self.publish.plan.slots) {
+                if Self::graph_slot_removed(graph, graph.removed_index, &self.publish.plan().slots)
+                {
                     let done = match graph
                         .removed_measure
                         .as_mut()
@@ -108,7 +109,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.removed_index < self.publish.plan.slots.len() {
+            if graph.removed_index < self.publish.plan().slots.len() {
                 return Self::graph_idle(true);
             }
             let bytes = graph
@@ -132,10 +133,11 @@ impl Engine {
         if graph.removed.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.publish.plan.slots.get(graph.removed_index) else {
+                let Some(source) = self.publish.plan().slots.get(graph.removed_index) else {
                     break;
                 };
-                if Self::graph_slot_removed(graph, graph.removed_index, &self.publish.plan.slots) {
+                if Self::graph_slot_removed(graph, graph.removed_index, &self.publish.plan().slots)
+                {
                     let cursor = graph.removed_copy.as_mut().expect("the copy opens at seal");
                     if cursor.step(source, &mut graph.removed_rows) {
                         graph.removed_index += 1;
@@ -145,7 +147,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.removed_index < self.publish.plan.slots.len() {
+            if graph.removed_index < self.publish.plan().slots.len() {
                 return Self::graph_idle(true);
             }
             let rows = std::mem::take(&mut graph.removed_rows);

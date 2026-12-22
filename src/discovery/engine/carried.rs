@@ -231,7 +231,7 @@ impl Engine {
         // consulting the cache at all.
         if !self
             .publish
-            .modules
+            .modules()
             .iter()
             .any(|module| module.scanned.view == Self::CARRIED_VIEW_ID)
         {
@@ -245,7 +245,7 @@ impl Engine {
             held_back_empty: self.newcomer.none_held_back(),
             spare_capacity: self.view_table.views.len() < self.turnover.scan_limit(),
             selection_deferred: self.carried.last_selection_deferred_any,
-            modules_len: self.publish.modules.len(),
+            modules_len: self.publish.modules().len(),
             views_len: self.view_table.views.len(),
         };
         if let Some(cached) = self.carried.carried_drop_cache
@@ -279,7 +279,7 @@ impl Engine {
         let mut live_by_object: BTreeMap<PinnedObjectId, Vec<&ScannedModule>> = BTreeMap::new();
         for module in self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| live.contains(&module.scanned.view))
         {
@@ -291,7 +291,7 @@ impl Engine {
         let absence_proven = self.carried_absence_proven();
         let verdict = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view == Self::CARRIED_VIEW_ID)
             .any(|module| match live_by_object.get(&module.object) {
@@ -359,7 +359,7 @@ impl Engine {
         );
         let manifest_referenced: BTreeSet<PinnedObjectId> = self
             .publish
-            .counters
+            .scan_counters()
             .manifest_fallbacks
             .iter()
             .map(|fallback| fallback.replacement)

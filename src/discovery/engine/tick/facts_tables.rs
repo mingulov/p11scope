@@ -63,7 +63,7 @@ impl Engine {
                 .view_table
                 .views
                 .len()
-                .checked_add(self.publish.plan.slots.len())
+                .checked_add(self.publish.plan().slots.len())
                 .and_then(|n| {
                     n.checked_mul(
                         std::mem::size_of::<plan::AttachKey>()
@@ -106,11 +106,11 @@ impl Engine {
         }
         if graph.facts.substep == 2 {
             // Active old-plan slot keys: the twin reads the old plan.
-            let slots_len = self.publish.plan.slots.len();
+            let slots_len = self.publish.plan().slots.len();
             let from = graph.facts.index;
             let until = slots_len.min(from.saturating_add(GRAPH_STRIDE));
-            for slot in &self.publish.plan.slots[from..until] {
-                if self.publish.plan.is_active(slot.index) {
+            for slot in &self.publish.plan().slots[from..until] {
+                if self.publish.plan().is_active(slot.index) {
                     graph.facts.active_keys.insert(plan::AttachKey {
                         object: slot.object,
                         file_offset: slot.file_offset,
@@ -410,12 +410,12 @@ impl Engine {
                 graph.facts.active_tables.insert(key, table);
                 return Self::graph_idle(true);
             }
-            let module_id = self.publish.plan.modules[module].id;
+            let module_id = self.publish.plan().modules[module].id;
             let g = &mut *graph;
             let facts = &mut g.facts;
             let scratch = facts.scratch.as_mut().expect("scratch ensured above");
             if let Err(reason) =
-                scratch.add_selection_table(&self.publish.plan, module_id, table.targets.clone())
+                scratch.add_selection_table(self.publish.plan(), module_id, table.targets.clone())
             {
                 facts.table_skips.push_back(Skipped {
                     subject: "live interface selection".into(),

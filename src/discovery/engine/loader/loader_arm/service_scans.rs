@@ -41,7 +41,7 @@ impl Engine {
         self.leader_exit
             .split_exit_mappings(gap && policy.wants_instance_hooks());
         if gap || pid {
-            self.extensive.snapshot_watched(&self.publish.pinned);
+            self.extensive.snapshot_watched(self.publish.pinned());
         }
     }
 

@@ -656,7 +656,7 @@ impl Engine {
             if step.named_generation_lost {
                 // Same text as the dispatch-path bail: one generation guard.
                 let witness = self
-                    .publish.counters
+                    .publish.scan_counters()
                     .object_skips
                     .iter()
                     .find(|skip| {

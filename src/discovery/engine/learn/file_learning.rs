@@ -117,32 +117,32 @@ impl Engine {
         }
         let planned: BTreeSet<ObjectKey> = self
             .publish
-            .plan
+            .plan()
             .modules
             .iter()
             .filter_map(|module| {
                 self.publish
-                    .pinned
+                    .pinned()
                     .summary(module.object)
                     .map(|pin| pin.key)
             })
             .collect();
         let planned_ids: Vec<PinnedObjectId> = self
             .publish
-            .plan
+            .plan()
             .modules
             .iter()
             .map(|module| module.object)
             .collect();
         let mut next_id = self
             .publish
-            .plan
+            .plan()
             .modules
             .iter()
             .map(|module| module.id.0)
             .chain(
                 self.publish
-                    .discovery
+                    .discovery()
                     .modules
                     .iter()
                     .map(|module| module.id.0),
@@ -154,7 +154,7 @@ impl Engine {
             // A row already carrying this file's note ends the matter
             // (its note came from this same map); this also covers a
             // stale rendering the id-based fold below would miss.
-            if self.publish.discovery.modules.iter().any(|module| {
+            if self.publish.discovery().modules.iter().any(|module| {
                 module.dev == (key.device.major, key.device.minor)
                     && module.ino == key.inode
                     && module.first_loaded_by.is_some()
@@ -174,34 +174,15 @@ impl Engine {
             // there, since the file is otherwise unnamed.
             let target = if planned.contains(key) {
                 self.publish
-                    .pinned
+                    .pinned()
                     .resolve_exact_note_target(*key, &planned_ids)
             } else {
                 self.publish
-                    .pinned
+                    .pinned()
                     .resolve_split_note_target(*key, &planned_ids)
             };
             if let Some(target) = target {
-                let mut folded = false;
-                if let Some(module) = self
-                    .publish
-                    .plan
-                    .modules
-                    .iter()
-                    .find(|module| module.object == target)
-                    && let Some(row) = self
-                        .publish
-                        .discovery
-                        .modules
-                        .iter_mut()
-                        .find(|row| row.id == module.id)
-                {
-                    if row.first_loaded_by.is_none() {
-                        row.first_loaded_by = Some(note.clone());
-                    }
-                    folded = true;
-                }
-                if folded {
+                if self.publish.name_first_loader(target, note) {
                     continue;
                 }
             }
@@ -211,7 +192,7 @@ impl Engine {
             // row that names only the key and the note, never invented
             // details. Every arm publishes with its named gap.
             let (path, sha256, build_id, reason) =
-                match self.publish.pinned.note_representation(*key) {
+                match self.publish.pinned().note_representation(*key) {
                     NoteRepresentation::Detailed(pin) => (
                         pin.path.to_string(),
                         Some(pin.sha256.to_string()),
@@ -237,45 +218,34 @@ impl Engine {
             };
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
-            self.publish
-                .discovery
-                .modules
-                .push(render::DiscoveredModule {
-                    id,
-                    admission_class: None,
-                    dev: (key.device.major, key.device.minor),
-                    ino: key.inode,
-                    sha256,
-                    path,
-                    build_id,
-                    layer: None,
-                    objects: Vec::new(),
-                    sources: vec!["prearm"],
-                    corroborated: false,
-                    corroboration: vec!["uncorroborated"],
-                    tables: Vec::new(),
-                    interfaces: 0,
-                    skipped: vec![skipped_out(&gap)],
-                    watch: None,
-                    attached_at_ns: Some(None),
-                    unobserved_windows: None,
-                    coverage_retired_folded: None,
-                    first_attached_at_ns: None,
-                    first_attach_points: None,
-                    first_loaded_by: Some(note.clone()),
-                });
+            let row = render::DiscoveredModule {
+                id,
+                admission_class: None,
+                dev: (key.device.major, key.device.minor),
+                ino: key.inode,
+                sha256,
+                path,
+                build_id,
+                layer: None,
+                objects: Vec::new(),
+                sources: vec!["prearm"],
+                corroborated: false,
+                corroboration: vec!["uncorroborated"],
+                tables: Vec::new(),
+                interfaces: 0,
+                skipped: vec![skipped_out(&gap)],
+                watch: None,
+                attached_at_ns: Some(None),
+                unobserved_windows: None,
+                coverage_retired_folded: None,
+                first_attached_at_ns: None,
+                first_attach_points: None,
+                first_loaded_by: Some(note.clone()),
+            };
             // Mirror at top level, deduplicated: module skips must
             // appear in top-level evidence, and one shared row names
             // the loss no matter how many records cite it.
-            if !self
-                .publish
-                .plan
-                .skipped
-                .iter()
-                .any(|filed| filed.subject == gap.subject && filed.reason == gap.reason)
-            {
-                self.publish.plan.skipped.push(gap);
-            }
+            self.publish.add_uncovered_file(row, gap);
         }
     }
 

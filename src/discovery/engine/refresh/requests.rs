@@ -429,7 +429,7 @@ impl Engine {
         // through the ordinary path on the next proven tick.
         let old_to_new = candidate
             .plan
-            .excise_unlinked_tail_cells(self.publish.plan.slots.len(), &withheld);
+            .excise_unlinked_tail_cells(self.publish.plan().slots.len(), &withheld);
         for slot in candidate
             .delta
             .new

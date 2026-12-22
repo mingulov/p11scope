@@ -46,7 +46,7 @@ impl Engine {
         budget: CounterBudget,
     ) -> Result<()> {
         if matches!(
-            self.publish.plan.admission_policy(),
+            self.publish.plan().admission_policy(),
             plan::AdmissionPolicy::Counters(kept) if kept == budget
         ) {
             return Ok(());
@@ -57,12 +57,7 @@ impl Engine {
         // every slot's identity and names; the budget refuses
         // before any mutation, so a refusal leaves the plan
         // untouched.
-        self.publish
-            .plan
-            .admit_counters_under_budget(budget)
-            .map_err(|refusal| anyhow!("{refusal}"))?;
-        self.publish.note_plan_moved();
-        Ok(())
+        self.publish.admit_counters(budget)
     }
 
     /// CPU count behind the counter preflight: the test seam when set,
@@ -94,12 +89,12 @@ impl Engine {
         &mut self,
         session: &mut Session,
     ) -> Result<()> {
-        if self.publish.plan.counter_consumed_end() as usize == self.publish.plan.slots.len() {
+        if self.publish.plan().counter_consumed_end() as usize == self.publish.plan().slots.len() {
             // Nothing fresh: an empty capture proceeds unstaged.
             return Ok(());
         }
         let reserve = self.counter_reserver();
-        match session.stage_counter_growth(&mut self.publish.plan, &self.publish.pinned, &reserve) {
+        match self.publish.stage_counter_growth(session, &reserve) {
             BankPublication::Published { .. } => Ok(()),
             publication => Err(anyhow!(
                 "{}",

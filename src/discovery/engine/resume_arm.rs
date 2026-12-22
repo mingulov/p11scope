@@ -201,7 +201,7 @@ impl Engine {
     fn snapshot_resume_modules(&self, view: ProcessViewId) -> Vec<ResumeModuleSnapshot> {
         let mut modules: Vec<ResumeModuleSnapshot> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view == view)
             .map(|module| ResumeModuleSnapshot {

@@ -86,7 +86,7 @@ pub(super) fn native_module_info(
             vec![UNJUDGED_REASON.to_string()],
         )
     });
-    let summary = engine.publish.pinned.summary(module.object);
+    let summary = engine.publish.pinned().summary(module.object);
     ModuleInfo {
         path: module.scanned.path.clone(),
         key,

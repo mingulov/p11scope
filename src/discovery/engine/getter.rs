@@ -332,22 +332,8 @@ impl Engine {
             {
                 continue;
             }
-            let filed = self.publish.counters.object_skips.contains(&record)
-                || self.publish.plan.skipped.contains(&record)
-                || self
-                    .publish.capture_facts
-                    .visible_history()
-                    .losses
-                    .contains_key(&scan_gap_key(&record));
-            self.publish.counters.object_skips.retain(|skip| *skip != record);
-            self.publish.plan.skipped.retain(|skip| *skip != record);
-            for input in self.view_table.scan_inputs.values_mut() {
-                input.counters.object_skips.retain(|skip| *skip != record);
-            }
-            self.publish.capture_facts
-                .visible_history_mut()
-                .losses
-                .remove(&scan_gap_key(&record));
+            self.view_table.withdraw_scan_skip(&record);
+            let filed = self.publish.withdraw_skip(&record);
             if !filed {
                 continue;
             }
@@ -356,17 +342,7 @@ impl Engine {
             // after the last fold, so no later merge carries it) and
             // deduplicated, like `mark_partial`.
             attribution::note(&landed);
-            if !self.publish.counters.object_skips.contains(&landed) {
-                self.publish.counters.object_skips.push(landed.clone());
-            }
-            if !self.publish.plan.skipped.contains(&landed) {
-                self.publish.plan.skipped.push(landed.clone());
-            }
-            self.publish.capture_facts
-                .visible_history_mut()
-                .losses
-                .entry(scan_gap_key(&landed))
-                .or_insert(landed);
+            self.publish.file_late_gap(landed);
         }
     }
 }

@@ -26,7 +26,7 @@ impl Engine {
             })
             .collect();
         let witnesses_complete = self.publish.counters().ring_loss == 0;
-        let plan = &self.publish.plan;
+        let plan = self.publish.plan();
         let ledger = self.budget.exit_rescans_mut();
         for (pid, hook_ts_ns) in parked {
             ledger.note_loader_witness(pid, hook_ts_ns);

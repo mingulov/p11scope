@@ -264,7 +264,7 @@ impl Engine {
             self.getter.owe_pass(self.view_table.views[position].id());
         }
         if mode == LoaderScanMode::MetadataOnly {
-            Self::restore_retained_decode_state(&mut found, &self.publish.modules);
+            Self::restore_retained_decode_state(&mut found, self.publish.modules());
         }
         // Benign-hit accounting (W4-1): a record-driven scan classifies
         // exactly its own hit, before this view's retained modules are
@@ -275,7 +275,7 @@ impl Engine {
             let view_id = self.view_table.views[position].id();
             let retained_before: Vec<ScannedModule> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view == view_id)
                 .map(|module| module.scanned.clone())
@@ -297,7 +297,7 @@ impl Engine {
                 hook_ts_ns.is_some()
                     || !self
                         .publish
-                        .modules
+                        .modules()
                         .iter()
                         .any(|current| current.scanned == **module)
             })
@@ -306,7 +306,7 @@ impl Engine {
         let late_modules: Vec<_> = if hook_ts_ns.is_none() {
             let retained: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view == self.view_table.views[position].id())
                 .map(|module| module.scanned.clone())
@@ -362,7 +362,7 @@ impl Engine {
         // partial facts into the retained ones.
         let mut retained_files: Vec<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view == view_id)
             .map(|module| {
@@ -406,11 +406,13 @@ impl Engine {
                     found.iter().all(|module| {
                         !self
                             .publish
-                            .pinned
+                            .pinned()
                             .fresh_pins_contradict_module(&fresh_pins, module)
                     })
                 } else {
-                    self.publish.pinned.fresh_pins_reprove(&fresh_pins, &found)
+                    self.publish
+                        .pinned()
+                        .fresh_pins_reprove(&fresh_pins, &found)
                 });
         let (candidate_pins, raw_modules) = if revalidated {
             // An incomplete scan retains what it did not observe, but a
@@ -429,12 +431,12 @@ impl Engine {
                     .filter(|module| {
                         !self
                             .publish
-                            .pinned
+                            .pinned()
                             .fresh_pins_contradict_module(&fresh_pins, module)
                     })
                     .collect()
             };
-            let mut candidate_pins = self.publish.pinned.clone();
+            let mut candidate_pins = self.publish.pinned().clone();
             // Fresh pins cover only newly observed modules: re-pinning
             // retained ones under an exhausted budget would reject their
             // keys and drop exactly what revalidation just approved.
@@ -443,7 +445,7 @@ impl Engine {
             // evidence, and its cache priming makes this second pin cheap.
             let retained: Vec<ScannedModule> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view == view_id)
                 .map(|module| module.scanned.clone())
@@ -496,7 +498,7 @@ impl Engine {
             skipped.extend(candidate_pins.absorb(new_pins));
             let mut raw_modules: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view != view_id)
                 .map(|module| module.scanned.clone())
@@ -555,7 +557,7 @@ impl Engine {
             // ownership again.
             let retained: Vec<ScannedModule> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view == view_id)
                 .map(|module| module.scanned.clone())
@@ -564,11 +566,11 @@ impl Engine {
                 found.into_iter().partition(|module| {
                     !self
                         .publish
-                        .pinned
+                        .pinned()
                         .fresh_pins_contradict_module(&fresh_pins, module)
-                        && scanned_module_objects_unchanged(&self.publish.pinned, module)
+                        && scanned_module_objects_unchanged(self.publish.pinned(), module)
                 });
-            let mut candidate_pins = self.publish.pinned.clone();
+            let mut candidate_pins = self.publish.pinned().clone();
             let new_modules: Vec<ScannedModule> = kept_found
                 .iter()
                 .filter(|module| is_newly_observed_module(&retained, module))
@@ -617,7 +619,7 @@ impl Engine {
             skipped.extend(candidate_pins.absorb(new_pins));
             let mut raw_modules: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view != view_id)
                 .map(|module| module.scanned.clone())
@@ -631,7 +633,7 @@ impl Engine {
                     .into_iter()
                     .filter(|module| {
                         is_newly_observed_module(&dropped_found, module)
-                            && scanned_module_objects_unchanged(&self.publish.pinned, module)
+                            && scanned_module_objects_unchanged(self.publish.pinned(), module)
                     })
                     .collect();
                 for module in kept_found {
@@ -657,7 +659,7 @@ impl Engine {
             );
             (candidate_pins, raw_modules)
         } else {
-            let mut candidate_pins = self.publish.pinned.clone();
+            let mut candidate_pins = self.publish.pinned().clone();
             let resolve = self.loader_resolve_set(loader);
             skipped.extend(candidate_pins.replace_view_pins_with_claims_for(
                 view_id,
@@ -667,7 +669,7 @@ impl Engine {
             ));
             let mut raw_modules: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .filter(|module| module.scanned.view != view_id)
                 .map(|module| module.scanned.clone())
@@ -764,7 +766,9 @@ impl Engine {
                 let seeds = collected
                     .count_only_seeds
                     .iter()
-                    .map(|seed| StoredSeed::of(&self.publish.pinned, seed.object, seed.file_offset))
+                    .map(|seed| {
+                        StoredSeed::of(self.publish.pinned(), seed.object, seed.file_offset)
+                    })
                     .collect();
                 self.attach_debt.owe_blocked_static(
                     view,

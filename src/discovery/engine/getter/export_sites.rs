@@ -24,7 +24,7 @@ impl Engine {
             Some(id) => match self
                 .loader_registry
                 .context(id)
-                .and_then(|context| self.publish.pinned.owned_timing_key(context.spec.loader))
+                .and_then(|context| self.publish.pinned().owned_timing_key(context.spec.loader))
             {
                 Some(key) => (LoaderAggregateKey::Bound(key), true),
                 None => {
@@ -148,7 +148,7 @@ impl Engine {
                             &index,
                             &self.inputs.hooks,
                             record,
-                            &self.publish.modules,
+                            self.publish.modules(),
                             &mut self.budget,
                             None,
                         ) {
@@ -384,7 +384,7 @@ impl Engine {
             }
             let provider = match self
                 .publish
-                .capture_facts
+                .capture_facts()
                 .module_id_for_object(pinned, object)
             {
                 Ok(provider) => provider,
@@ -545,7 +545,7 @@ impl Engine {
     ) -> (bool, bool, bool, bool) {
         let modules: Vec<_> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
             .map(|module| module.scanned.clone())
@@ -597,7 +597,7 @@ impl Engine {
             }
         };
         self.note_loader_context_attached(view, LoaderContextGapSubject::Export);
-        let pinned = self.publish.pinned.clone();
+        let pinned = self.publish.pinned().clone();
         let collected =
             self.collect_dynamic_export_work(*context, &modules, &pinned, session, false, &[]);
         let (retire, complete, skipped, attached) = self.attach_export_work(

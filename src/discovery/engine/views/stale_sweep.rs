@@ -98,7 +98,7 @@ pub(in crate::discovery::engine) fn remove_stale_views(
     // capture starts, and live accumulation starts fresh. Merged first so
     // the report keeps their counts beside the initial breakdown.
     if crate::run::capture_diagnostics_on() {
-        discovered.publish.counters.noise.report();
+        discovered.publish.scan_counters().noise.report();
     }
     flush_rebuilt_noise_to_totals(discovered);
     Ok(removed)

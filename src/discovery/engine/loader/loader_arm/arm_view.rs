@@ -218,7 +218,7 @@ impl Engine {
                 // Loader-scoped: the locator re-proof below re-proves the
                 // executable/interpreter identity; only this loader's pin
                 // gates its own attach.
-                match self.publish.pinned.check_object_unchanged(loader) {
+                match self.publish.pinned().check_object_unchanged(loader) {
                     Ok(true) => {}
                     Ok(false) => return false,
                     Err(error) => {
@@ -247,7 +247,7 @@ impl Engine {
                     loader,
                     hook.file_offset,
                     cookie,
-                    &self.publish.pinned,
+                    self.publish.pinned(),
                 )
             },
         );
@@ -270,7 +270,7 @@ impl Engine {
                 if matches!(self.inputs.scope, Scope::Pid(_))
                     && self.frame.is_live()
                     && !self.owned_run.pause_owned_batch
-                    && self.publish.capture_facts.staged.is_none()
+                    && self.publish.capture_facts().staged.is_none()
                 {
                     let key = PendingLoaderScanKey {
                         view: view_id,

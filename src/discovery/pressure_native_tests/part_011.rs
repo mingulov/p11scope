@@ -91,8 +91,12 @@ fn settle_live_episode(
         {
             report.wall = start.elapsed();
             println!(
-                "t8: {what}: settled in {} ticks ({:?}), pending high-water {}, requested high-water {}",
-                report.ticks, report.wall, report.pending_high_water, report.requested_high_water
+                "t8: {what}: settled in {} ticks ({:?}), pending high-water {}, requested high-water {}; engine time: {}",
+                report.ticks,
+                report.wall,
+                report.pending_high_water,
+                report.requested_high_water,
+                engine.stage_timings.ops_line(),
             );
             return report;
         }
@@ -138,7 +142,7 @@ fn settle_live_episode(
                 .filter(|view| !engine.loader_registry.ids_for_view(view.id()).is_empty())
                 .count();
             panic!(
-                "{what}: unsettled after {:?}: owned-requests={} pending-owned-records={} requested-hw={} views={} owned-views={} owned-armed={} rotation={} truncated={} dropped={} passes={} attempts={} arms={} minted={} scans={} sample={sample_requests:?} episode_loss={episode_loss:?}",
+                "{what}: unsettled after {:?}: owned-requests={} pending-owned-records={} requested-hw={} views={} owned-views={} owned-armed={} rotation={} truncated={} dropped={} passes={} attempts={} arms={} minted={} scans={} ticks={} engine-time=[{}] sample={sample_requests:?} episode_loss={episode_loss:?}",
                 start.elapsed(),
                 engine
                     .refresh_queue
@@ -158,6 +162,8 @@ fn settle_live_episode(
                 engine.loader.loader_arms,
                 minted_ids(engine).len(),
                 engine.turnover.deep_scans,
+                report.ticks,
+                engine.stage_timings.ops_line(),
             );
         }
         std::thread::sleep(Duration::from_millis(50));

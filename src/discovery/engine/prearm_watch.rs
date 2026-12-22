@@ -133,7 +133,7 @@ impl Engine {
                 || self.losses.multi_rebuild_gaps > 0;
             let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
                 .publish
-                .plan
+                .plan()
                 .modules
                 .iter()
                 .map(|module| (module.id, module.object))
@@ -190,7 +190,7 @@ impl Engine {
         }
         let stamps: BTreeMap<u32, u64> = self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
             .filter_map(|slot| {
@@ -204,7 +204,7 @@ impl Engine {
         let mut proofs = BTreeMap::new();
         proofs.extend(Self::pause_gate_exactness_proofs(
             self.prearm_watch.prearm.watches(),
-            &self.publish.plan,
+            self.publish.plan(),
             &stamps,
             hold,
             owned_run,
@@ -220,15 +220,15 @@ impl Engine {
         };
         proofs.extend(Self::ordering_evidence_exactness_proofs(
             self.prearm_watch.prearm.watches(),
-            &self.publish.plan,
+            self.publish.plan(),
             &stamps,
             verdict,
             self.prearm_watch.prearm.scope_start_ns(),
-            &self.publish.pinned,
+            self.publish.pinned(),
         ));
         let first_stamps: BTreeMap<plan::AttachKey, (Option<u64>, u64)> = self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
             .filter_map(|slot| {
@@ -236,9 +236,8 @@ impl Engine {
                 session.key_first_attach(key).map(|first| (key, first))
             })
             .collect();
-        self.prearm_watch.prearm.assemble(
-            &mut self.publish.discovery.modules,
-            &self.publish.plan,
+        self.publish.write_attach_windows(
+            &self.prearm_watch.prearm,
             &stamps,
             &first_stamps,
             &proofs,
@@ -273,8 +272,9 @@ impl Engine {
                     .declared()
                     .iter()
                     .map(|key| {
-                        let index = self.publish.plan.slot_index_for_key(*key);
-                        let active = index.is_some_and(|index| self.publish.plan.is_active(index));
+                        let index = self.publish.plan().slot_index_for_key(*key);
+                        let active =
+                            index.is_some_and(|index| self.publish.plan().is_active(index));
                         let linked =
                             active && index.is_some_and(|index| session.has_slot_link(index));
                         let stamped_at = if active {
@@ -315,13 +315,8 @@ impl Engine {
             .collect();
         let indices: Vec<u32> = premature
             .iter()
-            .filter_map(|key| self.publish.plan.slot_index_for_key(*key))
+            .filter_map(|key| self.publish.plan().slot_index_for_key(*key))
             .collect();
-        if !indices.is_empty() {
-            self.publish.note_plan_moved();
-        }
-        for index in indices {
-            self.publish.plan.deactivate(index);
-        }
+        self.publish.end_watched_slots(indices);
     }
 }

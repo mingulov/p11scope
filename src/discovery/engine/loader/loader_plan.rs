@@ -21,14 +21,14 @@ impl Engine {
         // revision — so a proved commit could defer and leave the stored
         // history watch stale. Deny the proof while any watch exists:
         // pre-arm captures merge per commit, exactly as before deferral.
-        self.publish.capture_facts.staged.is_none()
+        self.publish.capture_facts().staged.is_none()
             && self.publish.is_current()
             && self.prearm_watch.watches().is_empty()
             && self.inventory.is_none()
             && self.inputs.manifests.is_empty()
             && self.inputs.manifest_ordinals.is_empty()
             && self.inputs.manifest_inputs.is_empty()
-            && self.publish.counters.manifest_fallbacks.is_empty()
+            && self.publish.scan_counters().manifest_fallbacks.is_empty()
             && self.selection.claims().is_empty()
             && self.retire.queued().is_empty()
             && self.retire.intents().is_empty()
@@ -36,11 +36,11 @@ impl Engine {
             && self.leader_exit.pending().is_empty()
             && self.retire.no_proven_removals()
             && !self.expected_exit.waiting()
-            && self.publish.plan.active_slot_count() == self.publish.plan.slots.len()
+            && self.publish.plan().active_slot_count() == self.publish.plan().slots.len()
             && loader_module.view == view
             && loader_module.tables.is_empty()
             && loader_module.interfaces.is_empty()
-            && self.publish.modules.iter().all(|module| {
+            && self.publish.modules().iter().all(|module| {
                 module.object != loader
                     && !module
                         .entry_objects
@@ -53,7 +53,7 @@ impl Engine {
                 .is_some_and(|claims| claims.pins.contains(&loader))
             && self
                 .publish
-                .pinned
+                .pinned()
                 .preserves_provider_inputs_for_loader(pinned, loader)
     }
 
@@ -65,7 +65,7 @@ impl Engine {
         local_loader: PinnedObjectId,
         mut skipped: Vec<Skipped>,
     ) -> Result<(LiveCandidate, Option<PinnedObjectId>)> {
-        let mut candidate_pins = self.publish.pinned.clone();
+        let mut candidate_pins = self.publish.pinned().clone();
         skipped.extend(candidate_pins.absorb(loader_pins.clone()));
         let had_exact_loader = candidate_pins
             .id_for_scanned(loader_module, loader_module.key, &loader_module.path)
@@ -98,8 +98,8 @@ impl Engine {
         };
         let proof = stationary.then(|| LoaderPlanProof {
             revision: self.publish.revision(),
-            published_plan: self.publish.plan.clone(),
-            discovery: self.publish.discovery.clone(),
+            published_plan: self.publish.plan().clone(),
+            discovery: self.publish.discovery().clone(),
         });
         let cached_plan = stationary
             .then(|| {
@@ -110,7 +110,7 @@ impl Engine {
         let mut candidate = if let Some(plan) = cached_plan {
             LiveCandidate {
                 pinned: candidate_pins,
-                modules: self.publish.modules.clone(),
+                modules: self.publish.modules().to_vec(),
                 plan,
                 delta: plan::AttachDelta {
                     new: Vec::new(),
@@ -119,11 +119,11 @@ impl Engine {
                 },
                 views: self
                     .publish
-                    .modules
+                    .modules()
                     .iter()
                     .map(|module| module.scanned.view)
                     .collect(),
-                corroboration: self.publish.counters.corroboration.clone(),
+                corroboration: self.publish.scan_counters().corroboration.clone(),
                 manifest_fallbacks: Vec::new(),
                 selection_claims: BTreeMap::new(),
                 selection_tables: self.selection.tables().clone(),
@@ -148,7 +148,7 @@ impl Engine {
             self.publish.forget_loader_plan();
             let raw_modules: Vec<_> = self
                 .publish
-                .modules
+                .modules()
                 .iter()
                 .map(|module| module.scanned.clone())
                 .collect();
@@ -170,9 +170,9 @@ impl Engine {
             if candidate.delta.new.is_empty()
                 && candidate.delta.replace.is_empty()
                 && candidate.delta.retire.is_empty()
-                && candidate.modules == self.publish.modules
-                && candidate.corroboration == self.publish.counters.corroboration
-                && candidate.manifest_fallbacks == self.publish.counters.manifest_fallbacks
+                && candidate.modules == self.publish.modules()
+                && candidate.corroboration == self.publish.scan_counters().corroboration
+                && candidate.manifest_fallbacks == self.publish.scan_counters().manifest_fallbacks
                 && candidate.selection_claims == *self.selection.claims()
                 && candidate.selection_tables == *self.selection.tables()
             {
@@ -230,7 +230,7 @@ impl Engine {
     ) -> Vec<PinnedObjectId> {
         let mut preserve = vec![loader];
         if matches!(self.inputs.scope, Scope::Cgroup { .. }) {
-            for module in &self.publish.modules {
+            for module in self.publish.modules() {
                 if module.object != loader && !preserve.contains(&module.object) {
                     preserve.push(module.object);
                 }
@@ -253,8 +253,8 @@ impl Engine {
         // A detach preflight can leave the native handles untouched while the
         // failed candidate deactivates their cookies. The planner never reuses
         // those cookies: retire their actual handles before attaching retries.
-        for slot in &self.publish.plan.slots {
-            if !self.publish.plan.is_active(slot.index)
+        for slot in &self.publish.plan().slots {
+            if !self.publish.plan().is_active(slot.index)
                 && session.has_slot_link(slot.index)
                 && !candidate
                     .delta

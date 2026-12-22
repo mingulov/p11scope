@@ -71,10 +71,10 @@ impl Engine {
         // proves no mismatch and names no observer bug.
         let (Some(pin_key), Some(loader_file)) = (
             self.publish
-                .pinned
+                .pinned()
                 .summary(spec.loader)
                 .map(|loader| loader.key),
-            self.publish.pinned.file_for(spec.loader),
+            self.publish.pinned().file_for(spec.loader),
         ) else {
             return AuthorityOutcome::Failed(classify_loader_step_error(
                 LoaderStep::Pin,
@@ -95,7 +95,7 @@ impl Engine {
             self.publish.pinned.check_object_unchanged(spec.loader)
         };
         #[cfg(not(test))]
-        let pins_unchanged = self.publish.pinned.check_object_unchanged(spec.loader);
+        let pins_unchanged = self.publish.pinned().check_object_unchanged(spec.loader);
         match pins_unchanged {
             Ok(true) => {}
             Ok(false) => {

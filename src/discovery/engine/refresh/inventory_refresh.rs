@@ -407,10 +407,10 @@ impl Engine {
         let first_declined = declined.clone();
         let first_new_view_ids: Vec<_> = new_views.iter().map(|(view, _, _)| view.id()).collect();
         let first_pinned_fence = (
-            self.publish.pinned.revision(),
-            self.publish.pinned.copy_version(),
+            self.publish.pinned().revision(),
+            self.publish.pinned().copy_version(),
         );
-        let first_pinned_changed = self.publish.pinned.changed_flags_snapshot();
+        let first_pinned_changed = self.publish.pinned().changed_flags_snapshot();
         let (candidate, first_direct) = match inventory_candidate_observed(
             session,
             InventoryDiagnosticPass::First,
@@ -742,10 +742,10 @@ impl Engine {
                 .map(|(view, _, _)| view.id())
                 .eq(first_new_view_ids.iter().copied())
             && (
-                self.publish.pinned.revision(),
-                self.publish.pinned.copy_version(),
+                self.publish.pinned().revision(),
+                self.publish.pinned().copy_version(),
             ) == first_pinned_fence
-            && self.publish.pinned.changed_flags_snapshot() == first_pinned_changed
+            && self.publish.pinned().changed_flags_snapshot() == first_pinned_changed
             && first_state.is_unchanged(self)
             && self.selection.claims().is_empty()
             && self.selection.tables().is_empty()

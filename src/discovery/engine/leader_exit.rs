@@ -402,15 +402,7 @@ impl Engine {
         self.settle_all_pending_loader_scans(
             "a deferred loader memory scan was unresolved at capture cancellation or shutdown",
         );
-        record_object_skips(
-            &mut self.publish.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        self.publish.fold_skips();
         // After every settle step that files skips; the steps below only
         // withdraw other records, file the fixed late-attach row, or close
         // coverage, so the proof below judges the final filed state.
@@ -449,11 +441,7 @@ impl Engine {
             subject: TERMINAL_DRAIN_SUBJECT.into(),
             reason: TERMINAL_DRAIN_RETRY_REASON.into(),
         };
-        self.publish
-            .counters
-            .object_skips
-            .retain(|skip| *skip != announced);
-        self.publish.plan.skipped.retain(|skip| *skip != announced);
+        self.publish.withdraw_unpublished_skip(&announced);
     }
 
     /// Drops terminal pending assessments whose retained generation

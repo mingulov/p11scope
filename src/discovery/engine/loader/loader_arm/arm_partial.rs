@@ -173,6 +173,6 @@ impl Engine {
 
     /// Pin omissions proven healed at capture end, published as notes.
     pub(crate) fn settled_pin_omission_notes(&self) -> &[render::PinOmissionNote] {
-        &self.publish.capture_facts.settled_pin_omission_notes
+        &self.publish.capture_facts().settled_pin_omission_notes
     }
 }

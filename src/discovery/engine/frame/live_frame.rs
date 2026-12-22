@@ -54,15 +54,7 @@ impl Engine {
             return;
         }
         self.mark_live_loss("live discovery frame", UNFINISHED_DEFERRAL_LOSS);
-        record_object_skips(
-            &mut self.publish.plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        self.publish.fold_skips();
     }
     /// Installs one ring triple when the produced snapshot advances, or
     /// retains the entire prior triple when any produced cell regresses.
@@ -121,19 +113,8 @@ impl Engine {
     /// are withdrawn. Any view still owed keeps every record.
     pub(crate) fn withdraw_completed_quantum_deferrals(&mut self) {
         for record in self.tick.take_completed_deferrals() {
-            self.publish
-                .counters
-                .object_skips
-                .retain(|skip| *skip != record);
-            self.publish.plan.skipped.retain(|skip| *skip != record);
-            for input in self.view_table.scan_inputs.values_mut() {
-                input.counters.object_skips.retain(|skip| *skip != record);
-            }
-            self.publish
-                .capture_facts
-                .visible_history_mut()
-                .losses
-                .remove(&scan_gap_key(&record));
+            self.view_table.withdraw_scan_skip(&record);
+            self.publish.withdraw_skip(&record);
         }
     }
     /// Whether a frame may skip the inventory sweep: no queued work, no
@@ -155,7 +136,7 @@ impl Engine {
             && self.leader_exit.pending().is_empty()
             && self.refresh_queue.is_empty()
             && !self.owes_request_free_pass()
-            && self.publish.capture_facts.staged.is_none()
+            && self.publish.capture_facts().staged.is_none()
             && self.learn.is_idle()
     }
 }

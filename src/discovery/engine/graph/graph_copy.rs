@@ -21,7 +21,7 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if graph.raw_measure.is_none() {
-            match ScannedInputMeasure::new(self.publish.modules.len()) {
+            match ScannedInputMeasure::new(self.publish.modules().len()) {
                 Ok(measure) => {
                     graph.raw_measure = Some(measure);
                     graph.raw_index = 0;
@@ -36,7 +36,7 @@ impl Engine {
         if graph.raw_storage.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.publish.modules.get(graph.raw_index) else {
+                let Some(source) = self.publish.modules().get(graph.raw_index) else {
                     break;
                 };
                 if Self::graph_module_retained(graph, &source.scanned) {
@@ -61,7 +61,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.raw_index < self.publish.modules.len() {
+            if graph.raw_index < self.publish.modules().len() {
                 return Self::graph_idle(true);
             }
             let bytes = graph
@@ -85,7 +85,7 @@ impl Engine {
         if graph.raw.is_none() {
             let mut leaves = 0;
             while leaves < GRAPH_STRIDE {
-                let Some(source) = self.publish.modules.get(graph.raw_index) else {
+                let Some(source) = self.publish.modules().get(graph.raw_index) else {
                     break;
                 };
                 if Self::graph_module_retained(graph, &source.scanned) {
@@ -98,7 +98,7 @@ impl Engine {
                 }
                 leaves += 1;
             }
-            if graph.raw_index < self.publish.modules.len() {
+            if graph.raw_index < self.publish.modules().len() {
                 return Self::graph_idle(true);
             }
             let rows = std::mem::take(&mut graph.raw_rows);

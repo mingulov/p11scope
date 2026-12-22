@@ -46,12 +46,12 @@ impl Engine {
         );
         let merge_head_start = crate::attach::monotonic_ns();
         self.retire
-            .note_rejected(pinned.newly_rejected_keys(&self.publish.pinned));
+            .note_rejected(pinned.newly_rejected_keys(self.publish.pinned()));
         self.retire
-            .note_superseded(pinned.newly_superseded_keys(&self.publish.pinned));
+            .note_superseded(pinned.newly_superseded_keys(self.publish.pinned()));
         let (_, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
         skipped.extend(overlay_skips);
-        if self.publish.pinned.has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
+        if self.publish.pinned().has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
             self.invalidate_causal_timing();
         }
         self.note_object_skips(skipped);
@@ -197,7 +197,7 @@ impl Engine {
             }
         }
         let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input.as_ref(), &pinned);
-        let mut rebuilt = self.publish.plan.rebuild_from_sources_broad_with_prearm(
+        let mut rebuilt = self.publish.plan().rebuild_from_sources_broad_with_prearm(
             &modules,
             &self.inputs.manifests,
             &prearm_pieces,
@@ -211,12 +211,9 @@ impl Engine {
         self.prearm_watch
             .watches_mut()
             .create_watches(&rebuilt.modules, &declared, &pinned);
-        let binding_losses = self.publish.capture_facts.bind_plan_module_ids(
-            &mut rebuilt,
-            &modules,
-            &self.inputs.manifests,
-            &pinned,
-        )?;
+        let binding_losses =
+            self.publish
+                .number_modules(&mut rebuilt, &modules, &self.inputs.manifests, &pinned)?;
         for loss in &binding_losses {
             let skip = slot_binding_loss_skip(loss);
             self.mark_partial(&skip.subject, &skip.reason);
@@ -236,7 +233,7 @@ impl Engine {
             .collect();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut rebuilt,
-            &self.publish.plan,
+            self.publish.plan(),
             &self.inputs.manifests,
             &self.inputs.manifest_ordinals,
             &pinned,
@@ -251,18 +248,10 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
         let mut merge_tail_start = crate::attach::monotonic_ns();
-        record_object_skips(
-            &mut rebuilt,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        self.publish.fold_skips_into(&mut rebuilt);
         let module_objects: BTreeSet<_> =
             rebuilt.modules.iter().map(|module| module.object).collect();
-        let mut corroboration = self.publish.counters.corroboration.clone();
+        let mut corroboration = self.publish.scan_counters().corroboration.clone();
         let mut invalidated_modules = BTreeSet::new();
         corroboration.retain(|(objects, _)| {
             let keep = !objects.is_empty()
@@ -272,7 +261,7 @@ impl Engine {
             if !keep {
                 invalidated_modules.extend(
                     self.publish
-                        .plan
+                        .plan()
                         .modules
                         .iter()
                         .filter(|module| objects.contains(&module.object))
@@ -281,7 +270,7 @@ impl Engine {
             }
             keep
         });
-        let mut manifest_fallbacks = self.publish.counters.manifest_fallbacks.clone();
+        let mut manifest_fallbacks = self.publish.scan_counters().manifest_fallbacks.clone();
         let mut invalidated_fallbacks = BTreeSet::new();
         manifest_fallbacks.retain(|fallback| {
             let keep = pinned.summary(fallback.replacement).is_some()
@@ -293,10 +282,7 @@ impl Engine {
         });
         if !invalidated_modules.is_empty() || !invalidated_fallbacks.is_empty() {
             self.publish
-                .capture_facts
-                .invalidate_discovery_proofs(invalidated_modules, invalidated_fallbacks);
-            // Proof invalidation rewrites merge-input history mid-build.
-            self.note_facts_mutated();
+                .invalidate_proofs(invalidated_modules, invalidated_fallbacks);
             // The projection below records its own span: close the merge
             // tail before it and reopen after, so stages never overlap.
             self.stage_timings.span(
@@ -305,7 +291,7 @@ impl Engine {
                 merge_tail_start,
                 crate::attach::monotonic_ns(),
             );
-            if self.publish.capture_facts.staged.is_none() {
+            if !self.publish.is_staged() {
                 self.project_capture_facts();
             }
             merge_tail_start = crate::attach::monotonic_ns();
@@ -317,10 +303,10 @@ impl Engine {
         let mut selection_claims = self.selection.claims().clone();
         let active_keys: BTreeSet<_> = self
             .publish
-            .plan
+            .plan()
             .slots
             .iter()
-            .filter(|slot| self.publish.plan.is_active(slot.index))
+            .filter(|slot| self.publish.plan().is_active(slot.index))
             .map(|slot| plan::AttachKey {
                 object: slot.object,
                 file_offset: slot.file_offset,
@@ -407,7 +393,7 @@ impl Engine {
                 continue;
             };
             if let Err(reason) =
-                rebuilt.add_selection_table(&self.publish.plan, module_id, table.targets.clone())
+                rebuilt.add_selection_table(self.publish.plan(), module_id, table.targets.clone())
             {
                 self.mark_partial("live interface selection", &reason);
                 self.refuse_selection_authority_for(
@@ -417,7 +403,7 @@ impl Engine {
                 selection_claims.retain(|claim, _| selection_table_key(claim) != key);
             }
         }
-        let mut candidate_plan = self.publish.plan.clone();
+        let mut candidate_plan = self.publish.plan().clone();
         let delta = candidate_plan
             .extend_exact_with_stable_module_ids(rebuilt)
             .map_err(anyhow::Error::msg)?;
@@ -451,7 +437,8 @@ impl Engine {
             .map(|view| view.id())
             .collect();
         let mut omission_gaps = Vec::new();
-        for module in &self.publish.plan.modules {
+        let mut omitted = Vec::new();
+        for module in &self.publish.plan().modules {
             if candidate_plan
                 .modules
                 .iter()
@@ -487,24 +474,15 @@ impl Engine {
             // The candidate is pinless for this row (checked above); the
             // committed pin it replaces is the baseline, when the
             // committed generation still holds one.
-            let baseline = self.publish.pinned.owned_timing_key(module.object);
-            self.publish.capture_facts.file_pin_omission_gap(
-                &self.publish.plan,
-                provenance,
-                skip,
-                &mut omission_gaps,
-                baseline,
-            );
+            let baseline = self.publish.pinned().owned_timing_key(module.object);
+            omitted.push((provenance, skip, baseline));
+        }
+        for (provenance, skip, baseline) in omitted {
+            self.publish
+                .open_omission(provenance, skip, &mut omission_gaps, baseline);
         }
         self.file_live_slot_omissions(&candidate_plan, &pinned, &exited_views, &mut omission_gaps);
-        for gap in omission_gaps {
-            self.publish
-                .capture_facts
-                .history
-                .losses
-                .entry((gap.subject.clone(), gap.reason.clone()))
-                .or_insert(gap);
-        }
+        self.publish.file_candidate_gaps(omission_gaps);
         // No rejoin sweep here: `pinned` is the candidate store, not
         // committed state, and this candidate may yet be refused
         // (stop/defer gate, stale generation, preflight) or dropped
@@ -512,15 +490,7 @@ impl Engine {
         // commit point (`finalize_candidate`), once canonical
         // pins/plan/links hold the rejoin; a refused candidate leaves
         // every loss in place. Filing above stays fail-closed by design.
-        record_object_skips(
-            &mut candidate_plan,
-            &self.publish.counters.object_skips,
-            &mut self
-                .publish
-                .capture_facts
-                .visible_history_mut()
-                .scan_gap_tombstones,
-        );
+        self.publish.fold_skips_into(&mut candidate_plan);
         // Reserved owners are not process generations: they must never
         // enter generation-currency checks (admission staleness, attach
         // pre/post-checks), or every candidate carrying their rows
@@ -578,23 +548,23 @@ impl Engine {
         // removal decision and no gap.
         let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run.owned_run_pid.is_some() {
             self.publish
-                .plan
+                .plan()
                 .slots
                 .iter()
-                .filter(|slot| self.publish.plan.is_active(slot.index))
+                .filter(|slot| self.publish.plan().is_active(slot.index))
                 .map(|slot| slot.object)
                 .collect()
         } else {
             BTreeSet::new()
         };
-        let mut pinned = self.publish.pinned.clone();
+        let mut pinned = self.publish.pinned().clone();
         for view in retirements {
             self.retire_view_or_keep_with_gap(&mut pinned, *view, &carry_objects);
         }
         let skipped = pinned.reapply_rejected_keys(keys);
         let mut raw_modules: Vec<ScannedModule> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| {
                 !retirements.contains(&module.scanned.view)
@@ -643,7 +613,7 @@ impl Engine {
         // original newly-retired filter below.
         let carried: BTreeSet<ProcessViewId> = self
             .publish
-            .modules
+            .modules()
             .iter()
             .filter(|module| {
                 retirements.contains(&module.scanned.view) && carry_objects.contains(&module.object)

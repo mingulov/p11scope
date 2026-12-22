@@ -31,6 +31,7 @@ path = [
     "scripts/ci-test-weights.json",
     "scripts/ci-rest-weights.json",
     "scripts/python-suite-weights.json",
+    "scripts/python-suite-skips.json",
     "scripts/upgrade-artifact-pins.json",
     "scripts/upgrade-reason-vocabularies.json",
     "tests/bpf-verifier-budgets.json",

@@ -3318,6 +3318,75 @@ class FragmentAdmissionTests(unittest.TestCase):
                          "tearDownModule")
 
 
+class UnlistedSkipTests(unittest.TestCase):
+    BODY = ("import unittest\n"
+            "class Sample(unittest.TestCase):\n"
+            "    def test_x(self): self.skipTest('no tool')\n"
+            "class Whole(unittest.TestCase):\n"
+            "    @classmethod\n"
+            "    def setUpClass(cls): raise unittest.SkipTest('no object')\n"
+            "    def test_y(self): pass\n"
+            "class Part(unittest.TestCase):\n"
+            "    def test_z(self):\n"
+            "        with self.subTest(case=1): self.skipTest('no case')\n"
+            "if __name__ == '__main__': unittest.main()\n")
+    TESTS = ("Sample.test_x", "Whole.test_y", "Part.test_z")
+
+    def run_skipping_suite(self, listed, env=None):
+        f = fixture(self)
+        for script in ("run-python-suites.py", "typed-python-suite.py",
+                       "check-known-failing.py"):
+            shutil.copy2(ROOT / "scripts" / script, f.root / "scripts" / script)
+        suite = f.root / "tests/python/test_sample.py"
+        suite.parent.mkdir(parents=True, exist_ok=True)
+        suite.write_text(self.BODY, encoding="utf-8")
+        if listed is not None:
+            (f.root / "scripts/python-suite-skips.json").write_text(json.dumps(
+                {"schema": "p11scope/python-suite-skips/v1",
+                 "skips": [{"suite": "test_sample.py", "test": test,
+                            "reason": "test"} for test in listed]}),
+                encoding="utf-8")
+        runner = load_script(f.root / "scripts/run-python-suites.py",
+                             "python_suite_runner_skips")
+        runner.RUN = [("test_sample.py", [])]
+        full_env = {"PATH": os.environ.get("PATH", "")}
+        full_env.update(env or {})
+        with mock.patch.dict(os.environ, full_env, clear=True):
+            return runner.run_suites(set())
+
+    def test_no_list_refuses_every_kind_of_skip(self):
+        failed = self.run_skipping_suite(None)
+        self.assertEqual(sorted(failed), sorted(
+            f"test_sample.py: unlisted skip {test}" for test in self.TESTS))
+
+    def test_listed_skips_pass(self):
+        self.assertEqual(self.run_skipping_suite(self.TESTS), [])
+
+    def test_one_unlisted_skip_fails(self):
+        self.assertEqual(self.run_skipping_suite(self.TESTS[:2]),
+                         ["test_sample.py: unlisted skip Part.test_z"])
+
+    def test_a_list_row_without_a_reason_is_refused(self):
+        runner = load_script(ROOT / "scripts/run-python-suites.py",
+                             "python_suite_runner_skip_list")
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "skips.json"
+            path.write_text(json.dumps(
+                {"schema": "p11scope/python-suite-skips/v1",
+                 "skips": [{"suite": "a.py", "test": "A.b", "reason": " "}]}),
+                encoding="utf-8")
+            with self.assertRaises(ValueError):
+                runner.load_allowed_skips(path)
+
+    def test_the_checked_in_list_loads(self):
+        runner = load_script(ROOT / "scripts/run-python-suites.py",
+                             "python_suite_runner_skip_tree")
+        allowed = runner.load_allowed_skips(runner.SKIPS)
+        self.assertTrue(allowed)
+        registered = {name for name, _ in runner.RUN} | set(runner.DRIVEN)
+        self.assertEqual({suite for suite, _ in allowed} - registered, set())
+
+
 class TypedEnvironmentTests(unittest.TestCase):
     BODY = ("import unittest\nclass Sample(unittest.TestCase):\n"
             "    def test_x(self): pass\n"

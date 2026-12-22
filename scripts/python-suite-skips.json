@@ -1,0 +1,145 @@
+{
+  "schema": "p11scope/python-suite-skips/v1",
+  "skips": [
+    {
+      "suite": "test_bank_object_proof_off_on.py",
+      "test": "ComparisonLiveTests.test_proof_off_on_ordinary_objects_match",
+      "reason": "needs two built proof objects passed by hand; no CI job passes them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_cr_pinbound_stalls_before_login_or_signing",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_cr_plain_validates_without_private_token_use",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_cr_run_nodelay_observes_client_cert_signs",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_cr_run_sign_observes_client_cert_signs",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_ff_first_with_background_provider_covers_browser",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_ff_nomod_observes_nothing",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_ff_pinbound_never_logs_in_or_signs",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_ff_running_browser_system_key_operations_populate",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_ff_startup_observes_nss_store_traffic",
+      "reason": "needs P11SCOPE_BIN, root and browsers; the strict browser-cells job of privileged-tests.yml runs them"
+    },
+    {
+      "suite": "test_browser_cells.py",
+      "test": "BrowserCells.test_chromium_uses_fresh_home_nss_db",
+      "reason": "needs Playwright; the strict browser-cells job of privileged-tests.yml installs it"
+    },
+    {
+      "suite": "test_dump_owned_bpf_maps_receipts.py",
+      "test": "BinaryReceiptTests.test_root_receipt_is_owned_by_the_invoking_user",
+      "reason": "needs root; no CI job runs this one"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_engine_rsa_sign_loop",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_inventory_pid_sees_openssl",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_inventory_system_sees_openssl",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_p11tool_test_sign",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_pkcs11_tool_selftest",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_pkcs11_tool_sign_loop",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_provider_ec_sign_loop",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_provider_metrics_mode",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_provider_rsa_sign_loop",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_provider_tls_handshakes",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_provider_wrong_pin_twin",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "OpensslPkcs11Cells.test_proxy_rsa_sign_loop",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_openssl_pkcs11_cells.py",
+      "test": "ToolCapabilities.test_openssl_speed_touches_token_for_keygen",
+      "reason": "needs P11SCOPE_BIN, root and the OpenSSL provider stack; no CI job runs these cells (open gap)"
+    },
+    {
+      "suite": "test_run_outer_layers.py",
+      "test": "LiveOuterCells.test_rpo_opensc_outer",
+      "reason": "needs P11SCOPE_BIN, root and p11-kit routing; no CI job runs them because both fail strict on the development host, v0.8.1 too (open gap)"
+    },
+    {
+      "suite": "test_run_outer_layers.py",
+      "test": "LiveOuterCells.test_rpo_proxy_outer",
+      "reason": "needs P11SCOPE_BIN, root and p11-kit routing; no CI job runs them because both fail strict on the development host, v0.8.1 too (open gap)"
+    },
+    {
+      "suite": "test_system_scope_receipt.py",
+      "test": "OwnedChildContractTest.test_real_child_stays_gated_while_mapping_receipt_is_collected",
+      "reason": "needs a host that lets an unprivileged process pin /proc/PID/map_files"
+    }
+  ]
+}

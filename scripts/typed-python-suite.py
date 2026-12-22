@@ -181,7 +181,8 @@ class RecordingTextTestResult(ORIGINAL_RESULT):
         super().addError(test, err)
 
     def addSkip(self, test, reason):
-        RECORDER.note(test, "skipped")
+        # A skipped subtest counts against its test method.
+        RECORDER.note(getattr(test, "test_case", test), "skipped")
         super().addSkip(test, reason)
 
     def addExpectedFailure(self, test, err):

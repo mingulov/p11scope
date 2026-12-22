@@ -63,6 +63,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SUITE_DIR = "tests/python"
 WEIGHTS = ROOT / "scripts" / "python-suite-weights.json"
+# The only skips a run accepts, each with its reason. No file allows none.
+SKIPS = ROOT / "scripts" / "python-suite-skips.json"
 # Every terminal state the fragment producer can emit for a suite event.
 # Anything else is malformed evidence, not a quieter pass.
 SUITE_EVENT_STATES = {"passed", "failed", "error", "skipped", "unexpected_success"}
@@ -876,7 +878,50 @@ def run_suite_process(command, timeout_seconds):
         return 124, True
 
 
+def load_allowed_skips(path):
+    """{(suite, test)} the list allows; anything malformed refuses."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    data = json.loads(text)
+    if not isinstance(data, dict) \
+            or data.get("schema") != "p11scope/python-suite-skips/v1" \
+            or not isinstance(data.get("skips"), list):
+        raise ValueError(f"{path}: not a p11scope/python-suite-skips/v1 list")
+    allowed = set()
+    for row in data["skips"]:
+        if not isinstance(row, dict) or set(row) != {"suite", "test", "reason"} \
+                or not all(isinstance(value, str) and value.strip()
+                           for value in row.values()):
+            raise ValueError(f"{path}: every skip needs a suite, test and reason")
+        allowed.add((row["suite"], row["test"]))
+    return allowed
+
+
+def unlisted_skips(fragment, name, returncode, allowed):
+    """Why this suite's skips are not accepted (empty when they are)."""
+    try:
+        rows = json.loads(fragment.read_text(encoding="utf-8"))["results"]
+        skipped = [row["test"] for row in rows if row["state"] == "skipped"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # A failed suite is red already; a passing one must say what it skipped.
+        return [] if returncode != 0 else [f"{name}: no skip record"]
+    return [f"{name}: unlisted skip {test}"
+            for test in skipped if (name, test) not in allowed]
+
+
 def run_suites(selected, entries=None):
+    unlisted = []
+    allowed = load_allowed_skips(SKIPS)
+    # The ledger can cover failures, never a skip.
+    failed = _run_suites(selected, entries, allowed, unlisted)
+    for problem in unlisted:
+        print(f"run-python-suites: {problem}", file=sys.stderr)
+    return [*failed, *unlisted]
+
+
+def _run_suites(selected, entries, allowed, unlisted):
     failed = []
     typed_output = os.environ.get("P11SCOPE_KNOWN_FAILING_RESULTS")
     typed_host = os.environ.get("P11SCOPE_KNOWN_FAILING_HOST")
@@ -894,18 +939,17 @@ def run_suites(selected, entries=None):
             label = " ".join([name, *args])
             start = time.monotonic()
             print(f"=== {label}", flush=True)
-            if typed:
-                fragment = Path(temporary) / f"fragment-{index}.json"
-                command = [
-                    sys.executable, "-I", "scripts/typed-python-suite.py",
-                    f"{SUITE_DIR}/{name}", str(fragment), *args, "-v",
-                ]
-            else:
-                command = [sys.executable, "-I", f"{SUITE_DIR}/{name}", *args, "-v"]
+            fragment = Path(temporary) / f"fragment-{index}.json"
+            command = [
+                sys.executable, "-I", "scripts/typed-python-suite.py",
+                f"{SUITE_DIR}/{name}", str(fragment), *args, "-v",
+            ]
             returncode, timed_out = run_suite_process(
                 command, suite_timeout_seconds())
             if typed:
                 fragments.append((fragment, name, list(args), returncode))
+            unlisted.extend(
+                unlisted_skips(fragment, name, returncode, allowed))
             seconds = time.monotonic() - start
             if timed_out:
                 verdict = f"FAIL timeout after {seconds:.0f}s"

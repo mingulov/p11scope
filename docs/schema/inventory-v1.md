@@ -1868,6 +1868,9 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
   dropped at stop). Non-events, not loss: refusals (requeue- or
   ingress-refused) keep the `refresh interests refused` loss gap
   instead. One aggregate note row per capture with the summed total.
+- `demand_fallback`: sources that admission on a caller's first call could
+  not queue, or handed back to the ordinary pass. A delay, not loss: the
+  pass binds them in its own rotation.
 
 `notes_suppressed` (present with `notes`) counts distinct notes dropped past
 the `--max-gaps` bound, which notes share with gaps; it is not a loss.

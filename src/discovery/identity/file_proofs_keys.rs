@@ -138,8 +138,9 @@ impl MappedFile {
     /// These filesystems preserve the mapping behind a held, unchanged file.
     /// Btrfs is included here because fstat-to-fstat includes the subvolume
     /// device; it still requires every target range's map_files proof below.
-    /// Overlay backing switches, wrapping tmpfs inode numbers and unknown
-    /// filesystems keep the ordinary fresh self-mapping probe.
+    /// Overlay backing switches, wrapping (`inode32`) tmpfs inode numbers
+    /// and unknown filesystems keep the ordinary fresh self-mapping probe
+    /// ([`Self::retainable_for`] still retains unique-inode tmpfs).
     pub(crate) fn may_retain(&self) -> bool {
         self.fs_magic.is_some_and(|magic| {
             magic == 0x9123_683e
@@ -147,6 +148,44 @@ impl MappedFile {
                     .iter()
                     .any(|(allowed, _)| *allowed == magic)
         })
+    }
+
+    /// Whether this proof may be reused for a held, pin-unchanged file
+    /// without a fresh self-mapping: the [`Self::may_retain`]
+    /// filesystems, plus tmpfs mounts with proven-unique inodes. Tmpfs
+    /// with `inode64` (the modern default) names one file per number
+    /// exactly like the allowlisted filesystems; with `inode32` the
+    /// 32-bit counter wraps and two live files can share a number, so
+    /// retention stays off there. Both the stored proof and the live fd
+    /// must agree on tmpfs, and the mount's uniqueness is re-verified
+    /// per call (reads only: fstatfs plus the bounded mount-table
+    /// lookup, no mapping and no epoch churn); any classification
+    /// failure fails closed to a fresh probe. The pin recheck at the
+    /// call site still guards content changes. Without this every sweep
+    /// pass re-maps every tmpfs object in the multi-threaded observer,
+    /// and each of those mappings globalizes the file's instance epoch,
+    /// shedding calls stamped before the re-verified observation.
+    pub(crate) fn retainable_for(&self, file: &std::fs::File) -> bool {
+        use std::os::fd::AsRawFd as _;
+        if self.may_retain() {
+            return true;
+        }
+        if self.fs_magic != Some(super::file_proofs_identity::TMPFS_SUPER_MAGIC) {
+            return false;
+        }
+        let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: `fstatfs` fills `buf` for a valid fd; only read on success.
+        // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
+        #[allow(clippy::unnecessary_cast)]
+        let current = unsafe {
+            if libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) != 0 {
+                return false;
+            }
+            buf.assume_init().f_type as u64 & 0xffff_ffff
+        };
+        current == super::file_proofs_identity::TMPFS_SUPER_MAGIC
+            && super::file_proofs_identity::filesystem_without_unique_inodes(file.as_raw_fd())
+                .is_ok_and(|kind| kind.is_none())
     }
 
     /// Whether userspace identity cannot prove this file: it sits on
@@ -414,7 +453,7 @@ impl Entry {
         self.mapped.filter(|mapped| {
             !self.overlay
                 && !self.collapsed
-                && mapped.may_retain()
+                && mapped.retainable_for(&self.file)
                 && pin_of(&self.file).is_ok_and(|current| current == self.pin)
         })
     }

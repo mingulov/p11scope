@@ -291,6 +291,31 @@ pub(crate) trait EngineSession {
         cookie: u64,
         abi: HookAbi,
     ) -> bool;
+    /// The receipt of the attach commit that just installed `plan` or
+    /// attached `exports`: exactly the hooks attached now. Only a session
+    /// makes one, from the links it holds.
+    #[cfg(not(test))]
+    fn apply_receipt(
+        &self,
+        plan: &plan::AttachPlan,
+        exports: &[(LoaderContextId, DynamicExportIdentity)],
+    ) -> crate::attach::ApplyReceipt;
+    /// Scripted sessions hold no slot links; the committed plan stands in.
+    #[cfg(test)]
+    fn apply_receipt(
+        &self,
+        plan: &plan::AttachPlan,
+        exports: &[(LoaderContextId, DynamicExportIdentity)],
+    ) -> crate::attach::ApplyReceipt {
+        crate::attach::ApplyReceipt::scripted(plan, exports, |context, export| {
+            self.has_dynamic_export(
+                context,
+                (export.object, export.file_offset),
+                export.cookie,
+                export.abi,
+            )
+        })
+    }
     fn attach_dynamic_export(
         &mut self,
         context: LoaderContextId,
@@ -620,6 +645,14 @@ impl EngineSession for Session {
         abi: HookAbi,
     ) -> bool {
         Session::has_dynamic_export(self, context, target, cookie, abi)
+    }
+
+    fn apply_receipt(
+        &self,
+        plan: &plan::AttachPlan,
+        exports: &[(LoaderContextId, DynamicExportIdentity)],
+    ) -> crate::attach::ApplyReceipt {
+        Session::apply_receipt(self, plan, exports)
     }
 
     fn attach_dynamic_export(

@@ -392,7 +392,13 @@ impl Engine {
             match detach_orphaned_outcome {
                 Ok(report) => {
                     let owners = candidate_timing_owners(candidate);
-                    self.apply_group_rebuild(&mut candidate.plan, &owners, report, &mut *outcome);
+                    self.apply_group_rebuild(
+                        &mut candidate.plan,
+                        &owners,
+                        &candidate.pinned,
+                        report,
+                        &mut *outcome,
+                    );
                 }
                 Err(_) => {
                     self.mark_partial(
@@ -420,7 +426,13 @@ impl Engine {
         match detach_retired_outcome {
             Ok(report) => {
                 let owners = candidate_timing_owners(candidate);
-                self.apply_group_rebuild(&mut candidate.plan, &owners, report, &mut *outcome);
+                self.apply_group_rebuild(
+                    &mut candidate.plan,
+                    &owners,
+                    &candidate.pinned,
+                    report,
+                    &mut *outcome,
+                );
             }
             Err(_) => {
                 self.mark_partial(

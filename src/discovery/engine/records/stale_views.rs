@@ -113,3 +113,48 @@ pub(in crate::discovery::engine) fn stale_views_own_no_delta_target(
         .flat_map(|slot| slot.module_ids.iter())
         .all(|module| !delta_module_owned_by_stale_view(*module, stale, candidate))
 }
+
+/// The exact static targets of one plan slot, one per owning module. The
+/// publisher half comes from the claiming plan module row, never from the
+/// slot: a dependency hook lives in another file than the publisher's table
+/// entry. A module without a plan row falls back to the hook's file, which
+/// is right for the ordinary same-file shape.
+pub(in crate::discovery::engine) fn slot_timing_targets(
+    slot: &plan::Slot,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+    modules: &[plan::ModuleSummary],
+    pins: &PinnedObjects,
+) -> Vec<BlockedStaticTarget> {
+    let hook = BlockedHookIdentity::of(pins, slot.object, slot.file_offset);
+    slot.module_ids
+        .iter()
+        .map(|module| BlockedStaticTarget {
+            publisher: BlockedPublisherIdentity {
+                key: owners.get(module).cloned(),
+                object: modules
+                    .iter()
+                    .find(|summary| summary.id == *module)
+                    .map_or(slot.object, |summary| summary.object),
+            },
+            hook: hook.clone(),
+        })
+        .collect()
+}
+
+/// All static work of a delta, as it is blocked when nothing attaches.
+pub(in crate::discovery::engine) fn delta_blocked_static(
+    delta: &plan::AttachDelta,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+    modules: &[plan::ModuleSummary],
+    pins: &PinnedObjects,
+) -> BlockedStatic {
+    BlockedStatic {
+        modules: delta_timing_keys(delta, owners),
+        targets: delta
+            .new
+            .iter()
+            .chain(&delta.replace)
+            .flat_map(|slot| slot_timing_targets(slot, owners, modules, pins))
+            .collect(),
+    }
+}

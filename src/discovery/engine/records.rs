@@ -125,7 +125,12 @@ impl Engine {
             .cloned()
             .collect();
         let timing_owners = candidate_timing_owners(&candidate);
-        let target_modules = delta_timing_keys(&candidate.delta, &timing_owners);
+        let blocked_static = delta_blocked_static(
+            &candidate.delta,
+            &timing_owners,
+            &candidate.plan.modules,
+            &candidate.pinned,
+        );
         #[cfg(feature = "h6-reexec-diagnostic")]
         let preflight_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
             d.begin(
@@ -176,7 +181,7 @@ impl Engine {
         outcome.missing_contexts = admission.missing_contexts;
         outcome.newly_rejected_keys = admission.newly_rejected_keys;
         if !outcome.missing_contexts.is_empty() {
-            outcome.static_failures = target_modules;
+            outcome.note_blocked(blocked_static);
             *additions_allowed = false;
             self.mark_partial(
                 "live discovery identity",
@@ -266,7 +271,7 @@ impl Engine {
             }
         }
         if generation_stale {
-            outcome.static_failures = target_modules;
+            outcome.note_blocked(blocked_static);
             *additions_allowed = false;
             // An apply aborted only by proven exits is the ordinary end
             // of those processes, not a discovery loss: every call was
@@ -305,7 +310,7 @@ impl Engine {
             return Ok(outcome);
         }
         if !admission.targets_ok {
-            outcome.static_failures = target_modules;
+            outcome.note_blocked(blocked_static);
             self.mark_partial(
                 "live discovery transaction",
                 "candidate preflight failed; canonical identity, plan, and links were unchanged",
@@ -623,7 +628,13 @@ impl Engine {
                     }
                     candidate.plan.deactivate(index);
                 }
-                self.apply_group_rebuild(&mut candidate.plan, &timing_owners, report, &mut outcome);
+                self.apply_group_rebuild(
+                    &mut candidate.plan,
+                    &timing_owners,
+                    &candidate.pinned,
+                    report,
+                    &mut outcome,
+                );
                 false
             }
             Err(_) => true,
@@ -631,9 +642,7 @@ impl Engine {
         if detach_failed {
             *additions_allowed = false;
             outcome.detach_failed = true;
-            outcome
-                .static_failures
-                .extend(target_modules.iter().cloned());
+            outcome.note_blocked(blocked_static.clone());
         }
         let may_add = *additions_allowed;
         // Whether the attach mutation for `delta.new` ran. A precheck that
@@ -648,6 +657,7 @@ impl Engine {
                 &mut candidate.plan,
                 &candidate.delta,
                 &timing_owners,
+                &candidate.pinned,
                 &mut outcome,
             );
             if detach_failed {
@@ -730,9 +740,12 @@ impl Engine {
                     }
                     Some(Err(error)) => {
                         for slot in &candidate.delta.new {
-                            outcome
-                                .static_failures
-                                .extend(slot_timing_keys(slot, &timing_owners));
+                            outcome.note_blocked_slot(
+                                slot,
+                                &timing_owners,
+                                &candidate.plan.modules,
+                                &candidate.pinned,
+                            );
                             candidate.plan.deactivate(slot.index);
                         }
                         self.mark_partial(
@@ -768,6 +781,7 @@ impl Engine {
                             Ok(report) => self.apply_group_rebuild(
                                 &mut candidate.plan,
                                 &timing_owners,
+                                &candidate.pinned,
                                 report,
                                 &mut outcome,
                             ),
@@ -802,9 +816,12 @@ impl Engine {
                                 withheld.insert(slot.index);
                                 continue;
                             }
-                            outcome
-                                .static_failures
-                                .extend(slot_timing_keys(slot, &timing_owners));
+                            outcome.note_blocked_slot(
+                                slot,
+                                &timing_owners,
+                                &candidate.plan.modules,
+                                &candidate.pinned,
+                            );
                             candidate.plan.deactivate(slot.index);
                         }
                         if !withheld.is_empty() {
@@ -901,9 +918,12 @@ impl Engine {
                     }
                     Err(_) => {
                         for slot in &candidate.delta.new {
-                            outcome
-                                .static_failures
-                                .extend(slot_timing_keys(slot, &timing_owners));
+                            outcome.note_blocked_slot(
+                                slot,
+                                &timing_owners,
+                                &candidate.plan.modules,
+                                &candidate.pinned,
+                            );
                             candidate.plan.deactivate(slot.index);
                         }
                         self.mark_partial(
@@ -980,6 +1000,7 @@ impl Engine {
                         self.apply_group_rebuild(
                             &mut candidate.plan,
                             &timing_owners,
+                            &candidate.pinned,
                             rebuild,
                             &mut outcome,
                         );
@@ -993,20 +1014,24 @@ impl Engine {
                         }
                         for slot in &candidate.delta.replace {
                             if !candidate.plan.is_active(slot.index) {
-                                outcome
-                                    .static_failures
-                                    .extend(slot_timing_keys(slot, &timing_owners));
+                                outcome.note_blocked_slot(
+                                    slot,
+                                    &timing_owners,
+                                    &candidate.plan.modules,
+                                    &candidate.pinned,
+                                );
                             }
                         }
                     }
                     Some(Err(_)) => {
-                        outcome.static_failures.extend(
-                            candidate
-                                .delta
-                                .replace
-                                .iter()
-                                .flat_map(|slot| slot_timing_keys(slot, &timing_owners)),
-                        );
+                        for slot in &candidate.delta.replace {
+                            outcome.note_blocked_slot(
+                                slot,
+                                &timing_owners,
+                                &candidate.plan.modules,
+                                &candidate.pinned,
+                            );
+                        }
                         if session.detach_failures().len() > detach_failures {
                             *additions_allowed = false;
                             outcome.detach_failed = true;
@@ -1023,9 +1048,12 @@ impl Engine {
                         // active without a link (U-07). They are cells already
                         // accepted, so no ownership needs relabelling.
                         for slot in &candidate.delta.replace {
-                            outcome
-                                .static_failures
-                                .extend(slot_timing_keys(slot, &timing_owners));
+                            outcome.note_blocked_slot(
+                                slot,
+                                &timing_owners,
+                                &candidate.plan.modules,
+                                &candidate.pinned,
+                            );
                             candidate.plan.deactivate(slot.index);
                         }
                         if !candidate.delta.replace.is_empty() {
@@ -1042,9 +1070,12 @@ impl Engine {
                 }
             } else {
                 for slot in &candidate.delta.replace {
-                    outcome
-                        .static_failures
-                        .extend(slot_timing_keys(slot, &timing_owners));
+                    outcome.note_blocked_slot(
+                        slot,
+                        &timing_owners,
+                        &candidate.plan.modules,
+                        &candidate.pinned,
+                    );
                     candidate.plan.deactivate(slot.index);
                 }
                 if !candidate.delta.replace.is_empty() {
@@ -1117,7 +1148,7 @@ impl Engine {
             session,
             candidate,
             extra_views,
-            target_modules,
+            blocked_static,
             new_targets_attached,
             attach_ran,
             additions_allowed,

@@ -10,6 +10,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- Functions of a library that loaded while p11scope was closing its
+  search for new code are hooked again once the search reopens, and
+  each one that is never hooked again is reported as a coverage gap
+  (KI-54).
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts

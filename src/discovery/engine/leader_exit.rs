@@ -417,6 +417,9 @@ impl Engine {
     /// and the empty-scan rule; a journal still pending keeps the record, and
     /// the timing proof this loss already invalidated is not given back.
     pub(crate) fn settle_terminal_drain(&mut self) {
+        // Every terminal outcome names what is still owed, also a drain that
+        // stopped at capacity and never settled frame deferrals.
+        self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.loader.clear_arm_scans();
         self.settle_all_pending_loader_scans(

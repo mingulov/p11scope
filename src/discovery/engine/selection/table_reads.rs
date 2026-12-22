@@ -366,6 +366,7 @@ impl Engine {
         &mut self,
         view: ProcessViewId,
         work: &[DynamicExportWork],
+        pass: ExportPass,
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
@@ -381,6 +382,7 @@ impl Engine {
         let mut retire = false;
         let mut complete = true;
         let mut skipped = false;
+        let mut skipped_hooks = BTreeSet::new();
         let mut attached = false;
         for work in work {
             if work.already_attached {
@@ -389,6 +391,11 @@ impl Engine {
             if !*additions_allowed {
                 complete = false;
                 skipped = true;
+                skipped_hooks.insert(BlockedHookIdentity::of(
+                    &self.pinned,
+                    work.object,
+                    work.file_offset,
+                ));
                 if let Some(module) = &work.module {
                     self.timings.lose(module);
                 }
@@ -479,6 +486,8 @@ impl Engine {
                 }
             }
         }
+        self.attach_debt.note_export_pass(view, pass, skipped_hooks);
+        self.settle_attach_debt(session, Some((view, work)));
         (retire, complete, skipped, attached)
     }
 }

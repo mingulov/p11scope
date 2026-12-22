@@ -742,19 +742,32 @@ impl Engine {
         }
         if terminal_owner.is_none() && outcome.accepted() {
             let view = self.views[position].id();
-            let (retire, dynamic_complete, skipped, _) =
-                self.attach_export_work(view, &collected.dynamic, session, additions_allowed);
+            // A record pass has no end of its own that could request the
+            // skipped work safely, so the batch tail does. An apply that
+            // closed additions itself names its own cause and owes nothing.
+            if closed_on_entry && !outcome.static_failure_targets.is_empty() {
+                let seeds = collected
+                    .count_only_seeds
+                    .iter()
+                    .map(|seed| StoredSeed::of(&self.pinned, seed.object, seed.file_offset))
+                    .collect();
+                self.attach_debt.owe_blocked_static(
+                    view,
+                    outcome.static_failure_targets.clone(),
+                    seeds,
+                );
+            }
+            let (retire, dynamic_complete, _, _) = self.attach_export_work(
+                view,
+                &collected.dynamic,
+                ExportPass::LoaderRecord { closed_on_entry },
+                session,
+                additions_allowed,
+            );
             if !dynamic_complete {
                 required_complete = false;
             }
-            // Work this scan left undone because additions were closed
-            // when it began: export hooks it skipped, or static slots the
-            // closed apply blocked. A record pass has no pass end of its
-            // own that could request it safely, so the batch tail owes the
-            // request (`getter/skipped_exports.rs`).
-            if closed_on_entry && (skipped || !outcome.static_failures.is_empty()) {
-                self.owe_skipped_exports(view, true);
-            }
+
             if retire {
                 let view = self.views[position].id();
                 self.queue_stale_views(&[view].into_iter().collect(), pending_views);

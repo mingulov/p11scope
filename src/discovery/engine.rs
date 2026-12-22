@@ -225,6 +225,10 @@ use self::newcomer::*;
 use self::pid_class::*;
 
 pub(crate) use self::apply_outcome::*;
+use self::attach_debt::{
+    BlockedHookIdentity, BlockedPublisherIdentity, BlockedStaticTarget, ExportKind, ExportPass,
+    StoredSeed,
+};
 use self::batch_work::*;
 pub(crate) use self::candidate::*;
 use self::collected_graph::*;

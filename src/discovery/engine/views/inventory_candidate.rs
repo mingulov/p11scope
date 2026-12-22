@@ -448,6 +448,8 @@ impl Engine {
             removed,
             Some(&pre_carriers),
         )?;
+        // Count-only seeds a closed apply blocked return only from the debt.
+        self.replay_owed_seeds_into_candidate(&mut candidate);
         #[cfg(test)]
         if let Some(poison) = self.apply_knobs.fail_candidate_with_pid_after_bind_for_test
             && new_views.iter().any(|(view, _, _)| view.pid() == poison)

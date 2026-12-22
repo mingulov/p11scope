@@ -112,6 +112,10 @@ pub(super) struct ApplyOutcome {
     pub(super) missing_contexts: Vec<LoaderContextId>,
     pub(super) static_completions: Vec<(BTreeSet<PinnedTimingKey>, Option<u64>)>,
     pub(super) static_failures: BTreeSet<PinnedTimingKey>,
+    /// The same blocked slots by exact hook site, for the attach debt: only
+    /// the hook that was blocked may pay it. A slot whose module has no
+    /// timing key is here too.
+    pub(super) static_failure_targets: BTreeSet<BlockedStaticTarget>,
     pub(super) newly_rejected_keys: BTreeSet<ObjectKey>,
     pub(super) selection_authorized: bool,
     /// Inventory newcomers (`extra_views`) this apply left unpublished: none
@@ -153,4 +157,32 @@ pub(crate) struct BacklogOutcome {
     pub(crate) changed: bool,
     pub(crate) progressed: bool,
     pub(crate) pending: bool,
+}
+
+/// The plan slots a refused or closed apply leaves unattached.
+#[derive(Clone, Default)]
+pub(super) struct BlockedStatic {
+    pub(super) modules: BTreeSet<PinnedTimingKey>,
+    pub(super) targets: BTreeSet<BlockedStaticTarget>,
+}
+
+impl ApplyOutcome {
+    /// All of this static work was left unattached.
+    pub(super) fn note_blocked(&mut self, blocked: BlockedStatic) {
+        self.static_failures.extend(blocked.modules);
+        self.static_failure_targets.extend(blocked.targets);
+    }
+
+    /// One plan slot was left unattached.
+    pub(super) fn note_blocked_slot(
+        &mut self,
+        slot: &plan::Slot,
+        owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+        modules: &[plan::ModuleSummary],
+        pins: &PinnedObjects,
+    ) {
+        self.static_failures.extend(slot_timing_keys(slot, owners));
+        self.static_failure_targets
+            .extend(slot_timing_targets(slot, owners, modules, pins));
+    }
 }

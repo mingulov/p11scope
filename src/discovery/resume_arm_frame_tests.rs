@@ -827,7 +827,7 @@ fn export_attach_outcomes_book_through_one_helper() {
     );
     // The inner attach: the two wrappers above, plus the loader-record
     // scan, whose skip arises only with additions closed: it owes the
-    // batch tail its request (`owe_skipped_exports`, below).
+    // batch tail its request (`engine/attach_debt.rs`).
     assert_eq!(
         table("attach_export_work"),
         owned(&[
@@ -835,25 +835,9 @@ fn export_attach_outcomes_book_through_one_helper() {
             ("src/discovery/engine/loader/loader_arm.rs", 1),
         ]),
     );
-    // The closed-skip debt (KI-54): booked by the shared helper and by
-    // the loader-record scan, paid by a full export attach attempt or a
-    // view release, requested by the batch tail and named at capture end.
-    assert_eq!(
-        table("owe_skipped_exports"),
-        owned(&[
-            ("src/discovery/engine/attach_debt.rs", 1),
-            ("src/discovery/engine/loader/loader_arm.rs", 1),
-        ]),
-        "the helper and the loader-record scan"
-    );
-    assert_eq!(
-        table("clear_skip_debt"),
-        owned(&[
-            ("src/discovery/engine/getter.rs", 1),
-            ("src/discovery/engine/view_ids.rs", 1),
-        ]),
-        "attach_refreshed_exports and release_view_id"
-    );
+    // Who owes and who pays skipped hook work is the attach-debt owner's
+    // private state (`engine/attach_debt.rs`). What is left to pin is when
+    // it is requested again and when it is named.
     assert_eq!(
         table("request_batch_tail_skips"),
         owned(&[("src/discovery/engine/records.rs", 1)]),
@@ -861,7 +845,10 @@ fn export_attach_outcomes_book_through_one_helper() {
     );
     assert_eq!(
         table("name_unpaid_skip_debt_at_capture_end"),
-        owned(&[("src/discovery/engine/frame.rs", 1)]),
-        "settle_frame_deferrals_at_capture_end"
+        owned(&[
+            ("src/discovery/engine/frame.rs", 1),
+            ("src/discovery/engine/leader_exit.rs", 1),
+        ]),
+        "settle_frame_deferrals_at_capture_end and settle_terminal_drain"
     );
 }

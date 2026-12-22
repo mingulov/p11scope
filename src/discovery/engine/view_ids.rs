@@ -177,8 +177,8 @@ impl Engine {
         // carries it to a later view.
         self.note_getter_unreturned(id);
         // Debt belongs to the retained view, not its recyclable numeric ID.
-        // A release can be a scope departure, not proof the process exited.
-        self.clear_skip_debt(id);
+        // Neither a scope departure nor an exit pays it: it is named now.
+        self.release_skip_debt(id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported
         // as silently covered by a hook that is about to be detached.

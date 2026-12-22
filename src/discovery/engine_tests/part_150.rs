@@ -455,6 +455,14 @@ const DEP_PATH: &str = "/opt/dep.so";
 /// distinct from its publisher's. Returns the engine, the dependency
 /// object id and the publisher row.
 fn committed_engine_with_dependency_slot() -> (Engine, PinnedObjectId, plan::ModuleSummary) {
+    committed_engine_with_dependency_slot_and_collisions(&[])
+}
+
+/// The dependency fixture plus publisher entries at the given offsets of the
+/// publisher's own file: the same offset probed in both files.
+fn committed_engine_with_dependency_slot_and_collisions(
+    collisions: &[u64],
+) -> (Engine, PinnedObjectId, plan::ModuleSummary) {
     let raw_a = overlay_module(overlay_key(86));
     let mut raw_b = overlay_module(overlay_key(87));
     let dep_key = overlay_key(88);
@@ -464,6 +472,18 @@ fn committed_engine_with_dependency_slot() -> (Engine, PinnedObjectId, plan::Mod
         object_path: DEP_PATH.into(),
         file_offset: 0x2000,
     });
+    for (position, offset) in collisions.iter().enumerate() {
+        raw_b.tables[0].entries.push(ScannedEntry {
+            name: if position == 0 {
+                "C_OpenSession"
+            } else {
+                "C_GetSessionInfo"
+            },
+            object: raw_b.key,
+            object_path: OVERLAY_PATH.into(),
+            file_offset: *offset,
+        });
+    }
     let view_a = raw_a.view;
     let view_b = raw_b.view;
     let mut pins = overlay_pins(&[(raw_a.key, OVERLAY_SHA, 1)]);
@@ -507,7 +527,7 @@ fn committed_engine_with_dependency_slot() -> (Engine, PinnedObjectId, plan::Mod
         .plan
         .slots
         .iter()
-        .find(|slot| slot.file_offset == 0x2000)
+        .find(|slot| slot.object_path == DEP_PATH)
         .cloned()
         .expect("dependency slot planned");
     assert_eq!(dep_slot.object_path, DEP_PATH);

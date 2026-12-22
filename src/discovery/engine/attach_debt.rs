@@ -1,63 +1,40 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine.rs
-//! The one retry rule for export attach work that came back skipped.
+//! Owner of the hook work an attach left undone.
 //!
-//! An export attach (`attach_refreshed_exports`, the getter pass
-//! `attach_manifest_getters`) reports `skipped` when it left work
-//! undone without attempting it: additions closed (a failed detach, a
-//! generation lost mid-attach) or, with additions still open, a
-//! manifest getter's maps read refused. Every site books its outcome
-//! through [`Engine::book_export_attach`]:
+//! An attach skips work without trying it when additions are closed (a
+//! failed detach, a generation lost mid-attach). With additions open it
+//! skips a view's exports only when it cannot list them yet (a refused maps
+//! read, a loader still to arm).
 //!
-//! * additions still open: the attach itself requests the view now
-//!   ([`SkipOrigin::AttachOpen`]); nothing later in its pass
-//!   would, and a view without a request is never revisited;
-//! * additions closed: the view joins the site's incomplete set and the
-//!   site's owner requests the set once its pass ends (startup attach,
-//!   the stride's exit in `refresh_inventory`, the tick tail).
+//! * Additions open: the attach requests the view at once
+//!   ([`SkipOrigin::AttachOpen`]); nothing later in its pass would.
+//! * Additions closed: the skipped hooks are owed here, by exact hook site,
+//!   and the owner of the pass requests the view when the pass ends. A
+//!   record pass has no end of its own that could request it safely, so the
+//!   batch tail does ([`Engine::request_batch_tail_skips`]).
 //!
-//! Both cases reach [`Engine::request_skipped_export_views`], which
-//! records its origin for tests. A request is idempotent per pid.
+//! What is owed is paid in one place, [`Engine::settle_attach_debt`], after
+//! every attach commit, and only by an [`ApplyReceipt`]: the exact hook is
+//! attached again. A sibling hook of the same file, a later pass, a release
+//! or the exit of the process pays nothing, because the skip already left a
+//! live window unhooked. What is still owed when a view is released or the
+//! capture ends is named once as a gap; the row gives no missed-call count.
 //!
-//! The loader-record scan (`process_validated_loader_scan`) attaches
-//! inside a record pass, which may run in a tick's cleanup after the
-//! tick fixed its failed set: a request there could be completed away
-//! with the serviced one. Its closed-additions skip (export work, or
-//! static slots the closed apply blocked) is owed to the batch tail
-//! instead ([`Engine::request_batch_tail_skips`], called from
-//! `publish_batch_tail`), which requests it after every completion of
-//! the batch, so the request survives to the next open tick.
-//!
-//! Every closed skip is a debt ([`Engine::owe_skipped_exports`]) until
-//! an export attach attempts the view again
-//! ([`Engine::clear_skip_debt`]) or the view is released. A debt still
-//! unpaid at capture end is the loss the retry could not prevent: it is
-//! named once ([`Engine::name_unpaid_skip_debt_at_capture_end`]) unless
-//! the process ended and can make no further call.
+//! Count-only seeds are stored whole and replayed into the next open
+//! candidate ([`Engine::replay_owed_seeds_into_candidate`]): they place
+//! explicitly and no rescan derives them again. Table slots come back from
+//! the carried tables.
 
+use super::initial::place_count_only_seed;
+use super::initial_plan::SeedPlacement;
 use super::*;
+use crate::attach::{ApplyReceipt, HookSite};
 
-owned_state! {
-    pub(in crate::discovery::engine) struct AttachDebtState {
-        /// Views whose export or static hook work an attach skipped while
-        /// additions were closed, owed until an export attach attempts the
-        /// view again (`getter/skipped_exports.rs`). `true` while the batch
-        /// tail still owes the refresh request: the loader-record scan has no
-        /// pass of its own that could request it. One still owed at capture
-        /// end is named, never silent.
-        closed_skip_debt: BTreeMap<ProcessViewId, bool>,
-    }
-}
-
-impl AttachDebtState {
-    /// The state of a capture that has not started.
-    pub(in crate::discovery::engine) fn empty() -> Self {
-        Self {
-            closed_skip_debt: BTreeMap::new(),
-        }
-    }
-}
+mod settle;
+#[cfg(test)]
+pub(crate) use settle::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
 
 /// Who requested a skipped view's refresh: the typed record the seam
 /// tests read instead of matching log text.
@@ -78,141 +55,245 @@ pub(crate) enum SkipOrigin {
     /// The batch tail, for a loader-record scan skip after additions
     /// closed.
     BatchTailClosed,
+    /// The tick itself, for static slots its closed apply blocked (a
+    /// static-only block has no export half for the tail to see).
+    TickStaticClosed,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Every (view, origin) this thread's engines requested, in order.
-    pub(crate) static SKIPPED_EXPORT_REQUESTS_FOR_TEST: std::cell::RefCell<
-        Vec<(ProcessViewId, SkipOrigin)>,
-    > = const { std::cell::RefCell::new(Vec::new()) };
+owned_state! {
+    pub(in crate::discovery::engine) struct AttachDebtState {
+        /// Hook work skipped while additions were closed, per view. Never
+        /// holds an entry without work.
+        closed_skip_debt: BTreeMap<ProcessViewId, ClosedSkipDebt>,
+        /// Test-only count of tick static-owe calls (the call runs but its
+        /// union is idempotent, so only the count pins the call site).
+        #[cfg(test)]
+        owe_tick_blocked_static_calls_for_test: u64,
+    }
 }
 
-impl Engine {
-    /// Records that `view`'s hook work was skipped while additions were
-    /// closed. `tail_requests` owes the batch tail its refresh request;
-    /// a site whose own owner requests it passes `false`. An owed
-    /// request is never withdrawn by a later booking.
-    pub(in crate::discovery::engine) fn owe_skipped_exports(
-        &mut self,
-        view: ProcessViewId,
-        tail_requests: bool,
-    ) {
-        *self
-            .attach_debt
-            .closed_skip_debt
-            .entry(view)
-            .or_insert(false) |= tail_requests;
+/// One view's hook work skipped while additions were closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ClosedSkipDebt {
+    /// The batch tail still owes the refresh request.
+    pub(crate) tail_request_owed: bool,
+    /// Exports from the module's dynamic symbols.
+    pub(crate) exports: OwedExports,
+    /// Getter hooks located by a manifest.
+    pub(crate) getters: OwedExports,
+    /// Plan slots a closed apply blocked.
+    pub(crate) static_targets: BTreeSet<BlockedStaticTarget>,
+    /// Count-only seeds a closed apply blocked, for replay into the next
+    /// open candidate.
+    pub(crate) static_seeds: Vec<StoredSeed>,
+}
+
+/// Owed export hooks of one kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OwedExports {
+    /// The attach stopped before it could list the view's hooks. The next
+    /// pass that lists them replaces this mark by what it leaves undone.
+    pub(crate) unlisted: bool,
+    pub(crate) hooks: BTreeSet<BlockedHookIdentity>,
+}
+
+/// Which of a view's export hooks a pass attaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::discovery::engine) enum ExportKind {
+    ModuleExport,
+    ManifestGetter,
+}
+
+/// Who runs an export attach, and so who owns what it skips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::discovery::engine) enum ExportPass {
+    /// A pass over one view's hooks of this kind. Its owner requests the
+    /// view again.
+    View(ExportKind),
+    /// The scan behind a loader record. The batch tail requests the view,
+    /// if additions were closed before the scan's own apply; an apply that
+    /// closes them itself names its own cause and leaves its own retry.
+    LoaderRecord { closed_on_entry: bool },
+}
+
+/// Publisher half of a blocked static target: whose table entry was
+/// skipped. It decides which views are owed; payment never reads it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockedPublisherIdentity {
+    /// The publishing module's timing key, when it has one.
+    pub(crate) key: Option<PinnedTimingKey>,
+    /// The publisher object of the claiming plan module row.
+    pub(crate) object: PinnedObjectId,
+}
+
+/// Hook half of a blocked target: the exact probe site that must be
+/// attached again. Payment reads only this half. A dependency hook lives in
+/// another file than the publisher's table entry, so the two halves are
+/// separate types.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockedHookIdentity {
+    /// The hook file's timing key, when it has one: it survives a re-pin
+    /// of the same file under a new object number.
+    pub(crate) key: Option<PinnedTimingKey>,
+    pub(crate) object: PinnedObjectId,
+    pub(crate) file_offset: u64,
+}
+
+/// A blocked count-only seed is its hook site.
+pub(crate) type StoredSeed = BlockedHookIdentity;
+
+impl BlockedHookIdentity {
+    pub(in crate::discovery::engine) fn of(
+        pins: &PinnedObjects,
+        object: PinnedObjectId,
+        file_offset: u64,
+    ) -> Self {
+        Self {
+            key: pins.owned_timing_key(object),
+            object,
+            file_offset,
+        }
+    }
+}
+
+/// One plan slot a closed apply blocked.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockedStaticTarget {
+    pub(crate) publisher: BlockedPublisherIdentity,
+    pub(crate) hook: BlockedHookIdentity,
+}
+
+impl OwedExports {
+    pub(crate) fn is_owed(&self) -> bool {
+        self.unlisted || !self.hooks.is_empty()
+    }
+}
+
+impl ClosedSkipDebt {
+    /// A bare tail request is moot: nothing is left to retry or name.
+    fn has_unpaid_work(&self) -> bool {
+        self.exports.is_owed()
+            || self.getters.is_owed()
+            || !self.static_targets.is_empty()
+            || !self.static_seeds.is_empty()
     }
 
-    /// An export attach attempted `view` again (it did not skip): its
-    /// debt is paid, whatever the attempt's own outcome files.
-    pub(in crate::discovery::engine) fn clear_skip_debt(&mut self, view: ProcessViewId) {
-        self.attach_debt.closed_skip_debt.remove(&view);
+    fn exports_of(&mut self, kind: ExportKind) -> &mut OwedExports {
+        match kind {
+            ExportKind::ModuleExport => &mut self.exports,
+            ExportKind::ManifestGetter => &mut self.getters,
+        }
+    }
+}
+
+impl ExportPass {
+    fn kind(self) -> ExportKind {
+        match self {
+            Self::View(kind) => kind,
+            Self::LoaderRecord { .. } => ExportKind::ModuleExport,
+        }
+    }
+}
+
+impl AttachDebtState {
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            closed_skip_debt: BTreeMap::new(),
+            #[cfg(test)]
+            owe_tick_blocked_static_calls_for_test: 0,
+        }
     }
 
-    /// The batch tail: requests every view the loader-record scan owes,
-    /// once. Runs outside every tick, after the batch's completions, so
-    /// the request is a fresh queue entry or an entry that survived
-    /// completion. A view that is not readable as the same generation
-    /// keeps its debt (its release or capture end settles it), and the
-    /// collected finish requests nothing: no service pass follows it.
-    pub(in crate::discovery::engine) fn request_batch_tail_skips(&mut self) {
-        if self.graph.finishing() {
+    /// `view` is owed `skipped`. Bookings add up: a later one never
+    /// withdraws work or a request already owed.
+    fn owe(&mut self, view: ProcessViewId, skipped: ClosedSkipDebt) {
+        if !skipped.has_unpaid_work() {
             return;
         }
-        let due: Vec<_> = self
-            .attach_debt
-            .closed_skip_debt
-            .iter()
-            .filter(|(_, owed)| **owed)
-            .filter_map(|(view, _)| {
-                self.views
-                    .iter()
-                    .find(|candidate| candidate.id() == *view)
-                    .filter(|candidate| candidate.still_the_same())
-                    .map(|candidate| (*view, candidate.pid()))
-            })
-            .collect();
-        let origin = SkipOrigin::BatchTailClosed;
-        for (view, pid) in due {
-            #[cfg(test)]
-            SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| log.borrow_mut().push((view, origin)));
-            #[cfg(not(test))]
-            let _ = origin;
-            self.request_refresh(pid, crate::attach::monotonic_ns());
-            self.attach_debt.closed_skip_debt.insert(view, false);
+        let debt = self.closed_skip_debt.entry(view).or_default();
+        debt.tail_request_owed |= skipped.tail_request_owed;
+        debt.exports.unlisted |= skipped.exports.unlisted;
+        debt.exports.hooks.extend(skipped.exports.hooks);
+        debt.getters.unlisted |= skipped.getters.unlisted;
+        debt.getters.hooks.extend(skipped.getters.hooks);
+        debt.static_targets.extend(skipped.static_targets);
+        for seed in skipped.static_seeds {
+            if !debt.static_seeds.contains(&seed) {
+                debt.static_seeds.push(seed);
+            }
         }
     }
 
-    /// Capture end: every debt still unpaid names its loss once, unless
-    /// its process ended (exited, or in its final exit), which can make
-    /// no further call through the skipped hooks.
-    pub(in crate::discovery::engine) fn name_unpaid_skip_debt_at_capture_end(&mut self) {
-        let unpaid = std::mem::take(&mut self.attach_debt.closed_skip_debt);
-        if unpaid
-            .keys()
-            .any(|view| !(self.exit_proven(*view) || self.original_ending(*view)))
-        {
-            self.mark_partial(UNPAID_SKIP_SUBJECT, UNPAID_SKIP_REASON);
-        }
+    #[cfg(test)]
+    pub(crate) fn owe_for_test(&mut self, view: ProcessViewId, skipped: ClosedSkipDebt) {
+        self.owe(view, skipped);
     }
 
-    /// Books one view's export attach outcome (`note_export_attach_outcome`)
-    /// and applies the open-additions half of the skipped-work rule:
-    /// `additions_allowed` is read after the attach, so work skipped
-    /// because this very attach closed additions is left to the closed
-    /// owner's batch request.
-    pub(in crate::discovery::engine) fn book_export_attach(
+    /// An export attach of `view` stopped before it listed the hooks.
+    pub(in crate::discovery::engine) fn owe_unlisted(
         &mut self,
         view: ProcessViewId,
-        outcome: (bool, bool, bool, bool),
-        additions_allowed: bool,
-        pending_views: &mut PendingViewRetirements,
-        closure: &mut PauseClosure,
-        incomplete: &mut BTreeSet<ProcessViewId>,
+        kind: ExportKind,
     ) {
-        self.note_export_attach_outcome(view, outcome, pending_views, closure, incomplete);
-        let (_, complete, skipped, _) = outcome;
-        if !complete && skipped && !additions_allowed {
-            // The closed site's owner requests it: only the debt is new.
-            self.owe_skipped_exports(view, false);
-        }
-        if !complete && skipped && additions_allowed {
-            self.request_skipped_export_views(SkipOrigin::AttachOpen, &BTreeSet::from([view]));
+        let mut skipped = ClosedSkipDebt::default();
+        skipped.exports_of(kind).unlisted = true;
+        self.owe(view, skipped);
+    }
+
+    /// The hooks of this kind are known now: only exact hooks stay owed.
+    pub(in crate::discovery::engine) fn note_listed(
+        &mut self,
+        view: ProcessViewId,
+        kind: ExportKind,
+    ) {
+        if let Some(debt) = self.closed_skip_debt.get_mut(&view) {
+            debt.exports_of(kind).unlisted = false;
+            if !debt.has_unpaid_work() {
+                self.closed_skip_debt.remove(&view);
+            }
         }
     }
 
-    /// Requests every still-current armed view whose export work the attach
-    /// skipped, shared by startup and tick attach. The next tick rescans
-    /// and re-attaches its exports, retiring its loader context before
-    /// arming again — no double-arm, no lost generation (C2). A view whose
-    /// manifest getter sites are not settled is requested too, armed or
-    /// not: a static program's getter owner is view-owned, so it has no
-    /// loader context, and nothing else would revisit it.
-    pub(in crate::discovery::engine) fn request_skipped_export_views(
+    /// An export attach listed the view's hooks and left `hooks` untried
+    /// because additions were closed.
+    pub(in crate::discovery::engine) fn note_export_pass(
         &mut self,
-        origin: SkipOrigin,
-        incomplete: &BTreeSet<ProcessViewId>,
+        view: ProcessViewId,
+        pass: ExportPass,
+        hooks: BTreeSet<BlockedHookIdentity>,
     ) {
-        let getters_pending = self.getter_manifest_active();
-        let requested: Vec<_> = self
-            .views
-            .iter()
-            .filter(|view| {
-                incomplete.contains(&view.id())
-                    && view.still_the_same()
-                    && (!self.loader_registry.ids_for_view(view.id()).is_empty()
-                        || (getters_pending && !self.getter.sites_settled(view.id())))
-            })
-            .map(|view| (view.id(), view.pid()))
-            .collect();
-        for (view, pid) in requested {
-            #[cfg(test)]
-            SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| log.borrow_mut().push((view, origin)));
-            #[cfg(not(test))]
-            let _ = (view, origin);
-            self.request_refresh(pid, crate::attach::monotonic_ns());
+        let mut skipped = ClosedSkipDebt::default();
+        match pass {
+            ExportPass::View(_) => {}
+            ExportPass::LoaderRecord {
+                closed_on_entry: true,
+            } => skipped.tail_request_owed = true,
+            ExportPass::LoaderRecord {
+                closed_on_entry: false,
+            } => return self.note_listed(view, pass.kind()),
         }
+        skipped.exports_of(pass.kind()).hooks = hooks;
+        self.owe(view, skipped);
+        self.note_listed(view, pass.kind());
+    }
+
+    /// A closed apply behind a loader record of `view` blocked static work;
+    /// the batch tail requests the view.
+    pub(in crate::discovery::engine) fn owe_blocked_static(
+        &mut self,
+        view: ProcessViewId,
+        static_targets: BTreeSet<BlockedStaticTarget>,
+        static_seeds: Vec<StoredSeed>,
+    ) {
+        self.owe(
+            view,
+            ClosedSkipDebt {
+                tail_request_owed: true,
+                static_targets,
+                static_seeds,
+                ..ClosedSkipDebt::default()
+            },
+        );
     }
 }

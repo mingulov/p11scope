@@ -127,6 +127,7 @@ pub(crate) mod bpf_sys;
 mod cleanup_worker;
 pub mod identity_iter;
 
+mod apply_receipt;
 mod clock;
 mod links;
 mod load;
@@ -159,6 +160,7 @@ mod lifecycle_tests;
 #[cfg(test)]
 mod native_completion_tests;
 
+pub(crate) use self::apply_receipt::{ApplyReceipt, HookSite};
 pub(crate) use self::clock::*;
 pub(crate) use self::links::*;
 pub(crate) use self::load::*;

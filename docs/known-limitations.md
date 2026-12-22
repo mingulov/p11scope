@@ -95,11 +95,13 @@ that loads no further library keeps them unhooked for the rest of the
 capture, and calls through them are not counted. This is usually
 reported as a partial pause, but not always.
 
-The 0.8.2 candidate requests a retry after the batch. If a retained view is not known to be
-exiting and the retry has not run by capture end, discovery records an unresolved coverage gap.
+p11scope 0.8.2 remembers every function it left unhooked this way, tries each again
+once the search is open, and forgets it only when its hook is attached. What is still
+unhooked when p11scope stops following the process, or when the capture ends, is
+recorded as an unresolved coverage gap. A process that exits first is recorded too.
 Terminal output names it `live export hook`; version-3 JSON keeps the generic
 `discovery subject` / `discovery unavailable` row. Neither gives a missed-call count.
-An attempted retry need not succeed: a later failure has its own reporting path.
+A retry that fails also reports its own cause.
 
 Since: v0.8.0. Retry and reporting changes target v0.8.2.
 

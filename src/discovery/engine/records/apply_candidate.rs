@@ -88,7 +88,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         mut candidate: LiveCandidate,
         extra_views: &[&ProcessView],
-        target_modules: BTreeSet<PinnedTimingKey>,
+        blocked_static: BlockedStatic,
         new_targets_attached: bool,
         attach_ran: bool,
         additions_allowed: &mut bool,
@@ -118,7 +118,7 @@ impl Engine {
         }
         if retired {
             *additions_allowed = false;
-            outcome.static_failures.extend(target_modules);
+            outcome.note_blocked(blocked_static);
             let dropped: BTreeSet<_> = outcome
                 .stale_views
                 .union(&outcome.unpublished_views)
@@ -166,9 +166,12 @@ impl Engine {
                 .cloned()
                 .collect();
             for slot in &unattached {
-                outcome
-                    .static_failures
-                    .extend(slot_timing_keys(slot, &owners));
+                outcome.note_blocked_slot(
+                    slot,
+                    &owners,
+                    &candidate.plan.modules,
+                    &candidate.pinned,
+                );
                 candidate.plan.deactivate(slot.index);
             }
             if !unattached.is_empty() {
@@ -266,6 +269,7 @@ impl Engine {
                         self.apply_group_rebuild(
                             &mut candidate.plan,
                             &owners,
+                            &candidate.pinned,
                             report,
                             &mut *outcome,
                         );
@@ -399,7 +403,13 @@ impl Engine {
             match detach_rollback_outcome {
                 Ok(report) => {
                     let owners = candidate_timing_owners(&candidate);
-                    self.apply_group_rebuild(&mut candidate.plan, &owners, report, &mut *outcome);
+                    self.apply_group_rebuild(
+                        &mut candidate.plan,
+                        &owners,
+                        &candidate.pinned,
+                        report,
+                        &mut *outcome,
+                    );
                 }
                 Err(_) => {
                     self.mark_partial(
@@ -632,6 +642,9 @@ impl Engine {
             );
         }
         outcome.selection_authorized &= outcome.disposition == ApplyDisposition::Accepted;
+        // The commit pays what it attached before its caller owes what it
+        // blocked itself.
+        self.settle_attach_debt(session, None);
     }
     #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn apply_unowned_publication(

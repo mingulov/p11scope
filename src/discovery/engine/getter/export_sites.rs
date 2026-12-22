@@ -464,10 +464,14 @@ impl Engine {
             modules.2 || getters.2,
             modules.3 || getters.3,
         );
-        // Every module export and getter of the view was attempted: an
-        // earlier closed skip is paid (a skip now is booked by the caller).
-        if !outcome.2 {
-            self.clear_skip_debt(view);
+        // A half that skipped nothing listed its hooks, if it has any.
+
+        if !modules.2 {
+            self.attach_debt.note_listed(view, ExportKind::ModuleExport);
+        }
+        if !getters.2 {
+            self.attach_debt
+                .note_listed(view, ExportKind::ManifestGetter);
         }
         outcome
     }
@@ -558,7 +562,11 @@ impl Engine {
             // capture end, the ambiguity never does.
             match self.resolve_loader_attach(view) {
                 LoaderAttachResolution::NoneDeferredRearm => {
-                    return (false, false, true, false);
+                    return self.skip_unlisted_exports(
+                        view,
+                        ExportKind::ModuleExport,
+                        *additions_allowed,
+                    );
                 }
                 resolution => {
                     let cause = loader_context_gap_cause(resolution);
@@ -575,8 +583,13 @@ impl Engine {
         let pinned = self.pinned.clone();
         let collected =
             self.collect_dynamic_export_work(*context, &modules, &pinned, session, false, &[]);
-        let (retire, complete, skipped, attached) =
-            self.attach_export_work(view, &collected.dynamic, session, additions_allowed);
+        let (retire, complete, skipped, attached) = self.attach_export_work(
+            view,
+            &collected.dynamic,
+            ExportPass::View(ExportKind::ModuleExport),
+            session,
+            additions_allowed,
+        );
         (
             retire,
             complete && collected.required_seed_complete,

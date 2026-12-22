@@ -171,6 +171,7 @@ fn rebuild_report_recompletions_record_reactivation_for_siblings() {
     engine.apply_group_rebuild(
         &mut plan,
         &owners,
+        &pins,
         DetachOutcome {
             pending: None,
             recompleted: vec![(1, Some(50))],
@@ -210,6 +211,7 @@ fn rebuild_report_failures_deactivate_and_record_loss() {
     engine.apply_group_rebuild(
         &mut plan,
         &owners,
+        &pins,
         DetachOutcome {
             pending: None,
             recompleted: Vec::new(),
@@ -223,6 +225,15 @@ fn rebuild_report_failures_deactivate_and_record_loss() {
     assert!(!plan.is_active(1));
     assert!(outcome.static_completions.is_empty());
     assert_eq!(outcome.static_failures, BTreeSet::from([key]));
+    let failed_slot = plan.slots.iter().find(|slot| slot.index == 1).unwrap();
+    assert!(
+        outcome.static_failure_targets.iter().any(|target| {
+            target.hook.object == failed_slot.object
+                && target.hook.file_offset == failed_slot.file_offset
+        }),
+        "the failed survivor's exact site is recorded: {:?}",
+        outcome.static_failure_targets
+    );
     assert_eq!(engine.multi_rebuild_gaps(), 1);
     assert!(
         engine.counters.object_skips.iter().any(
@@ -243,6 +254,7 @@ fn rebuild_report_for_unknown_slot_publishes_defensive_partial() {
     engine.apply_group_rebuild(
         &mut plan,
         &owners,
+        &pins,
         DetachOutcome {
             pending: None,
             recompleted: vec![(99, Some(7))],
@@ -275,7 +287,7 @@ fn empty_rebuild_report_is_a_no_op() {
     let mut engine = Engine::empty();
     let mut outcome = ApplyOutcome::default();
 
-    engine.apply_group_rebuild(&mut plan, &owners, DetachOutcome::default(), &mut outcome);
+    engine.apply_group_rebuild(&mut plan, &owners, &pins, DetachOutcome::default(), &mut outcome);
 
     assert!(outcome.static_completions.is_empty());
     assert!(outcome.static_failures.is_empty());
@@ -571,7 +583,7 @@ fn closed_additions_gate_loses_every_unperformed_exact_owner() {
     let owners = [(first_id, first.clone()), (second_id, second.clone())]
         .into_iter()
         .collect();
-    block_unperformed_static(&mut candidate_plan, &delta, &owners, &mut outcome);
+    block_unperformed_static(&mut candidate_plan, &delta, &owners, &PinnedObjects::empty(), &mut outcome);
 
     assert_eq!(
         outcome.static_failures,

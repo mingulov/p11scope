@@ -139,6 +139,7 @@ impl Engine {
         &mut self,
         plan: &mut plan::AttachPlan,
         owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+        pins: &PinnedObjects,
         report: DetachOutcome,
         outcome: &mut ApplyOutcome,
     ) {
@@ -166,9 +167,7 @@ impl Engine {
         outcome.record_completions(&plan.slots, owners, recompleted);
         for (index, _) in &rebuild_failures {
             if let Some(slot) = plan.slots.iter().find(|slot| slot.index == *index).cloned() {
-                outcome
-                    .static_failures
-                    .extend(slot_timing_keys(&slot, owners));
+                outcome.note_blocked_slot(&slot, owners, &plan.modules, pins);
                 plan.deactivate(*index);
             }
         }

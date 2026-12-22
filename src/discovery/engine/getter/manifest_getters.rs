@@ -330,7 +330,11 @@ impl Engine {
             // named, and skipped so the view is requested again.
             Err(error) => {
                 self.mark_partial("live manifest getter hook", &error.to_string());
-                return (false, false, true, false);
+                return self.skip_unlisted_exports(
+                    view,
+                    ExportKind::ManifestGetter,
+                    *additions_allowed,
+                );
             }
         };
         if sites.is_empty() {
@@ -369,7 +373,13 @@ impl Engine {
             }
             // Skipped, not settled: the requested scan arms the loader and
             // a later pass attaches the getters under it.
-            Ok(GetterOwner::AwaitLoader) => return (false, false, true, false),
+            Ok(GetterOwner::AwaitLoader) => {
+                return self.skip_unlisted_exports(
+                    view,
+                    ExportKind::ManifestGetter,
+                    *additions_allowed,
+                );
+            }
             Err(GetterNoOwner::NoUniqueContext)
                 if matches!(
                     self.resolve_loader_attach(view),
@@ -379,7 +389,11 @@ impl Engine {
                 // Typed deferred re-arm only: empty registry plus the re-arm
                 // mark for this view. Ambiguity, non-empty registries and
                 // unmarked views file below — never retried.
-                return (false, false, true, false);
+                return self.skip_unlisted_exports(
+                    view,
+                    ExportKind::ManifestGetter,
+                    *additions_allowed,
+                );
             }
             Err(GetterNoOwner::NoUniqueContext) => {
                 let cause = loader_context_gap_cause(self.resolve_loader_attach(view));
@@ -437,8 +451,13 @@ impl Engine {
                 &mut collected,
             );
         }
-        let (retire, attached_complete, skipped, attached) =
-            self.attach_export_work(view, &collected.dynamic, session, additions_allowed);
+        let (retire, attached_complete, skipped, attached) = self.attach_export_work(
+            view,
+            &collected.dynamic,
+            ExportPass::View(ExportKind::ManifestGetter),
+            session,
+            additions_allowed,
+        );
         if attached && self.getter.startup_views.contains(&view) {
             self.getter.getter_unreturned.insert(view);
         }
@@ -472,6 +491,10 @@ impl Engine {
                 continue;
             }
             let outcome = self.attach_manifest_getters(view, session, additions_allowed);
+            if !outcome.2 {
+                self.attach_debt
+                    .note_listed(view, ExportKind::ManifestGetter);
+            }
             self.book_export_attach(
                 view,
                 outcome,

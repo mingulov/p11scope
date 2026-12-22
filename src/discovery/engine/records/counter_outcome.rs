@@ -49,14 +49,11 @@ pub(in crate::discovery::engine) fn block_unperformed_static(
     candidate_plan: &mut plan::AttachPlan,
     delta: &plan::AttachDelta,
     owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+    pins: &PinnedObjects,
     outcome: &mut ApplyOutcome,
 ) {
     for slot in delta.new.iter().chain(&delta.replace) {
-        outcome.static_failures.extend(
-            slot.module_ids
-                .iter()
-                .filter_map(|module| owners.get(module).cloned()),
-        );
+        outcome.note_blocked_slot(slot, owners, &candidate_plan.modules, pins);
         candidate_plan.deactivate(slot.index);
     }
     // A failed replacement must not revive its old descriptor or reuse

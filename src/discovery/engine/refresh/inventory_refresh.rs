@@ -1393,6 +1393,9 @@ impl Engine {
                 );
             });
         }
+        if Self::should_owe_tick_blocked_static(&outcome, *additions_allowed) {
+            self.owe_tick_blocked_static(&outcome.static_failure_targets);
+        }
         // Only a published newcomer is retained and armed. An unpublished one
         // committed nothing, so it stays in `new_views` for release and is
         // requested again, like a newcomer lost to a stale preflight (U-07).

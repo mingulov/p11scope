@@ -307,13 +307,25 @@ fn a_generation_lost_before_replacement_leaves_the_detached_targets_inactive() {
         "the second view's provider is new"
     );
     let replaced = candidate.delta.replace[0].index;
+    let sites = [&candidate.delta.replace[0], &candidate.delta.new[0]]
+        .map(|slot| (slot.object, slot.file_offset));
     let mut session = ScriptedSession::default();
     session.lose_generations_at_detach([None, Some(lost)]);
     let mut additions = true;
 
-    engine
+    let outcome = engine
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .unwrap();
+    for (object, offset) in sites {
+        assert!(
+            outcome
+                .static_failure_targets
+                .iter()
+                .any(|target| target.hook.object == object && target.hook.file_offset == offset),
+            "the replaced and the new slot are both owed by exact site: {:?}",
+            outcome.static_failure_targets
+        );
+    }
 
     assert_eq!(
         session.detached_slot_indices.first(),

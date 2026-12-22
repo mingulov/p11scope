@@ -10,6 +10,8 @@ mod async_global;
 mod cold_view;
 include!("engine_tests/part_002.rs");
 
+#[path = "engine_tests/attach_debt_targets.rs"]
+mod attach_debt_targets;
 #[path = "engine_cancellation_tests.rs"]
 mod cancellation;
 #[path = "carried_fix3_tests.rs"]

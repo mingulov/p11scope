@@ -627,6 +627,7 @@ fn apply_outcome_keeps_static_timing_and_generation_loss_ownership() {
         missing_contexts: Vec::new(),
         static_completions: vec![([completed.clone()].into_iter().collect(), Some(20))],
         static_failures: [failed.clone()].into_iter().collect(),
+        static_failure_targets: BTreeSet::new(),
         newly_rejected_keys: BTreeSet::new(),
         selection_authorized: false,
         unpublished_views: BTreeSet::new(),

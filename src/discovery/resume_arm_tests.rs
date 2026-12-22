@@ -543,8 +543,8 @@ fn resume_after_exec_drops_and_rerequests() {
         .views
         .push(ProcessView::open(view, pid).unwrap());
     engine.record_resume_arm(view);
-    std::fs::write(&gate, b"go").unwrap();
     let before = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
+    std::fs::write(&gate, b"go").unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let now = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();

@@ -624,6 +624,7 @@ pub(crate) const FN_MACRO_ROLES: &[(&str, &str)] = &[
     ("IMG_STORE", "store"),
     ("IMG_TYPE", "benign"),
     ("IMG_UINT", "benign"),
+    ("INST_FIELD_EXISTS", "benign"),
     ("INST_MARKER_EXEC_ID", "read"),
     ("INST_PUT", "store"),
     ("INST_READ", "store"),

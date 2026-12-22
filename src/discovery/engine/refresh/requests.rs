@@ -408,6 +408,7 @@ impl Engine {
         // Withholding deactivates and excises cells a rebuild would derive,
         // so committing this candidate no longer installs rebuild output.
         self.publish.note_plan_moved();
+        candidate.holds_hooks_back();
         candidate
             .delta
             .new

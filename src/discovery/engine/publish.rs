@@ -19,6 +19,15 @@ pub(in crate::discovery::engine) use self::skips::untold_gaps;
 pub(in crate::discovery::engine) use self::commit::CommittedState;
 pub(in crate::discovery::engine) use self::facts::ProjectionInputs;
 
+/// Hooks that wait for a free descriptor.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::discovery::engine) struct HeldBackHooks {
+    /// Attempts in a row that found no descriptor.
+    failures: u32,
+    /// Ticks without other work since the last attempt.
+    idle_ticks: u32,
+}
+
 owned_state! {
     pub(in crate::discovery::engine) struct PublishState {
         plan: plan::AttachPlan,
@@ -50,6 +59,9 @@ owned_state! {
         /// withholding clears it. The unchanged-tick fast path runs only while
         /// it holds.
         plan_rebuild_stable: bool,
+        /// The committed plan lacks hooks that were cut out because no
+        /// descriptor was free.
+        hooks_held_back: Option<HeldBackHooks>,
         counter_snapshot: CounterSnapshot,
         /// Publication-input revision: bumped on every live-batch mutation of
         /// plan, pins, modules, corroboration, fallback, skips or scan time.
@@ -145,6 +157,32 @@ impl PublishState {
     /// A commit compared its candidate with the committed state.
     pub(in crate::discovery::engine) fn note_commit(&mut self, reproduced: bool) {
         self.plan_rebuild_stable = reproduced;
+    }
+
+    /// Hooks were cut out of the candidate that is being applied.
+    pub(in crate::discovery::engine) fn note_hooks_held_back(&mut self) {
+        let failures = self.hooks_held_back.map_or(0, |held| held.failures) + 1;
+        self.hooks_held_back = Some(HeldBackHooks {
+            failures,
+            idle_ticks: 0,
+        });
+        self.note_plan_moved();
+    }
+
+    /// An attach tried every hook that a full rebuild derives and none lacked
+    /// a descriptor, or the rebuild derives none any more.
+    pub(in crate::discovery::engine) fn note_no_hook_held_back(&mut self) {
+        self.hooks_held_back = None;
+    }
+
+    /// Whether a tick without other work rebuilds the plan to try the hooks
+    /// that wait for a free descriptor. Each failed attempt doubles the ticks
+    /// until the next one, so a lasting shortage costs little.
+    pub(in crate::discovery::engine) fn held_back_attempt_due(&mut self) -> bool {
+        self.hooks_held_back.as_mut().is_some_and(|held| {
+            held.idle_ticks += 1;
+            held.idle_ticks >= 1 << (held.failures - 1).min(4)
+        })
     }
 
     /// A rebuild now would reproduce the committed state.
@@ -246,6 +284,7 @@ impl PublishState {
             #[cfg(test)]
             held_refresh_skipped_for_test: 0,
             plan_rebuild_stable: false,
+            hooks_held_back: None,
             counter_snapshot: CounterSnapshot::default(),
             facts_revision: 1,
             published_facts_revision: 0,

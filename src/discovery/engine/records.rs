@@ -769,10 +769,11 @@ impl Engine {
                                     self.retire.note_withheld(key, position as usize);
                                 }
                             }
-                            self.publish.note_plan_moved();
+                            self.publish.note_hooks_held_back();
+                            candidate.holds_hooks_back();
                             self.mark_partial(
                                 "live discovery attach",
-                                "fd table exhausted attaching new slots; they wait for the next tick",
+                                "no file descriptor was free for some new hooks; calls through them are not counted until a later attempt attaches them",
                             );
                         }
                     }

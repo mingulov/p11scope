@@ -552,6 +552,9 @@ impl Engine {
             candidate.selection_tables,
         );
         self.publish.note_commit(stabilizes);
+        if candidate.built_by_full_rebuild && (new_targets_attached || planned.is_empty()) {
+            self.publish.note_no_hook_held_back();
+        }
         // Publication deferral: a proved loader transaction whose commit
         // reproduces every merge input it installs (leg 2 above), with
         // nothing else dirtied since the last merge (leg 1: the revision

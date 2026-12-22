@@ -91,8 +91,8 @@ fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery attach"
-                && skip.reason.contains("exhausted")
-                && skip.reason.contains("next tick")),
+                && skip.reason.contains("no file descriptor was free")
+                && skip.reason.contains("until a later attempt")),
         "the wait gap is filed: {:?}",
         engine.publish.counters.object_skips
     );
@@ -213,8 +213,8 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live discovery attach"
-                && skip.reason.contains("exhausted")
-                && skip.reason.contains("next tick")),
+                && skip.reason.contains("no file descriptor was free")
+                && skip.reason.contains("until a later attempt")),
         "the wait gap is filed: {:?}",
         engine.publish.counters.object_skips
     );

@@ -249,6 +249,7 @@ impl Engine {
             && new_pids.is_empty()
             && !self.carried_rows_would_drop()
             && export_incomplete.is_empty()
+            && !self.publish.held_back_attempt_due()
         {
             self.finish_tick_requests(session, &serviced_requests, &failed_refresh_pids);
             // No tick queued anything (a queued poll would have made a

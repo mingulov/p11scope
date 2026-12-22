@@ -64,6 +64,13 @@ pub(super) struct LiveCandidate {
 }
 
 impl LiveCandidate {
+    /// Hooks that a rebuild derives were cut out of this candidate to be tried
+    /// again. Its commit must not count as a proved rebuild, even when it
+    /// repeats an equally cut plan: then nothing would try them again.
+    pub(super) fn holds_hooks_back(&mut self) {
+        self.built_by_full_rebuild = false;
+    }
+
     pub(super) fn has_exec_receipts(&self) -> bool {
         !self.exec_preservations.is_empty() || !self.exec_completions.is_empty()
     }

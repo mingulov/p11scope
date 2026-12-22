@@ -426,7 +426,7 @@ impl EngineSession for ScriptedSession {
             .pid_continuity
             .as_mut()
             .map(|continuity| continuity.borrow_mut().attach(slots, objects));
-        if let Some(pid) = self.kill_on_attach.take() {
+        for pid in std::mem::take(&mut self.kill_on_attach) {
             kill_and_reap(pid);
         }
         if let Some(physical) = physical {

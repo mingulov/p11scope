@@ -123,7 +123,7 @@ pub(crate) struct ScriptedSession {
     pub(crate) selection_table_read: Option<(MapEntry, ScannedTable)>,
     /// Killed and reaped from inside `attach_targets`, i.e. exactly between
     /// a generation precheck and its postcheck.
-    kill_on_attach: Option<u32>,
+    kill_on_attach: Vec<u32>,
     /// Killed and reaped after one dynamic link mutation, before its
     /// generation postcheck.
     kill_on_dynamic_attach: Option<u32>,
@@ -241,7 +241,7 @@ impl ScriptedSession {
     /// generation precheck and its postcheck.
     pub(crate) fn losing_generation_at_attach(pid: u32) -> Self {
         Self {
-            kill_on_attach: Some(pid),
+            kill_on_attach: vec![pid],
             ..Self::default()
         }
     }
@@ -250,7 +250,7 @@ impl ScriptedSession {
     /// call: kills and reaps `pid` exactly between that link mutation's
     /// generation precheck and its postcheck.
     pub(crate) fn lose_generation_at_attach(&mut self, pid: u32) {
-        self.kill_on_attach = Some(pid);
+        self.kill_on_attach.push(pid);
     }
 
     /// A session whose target preflight refuses every candidate.

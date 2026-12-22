@@ -75,9 +75,11 @@ impl PublishState {
                         .all(|(new, old)| {
                             new.live_return == old.live_return
                                 && new.manifest_supported == old.manifest_supported
+                                && new.extension_impossible == old.extension_impossible
                         })
             })
             && Engine::pins_match_for_stability(pins, self.pinned())
+            && pins.ownership_matches(self.pinned())
     }
 
     /// A failed start attempt puts back the state it was built on. That

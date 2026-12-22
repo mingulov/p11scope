@@ -30,7 +30,7 @@ ENUM_SOURCES = [
     ("modules[0].unbound_use.reasons", "src/discovery/native_binding.rs",
      "UnboundReason", "code"),
     ("modules[0].departed_use.entries.coverage.unknown",
-     "src/discovery/caller_registry.rs", "UnknownReason", "code"),
+     "crates/model/src/coverage.rs", "UnknownReason", "code"),
     ("modules[0].departed_use.entries.observation",
      "src/discovery/caller_registry.rs", "EntryObservation", "label"),
     ("modules[0].departed_use.instances.reasons",
@@ -56,13 +56,20 @@ CONST_SOURCES = [
 ]
 
 
+# Producers that moved since the released revisions read below (all of them
+# older than the move), by their path there.
+PATH_BEFORE_THE_MOVE = {
+    "crates/model/src/coverage.rs": "src/discovery/caller_registry.rs",
+}
+
+
 _TREE_TEXTS = {}
 
 
 def _tree_text(relpath):
     """Working-tree source text, split-aware: reads through the helper
     so file splits never move the parsed sites out from under the
-    anchors. Only the five producer files below are ever requested;
+    anchors. Only the producer files below are ever requested;
     anything else fails loudly instead of reading an unlisted file."""
     if relpath not in _TREE_TEXTS:
         if relpath == "src/discovery/native_binding.rs":
@@ -71,6 +78,8 @@ def _tree_text(relpath):
             text = splitsources.read("src/discovery/caller_registry.rs")
         elif relpath == "src/discovery/caller_registry/instance_input.rs":
             text = splitsources.read("src/discovery/caller_registry/instance_input.rs")
+        elif relpath == "crates/model/src/coverage.rs":
+            text = splitsources.read("crates/model/src/coverage.rs")
         elif relpath == "src/semantics_edge.rs":
             text = splitsources.read("src/semantics_edge.rs")
         elif relpath == "src/inventory/present.rs":
@@ -84,6 +93,7 @@ def _tree_text(relpath):
 def read_source(rev, relpath):
     if rev == "tree":
         return _tree_text(relpath)
+    relpath = PATH_BEFORE_THE_MOVE.get(relpath, relpath)
     completed = subprocess.run(
         ["git", "show", f"{rev}:{relpath}"], cwd=ROOT,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)

@@ -5,7 +5,7 @@
 # and its signature length completes the outer exactly once.
 #
 # Runs `inventory --system --key-operations --key-sizes --module`
-# for DURATION seconds beside N_DRIVERS sequential nest-verify
+# beside N_DRIVERS sequential nest-verify
 # drivers (each settles, runs one scripted batch over a 256-byte
 # signature, prints LEDGER, exits), then judges the two terminal rows
 # from the observer JSON (scripts/ci/nest_verify_keysize_checks.py).
@@ -37,9 +37,14 @@
 # every qualified row passed; 1 a row failed; 2 a harness error; 77 a
 # prerequisite is missing.
 #
-# Environment: LOCK, DURATION (default 60), OBSERVER_TIMEOUT_S
-# (default 150: bound on waiting for the observer to exit; a timeout
-# stops it and records exit 124), SETTLE_S (default 2), N_DRIVERS
+# The run has no fixed length: a busy or small machine can need longer
+# than any constant to attach and scan. The observer is stopped once a
+# scan pass that began after the last driver exited has finished.
+#
+# Environment: LOCK, READY_TIMEOUT_S (default 600: bound on the start of
+# recording), PASS_TIMEOUT_S (default 300: bound on that last scan pass),
+# OBSERVER_TIMEOUT_S (default 150: bound on waiting for the stopped
+# observer to exit; a timeout kills it and records exit 124), SETTLE_S (default 2), N_DRIVERS
 # (default 3), DRIVER_SETTLE_MS (default 2000: the driver's own
 # post-spawn settle before its first call), N_VERIFY (default 3:
 # scripted calls per driver and shape), DRIVER_POST_MS
@@ -61,7 +66,8 @@ REPO=$PWD
 . scripts/lib.sh
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
-DURATION=${DURATION:-60}
+READY_TIMEOUT_S=${READY_TIMEOUT_S:-600}
+PASS_TIMEOUT_S=${PASS_TIMEOUT_S:-300}
 OBSERVER_TIMEOUT_S=${OBSERVER_TIMEOUT_S:-150}
 SETTLE_S=${SETTLE_S:-2}
 N_DRIVERS=${N_DRIVERS:-3}
@@ -147,7 +153,8 @@ fi
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
 [ -x "$P11SCOPE" ] || { echo "usage: P11SCOPE is not executable: $P11SCOPE" >&2; exit 2; }
-is_positive_int "$DURATION" || { echo "usage: DURATION is a positive integer" >&2; exit 2; }
+is_positive_int "$READY_TIMEOUT_S" || { echo "usage: READY_TIMEOUT_S is a positive integer" >&2; exit 2; }
+is_positive_int "$PASS_TIMEOUT_S" || { echo "usage: PASS_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_positive_int "$OBSERVER_TIMEOUT_S" || { echo "usage: OBSERVER_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_non_negative_int "$SETTLE_S" || { echo "usage: SETTLE_S is a non-negative integer" >&2; exit 2; }
 is_positive_int "$N_DRIVERS" || { echo "usage: N_DRIVERS is a positive integer" >&2; exit 2; }
@@ -253,7 +260,7 @@ else
 fi
 
 say "provider: $PROVIDER"
-say "duration: ${DURATION}s drivers: $N_DRIVERS verify-per-driver: $N_VERIFY"
+say "drivers: $N_DRIVERS verify-per-driver: $N_VERIFY"
 
 SUDO="sudo -n"
 [ "$SELFTEST" = 1 ] && SUDO=""
@@ -266,6 +273,24 @@ wait_for_line() {
             return 1
         fi
         [ "$(date +%s)" -lt "$end" ] || { echo "never saw [$2] within $3s" >&2; return 1; }
+        sleep 0.2
+    done
+    return 0
+}
+
+# Finished scan passes so far, from the observer's own progress lines.
+passes_done() {
+    grep -c '^p11scope: pass [0-9]*: [0-9]* scanned (' "$1" 2>/dev/null || true
+}
+
+# A pass that finishes next may have begun before the last driver exited;
+# the one after it did not.
+wait_for_later_pass() {
+    target=$(( $(passes_done "$1") + 2 ))
+    end=$(( $(date +%s) + $2 ))
+    while [ "$(passes_done "$1")" -lt "$target" ]; do
+        pid_alive "$OBSERVER_PID" || { echo "observer ended before a later scan pass" >&2; return 1; }
+        [ "$(date +%s)" -lt "$end" ] || { echo "no later scan pass within $2s" >&2; return 1; }
         sleep 0.2
     done
     return 0
@@ -295,10 +320,10 @@ mkdir -p "$dir" && chmod 0700 "$dir" || die "cell dir $dir"
 start_seed "$dir" || die "seed anchor failed"
 # shellcheck disable=SC2086
 $SUDO "$P11SCOPE" inventory --system --key-operations --key-sizes \
-    --module "$PROVIDER" --max-gaps 65536 --duration "${DURATION}s" \
+    --module "$PROVIDER" --max-gaps 65536 -v \
     -o "$dir/out.json" > "$dir/observer.log" 2> "$dir/observer.stderr" &
 OBSERVER_PID=$!
-wait_for_line "$dir/observer.stderr" "$SEAL_LINE" 120 || {
+wait_for_line "$dir/observer.stderr" "$SEAL_LINE" "$READY_TIMEOUT_S" || {
     reclaim_root_output "$dir/observer.stderr" 2>/dev/null || true
     cp "$dir/observer.stderr" "$OUTDIR/observer.stderr" 2>/dev/null || true
     die "observer never sealed"
@@ -349,6 +374,9 @@ while [ "$i" -le "$N_DRIVERS" ]; do
     i=$((i + 1))
 done
 OBS_EXIT=0
+wait_for_later_pass "$dir/observer.stderr" "$PASS_TIMEOUT_S" ||
+    say "judging without a scan pass after the last driver"
+signal_observer TERM || true
 obs_end=$(($(date +%s) + OBSERVER_TIMEOUT_S))
 while pid_alive "$OBSERVER_PID" && [ "$(date +%s)" -lt "$obs_end" ]; do
     sleep 1

@@ -35,7 +35,8 @@ import nest_verify_keysize_checks as checks  # noqa: E402
 
 
 FAKE_OBSERVER = """#!/bin/sh
-# Fake observer: seal line, self-stop after FAKE_OBSERVE_S, canned doc.
+# Fake observer: seal line, one pass line every 0.1 s until TERM, canned
+# doc. FAKE_OBSERVE=hang ignores TERM; FAKE_OBSERVE=early ends by itself.
 # NESTVK_SELFTEST_SCENARIO: relayed | departed | unsized | doubled |
 # wrong-counts | unobserved | garbage-doc (each but garbage-doc writes a doc naming
 # $FAKE_DRIVER as the fixture caller and $FAKE_PROVIDER as the subset
@@ -47,7 +48,16 @@ for arg in "$@"; do
     prev=$arg
 done
 echo "p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded only with --key-operations)" >&2
-sleep "${FAKE_OBSERVE_S:-3}"
+stop=0
+trap 'stop=1' TERM
+[ "${FAKE_OBSERVE:-}" = hang ] && trap '' TERM
+pass=0
+while [ "$stop" = 0 ]; do
+    echo "p11scope: pass $pass: 1 scanned (0 maps-matched; 0 native, 1 scan-pinned)" >&2
+    pass=$((pass + 1))
+    if [ "${FAKE_OBSERVE:-}" = early ] && [ "$pass" -ge 3 ]; then break; fi
+    sleep 0.1
+done
 scenario=${NESTVK_SELFTEST_SCENARIO:-relayed}
 fixture=${FAKE_DRIVER:?}
 provider=${FAKE_PROVIDER:?}
@@ -179,9 +189,7 @@ class NestVerifyScriptTests(unittest.TestCase):
             "NESTVK_SELFTEST_SCENARIO": scenario,
             "FAKE_DRIVER": str(self.fakes / "driver"),
             "FAKE_PROVIDER": str(self.provider),
-            "FAKE_OBSERVE_S": "2",
             "SETTLE_S": "0",
-            "DURATION": "12",
             "N_DRIVERS": "2",
             "N_VERIFY": "3",
             "DRIVER_SETTLE_MS": "0",
@@ -314,7 +322,7 @@ class NestVerifyScriptTests(unittest.TestCase):
 
     def test_hung_observer_records_timeout(self):
         proc, _, rows = self.run_script(
-            "relayed", extra_env={"FAKE_OBSERVE_S": "15",
+            "relayed", extra_env={"FAKE_OBSERVE": "hang",
                                   "OBSERVER_TIMEOUT_S": "4"})
         self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
         self.assertEqual(set(rows), {"nest-keysize-shaped", "nest-keysize-relayed"})
@@ -322,6 +330,17 @@ class NestVerifyScriptTests(unittest.TestCase):
         self.assertFalse(rows["nest-keysize-relayed"]["pass"])
         self.assertIn("observer exit 124",
                       rows["nest-keysize-shaped"]["detail"])
+
+    def test_stops_only_after_a_pass_begun_after_the_last_driver(self):
+        _, outdir, rows = self.run_script("relayed")
+        self.assertTrue(rows["nest-keysize-shaped"]["pass"])
+        stderr = (outdir / "observer.stderr").read_text()
+        self.assertGreaterEqual(stderr.count(" scanned ("), 2)
+
+    def test_observer_that_ends_early_is_reported_not_waited_for(self):
+        proc, _, _ = self.run_script(
+            "relayed", extra_env={"FAKE_OBSERVE": "early", "SETTLE_S": "1"})
+        self.assertIn("observer ended before a later scan pass", proc.stderr)
 
     def test_rerun_truncates_results(self):
         _, outdir, _ = self.run_script()
@@ -336,7 +355,7 @@ class NestVerifyScriptTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 2)
         outdir = self.directory / "outbad"
-        env = dict(os.environ, NESTVK_SELFTEST_NO_PRIV="1", DURATION="0",
+        env = dict(os.environ, NESTVK_SELFTEST_NO_PRIV="1", PASS_TIMEOUT_S="0",
                    TMPDIR=str(self.directory))
         proc = subprocess.run(
             ["sh", str(SCRIPT), str(self.fakes / "observer"), str(outdir)],

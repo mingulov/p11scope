@@ -834,6 +834,9 @@ fn license_reuse_annotations_parse_single_line_paths() {
 }
 
 fn license_reuse_segment_matches(pattern: &str, name: &str) -> bool {
+    if !pattern.contains('*') {
+        return pattern == name;
+    }
     let mut chunks = pattern.split('*');
     let first = chunks.next().unwrap_or("");
     if !name.starts_with(first) {
@@ -875,6 +878,19 @@ fn license_reuse_pattern_matches(pattern: &str, path: &str) -> bool {
         &pattern.split('/').collect::<Vec<_>>(),
         &path.split('/').collect::<Vec<_>>(),
     )
+}
+
+#[test]
+fn license_reuse_segments_without_a_star_match_exactly() {
+    let pattern = "crates/ebpf/src/**/part_*.rs";
+    assert!(license_reuse_pattern_matches(
+        pattern,
+        "crates/ebpf/src/main/part_001.rs"
+    ));
+    assert!(!license_reuse_pattern_matches(
+        pattern,
+        "crates/ebpf-common/src/tests/part_001.rs"
+    ));
 }
 
 #[test]

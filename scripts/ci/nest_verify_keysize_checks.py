@@ -49,7 +49,7 @@ from gate_counts import is_nonnegative_int  # noqa: E402
 LIVE_OBSERVATION_STATUSES = ("populated", "partial")
 
 # Gap subjects of the demand-admission loss rows
-# (src/discovery/inventory_coordinator/demand_admission.rs): each names
+# (src/discovery/inventory_coordinator/admission/): each names
 # calls of a caller the key-operations lane could not attribute. The
 # cell's lane requires only the fixture provider, so any such row is
 # fixture use. Exact subject equality, never text search.
@@ -58,6 +58,7 @@ DEMAND_LOSS_SUBJECTS = frozenset((
     "caller image moved before demand admission",
     "demand maps attribution failed",
     "calls expired before demand admission",
+    "calls not attributed to a process",
     "demand skipped at finish",
 ))
 

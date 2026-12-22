@@ -683,13 +683,14 @@ class AttributionTests(unittest.TestCase):
                 self.assertFalse(passed)
                 self.assertIn("1 demand-admission loss row(s)", detail)
                 self.assertIn(subject, detail)
-        # The five subjects the product files for demand loss (pinned
+        # The subjects the product files for demand loss (pinned
         # verbatim; a renamed product subject must fail this pin).
         self.assertEqual(checks.DEMAND_LOSS_SUBJECTS, {
             "caller exited before it could be identified",
             "caller image moved before demand admission",
             "demand maps attribution failed",
             "calls expired before demand admission",
+            "calls not attributed to a process",
             "demand skipped at finish",
         })
 

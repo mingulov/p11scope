@@ -756,17 +756,18 @@ impl Engine {
             {
                 revalidated = revalidated.saturating_add(1);
             }
-            let result = std::fs::File::open(format!("/proc/{pid}/maps"))
+            let result = read_settled_maps(|| {
+                let maps = std::fs::File::open(format!("/proc/{pid}/maps"))
+                    .map_err(|error| error.to_string())?;
+                read_maps_or_refuse_with_buffers(
+                    maps,
+                    &mut self.budget,
+                    crate::attach::monotonic_ns,
+                    &mut bufs,
+                )
                 .map_err(|error| error.to_string())
-                .and_then(|maps| {
-                    read_maps_or_refuse_with_buffers(
-                        maps,
-                        &mut self.budget,
-                        crate::attach::monotonic_ns,
-                        &mut bufs,
-                    )
-                    .map_err(|error| error.to_string())
-                });
+            })
+            .and_then(settled_or_refused);
             slice.record(
                 pid,
                 complete_maps_snapshot(pid, result, &mut self.budget, cold_deadline),

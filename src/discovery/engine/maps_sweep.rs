@@ -4,7 +4,7 @@
 
 use super::*;
 use scopekit_procfs::maps::parse_maps;
-use scopekit_procfs::maps_read::{read_maps_checked, settled_or_refused};
+use scopekit_procfs::maps_read::read_maps_checked;
 
 /// One maps snapshot per swept pid (empty when unavailable).
 pub(crate) type SweepSnapshots = Vec<(u32, Vec<MapEntry>)>;

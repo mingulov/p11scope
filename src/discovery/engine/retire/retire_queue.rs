@@ -447,6 +447,20 @@ impl Engine {
         outcome: &ApplyOutcome,
         pending_views: &mut PendingViewRetirements,
     ) {
+        self.queue_tick_outcome(outcome, &[], pending_views);
+    }
+
+    /// [`Self::queue_apply_outcome`] for an apply that also carried new
+    /// processes. The ones still in `new_views` were not published: the tick
+    /// asked for them again, or their exit is counted, so a stale report of
+    /// one has no retained view to retire.
+    #[track_caller]
+    pub(in crate::discovery::engine) fn queue_tick_outcome(
+        &mut self,
+        outcome: &ApplyOutcome,
+        new_views: &[InventoryNewView],
+        pending_views: &mut PendingViewRetirements,
+    ) {
         // Both an accepted candidate and a conservative cleanup consumed the
         // retry intent they were built from. Refusal and worker deferral retain it.
         if outcome.retains_intent() {
@@ -465,6 +479,8 @@ impl Engine {
             let view = context.spec.view;
             self.queue_retirement(view, RetirementCause::ExecRefresh, pending_views);
         }
-        self.queue_stale_views(&outcome.stale_views, pending_views);
+        let mut stale = outcome.stale_views.clone();
+        stale.retain(|stale| !new_views.iter().any(|(view, _, _)| view.id() == *stale));
+        self.queue_stale_views(&stale, pending_views);
     }
 }

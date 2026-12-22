@@ -332,7 +332,12 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     // The end of a capture withdraws what later passes settled.
     engine.withdraw_completed_quantum_deferrals();
     let rows = mid_flight_rows(&engine);
-    assert!(rows.is_empty(), "{WHAT}: {rows:?}");
+    assert!(
+        rows.is_empty(),
+        "{WHAT}: {rows:?}; doubted {:?}, stands {}",
+        engine.retire.doubted_views,
+        engine.retire.doubt_stands
+    );
     let overflowed: Vec<_> = engine
         .publish
         .counters

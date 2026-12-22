@@ -44,3 +44,29 @@ fn an_unconfirmed_stale_report_is_a_gap_only_while_it_is_open() {
     engine.withdraw_completed_quantum_deferrals();
     assert!(has_row(&engine));
 }
+
+/// A new process that ended between its admission and the apply was never
+/// published. Its stale report asks for no retirement and leaves no gap; the
+/// report of a view nobody knows still does.
+#[test]
+fn a_stale_report_of_an_unpublished_new_process_leaves_no_row() {
+    let child = SettledChild::spawn();
+    let view = ProcessViewId(5);
+    let new_views = vec![(
+        ProcessView::open(view, child.id()).unwrap(),
+        Vec::new(),
+        PinnedObjects::empty(),
+    )];
+    let outcome = ApplyOutcome {
+        stale_views: BTreeSet::from([view]),
+        ..ApplyOutcome::default()
+    };
+    for (new_views, rows) in [(&new_views[..], 0), (&[][..], 1)] {
+        let mut engine = Engine::empty();
+        let mut pending = PendingViewRetirements::new();
+        engine.queue_tick_outcome(&outcome, new_views, &mut pending);
+        engine.withdraw_completed_quantum_deferrals();
+        assert!(pending.is_empty());
+        assert_eq!(engine.publish.counters.object_skips.len(), rows);
+    }
+}

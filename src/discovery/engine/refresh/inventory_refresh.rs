@@ -960,7 +960,7 @@ impl Engine {
         if outcome.accepted() && !conservative_only {
             self.retain_admitted_newcomers(new_views, &new_view_ids, records);
         }
-        self.queue_apply_outcome(&outcome, pending_views);
+        self.queue_tick_outcome(&outcome, new_views, pending_views);
         closure.observe_apply(&outcome);
         changed |= outcome.changed;
         changed |= self.process_discovery_records(

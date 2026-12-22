@@ -17,6 +17,7 @@ mod capture_merge;
 mod capture_proofs;
 mod construction;
 mod start_helpers;
+mod start_shortage;
 mod timings;
 
 mod formatting;

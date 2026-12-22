@@ -785,10 +785,7 @@ impl Engine {
                             }
                             self.publish.note_hooks_held_back();
                             candidate.holds_hooks_back();
-                            self.mark_partial(
-                                "live discovery attach",
-                                "no file descriptor was free for some new hooks; calls through them are not counted until a later attempt attaches them",
-                            );
+                            self.mark_partial("live discovery attach", HOOKS_WAIT_FOR_DESCRIPTORS);
                         }
                     }
                     Err(_) => {

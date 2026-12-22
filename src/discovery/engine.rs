@@ -286,7 +286,9 @@ use self::inv_tick::{NEW_PROCESSES_DEFERRED, TickState, new_processes_deferred};
 use self::losses::LossTallies;
 use self::owned_run::OwnedRunState;
 use self::prearm_watch::EnginePrearmState;
-use self::publish::{CommittedState, ProjectionInputs, PublishState, report_new_gaps};
+use self::publish::{
+    CommittedState, HOOKS_WAIT_FOR_DESCRIPTORS, ProjectionInputs, PublishState, report_new_gaps,
+};
 use self::turnover::TurnoverState;
 use self::unread::UnreadProcesses;
 use self::view_table::ViewTable;

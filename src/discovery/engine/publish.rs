@@ -19,6 +19,9 @@ pub(in crate::discovery::engine) use self::skips::untold_gaps;
 pub(in crate::discovery::engine) use self::commit::CommittedState;
 pub(in crate::discovery::engine) use self::facts::ProjectionInputs;
 
+/// What the report says about them.
+pub(in crate::discovery::engine) const HOOKS_WAIT_FOR_DESCRIPTORS: &str = "no file descriptor was free for some new hooks; calls through them are not counted until a later attempt attaches them";
+
 /// Hooks that wait for a free descriptor.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine) struct HeldBackHooks {
@@ -173,6 +176,11 @@ impl PublishState {
     /// a descriptor, or the rebuild derives none any more.
     pub(in crate::discovery::engine) fn note_no_hook_held_back(&mut self) {
         self.hooks_held_back = None;
+    }
+
+    /// Hooks wait for a free descriptor.
+    pub(in crate::discovery::engine) fn hooks_are_held_back(&self) -> bool {
+        self.hooks_held_back.is_some()
     }
 
     /// Whether a tick without other work rebuilds the plan to try the hooks

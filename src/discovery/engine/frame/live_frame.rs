@@ -171,6 +171,7 @@ impl Engine {
             && self.refresh_queue.is_empty()
             && !self.owes_request_free_pass()
             && self.publish.capture_facts().staged.is_none()
+            && !self.publish.hooks_are_held_back()
             && self.learn.is_idle()
     }
 }

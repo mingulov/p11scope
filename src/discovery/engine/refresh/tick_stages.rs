@@ -121,10 +121,7 @@ impl Engine {
         if self.view_table.views().is_empty() {
             bail!("the named process generation is no longer retained");
         }
-        if self.refresh_queue.is_empty() {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(!self.refresh_queue.is_empty() || self.publish.held_back_attempt_due())
     }
 
     /// Which waiting processes this tick opens, which wait for the next tick,

@@ -20,7 +20,7 @@ pub(super) fn uses_reference() -> bool {
 }
 pub(super) fn with_reference<T>(build: impl FnOnce() -> T) -> T {
     REFERENCE.with(|reference| reference.set(true));
-    let built = build();
+    let built = crate::discovery::identity::every_scan::with(build);
     REFERENCE.with(|reference| reference.set(false));
     built
 }

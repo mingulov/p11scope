@@ -3,35 +3,33 @@
 //! Repeated scans of one provider file.
 
 use super::*;
-use crate::discovery::scan::ScannedModule;
-use std::sync::Arc;
+use crate::discovery::scan::ScannedTable;
 
-/// The scans that can change the plan, in order: a scan that repeats an
-/// earlier one of the same object is left out. A system scan lists a provider
-/// once for every process that maps it, and those copies add nothing: merge
-/// joins targets, tables, surfaces and skips of one object as sets. Without
-/// this every rebuild would lower and join the whole table set once for each
-/// process on the machine.
-pub(super) fn distinct_scans(scanned: &[ReconciledModule]) -> Vec<&ReconciledModule> {
+/// For each scan, whether it repeats an earlier one of the same object. A
+/// system scan lists a provider once for every process that maps it, and those
+/// copies add no fact about the file: the plan and the capture facts join
+/// targets, tables, surfaces and skips of one object as sets. Who skips the
+/// repeats works once per distinct table set instead of once per process.
+pub(crate) fn repeated_scans(scanned: &[ReconciledModule]) -> Vec<bool> {
     #[cfg(test)]
-    if reclaim_visits::uses_reference() {
-        return scanned.iter().collect();
+    if every_scan::is_wanted() {
+        return vec![false; scanned.len()];
     }
     let mut kept: BTreeMap<PinnedObjectId, Vec<&ReconciledModule>> = BTreeMap::new();
     scanned
         .iter()
-        .filter(|module| {
+        .map(|module| {
             let known = kept.entry(module.object).or_default();
             let repeated = known.iter().any(|earlier| repeats(earlier, module));
             if !repeated {
                 known.push(module);
             }
-            !repeated
+            repeated
         })
         .collect()
 }
 
-/// Whether two scans of one object say the same to the plan. The patterns
+/// Whether two scans of one object say the same about the file. The patterns
 /// name every field, so a new one must be placed: what only tells whose scan
 /// it is and where the file was mapped stays out, all else must be equal.
 fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
@@ -59,7 +57,7 @@ fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
         tables_decode_stopped: _,
         table_decode_attempted: _,
         decoder_abi: _,
-        exports: _,
+        exports: export_names,
         tables,
         interfaces,
     } = scanned;
@@ -74,6 +72,7 @@ fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
         && *witness_fault == later.witness_fault
         && *path == other.path
         && *interfaces == other.interfaces
+        && *export_names == other.exports
         && (Arc::ptr_eq(exports, &later.exports) || *exports == later.exports)
         && *entry_objects == later.entry_objects
         && *forward_verified == later.forward_verified
@@ -85,7 +84,7 @@ fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
 }
 
 /// A table without a file offset is never a repeat: nothing proves that two
-/// processes show the same one, so merge admits each on its own.
+/// processes show the same one, so each counts on its own.
 fn table_repeats(earlier: &ScannedTable, later: &ScannedTable) -> bool {
     let ScannedTable {
         version,
@@ -109,4 +108,22 @@ fn table_repeats(earlier: &ScannedTable, later: &ScannedTable) -> bool {
         && *entries == later.entries
         && *null_entries == later.null_entries
         && *unpinned == later.unpinned
+}
+
+/// Lets a differential test build the same result from every scan.
+#[cfg(test)]
+pub(crate) mod every_scan {
+    use std::cell::Cell;
+    thread_local! {
+        static WANTED: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(super) fn is_wanted() -> bool {
+        WANTED.with(Cell::get)
+    }
+    pub(crate) fn with<T>(build: impl FnOnce() -> T) -> T {
+        WANTED.with(|wanted| wanted.set(true));
+        let built = build();
+        WANTED.with(|wanted| wanted.set(false));
+        built
+    }
 }

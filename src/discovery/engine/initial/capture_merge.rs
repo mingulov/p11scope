@@ -37,7 +37,12 @@ impl CaptureFacts {
                 if objects.len() != table.entries.len() {
                     bail!("reconciled provider table target identities are incomplete");
                 }
+                let mut proven = None;
                 for object in objects {
+                    if proven == Some(*object) {
+                        continue;
+                    }
+                    proven = Some(*object);
                     if !pinned.has_owned_timing_key(*object) {
                         bail!("decoded target object has no exact opened identity");
                     }
@@ -163,11 +168,17 @@ impl CaptureFacts {
             }
         }
 
-        for module in modules {
+        for (module, repeated) in modules.iter().zip(repeated_scans(modules)) {
             let owner = self.module_id_for_object(pinned, module.object)?;
             let provider = pinned
                 .owned_timing_key(module.object)
                 .ok_or_else(|| anyhow!("scanned provider has no exact opened identity"))?;
+            record_view_tables(&mut history, module, &provider);
+            // The rest are facts of the file: a scan that repeats an earlier
+            // one has nothing to add to them.
+            if repeated {
+                continue;
+            }
             // A trusted manifest that locates this object's C_GetInterface
             // states the same fact as a `.dynsym` export of it (a record a
             // getter hook published names only its own hook).
@@ -247,20 +258,6 @@ impl CaptureFacts {
                         acquisition: "ok".into(),
                         functions,
                     });
-                let mut inventory_bases = table
-                    .file_offset
-                    .map(|table_file_offset| {
-                        vec![InventorySurfaceBase {
-                            provider: provider.clone(),
-                            table_file_offset,
-                            kind: InventorySurfaceKind::Legacy,
-                            name: PrivateSelectionName::Legacy,
-                            version: inventory_version_class(table.version),
-                            flags: 0,
-                            manifest_identity: None,
-                        }]
-                    })
-                    .unwrap_or_default();
                 for interface in module
                     .scanned
                     .interfaces
@@ -287,30 +284,6 @@ impl CaptureFacts {
                             acquisition: "ok".into(),
                             functions,
                         });
-                    if let Some(table_file_offset) = table.file_offset {
-                        inventory_bases.push(InventorySurfaceBase {
-                            provider: provider.clone(),
-                            table_file_offset,
-                            kind: InventorySurfaceKind::Interface,
-                            name: private_selection_name(interface, module.scanned.view),
-                            version: inventory_version_class(table.version),
-                            flags: interface.flags,
-                            manifest_identity: None,
-                        });
-                    }
-                }
-                let admitted =
-                    admit_inventory_keys(&mut history, canonical_inventory_keys(inventory_bases));
-                if !admitted.is_empty() {
-                    history.selection_inventory.insert(
-                        ExactSelectionTable {
-                            view: module.scanned.view,
-                            provider: provider.clone(),
-                            address: table.address,
-                            file_offset: table.file_offset.expect("admitted table offset"),
-                        },
-                        admitted,
-                    );
                 }
                 let table_fact = (table.version, table.entries.len());
                 let table_occurrence = tables.entry(table_fact).or_insert(0usize);
@@ -731,6 +704,60 @@ impl CaptureFacts {
         plan.vendor_interfaces = history.vendor_interfaces;
         if !history.interface_list.is_empty() {
             plan.interface_list.clone_from(&history.interface_list);
+        }
+    }
+}
+
+/// Keeps which selection surfaces each table of one process can answer. The
+/// tables are where this process maps them, so every scan has its own.
+fn record_view_tables(
+    history: &mut CaptureHistory,
+    module: &ReconciledModule,
+    provider: &PinnedTimingKey,
+) {
+    for (table_index, table) in module.scanned.tables.iter().enumerate() {
+        let Some(table_file_offset) = table.file_offset else {
+            continue;
+        };
+        let base = |kind, name, flags| InventorySurfaceBase {
+            provider: provider.clone(),
+            table_file_offset,
+            kind,
+            name,
+            version: inventory_version_class(table.version),
+            flags,
+            manifest_identity: None,
+        };
+        let mut bases = vec![base(
+            InventorySurfaceKind::Legacy,
+            PrivateSelectionName::Legacy,
+            0,
+        )];
+        bases.extend(
+            module
+                .scanned
+                .interfaces
+                .iter()
+                .filter(|interface| interface.table == Some(table_index))
+                .map(|interface| {
+                    base(
+                        InventorySurfaceKind::Interface,
+                        private_selection_name(interface, module.scanned.view),
+                        interface.flags,
+                    )
+                }),
+        );
+        let admitted = admit_inventory_keys(history, canonical_inventory_keys(bases));
+        if !admitted.is_empty() {
+            history.selection_inventory.insert(
+                ExactSelectionTable {
+                    view: module.scanned.view,
+                    provider: provider.clone(),
+                    address: table.address,
+                    file_offset: table_file_offset,
+                },
+                admitted,
+            );
         }
     }
 }

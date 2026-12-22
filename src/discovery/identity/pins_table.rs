@@ -124,7 +124,9 @@ pub(crate) struct PinnedTimingKey {
     pub(super) mapping: MappingFileKey,
     pub(super) fd_dev: u64,
     pub(super) pin: Pin,
-    pub(super) sha256: String,
+    /// Shared: the capture history clones this key for every table of every
+    /// process, on each merge.
+    pub(super) sha256: Arc<str>,
 }
 
 impl PinnedTimingKey {

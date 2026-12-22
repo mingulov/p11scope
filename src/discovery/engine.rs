@@ -32,8 +32,9 @@ use crate::discovery::identity::{
     pin_manifest_objects_deferred_in_views_with_budget_and_filing,
     pin_manifest_objects_deferred_in_views_with_prior_and_filing,
     pin_prearm_objects_in_views_with_budget_and_filing, pin_scanned_view_objects_with_filing,
-    pin_scanned_view_objects_with_table, preexec_object_key, retained_object_key_cached,
-    self_mapped_fallback_detailed, self_mapped_fallback_key, target_paths_equal,
+    pin_scanned_view_objects_with_table, preexec_object_key, repeated_scans,
+    retained_object_key_cached, self_mapped_fallback_detailed, self_mapped_fallback_key,
+    target_paths_equal,
 };
 use crate::discovery::loader::{LoaderContextId, LoaderContextSpec, LoaderRegistry};
 use crate::discovery::loader_outcome::{

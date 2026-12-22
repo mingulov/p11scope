@@ -265,7 +265,7 @@ impl PinnedObjects {
             mapping: entry.mapping,
             fd_dev: entry.fd_dev,
             pin: entry.pin,
-            sha256: entry.sha256.clone(),
+            sha256: Arc::from(entry.sha256.as_str()),
         })
     }
 

@@ -32,6 +32,7 @@
 
 use crate::discovery::identity::{
     GraphRefusal, GraphStep, PinnedObjectId, PinnedObjects, ReconciledModule, forwardable_getter,
+    repeated_scans,
 };
 pub use crate::discovery::scan::Skipped;
 use crate::discovery::scan::{
@@ -63,7 +64,6 @@ mod conservative_drain;
 mod conservative_measure;
 mod conservative_model;
 mod conservative_replicate;
-mod distinct_scans;
 mod merge;
 mod model_policy;
 mod model_scope;
@@ -87,7 +87,6 @@ pub use self::build_manifest::*;
 pub use self::build_pieces::*;
 pub(crate) use self::conservative_budget::*;
 pub(crate) use self::conservative_model::*;
-use self::distinct_scans::*;
 use self::merge::*;
 pub use self::model_policy::*;
 pub use self::model_scope::*;

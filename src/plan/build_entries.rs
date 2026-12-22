@@ -565,9 +565,11 @@ pub(super) fn build_from_sources_with(
     admission_scope: AdmissionScope,
     counter_hint: bool,
 ) -> AttachPlan {
-    let mut discovered: Vec<Discovered<'_>> = distinct_scans(scanned)
-        .into_iter()
-        .map(lower_scanned)
+    let mut discovered: Vec<Discovered<'_>> = scanned
+        .iter()
+        .zip(repeated_scans(scanned))
+        .filter(|(_, repeated)| !repeated)
+        .map(|(module, _)| lower_scanned(module))
         .collect();
     let mut orphaned = Vec::new();
     for manifest in manifests {

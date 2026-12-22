@@ -889,12 +889,12 @@ malformed line without fields
         minor: 0x04,
     }
     .to_kdev();
-    assert_eq!(maps_identity_at(maps, 0x0040_0000), Some((expect, 99)));
-    assert_eq!(maps_identity_at(maps, 0x0040_0fff), Some((expect, 99)));
-    assert_eq!(maps_identity_at(maps, 0x0040_1000), None);
+    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0000), Some((expect, 99)));
+    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0fff), Some((expect, 99)));
+    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_1000), None);
     assert_eq!(
-        maps_identity_at(maps, 0x7fab_0000).map(|pair| pair.1),
+        maps_identity_at(maps.as_bytes(), 0x7fab_0000).map(|pair| pair.1),
         Some(4242)
     );
-    assert_eq!(maps_identity_at("", 0x0040_0000), None);
+    assert_eq!(maps_identity_at(b"", 0x0040_0000), None);
 }

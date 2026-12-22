@@ -387,17 +387,12 @@ pub(crate) fn self_mapped_file(file: &std::fs::File) -> Result<MappedFile, Strin
         // The kernel merged the page into a neighbouring VMA: find the
         // VMA that contains it and stat that entry instead.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let maps = std::fs::read_to_string("/proc/self/maps").map_err(|e| e.to_string())?;
-            let range = maps
-                .lines()
-                .filter_map(|line| line.split_ascii_whitespace().next())
-                .find(|range| {
-                    range.split_once('-').is_some_and(|(low, high)| {
-                        u64::from_str_radix(low, 16).is_ok_and(|low| low <= start)
-                            && u64::from_str_radix(high, 16).is_ok_and(|high| end <= high)
-                    })
-                })
+            let entry = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps")
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|entry| entry.start <= start && end <= entry.end)
                 .ok_or("the held object's self-mapping was not found")?;
+            let range = format!("{:x}-{:x}", entry.start, entry.end);
             map_files_entry_file(&format!("/proc/self/map_files/{range}"))
                 .map_err(|e| format!("map_files of the held object: {e}"))
         }

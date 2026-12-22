@@ -3,6 +3,7 @@
 //! split-from: src/doctor.rs
 
 use super::*;
+use scopekit_procfs::maps_read::read_maps_bytes;
 
 /// The executable a `--pid` target offers for the loader rows. The rows
 /// are per-target checks: without `--pid` there is no target to assess
@@ -149,7 +150,7 @@ pub(super) fn live_discovery_checks(pid: Option<u32>, capture_lane: bool) -> Vec
 }
 
 pub(super) fn own_libc_path() -> Result<PathBuf, String> {
-    let bytes = std::fs::read("/proc/self/maps").map_err(|e| format!("/proc/self/maps: {e}"))?;
+    let bytes = read_maps_bytes("/proc/self/maps").map_err(|e| format!("/proc/self/maps: {e}"))?;
     libc_path_in_maps(&bytes)
         .ok_or_else(|| "no executable libc.so mapping in /proc/self/maps".to_string())
 }
@@ -202,7 +203,7 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
             }
         }
     }
-    let maps = std::fs::read("/proc/self/maps").context("/proc/self/maps")?;
+    let maps = read_maps_bytes("/proc/self/maps").context("/proc/self/maps")?;
     static_probe_anchor(&maps, self_probe_anchor as *const () as usize as u64)
 }
 

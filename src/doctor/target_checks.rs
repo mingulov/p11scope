@@ -3,6 +3,7 @@
 //! split-from: src/doctor.rs
 
 use super::*;
+use scopekit_procfs::maps_read::{MapsReadError, read_maps_file};
 
 pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
     use scopekit_procfs::maps::{MapIndex, MappedPath, ObjectKey, Resolved};
@@ -11,12 +12,16 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
         .map_err(|_| "generation unavailable")?;
     let root = format!("/proc/{pid}/root");
     let maps_opened = view
-        .run_while_same(|| std::fs::read(format!("/proc/{pid}/maps")))
+        .run_while_same(|| read_maps_file(format!("/proc/{pid}/maps")))
         .map_err(|_| "generation changed")
-        .and_then(|result| result.map_err(|_| "maps unavailable"));
-    let maps = maps_opened.as_ref().map_err(|reason| *reason)?;
-    let entries = scopekit_procfs::maps::parse_maps(maps).map_err(|_| "maps invalid")?;
-    let index = MapIndex::new(&entries).map_err(|_| "maps invalid")?;
+        .and_then(|result| {
+            result.map_err(|error| match error {
+                MapsReadError::Malformed(_) => "maps invalid",
+                _ => "maps unavailable",
+            })
+        });
+    let entries = maps_opened.as_ref().map_err(|reason| *reason)?;
+    let index = MapIndex::new(entries).map_err(|_| "maps invalid")?;
     let mem_opened = view
         .run_while_same(|| std::fs::File::open(format!("/proc/{pid}/mem")))
         .map_err(|_| "generation changed")

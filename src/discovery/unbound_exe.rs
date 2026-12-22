@@ -15,7 +15,6 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
-use scopekit_procfs::maps::Device;
 use std::collections::HashMap;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -167,7 +166,7 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
         return None;
     }
     let addr = addr as u64;
-    let found = std::fs::read_to_string("/proc/self/maps")
+    let found = scopekit_procfs::maps_read::read_maps_bytes("/proc/self/maps")
         .ok()
         .and_then(|maps| maps_identity_at(&maps, addr));
     // SAFETY: the exact pair of the mmap above.
@@ -179,51 +178,15 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
 
 /// Parse our own maps for the mapping covering `addr`: `(dev, ino)`
 /// with the device reconstructed from the hex major:minor pair
-/// through the one shared kernel encode ([`Device::to_kdev`]), so the
+/// through the one shared kernel encode ([`scopekit_procfs::maps::Device::to_kdev`]), so the
 /// pair compares like for like with the kernel's raw `s_dev` word.
 /// `libc::makedev` builds the userspace `st_dev` layout instead and
 /// must never meet a maps pair. Malformed lines are skipped, never fatal.
-fn maps_identity_at(maps: &str, addr: u64) -> Option<(u64, u64)> {
-    for line in maps.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(range), Some(_perms), Some(_offset), Some(dev), Some(ino)) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        let Some((start, end)) = range.split_once('-') else {
-            continue;
-        };
-        let (Ok(start), Ok(end)) = (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16))
-        else {
-            continue;
-        };
-        if !(start <= addr && addr < end) {
-            continue;
-        }
-        let Some((major, minor)) = dev.split_once(':') else {
-            continue;
-        };
-        let (Ok(major), Ok(minor)) = (
-            u32::from_str_radix(major, 16),
-            u32::from_str_radix(minor, 16),
-        ) else {
-            continue;
-        };
-        let Ok(ino) = ino.parse::<u64>() else {
-            continue;
-        };
-        let device = Device {
-            major: u64::from(major),
-            minor: u64::from(minor),
-        };
-        return Some((device.to_kdev(), ino));
-    }
-    None
+fn maps_identity_at(maps: &[u8], addr: u64) -> Option<(u64, u64)> {
+    maps.split(|byte| *byte == b'\n')
+        .filter_map(|line| scopekit_procfs::maps::parse_maps(line).ok()?.pop())
+        .find(|entry| (entry.start..entry.end).contains(&addr))
+        .map(|entry| (entry.device.to_kdev(), entry.inode))
 }
 
 /// Scan-learned identities for source (b): maps-domain

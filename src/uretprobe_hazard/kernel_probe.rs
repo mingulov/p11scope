@@ -297,8 +297,8 @@ pub(super) fn reap(pid: u32, deadline: Duration) -> Result<i32> {
 /// Deriving it from the mapping rather than an ELF symbol keeps the probe
 /// working in a stripped release build.
 pub(super) fn own_text_file_offset(address: u64) -> Result<u64> {
-    let bytes = std::fs::read("/proc/self/maps").context("/proc/self/maps")?;
-    let entries = scopekit_procfs::maps::parse_maps(&bytes).map_err(|error| anyhow!(error))?;
+    let entries =
+        scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").context("/proc/self/maps")?;
     entries
         .into_iter()
         .find(|entry| entry.permissions[2] == b'x' && (entry.start..entry.end).contains(&address))

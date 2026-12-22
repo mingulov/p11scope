@@ -5,7 +5,7 @@
 fn maps_parser_decodes_dm_device_like_the_kernel() {
     let maps = "00400000-00401000 r--p 00000000 fd:01 99 /bin/x\n";
     assert_eq!(
-        maps_identity_at(maps, 0x0040_0000),
+        maps_identity_at(maps.as_bytes(), 0x0040_0000),
         Some(((0xfdu64 << 20) | 1, 99))
     );
 }
@@ -15,7 +15,19 @@ fn maps_parser_decodes_dm_device_like_the_kernel() {
 #[test]
 fn maps_parser_decodes_big_overlay_minor_like_the_kernel() {
     let maps = "00400000-00401000 r--p 00000000 00:14d 99 /bin/x\n";
-    assert_eq!(maps_identity_at(maps, 0x0040_0000), Some((0x14d, 99)));
+    assert_eq!(maps_identity_at(maps.as_bytes(), 0x0040_0000), Some((0x14d, 99)));
+}
+
+/// Another mapped file whose path is not UTF-8 does not stop the lookup
+/// of our own page.
+#[test]
+fn maps_parser_reads_past_a_path_that_is_not_utf8() {
+    let maps = b"00300000-00301000 r--p 00000000 08:01 7 /opt/\xff\n\
+                 00400000-00401000 r--p 00000000 fd:01 99 /bin/x\n";
+    assert_eq!(
+        maps_identity_at(maps, 0x0040_0000),
+        Some(((0xfdu64 << 20) | 1, 99))
+    );
 }
 
 /// The probe never follows a final-component symlink: a link to a

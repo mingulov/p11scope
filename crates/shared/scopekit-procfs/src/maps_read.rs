@@ -104,6 +104,15 @@ impl std::error::Error for MapsReadError {
     }
 }
 
+impl From<MapsReadError> for std::io::Error {
+    fn from(error: MapsReadError) -> Self {
+        match error {
+            MapsReadError::Io(error) => error,
+            other => Self::other(other),
+        }
+    }
+}
+
 impl From<MapsStop> for MapsReadError {
     fn from(stop: MapsStop) -> Self {
         Self::Stopped(stop)
@@ -406,6 +415,28 @@ pub fn read_maps_checked<R: Read, F: FnMut() -> Option<u64>, B: MapsReadBudget +
         return Err(MapsReadError::Stopped(*stop));
     }
     Ok(())
+}
+
+/// One snapshot of the maps file at `path` for a caller with no capture
+/// budget: the whole file within the live byte and entry ceilings, or a
+/// refusal. Never a cut prefix.
+pub fn read_maps_bytes(path: impl AsRef<std::path::Path>) -> Result<Vec<u8>, MapsReadError> {
+    let file = std::fs::File::open(path).map_err(MapsReadError::Io)?;
+    let mut bufs = MapsReadBuffers::default();
+    read_maps_checked(
+        file,
+        &mut UnboundedMapsBudget,
+        MapsReadLimits::LIVE,
+        || None,
+        &mut bufs,
+    )?;
+    Ok(bufs.bytes)
+}
+
+/// [`read_maps_bytes`], parsed. The bytes need not be UTF-8: a mapped
+/// path is kept as the kernel wrote it.
+pub fn read_maps_file(path: impl AsRef<std::path::Path>) -> Result<Vec<MapEntry>, MapsReadError> {
+    parse_maps(&read_maps_bytes(path)?).map_err(MapsReadError::Malformed)
 }
 
 /// The budget surface of the self-mapping probe's maps reader: expiry,
@@ -882,5 +913,50 @@ mod tests {
             Ok(None)
         );
         assert_eq!(parse_probed_maps_line(b"junk", 0x1), Err(()));
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    struct Scratch(std::path::PathBuf);
+    impl Scratch {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("procfs-maps-{}-{name}", std::process::id()));
+            std::fs::write(&path, bytes).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_mapped_path_that_is_not_utf8_is_read() {
+        let file = Scratch::new(
+            "raw",
+            b"00400000-00401000 r-xp 00000000 08:01 7 /opt/\xffp.so\n",
+        );
+        let entries = read_maps_file(&file.0).unwrap();
+        assert_eq!(entries[0].raw_path.as_deref(), Some(&b"/opt/\xffp.so"[..]));
+    }
+
+    #[test]
+    fn a_file_past_the_byte_ceiling_is_refused_whole() {
+        let file = Scratch::new("over", b"");
+        std::fs::File::options()
+            .write(true)
+            .open(&file.0)
+            .unwrap()
+            .set_len(MAX_MAPS_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            read_maps_bytes(&file.0),
+            Err(MapsReadError::Stopped(MapsStop::ByteCeiling))
+        ));
     }
 }

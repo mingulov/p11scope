@@ -13,6 +13,7 @@ use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappingProbe, opened_file_matches_maps, self_mapped_fallback_key,
 };
 use scopekit_procfs::maps::{self, Device, MappedPath, ObjectKey};
+use scopekit_procfs::maps_read::read_maps_bytes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -370,7 +371,7 @@ fn discover_with_budget(
         &module_identity,
         &mut objects,
         &identify_spent,
-        &|| std::fs::read("/proc/self/maps"),
+        &|| Ok(read_maps_bytes("/proc/self/maps")?),
     );
     let selection_evidence = selection_records(selection_raw, &surfaces);
     let alias_groups = alias_groups(&surfaces);
@@ -414,7 +415,7 @@ const SELF_MAPS_ATTEMPTS: usize = 4;
 /// `MapIndex` order check and is read again, up to [`SELF_MAPS_ATTEMPTS`]
 /// times; a parse error is never retried.
 fn read_self_maps() -> Result<Vec<maps::MapEntry>, String> {
-    read_self_maps_with(|| std::fs::read("/proc/self/maps"))
+    read_self_maps_with(|| Ok(read_maps_bytes("/proc/self/maps")?))
 }
 
 fn read_self_maps_with(

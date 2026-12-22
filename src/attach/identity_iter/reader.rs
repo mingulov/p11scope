@@ -3,6 +3,7 @@
 //! split-from: src/attach/identity_iter.rs
 
 use super::*;
+use scopekit_procfs::maps::MapEntry;
 
 // ---------------------------------------------------------------------------
 // Reader (§5). Drains one iterator fd to EOF.
@@ -376,28 +377,17 @@ pub(crate) fn consume_owned_run(
 /// The single executable file range for `path` in a maps text. Exactly
 /// one must exist: zero means the mapping is gone (the child died),
 /// several means an unexpected merge or split.
-pub(super) fn find_exec_range(maps: &str, path: &Path) -> Result<(u64, u64), ProbeError> {
+pub(super) fn find_exec_range(maps: &[MapEntry], path: &Path) -> Result<(u64, u64), ProbeError> {
+    use std::os::unix::ffi::OsStrExt as _;
     let want = path.to_string_lossy();
-    let mut hits = Vec::new();
-    for line in maps.lines() {
-        let mut fields = line.split_whitespace();
-        let range = fields.next().unwrap_or("");
-        let perms = fields.next().unwrap_or("");
-        let tail: Vec<&str> = fields.collect();
-        if tail.last() == Some(&want.as_ref()) && perms.as_bytes().get(2) == Some(&b'x') {
-            let (start, end) = range.split_once('-').ok_or_else(|| ProbeError {
-                stage: "join",
-                detail: format!("unparsable maps range for {want}"),
-            })?;
-            let parse = |hex: &str| {
-                u64::from_str_radix(hex, 16).map_err(|_| ProbeError {
-                    stage: "join",
-                    detail: format!("unparsable maps range for {want}"),
-                })
-            };
-            hits.push((parse(start)?, parse(end)?));
-        }
-    }
+    let hits: Vec<(u64, u64)> = maps
+        .iter()
+        .filter(|entry| {
+            entry.permissions[2] == b'x'
+                && entry.raw_path.as_deref() == Some(path.as_os_str().as_bytes())
+        })
+        .map(|entry| (entry.start, entry.end))
+        .collect();
     if hits.len() != 1 {
         return Err(ProbeError {
             stage: "join",

@@ -548,8 +548,8 @@ pub fn run_functional_probe(
     .map_err(|error| probe_io("child", error))?;
     // Ground truth from the child's maps (robust to merge/split): the
     // exact exec ranges the kernel must report for each probe file.
-    let maps = std::fs::read_to_string(format!("/proc/{}/maps", child.pid()))
-        .map_err(|error| probe_io("maps", error))?;
+    let maps = scopekit_procfs::maps_read::read_maps_file(format!("/proc/{}/maps", child.pid()))
+        .map_err(|error| probe_io("maps", error.into()))?;
     let hardlink_range = find_exec_range(&maps, &fixture.hardlink)?;
     let second_range = find_exec_range(&maps, &fixture.b)?;
     let copy_range = find_exec_range(&maps, &fixture.copy)?;

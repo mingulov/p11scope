@@ -97,25 +97,14 @@ fn setcap_spec() -> String {
     format!("{}=ep", names.join(","))
 }
 
-/// Shell-quote `binary` for the recipe line: bare when it is plain path
-/// characters, single-quoted otherwise, so a hostile path cannot break
-/// out of the one-liner.
-fn quote_binary(binary: &str) -> String {
-    const PLAIN: fn(char) -> bool = |c| {
-        c.is_ascii_alphanumeric()
-            || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
-    };
-    if !binary.is_empty() && binary.chars().all(PLAIN) {
-        binary.to_string()
-    } else {
-        format!("'{}'", binary.replace('\'', "'\\''"))
-    }
-}
-
 /// The exact one-line `setcap` command granting exactly the minimal live
 /// set to `binary`.
 pub(crate) fn setcap_command(binary: &str) -> String {
-    format!("sudo setcap '{}' {}", setcap_spec(), quote_binary(binary))
+    format!(
+        "sudo setcap '{}' {}",
+        setcap_spec(),
+        crate::render::shell_quote(binary)
+    )
 }
 
 /// The `CapEff` bits gating BPF program load and link attach: a load

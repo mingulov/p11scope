@@ -79,6 +79,15 @@ fn setcap_command_quotes_a_hostile_binary_path() {
     );
 }
 
+#[test]
+fn setcap_command_quotes_every_character_a_shell_may_read() {
+    assert!(
+        setcap_command("/opt/p11scope@1:2=a,b%c+d/p11scope")
+            .ends_with(" '/opt/p11scope@1:2=a,b%c+d/p11scope'")
+    );
+    assert!(setcap_command("/opt/it's/p11scope").ends_with(" '/opt/it'\\''s/p11scope'"));
+}
+
 /// A refusal names only the capabilities gating its own operation:
 /// a load refusal never blames checkpoint/restore, a map_files
 /// refusal never blames the BPF pair.

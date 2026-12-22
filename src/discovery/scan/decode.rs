@@ -51,7 +51,7 @@ pub(crate) fn no_table_found_reason(module_path: &str, hinted: bool) -> String {
     } else {
         ""
     };
-    let quoted = shell_quote_module_path(module_path);
+    let quoted = crate::render::shell_quote(module_path);
     format!(
         "{named}{NO_TABLE_FOUND_MARKER}; a table built at run time in .bss or on the heap is \
          outside the memory scan's reach; to observe it, run p11scope-discover --module \

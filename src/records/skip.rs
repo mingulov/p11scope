@@ -217,31 +217,6 @@ pub(crate) fn parse_mount_table_read_reason(reason: &str) -> Option<(u32, &str)>
     Some((pid.parse().ok()?, detail))
 }
 
-/// Shell-quote a module path for the suggested discover command. Port of
-/// the private `shell_quote_module_path` in `scan.rs`: same safe set,
-/// same quoting.
-fn shell_quote_module_path(module_path: &str) -> String {
-    let safe = !module_path.is_empty()
-        && module_path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'));
-    if safe {
-        return module_path.to_string();
-    }
-    let mut quoted = String::with_capacity(module_path.len() + 2);
-    quoted.push('\'');
-    let mut first = true;
-    for part in module_path.split('\'') {
-        if !first {
-            quoted.push_str("'\\''");
-        }
-        first = false;
-        quoted.push_str(part);
-    }
-    quoted.push('\'');
-    quoted
-}
-
 /// Skip reason for a module whose table the memory scan cannot see. Port
 /// of `scan::no_table_found_reason`.
 pub(crate) fn no_table_found_reason(module_path: &str, hinted: bool) -> String {
@@ -250,7 +225,7 @@ pub(crate) fn no_table_found_reason(module_path: &str, hinted: bool) -> String {
     } else {
         ""
     };
-    let quoted = shell_quote_module_path(module_path);
+    let quoted = crate::render::shell_quote(module_path);
     format!(
         "{named}{NO_TABLE_FOUND_MARKER}; a table built at run time in .bss or on the heap is \
          outside the memory scan's reach; to observe it, run p11scope-discover --module \

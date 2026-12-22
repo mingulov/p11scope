@@ -2,36 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/scan/bracket.rs
 //!
-//! Module path quoting, provider checks and exclusion decisions.
+//! Provider checks and exclusion decisions.
 
 use super::*;
-
-/// Shell-quote a module path for the suggested discover command, so
-/// the line stays copy-pasteable when the path carries spaces or shell
-/// metacharacters. Paths of letters, digits, `/`, `_`, `-` and `.`
-/// pass through byte-identical; anything else is single-quoted with
-/// embedded quotes escaped.
-pub(in crate::discovery::scan) fn shell_quote_module_path(module_path: &str) -> String {
-    let safe = !module_path.is_empty()
-        && module_path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'));
-    if safe {
-        return module_path.to_string();
-    }
-    let mut quoted = String::with_capacity(module_path.len() + 2);
-    quoted.push('\'');
-    let mut first = true;
-    for part in module_path.split('\'') {
-        if !first {
-            quoted.push_str("'\\''");
-        }
-        first = false;
-        quoted.push_str(part);
-    }
-    quoted.push('\'');
-    quoted
-}
 
 /// File-backed mappings grouped by object, keeping groups that carry code.
 pub(crate) fn candidate_groups(maps: &[MapEntry]) -> BTreeMap<ObjectKey, Vec<&MapEntry>> {

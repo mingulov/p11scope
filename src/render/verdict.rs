@@ -50,6 +50,21 @@ pub(crate) fn escape_controls(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// One argument of a suggested shell command, copy-pasteable whatever it
+/// holds: letters, digits, `/`, `_`, `-` and `.` pass through unchanged,
+/// anything else is single-quoted with embedded quotes escaped.
+pub(crate) fn shell_quote(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
 /// Terminal verdict detail (SYSPLAN residual F-02): `completeness` alone can
 /// no longer distinguish a clean-but-unproven drain from a concrete gap.
 pub const VERDICT_CLEAN_PROVEN: &str = "clean_proven";

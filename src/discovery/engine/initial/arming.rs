@@ -50,7 +50,7 @@ impl Engine {
         backend: BackendSelection,
     ) -> Result<Session> {
         self.note_graph_inputs_mutated();
-        self.owned_run.owned_run_pid = Some(child.pid());
+        self.owned_run.begin(child.pid());
         let generation = OwnedPauseGeneration::from_owned_child(child);
         self.start_session_with(policy, Some(generation), Some(child), ring_bytes, backend)
     }
@@ -163,7 +163,7 @@ impl Engine {
             // so ambient churn cannot stretch arming without bound: at
             // the 256-view cap at most 32 batches interleave.
             let work_waiting = session.staged_discovery_len() > 0
-                || !self.intake.pending_discovery_records.is_empty()
+                || !self.intake.pending().is_empty()
                 || !self.refresh_queue.is_empty()
                 || self.loader.scans_pending();
             if work_waiting && !stop_requested() {

@@ -68,7 +68,7 @@ impl Engine {
         extra_views: &[&ProcessView],
         watch_view: Option<&ProcessView>,
     ) {
-        if self.owned_run.owned_run_pid.is_none()
+        if self.owned_run.child_pid().is_none()
             || !matches!(self.inputs.scope, Scope::Cgroup { .. })
         {
             return;
@@ -355,7 +355,7 @@ impl Engine {
             .any(|known| known.id() == view.id());
         let is_direct_child = self
             .owned_run
-            .owned_run_pid
+            .child_pid()
             .is_some_and(|owned| view.pid() == owned);
         self.learn
             .owned_learn_deferred

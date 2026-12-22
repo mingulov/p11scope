@@ -834,7 +834,7 @@ impl Engine {
                 || !admission.stale_views.is_empty()
                 || !admission.missing_contexts.is_empty())
         {
-            self.intake.continuity_deferred = true;
+            self.intake.defer_for_continuity();
             *additions_allowed = false;
             self.mark_partial("live exec continuity", "preservation candidate lost its preflight or original custody; refresh remains pending before static mutation");
             return Ok(changed);
@@ -895,7 +895,7 @@ impl Engine {
             // markers. The fresh frame will reopen and rescan these views.
             self.queue_apply_outcome(&outcome, pending_views);
             closure.fail();
-            self.intake.pending_discovery_records.append(records);
+            self.intake.queue(std::mem::take(records));
             return Ok(changed || outcome.changed);
         }
         if !outcome.retains_intent() {
@@ -974,7 +974,7 @@ impl Engine {
         if !outcome.accepted() {
             return Ok(changed);
         }
-        if matches!(self.inputs.scope, Scope::Pid(_)) && self.intake.physical_gap.open {
+        if matches!(self.inputs.scope, Scope::Pid(_)) && self.intake.physical_gap().open {
             self.retry_failed_static_views(&outcome, &mut failed_refresh_pids);
         }
         if conservative_only || !*additions_allowed {

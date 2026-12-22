@@ -201,11 +201,7 @@ impl Engine {
                     );
                 }
                 if session.lifecycle_tracking_unavailable().is_none() {
-                    self.owned_run.owned_initial_exec = Some(OwnedInitialExec {
-                        view: view_id,
-                        context,
-                        revalidated: false,
-                    });
+                    self.owned_run.expect_initial_exec(view_id, context);
                 }
                 Ok(OwnedLoaderPrearmOutcome::Armed)
             }
@@ -360,7 +356,7 @@ impl Engine {
         use crate::discovery::loader::{
             LOADER_CHILD_RESERVE_REASON, MAX_LOADER_CONTEXTS, OWNED_CHILD_CONTEXT_RESERVE,
         };
-        if self.owned_run.owned_run_pid.is_none()
+        if self.owned_run.child_pid().is_none()
             || !matches!(self.inputs.scope, Scope::Cgroup { .. })
         {
             return None;
@@ -395,8 +391,7 @@ impl Engine {
         // file. Contexts stay finite (256 lifetime IDs with their
         // honest exhaustion gap); user cgroup and system scopes keep
         // exploration.
-        if self.owned_run.owned_run_pid.is_some()
-            && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        if self.owned_run.child_pid().is_some() && matches!(self.inputs.scope, Scope::Cgroup { .. })
         {
             return false;
         }

@@ -32,7 +32,7 @@ impl Engine {
             .find(|view| view.pid() == child.pid())
             .map(ProcessView::id)
         else {
-            self.owned_run.owned_initial_exec = None;
+            self.owned_run.doubt_initial_exec();
             self.mark_partial(
                 "owned initial-set discovery",
                 "the owned child generation was absent after barrier release",
@@ -49,20 +49,13 @@ impl Engine {
         let mut closure = PauseClosure::new(true);
         let mut no_terminal_selection_handoffs = TerminalSelectionHandoffs::new();
         if direct_stable && !self.loader_registry.ids_for_view(view).is_empty() {
-            if let Some(initial) = self
-                .owned_run
-                .owned_initial_exec
-                .as_mut()
-                .filter(|initial| initial.view == view)
-            {
-                initial.revalidated = true;
-            }
+            self.owned_run.confirm_initial_exec(view);
             return Ok(DiscoveryBatchOutcome {
                 changed: false,
                 required_complete: true,
             });
         }
-        self.owned_run.owned_initial_exec = None;
+        self.owned_run.doubt_initial_exec();
         if !self.loader_registry.ids_for_view(view).is_empty() {
             let (_, complete) = self.retire_loader_contexts(
                 view,

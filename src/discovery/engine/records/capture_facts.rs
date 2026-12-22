@@ -9,8 +9,8 @@ impl Engine {
         // One accumulator, each source feeding it once (design §9.1).
         let discovery_truncated = self
             .intake
-            .discovery_truncated
-            .saturating_add(self.intake.malformed_discovery)
+            .truncated()
+            .saturating_add(self.intake.malformed())
             .saturating_add(self.loader_registry.discovery_truncated())
             .saturating_add(self.loader_registry.context_failures());
         let (exit_ended, exit_ended_by_route) = self.loader.exit_ended();
@@ -94,8 +94,8 @@ impl Engine {
             // U-14: mirrors how `slots` reads the plan, but counts only what
             // `plan.is_active` still has attached right now.
             active_slots: self.publish.plan().active_slot_count(),
-            attach_gap_ms: if self.intake.physical_gap.open
-                || self.intake.physical_gap.unknown
+            attach_gap_ms: if self.intake.physical_gap().open
+                || self.intake.physical_gap().unknown
                 || self.timings.invalidated
             {
                 None
@@ -103,7 +103,12 @@ impl Engine {
                 self.timings
                     .max_gap_ms()
                     .into_iter()
-                    .chain(self.intake.physical_gap.max_gap_ns.map(|ns| ns / 1_000_000))
+                    .chain(
+                        self.intake
+                            .physical_gap()
+                            .max_gap_ns
+                            .map(|ns| ns / 1_000_000),
+                    )
                     .max()
             },
             loader_discovery: self.loader_discovery(),
@@ -126,8 +131,8 @@ impl Engine {
         // They left the ring in a nested read that lost its generation, and
         // no other intake counts them.
         self.charge_discovery_drain(usize::try_from(count).unwrap_or(usize::MAX), 0);
-        self.owned_run.owned_initial_exec = None;
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(count);
+        self.owned_run.doubt_initial_exec();
+        self.intake.note_truncated(count);
         self.invalidate_silent_selection_coverage();
         self.invalidate_causal_timing();
     }
@@ -178,10 +183,7 @@ impl Engine {
                 plan.deactivate(*index);
             }
         }
-        self.losses.multi_rebuild_gaps = self
-            .losses
-            .multi_rebuild_gaps
-            .saturating_add(rebuilt_groups);
+        self.losses.add_rebuild_gaps(rebuilt_groups);
         if !rebuild_failures.is_empty() {
             self.mark_partial(
                 "multi group rebuild",

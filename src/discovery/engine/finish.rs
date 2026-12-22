@@ -567,7 +567,7 @@ impl Engine {
     pub(super) fn note_terminal_capacity_backlog(&mut self) {
         self.terminal.terminal_capacity_backlog =
             self.terminal.terminal_capacity_backlog.saturating_add(1);
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.mark_live_loss(
             "terminal discovery drain",
             "the terminal drain stopped at the shared discovery allowance with 4,096 items held unsettled and the queue never observed empty; terminal work is unfinished",

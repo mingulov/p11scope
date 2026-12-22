@@ -163,8 +163,7 @@ impl Engine {
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
                 if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
-                    self.intake.discovery_truncated =
-                        self.intake.discovery_truncated.saturating_add(1);
+                    self.intake.note_truncated(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer.first_seen(pid);
                     self.newcomer
@@ -188,8 +187,7 @@ impl Engine {
                 existing_first_seen,
             } => {
                 if consumed {
-                    self.intake.discovery_truncated =
-                        self.intake.discovery_truncated.saturating_add(1);
+                    self.intake.note_truncated(1);
                     let refresh_seen = existing_first_seen;
                     let diff_seen = self.newcomer.first_seen(pid);
                     let seen = match (refresh_seen, diff_seen) {

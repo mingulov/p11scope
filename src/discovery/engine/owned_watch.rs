@@ -169,7 +169,7 @@ impl Engine {
 
     /// Handed-back run-tree survivors measured at run end (run-lane only).
     pub(crate) fn run_tree_handed_back(&self) -> u64 {
-        self.owned_run.run_tree_handed_back
+        self.owned_run.handed_back()
     }
 
     /// Whether this capture owns its run tree: owned runs learn
@@ -179,7 +179,7 @@ impl Engine {
     /// them, even though their descendant gaps still gate the
     /// verdict like every other lane.
     pub(crate) fn is_owned_run(&self) -> bool {
-        self.owned_run.owned_run_pid.is_some()
+        self.owned_run.child_pid().is_some()
     }
 
     pub(super) fn mark_owned_selection_pending(&mut self, generation: NonZeroU64) {
@@ -195,7 +195,7 @@ impl Engine {
             || self.publish.counters().export_state_failures > 0
             || self.publish.counters().export_bounded_read_failures > 0
             || self.publish.counters().abi_refusals > 0
-            || self.intake.malformed_discovery > 0;
+            || self.intake.malformed() > 0;
         self.selection
             .begin_owned(if prior_selection_loss || transport_loss {
                 SelectionCoverageState::Uncovered
@@ -232,7 +232,7 @@ impl Engine {
             // already pinned and attached before release.
             return;
         }
-        if self.owned_run.owned_run_pid.is_none()
+        if self.owned_run.child_pid().is_none()
             || !matches!(self.inputs.scope, Scope::Cgroup { .. })
         {
             return;
@@ -474,7 +474,7 @@ impl Engine {
         view_ids: &[ProcessViewId],
         order: &mut Vec<usize>,
     ) -> Option<ProcessViewId> {
-        let owned = self.owned_run.owned_run_pid?;
+        let owned = self.owned_run.child_pid()?;
         if !matches!(self.inputs.scope, Scope::Cgroup { .. }) {
             return None;
         }
@@ -499,17 +499,12 @@ impl Engine {
     /// Read-only preview of `acknowledge_owned_initial_exec` for the pressure
     /// lookahead: the same checks without consuming the one-shot prearm.
     pub(super) fn owned_initial_exec_would_acknowledge(&self, view: ProcessViewId) -> bool {
-        let Some(initial) = self
-            .owned_run
-            .owned_initial_exec
-            .filter(|initial| initial.view == view)
-        else {
+        let Some(initial) = self.owned_run.initial_exec_of(view) else {
             return false;
         };
         initial.revalidated
             && self.publish.counters().ring_loss == 0
-            && self.intake.malformed_discovery == 0
-            && self.intake.discovery_truncated == 0
+            && self.intake.is_lossless()
             && self
                 .view_table
                 .views
@@ -539,20 +534,15 @@ impl Engine {
     }
 
     pub(super) fn acknowledge_owned_initial_exec(&mut self, view: ProcessViewId) -> bool {
-        let Some(initial) = self
-            .owned_run
-            .owned_initial_exec
-            .filter(|initial| initial.view == view)
-        else {
+        let Some(initial) = self.owned_run.initial_exec_of(view) else {
             return false;
         };
         // Consume even a refused acknowledgment. A later identity recheck
         // cannot turn a later EXEC into the original barrier handoff.
-        self.owned_run.owned_initial_exec = None;
+        self.owned_run.doubt_initial_exec();
         initial.revalidated
             && self.publish.counters().ring_loss == 0
-            && self.intake.malformed_discovery == 0
-            && self.intake.discovery_truncated == 0
+            && self.intake.is_lossless()
             && self
                 .view_table
                 .views

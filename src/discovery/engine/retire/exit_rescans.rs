@@ -15,7 +15,7 @@ impl Engine {
         // happened whether or not dispatch reached them yet.
         let parked: Vec<(u32, u64)> = self
             .intake
-            .pending_discovery_records
+            .pending()
             .iter()
             .filter(|queued| loader_record_may_map(&queued.record))
             .map(|queued| {

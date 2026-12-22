@@ -67,7 +67,7 @@ impl Engine {
             Err(error) => {
                 self.publish.void_start();
                 self.restore_start_publication(snapshot);
-                self.owned_run.owned_initial_exec = None;
+                self.owned_run.doubt_initial_exec();
                 self.settle_all_pending_loader_scans(
                     "a deferred loader memory scan was unresolved when capture start was cancelled",
                 );

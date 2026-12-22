@@ -136,7 +136,7 @@ impl Engine {
     /// own leftover passes dispatch normally, so a service pass can never
     /// nest inside the tick it is servicing.
     pub(super) fn pressure_head_pending(&self, queued: &QueuedDiscoveryRecord) -> bool {
-        if self.owned_run.pause_owned_batch || self.tick.is_running() {
+        if self.owned_run.is_paused_batch() || self.tick.is_running() {
             return false;
         }
         self.record_needs_new_request(queued)
@@ -159,7 +159,7 @@ impl Engine {
         let mut protection = PressureProtection::default();
         for queued in parked
             .iter()
-            .chain(self.intake.pending_discovery_records.iter())
+            .chain(self.intake.pending().iter())
             .chain(diverted.iter())
         {
             self.protect_queued_record(queued, &mut protection);
@@ -357,7 +357,7 @@ impl Engine {
     ) -> Result<PressureServiceOutcome> {
         let held = self
             .intake
-            .pending_discovery_records
+            .pending()
             .len()
             .saturating_add(parked_len)
             .saturating_add(diverted.len());

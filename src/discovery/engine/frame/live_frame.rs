@@ -50,7 +50,7 @@ impl Engine {
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
         self.loader.clear_arm_scans();
-        if self.intake.pending_discovery_records.is_empty() {
+        if self.intake.pending().is_empty() {
             return;
         }
         self.mark_live_loss("live discovery frame", UNFINISHED_DEFERRAL_LOSS);
@@ -126,7 +126,7 @@ impl Engine {
         !matches!(self.inputs.scope, Scope::Pid(_))
             && !self.retire.barrier_pending()
             && !self.retire.frame_owed()
-            && self.intake.pending_discovery_records.is_empty()
+            && self.intake.pending().is_empty()
             && !self.loader.scans_pending()
             && self.retire.intents().is_empty()
             && self.retire.queued().is_empty()

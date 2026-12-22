@@ -206,7 +206,7 @@ impl Engine {
             loader_ids: self.loader_registry.ids_for_view(view).len(),
             journal: self.terminal.draining(),
             batch: self.terminal.batch().is_some(),
-            records: self.intake.pending_discovery_records.len(),
+            records: self.intake.pending().len(),
         }
     }
 

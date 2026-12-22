@@ -416,7 +416,7 @@ impl Engine {
         self.note_discovery_held_high_water(records.len());
         if self.retire.barrier_pending() {
             // Re-park before H5 selects or rules out any pressure request.
-            self.intake.pending_discovery_records.append(records);
+            self.intake.queue(records.drain(..));
             closure.fail();
             return Ok(false);
         }
@@ -467,15 +467,11 @@ impl Engine {
             let mut batch = std::mem::take(records).into_iter();
             while let Some(queued) = batch.next() {
                 if !self.take_collected_finish_action() {
-                    self.intake
-                        .pending_discovery_records
-                        .extend(std::iter::once(queued).chain(batch));
+                    self.intake.queue(std::iter::once(queued).chain(batch));
                     break;
                 }
                 if self.retire.barrier_pending() {
-                    self.intake
-                        .pending_discovery_records
-                        .extend(std::iter::once(queued).chain(batch));
+                    self.intake.queue(std::iter::once(queued).chain(batch));
                     closure.fail();
                     break;
                 }
@@ -493,9 +489,7 @@ impl Engine {
                         .all(|rest| rest.terminal_owner.is_none())
                 {
                     self.note_frame_deferral();
-                    self.intake
-                        .pending_discovery_records
-                        .extend(std::iter::once(queued).chain(batch));
+                    self.intake.queue(std::iter::once(queued).chain(batch));
                     break;
                 }
                 // H5 pressure: at a full request map, a head that would need
@@ -542,9 +536,7 @@ impl Engine {
                     }
                     if self.frame_work_exhausted() {
                         self.note_frame_deferral();
-                        self.intake
-                            .pending_discovery_records
-                            .extend(std::iter::once(queued).chain(batch));
+                        self.intake.queue(std::iter::once(queued).chain(batch));
                         break;
                     }
                     let parked: Vec<QueuedDiscoveryRecord> =
@@ -583,10 +575,8 @@ impl Engine {
                                 // retry never reselects it; the episode
                                 // otherwise survives for that retry.
                                 self.pressure.rule_out(selection.pid);
-                                self.intake.pending_discovery_records.extend(parked);
-                                self.intake
-                                    .pending_discovery_records
-                                    .append(&mut diverted_fresh);
+                                self.intake.queue(parked);
+                                self.intake.queue(diverted_fresh.drain(..));
                                 return Err(error);
                             }
                         }
@@ -595,7 +585,7 @@ impl Engine {
                         parked.len().saturating_add(diverted_fresh.len()),
                     );
                     if self.retire.barrier_pending() {
-                        self.intake.pending_discovery_records.extend(parked);
+                        self.intake.queue(parked);
                         self.pressure.park_head();
                         closure.fail();
                         break;
@@ -605,7 +595,7 @@ impl Engine {
                     // next frame can still service.
                     if self.frame_work_exhausted() {
                         self.note_frame_deferral();
-                        self.intake.pending_discovery_records.extend(parked);
+                        self.intake.queue(parked);
                         break;
                     }
                     if self.refresh_queue.len() < MAX_PENDING_REFRESH {
@@ -620,7 +610,7 @@ impl Engine {
                     // always re-parks, even with nothing selectable.
                     let protection = self.pressure_protection_for(&parked, &diverted_fresh);
                     if !clock_ok || self.pressure_select_next(&protection).is_some() {
-                        self.intake.pending_discovery_records.extend(parked);
+                        self.intake.queue(parked);
                         self.pressure.park_head();
                         break;
                     }
@@ -674,9 +664,7 @@ impl Engine {
             }
             // Diverted fresh records join the pending queue behind anything
             // the frame deferred: they are newer than every parked record.
-            self.intake
-                .pending_discovery_records
-                .append(&mut diverted_fresh);
+            self.intake.queue(diverted_fresh.drain(..));
             self.settle_deferred_loader_mismatches(deferred_mismatches, &exec_refresh_views);
             if self.retire.barrier_pending() {
                 closure.fail();
@@ -806,7 +794,7 @@ impl Engine {
                 if cause == RetirementCause::ExecRefresh
                     && self
                         .intake
-                        .pending_discovery_records
+                        .pending()
                         .iter()
                         .any(|queued| (queued.record.pid_tgid >> 32) as u32 == retained.pid())
                 {

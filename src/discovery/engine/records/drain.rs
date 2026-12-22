@@ -191,7 +191,7 @@ impl Engine {
         &mut self,
         front: Vec<QueuedDiscoveryRecord>,
     ) {
-        prepend_queued_records(&mut self.intake.pending_discovery_records, front);
+        self.intake.put_back_front(front);
     }
     pub(crate) fn apply_discovery_batch(
         &mut self,

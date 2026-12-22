@@ -510,9 +510,8 @@ impl Engine {
             && self.publish.counters().export_state_failures == 0
             && self.publish.counters().export_bounded_read_failures == 0
             && self.publish.counters().abi_refusals == 0
-            && self.intake.malformed_discovery == 0
-            && self.intake.discovery_truncated == 0
-            && self.intake.pending_discovery_records.is_empty()
+            && self.intake.is_lossless()
+            && self.intake.pending().is_empty()
             && self.terminal.is_clear()
     }
 

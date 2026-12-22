@@ -105,7 +105,7 @@ impl Engine {
     /// size staging quanta and readiness against the shared allowance.
     pub(crate) fn discovery_held_len(&self) -> usize {
         self.intake
-            .pending_discovery_records
+            .pending()
             .len()
             .saturating_add(self.terminal.batch().map_or(0, TerminalBatch::len))
     }
@@ -256,7 +256,7 @@ impl Engine {
             || self.retire.frame_owed()
             || self.frame.fresh_blocked()
             || self.pressure.head_parked()
-            || !self.intake.pending_discovery_records.is_empty()
+            || !self.intake.pending().is_empty()
             || staged_len > 0
     }
 
@@ -273,7 +273,7 @@ impl Engine {
     /// remainder stays unread, so it cannot be inventoried — and the strict
     /// lossless verdict must fail on it.
     pub(crate) fn note_quiesced_discovery_overflow(&mut self) {
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.mark_live_loss(
             "terminal discovery quiescence",
             "quiescence staging reached the shared discovery allowance with at least one record still unread; terminal work is unfinished",
@@ -303,7 +303,7 @@ impl Engine {
     /// unfinished work and keeps the committed plan: the seal proceeds
     /// from partial state instead of suppressing the report.
     pub(crate) fn note_terminal_discovery_failure(&mut self) {
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.mark_live_loss(
             "terminal discovery drain",
             "the terminal discovery batch could not be published; terminal work is unfinished",

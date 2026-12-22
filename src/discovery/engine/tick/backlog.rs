@@ -63,11 +63,7 @@ impl Engine {
         }
         let passes_before = self.pressure.passes();
         let staged_before = session.staged_discovery_len();
-        let retained_before = self
-            .intake
-            .pending_discovery_records
-            .len()
-            .saturating_add(staged_before);
+        let retained_before = self.intake.pending().len().saturating_add(staged_before);
         // The frame's fresh-blocked latch is one backlog opportunity, not
         // a standing order: take it now so a later pending check reads
         // the queues, and the pass below re-latches nothing. A pass that
@@ -78,7 +74,7 @@ impl Engine {
         // plus fresh room. Nothing to do is a quiet outcome, not work.
         if !fresh_was_blocked
             && !self.pressure.head_parked()
-            && self.intake.pending_discovery_records.is_empty()
+            && self.intake.pending().is_empty()
             && staged_before == 0
         {
             return Ok(BacklogOutcome {
@@ -93,8 +89,7 @@ impl Engine {
         // a fresh pull (staged transfers plus new ring reads, neither
         // charged before) charges here.
         let mut fresh_records = 0usize;
-        let queued: Vec<QueuedDiscoveryRecord> = if self.intake.pending_discovery_records.is_empty()
-        {
+        let queued: Vec<QueuedDiscoveryRecord> = if self.intake.pending().is_empty() {
             // Staged transfers plus fresh room: staged pops move their
             // permits without reserving, and only fresh ring reads
             // consume the shared allowance. A latch-only pass pulls
@@ -134,15 +129,7 @@ impl Engine {
                 })
                 .collect()
         } else {
-            let take = self
-                .intake
-                .pending_discovery_records
-                .len()
-                .min(LIVE_DISCOVERY_DRAIN_QUANTUM);
-            self.intake
-                .pending_discovery_records
-                .drain(..take)
-                .collect()
+            self.intake.take_front(LIVE_DISCOVERY_DRAIN_QUANTUM)
         };
         self.charge_discovery_drain(fresh_records, malformed);
         self.retire_exit_order_at_ring_proof(session, &queued);
@@ -150,7 +137,7 @@ impl Engine {
         // a pause stop, and no stale pause-held set survives into it.
         self.frame.release_held_records();
         self.record_malformed_discovery(malformed);
-        let rest_len = self.intake.pending_discovery_records.len();
+        let rest_len = self.intake.pending().len();
         let mut queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session))
         {
             Ok(records) => records,
@@ -217,7 +204,7 @@ impl Engine {
             // waits for the next one instead of running a second pass.
             queued.extend(deferred_exits);
             if self.pressure.head_parked() || self.frame.is_deferred() {
-                self.intake.pending_discovery_records.extend(queued);
+                self.intake.queue(queued);
             } else {
                 front_inserted = queued.len();
                 self.prepend_pending_records(queued);
@@ -241,12 +228,8 @@ impl Engine {
         // queue; restore FIFO order with the held prefix first.
         if self.pressure.head_parked() || self.frame.is_deferred() || self.retire.barrier_pending()
         {
-            let mut held = self
-                .intake
-                .pending_discovery_records
-                .split_off(rest_len.saturating_add(front_inserted));
-            held.extend(std::mem::take(&mut self.intake.pending_discovery_records));
-            self.intake.pending_discovery_records = held;
+            self.intake
+                .move_tail_to_front(rest_len.saturating_add(front_inserted));
         }
         // Publish exactly like a frame batch: an accepted plan change
         // resyncs consumers synchronously; a quiet pass only bumps the
@@ -260,7 +243,7 @@ impl Engine {
         // settled, so it correctly reports no progress.
         let retained_after = self
             .intake
-            .pending_discovery_records
+            .pending()
             .len()
             .saturating_add(session.staged_discovery_len());
         let progressed = changed

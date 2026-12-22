@@ -546,7 +546,7 @@ impl Engine {
         // generation exits before the successor is admitted, so dropping
         // on retirement alone rebuilds a provider-less plan with no
         // removal decision and no gap.
-        let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run.owned_run_pid.is_some() {
+        let carry_objects: BTreeSet<PinnedObjectId> = if self.owned_run.child_pid().is_some() {
             self.publish
                 .plan()
                 .slots

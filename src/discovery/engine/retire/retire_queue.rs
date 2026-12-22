@@ -39,7 +39,7 @@ impl Engine {
 
     #[track_caller]
     pub(in crate::discovery::engine) fn mark_live_loss(&mut self, subject: &str, reason: &str) {
-        self.owned_run.owned_initial_exec = None;
+        self.owned_run.doubt_initial_exec();
         self.invalidate_causal_timing();
         self.mark_partial(subject, reason);
     }
@@ -218,13 +218,7 @@ impl Engine {
                 }
             }
         }
-        if self
-            .owned_run
-            .owned_initial_exec
-            .is_some_and(|initial| initial.view == view)
-        {
-            self.owned_run.owned_initial_exec = None;
-        }
+        self.owned_run.doubt_initial_exec_of(view);
         let incoming = cause;
         let previous = self.retire.retirement_intents.get(&view).copied();
         let cause = if cause == RetirementCause::GenerationLost && proven_exited {

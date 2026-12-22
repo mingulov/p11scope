@@ -74,10 +74,9 @@ impl Engine {
         &mut self,
         next: crate::attach::PhysicalGapSummary,
     ) {
-        if next == self.intake.physical_gap {
+        if !self.intake.update_physical_gap(next) {
             return;
         }
-        self.intake.physical_gap = next;
         if next.episodes != 0 || next.open || next.unknown {
             self.mark_partial("physical static probe gap", if next.open || next.unknown {
                 "an actual static detach opened a physical coverage interval whose final exact pairs or clock remain incomplete"
@@ -95,9 +94,9 @@ impl Engine {
             .iter()
             .flat_map(|(modules, _)| modules)
             .filter(|module| {
-                (self.intake.physical_gap.episodes == 0
-                    && !self.intake.physical_gap.open
-                    && !self.intake.physical_gap.unknown)
+                (self.intake.physical_gap().episodes == 0
+                    && !self.intake.physical_gap().open
+                    && !self.intake.physical_gap().unknown)
                     || self
                         .timings
                         .modules
@@ -119,8 +118,8 @@ impl Engine {
         if malformed == 0 {
             return;
         }
-        self.owned_run.owned_initial_exec = None;
-        self.intake.malformed_discovery = self.intake.malformed_discovery.saturating_add(malformed);
+        self.owned_run.doubt_initial_exec();
+        self.intake.note_malformed(malformed);
         self.invalidate_silent_selection_coverage();
         self.invalidate_causal_timing();
         self.mark_partial(
@@ -138,7 +137,7 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn record_pending_loader_scan_loss(&mut self, reason: &str) {
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.mark_live_loss("live loader memory discovery", reason);
     }
 
@@ -153,7 +152,7 @@ impl Engine {
     /// can ignore growth the exiting process explains without hiding
     /// real discovery loss.
     pub(in crate::discovery::engine) fn record_pending_loader_scan_end(&mut self, reason: &str) {
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.loader.note_exit_ended(0);
         self.mark_partial("live loader memory discovery", reason);
     }
@@ -166,7 +165,7 @@ impl Engine {
         &mut self,
         reason: &str,
     ) {
-        self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+        self.intake.note_truncated(1);
         self.loader.note_exit_ended(2);
         self.mark_live_loss("live loader memory discovery", reason);
     }
@@ -192,7 +191,7 @@ impl Engine {
         session: &dyn EngineSession,
     ) -> Result<()> {
         let next = session.counter_snapshot().inspect_err(|_| {
-            self.owned_run.owned_initial_exec = None;
+            self.owned_run.doubt_initial_exec();
         })?;
         // Under collected Finish the five sticky scalars invalidate once:
         // later credits run a sticky branch only when one of its scalars
@@ -208,7 +207,7 @@ impl Engine {
         let (ring_was, export_was, bounded_was, abi_was, loader_was) =
             sticky_before.unwrap_or((0, 0, 0, 0, 0));
         if !self.publish.absorb_counters(next) {
-            self.owned_run.owned_initial_exec = None;
+            self.owned_run.doubt_initial_exec();
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
             self.mark_partial(
@@ -220,7 +219,7 @@ impl Engine {
         if self.publish.counters().ring_loss > 0
             && grown(ring_was, self.publish.counters().ring_loss)
         {
-            self.owned_run.owned_initial_exec = None;
+            self.owned_run.doubt_initial_exec();
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
             self.mark_partial(

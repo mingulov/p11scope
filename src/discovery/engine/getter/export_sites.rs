@@ -70,7 +70,7 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         if interface_list_is_truncated(record) {
-            self.intake.discovery_truncated = self.intake.discovery_truncated.saturating_add(1);
+            self.intake.note_truncated(1);
             self.mark_live_loss(
                 "live interface discovery",
                 "an interface-list invocation exceeded the fixed 16-record producer bound",

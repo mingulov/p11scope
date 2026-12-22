@@ -564,8 +564,7 @@ impl Engine {
         self.charge_discovery_drain(records.len(), malformed);
         self.record_malformed_discovery(malformed);
         self.intake
-            .pending_discovery_records
-            .extend(records.into_iter().map(|record| QueuedDiscoveryRecord {
+            .queue(records.into_iter().map(|record| QueuedDiscoveryRecord {
                 record,
                 terminal_owner: None,
                 terminal_exports: Vec::new(),
@@ -606,7 +605,7 @@ impl Engine {
             && self.graph.collected_graph_requested
             && transport_at_q
             && fresh == 0
-            && self.intake.pending_discovery_records.is_empty()
+            && self.intake.pending().is_empty()
             && self.collected_assessments_passed()
             && self.terminal.is_clear();
         if self.graph.collected_graph.is_some() || create {
@@ -716,9 +715,7 @@ impl Engine {
             });
         }
         self.take_frame_fresh_blocked();
-        if self.intake.pending_discovery_records.is_empty()
-            && !self.leader_exit.pending().is_empty()
-        {
+        if self.intake.pending().is_empty() && !self.leader_exit.pending().is_empty() {
             if self.graph.collected_assessment_lap.clean < 2
                 && let Some(view) = self.next_collected_finish_assessment(transport_at_q)
             {
@@ -747,13 +744,9 @@ impl Engine {
             }
             // Otherwise fall through to dispatch.
         }
-        let before = self.intake.pending_discovery_records.len();
-        let mut queued = self
-            .intake
-            .pending_discovery_records
-            .drain(..before.min(1))
-            .collect();
-        let suffix = self.intake.pending_discovery_records.len();
+        let before = self.intake.pending().len();
+        let mut queued = self.intake.take_front(1);
+        let suffix = self.intake.pending().len();
         let requested_before = self.graph.collected_graph_requested;
         let result = self.process_discovery_records(
             session,
@@ -763,16 +756,9 @@ impl Engine {
             collect,
             &mut closure,
         );
-        self.intake.pending_discovery_records.extend(queued);
+        self.intake.queue(queued);
         // Re-parked originals preceded the untouched suffix, even on error.
-        let returned = self
-            .intake
-            .pending_discovery_records
-            .len()
-            .saturating_sub(suffix);
-        if returned != 0 {
-            self.intake.pending_discovery_records.rotate_right(returned);
-        }
+        self.intake.move_tail_to_front(suffix);
         let changed = result?;
         if changed {
             self.publish_batch_tail(true)?;
@@ -781,7 +767,7 @@ impl Engine {
             changed,
             progressed: changed
                 || fresh != 0
-                || self.intake.pending_discovery_records.len() < before
+                || self.intake.pending().len() < before
                 || (self.graph.collected_graph_requested && !requested_before),
             pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
         })

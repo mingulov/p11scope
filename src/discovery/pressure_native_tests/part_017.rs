@@ -1,6 +1,5 @@
-/// A program that loads the provider only when told to, and calls it only
-/// when told again. Its loads therefore fall after the capture has hooked
-/// its loader.
+/// A program that holds one provider from its start, which gets its loader
+/// hooked, loads a second one when told to and calls that one when told again.
 const LATE_LOADER_C: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
@@ -8,7 +7,7 @@ const LATE_LOADER_C: &str = r#"
 typedef unsigned long (*get_list)(void **);
 static void wait_for(const char *path) { while (access(path, F_OK)) usleep(2000); }
 int main(int argc, char **argv) {
-    if (argc != 4) return 2;
+    if (argc != 5 || !dlopen(argv[4], RTLD_NOW)) return 2;
     puts("READY"); fflush(stdout);
     wait_for(argv[2]);
     void *handle = dlopen(argv[1], RTLD_NOW);
@@ -48,8 +47,8 @@ fn wait_for_line(child: &LiveChild, line: &str, what: &str) {
 
 /// Hooks skipped while additions are closed are attached by a later tick
 /// (KI-54). The kernel's own load record of a real process is applied with
-/// additions closed, as during a pause cleanup. Nothing else loads in that
-/// process, so only the owed request can bring its hooks back.
+/// additions closed, as during a pause cleanup. The process loads nothing
+/// after that, so only the owed request can bring the hooks back.
 #[test]
 #[ignore = "privileged: live BPF system capture; run as root with --ignored --test-threads=1 under the privileged lane"]
 fn busy_host_load_during_closed_additions_is_hooked_later() {
@@ -63,15 +62,16 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     compile(&program, &["-O1"], &source);
     let (load, call) = (dir.join("load"), dir.join("call"));
     let (mut engine, mut session) =
-        start_live_system_capture(vec![fixtures.early.clone()], WHAT);
+        start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
 
     let log = dir.join("late-loader.log");
     let mut child = LiveChild {
         role: "late",
         child: Command::new(&program)
-            .arg(&fixtures.early)
+            .arg(&fixtures.late)
             .arg(&load)
             .arg(&call)
+            .arg(&fixtures.early)
             .stdin(Stdio::null())
             .stdout(std::fs::File::create(&log).unwrap())
             .die_with_parent()
@@ -137,12 +137,12 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_module_joined(&engine, pid, &fixtures.early, WHAT);
+    assert_module_joined(&engine, pid, &fixtures.late, WHAT);
     let unlinked: Vec<_> = engine
         .plan()
         .slots
         .iter()
-        .filter(|slot| slot.object_path.ends_with("early.so") && !session.has_slot_link(slot.index))
+        .filter(|slot| slot.object_path.ends_with("late.so") && !session.has_slot_link(slot.index))
         .map(|slot| slot.index)
         .collect();
     assert!(unlinked.is_empty(), "{WHAT}: slots without a hook: {unlinked:?}");

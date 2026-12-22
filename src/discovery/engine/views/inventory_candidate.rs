@@ -294,7 +294,7 @@ impl Engine {
             } else {
                 Vec::new()
             };
-        let preserve_modules_refreshed = self.owned_run.owned_run_pid.is_some();
+        let preserve_modules_refreshed = self.owned_run.child_pid().is_some();
         if declined.is_empty()
             && self.publish.rebuild_is_stable()
             && !fast_path_disabled

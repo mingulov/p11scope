@@ -33,7 +33,7 @@ impl Engine {
     /// measure nothing and leave the zero behind.
     pub(crate) fn note_run_tree_gap(&mut self, reason: &str, handed_back: Option<u64>) {
         if let Some(measured) = handed_back {
-            self.owned_run.run_tree_handed_back = measured;
+            self.owned_run.note_handed_back(measured);
         }
         self.mark_partial("run process tree", reason);
     }
@@ -191,7 +191,7 @@ impl Engine {
     }
 
     pub(crate) fn multi_rebuild_gaps(&self) -> u64 {
-        self.losses.multi_rebuild_gaps
+        self.losses.multi_rebuild_gaps()
     }
 
     /// One record's exit on the order ledger, through the same function

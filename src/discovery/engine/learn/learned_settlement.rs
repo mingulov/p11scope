@@ -528,8 +528,7 @@ impl Engine {
         // round. No pid is trusted here (a recycled pid is never
         // named): every unproven member rescans, every retained
         // view refreshes.
-        if self.owned_run.owned_run_pid.is_some()
-            && matches!(self.inputs.scope, Scope::Cgroup { .. })
+        if self.owned_run.child_pid().is_some() && matches!(self.inputs.scope, Scope::Cgroup { .. })
         {
             let watched = self.owned_watch.end_backoff();
             let now_ns = crate::attach::monotonic_ns();
@@ -583,8 +582,8 @@ impl Engine {
         if !self.learn.learned_unapplied
             || self.module_only_active()
             || self.retire.barrier_pending()
-            || self.owned_run.pause_owned_batch
-            || self.intake.continuity_deferred
+            || self.owned_run.is_paused_batch()
+            || self.intake.continuity_deferred()
         {
             return;
         }

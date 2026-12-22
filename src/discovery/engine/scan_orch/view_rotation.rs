@@ -254,7 +254,7 @@ impl Engine {
         let pid = view.pid();
         if self
             .intake
-            .pending_discovery_records
+            .pending()
             .iter()
             .any(|queued| (queued.record.pid_tgid >> 32) as u32 == pid)
         {

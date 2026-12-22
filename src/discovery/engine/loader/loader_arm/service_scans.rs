@@ -19,7 +19,7 @@ impl Engine {
         policy: CapturePolicy,
         owned: Option<u32>,
     ) {
-        self.owned_run.extensive_owned = owned;
+        self.owned_run.track_extensive(owned);
         let detailed = track_short_lived && policy.allows_track_short_lived();
         // An owned run never arms the gap consumer, even under the
         // run-tree cgroup scope; it arms the PID consumer for its

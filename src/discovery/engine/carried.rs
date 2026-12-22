@@ -165,15 +165,13 @@ impl Engine {
     pub(super) fn absorb_merge_overflow(&mut self, overflow: MergeOverflow) {
         self.learn.note_tables_dropped(overflow.dropped);
         if overflow.live_dropped > 0 {
-            self.losses.merge_live_tables_dropped = self
-                .losses
-                .merge_live_tables_dropped
-                .saturating_add(overflow.live_dropped);
+            self.losses.add_dropped_live_tables(overflow.live_dropped);
             self.mark_live_loss(MERGE_LIVE_OVERFLOW_SUBJECT, &merge_live_overflow_reason());
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
                     "p11scope: live table merge dropped {} live tables past the per-module live allowance ({} total)",
-                    overflow.live_dropped, self.losses.merge_live_tables_dropped,
+                    overflow.live_dropped,
+                    self.losses.merge_live_tables_dropped(),
                 );
             }
         }

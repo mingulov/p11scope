@@ -126,7 +126,7 @@ impl Engine {
                 required_complete = false;
                 continue;
             };
-            if !self.owned_run.pause_owned_batch {
+            if !self.owned_run.is_paused_batch() {
                 self.loader.unpaused_loader_views.insert(key.view);
             }
             // An early fallback scan is interim: the record's own scan at

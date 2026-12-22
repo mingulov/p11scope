@@ -43,7 +43,7 @@ impl Engine {
     /// stopped: its records were held by that stop, and whatever they
     /// publish is attached before the child resumes.
     pub(crate) fn set_pause_owned_batch(&mut self, owned: bool) {
-        self.owned_run.pause_owned_batch = owned;
+        self.owned_run.set_paused_batch(owned);
     }
 
     /// The capture's operator-stop flag: a live frame that sees it set

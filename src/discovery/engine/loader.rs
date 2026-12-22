@@ -415,7 +415,7 @@ impl Engine {
             return;
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        match (self.owned_run.extensive_owned, &self.inputs.scope) {
+        match (self.owned_run.extensive_child(), &self.inputs.scope) {
             (Some(owned), _) if pid != owned => return,
             (None, Scope::Pid(_)) => {}
             (Some(_), _) => {}

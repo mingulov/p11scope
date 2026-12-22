@@ -43,13 +43,7 @@ impl Engine {
     ) -> Result<(bool, bool)> {
         // May mutate loader contexts below; selection retainment re-derives.
         self.publish.note_plan_moved();
-        if self
-            .owned_run
-            .owned_initial_exec
-            .is_some_and(|initial| initial.view == view)
-        {
-            self.owned_run.owned_initial_exec = None;
-        }
+        self.owned_run.doubt_initial_exec_of(view);
         let mut changed = false;
         // A pending journal owns this retirement pass: advance it once before
         // any other context of this view is touched, and never start a second

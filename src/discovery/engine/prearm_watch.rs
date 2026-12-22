@@ -126,11 +126,11 @@ impl Engine {
             // held-fd recheck fails has unproven identity, which gates its
             // bound, its idle claim and its end cause.
             let identity = self.recheck_prearm_identity();
-            let link_gap = self.intake.physical_gap.open
-                || self.intake.physical_gap.unknown
-                || self.intake.physical_gap.episodes > 0
+            let link_gap = self.intake.physical_gap().open
+                || self.intake.physical_gap().unknown
+                || self.intake.physical_gap().episodes > 0
                 || self.leader_exit.link_losses() > 0
-                || self.losses.multi_rebuild_gaps > 0;
+                || self.losses.multi_rebuild_gaps() > 0;
             let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
                 .publish
                 .plan()
@@ -146,8 +146,8 @@ impl Engine {
                 discovery_ring_loss: self.publish.counters().ring_loss,
                 discovery_state_failures: self.publish.counters().export_state_failures,
                 discovery_read_failures: self.publish.counters().export_bounded_read_failures,
-                discovery_truncated: self.intake.discovery_truncated,
-                malformed_discovery: self.intake.malformed_discovery,
+                discovery_truncated: self.intake.truncated(),
+                malformed_discovery: self.intake.malformed(),
                 discovery_abi_refusals: self.publish.counters().abi_refusals,
                 kernel: *kernel,
                 use_counts_known: used.is_some(),

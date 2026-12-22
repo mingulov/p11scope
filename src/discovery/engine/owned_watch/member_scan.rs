@@ -249,7 +249,7 @@ impl Engine {
         );
         let incomplete_retryable = !complete && !found_modules;
         if (!incomplete_retryable && !table_gap)
-            || self.owned_run.owned_run_pid.is_none()
+            || self.owned_run.child_pid().is_none()
             || !matches!(self.inputs.scope, Scope::Cgroup { .. })
             || self.budget.stopped_now().is_some()
         {

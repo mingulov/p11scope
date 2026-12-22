@@ -269,7 +269,7 @@ impl Engine {
                 }
                 if matches!(self.inputs.scope, Scope::Pid(_))
                     && self.frame.is_live()
-                    && !self.owned_run.pause_owned_batch
+                    && !self.owned_run.is_paused_batch()
                     && self.publish.capture_facts().staged.is_none()
                 {
                     let key = PendingLoaderScanKey {

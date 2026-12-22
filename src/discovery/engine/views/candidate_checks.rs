@@ -65,7 +65,7 @@ impl Engine {
     /// pause and the static links follow its exec chain as they did when
     /// runs were exact-PID captures.
     pub(in crate::discovery::engine) fn owned_run_view(&self, view_id: ProcessViewId) -> bool {
-        self.owned_run.owned_run_pid.is_some_and(|owned| {
+        self.owned_run.child_pid().is_some_and(|owned| {
             self.view_table
                 .views
                 .iter()

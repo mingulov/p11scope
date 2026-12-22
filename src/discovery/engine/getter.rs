@@ -9,8 +9,6 @@ mod export_sites;
 mod getter_helpers;
 mod manifest_getters;
 pub(crate) mod prefault;
-pub(crate) mod skipped_exports;
-pub(crate) use skipped_exports::SkipOrigin;
 impl Engine {
     /// Records that `view`'s attach filed a no-unique-loader-context row,
     /// with the typed cause and the owning subject. A view no retained

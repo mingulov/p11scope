@@ -5,6 +5,26 @@
 use super::*;
 
 impl Engine {
+    /// Records that `record`'s thread group ran in a kernel hook at its
+    /// stamp. Any kind counts except the group's own leader-exit hooks: a
+    /// later stamp proves a member executed after the leader exited.
+    pub(in crate::discovery::engine) fn note_group_record(&mut self, record: &DiscoveryRecord) {
+        if matches!(
+            record.kind,
+            DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+        ) {
+            return;
+        }
+        let pid = (record.pid_tgid >> 32) as u32;
+        let stamp = if record.hook_ts_ns == 0 {
+            u64::MAX
+        } else {
+            record.hook_ts_ns
+        };
+        let latest = self.group_last_record_ns.entry(pid).or_insert(stamp);
+        *latest = (*latest).max(stamp);
+    }
+
     /// 6.14 Option A exit-time split, present only when armed. Like
     /// the gap counter it never moves calls or attribution; unlike
     /// it, the split is `None` (key omitted) unless armed.

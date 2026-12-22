@@ -5,7 +5,6 @@
 use super::*;
 
 pub(super) use self::candidate_proof::*;
-pub(super) use self::dropped_pass::*;
 pub(super) use self::inventory_keys::*;
 pub(crate) use self::stale_sweep::*;
 #[cfg(test)]
@@ -23,17 +22,11 @@ mod admission;
 mod admit_views;
 mod candidate_checks;
 mod candidate_proof;
-mod dropped;
-mod dropped_pass;
-mod handles;
 mod inventory_candidate;
 mod inventory_keys;
 mod live_candidate;
-mod newcomer;
-mod newcomer_gaps;
 mod pending_candidate;
 mod stale_sweep;
-mod view_ids;
 mod view_log_helpers;
 mod view_log_types;
 #[cfg(test)]

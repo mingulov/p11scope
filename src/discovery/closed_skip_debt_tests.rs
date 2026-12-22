@@ -12,7 +12,7 @@ use super::{
     ScanManifestFixture, ScriptedSession, SettledChild, SkipOrigin, apply_ordinary_batch,
     armed_seed_route, discovered_from_inputs, same_object_scan_and_manifest, with_getters,
 };
-use crate::discovery::engine::getter::skipped_exports::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
+use crate::discovery::engine::attach_debt::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
 use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
 use std::collections::BTreeMap;
 

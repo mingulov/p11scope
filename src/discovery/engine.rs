@@ -131,8 +131,6 @@ mod initial_plan;
 mod leader_exit;
 mod learn;
 mod loader;
-
-mod loader_arm;
 pub(crate) mod module_only;
 mod owned_watch;
 mod pressure;
@@ -174,15 +172,20 @@ mod teardown_budget;
 mod terminal_batch;
 mod trace_ticket;
 
-// Component owners; the field regroup moves each one's state into its file.
+// Owners of one component of the engine state each.
 mod apply_knobs;
 mod attach_debt;
 mod exit_taps;
+mod expected_exit;
 mod frame;
+mod handles;
 mod inv_tick;
 mod newcomer;
+mod pid_class;
 mod prearm_watch;
 mod publish;
+mod turnover;
+mod view_ids;
 
 use self::carried::*;
 use self::initial::*;
@@ -201,7 +204,9 @@ use self::leader_exit::*;
 use self::learn::*;
 use self::loader::*;
 
-use self::loader_arm::*;
+#[cfg(test)]
+use self::loader::loader_arm;
+use self::loader::loader_arm::*;
 use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;
@@ -215,6 +220,13 @@ use self::telemetry::*;
 use self::tick::*;
 use self::trace::*;
 use self::views::*;
+
+pub(crate) use self::attach_debt::SkipOrigin;
+use self::expected_exit::*;
+#[cfg(test)]
+pub(crate) use self::loader::PinProbeAnswer;
+use self::newcomer::*;
+use self::pid_class::*;
 
 pub(crate) use self::apply_outcome::*;
 use self::batch_work::*;

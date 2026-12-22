@@ -9,7 +9,14 @@ pub(super) use self::elf_facts::*;
 
 mod broad_pool;
 mod elf_facts;
+pub(super) mod loader_arm;
 mod loader_records;
+mod pending_loader;
+#[cfg(test)]
+mod pin_probe;
+mod retained_scan;
+#[cfg(test)]
+pub(crate) use pin_probe::PinProbeAnswer;
 
 impl Engine {
     /// Whether any loader context for `view` is still live (present and not

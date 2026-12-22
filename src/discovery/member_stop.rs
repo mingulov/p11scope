@@ -340,6 +340,14 @@ fn open_exec_row(
 }
 
 impl Engine {
+    /// Member-stop backstop coverage: provider mappers held until
+    /// their probes attached, and provider mappers resumed before
+    /// attach (each of which filed a first-use row). `(0, 0)` where
+    /// the hook never ran. See [`member_stop::member_stop_coverage`].
+    pub(crate) fn member_stop_coverage(&self) -> (u64, u64) {
+        member_stop_coverage(&self.member_stops.stats)
+    }
+
     /// Whether any member is stopped by this capture right now.
     #[cfg(test)]
     pub(crate) fn member_stops_held(&self) -> bool {

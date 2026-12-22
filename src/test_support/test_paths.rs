@@ -33,7 +33,7 @@ const LIST: &[&str] = &[
     "src/caller_metadata/runtime/job_test_support.rs",
     "src/discovery/caller_registry/instance_input/reference.rs",
     "src/discovery/engine/initial/test_seeds.rs",
-    "src/discovery/engine/scan_orch_pin_probe.rs",
+    "src/discovery/engine/loader/pin_probe.rs",
     "src/discovery/engine_counter_tests_routing.rs",
     "src/discovery/inventory_workload_tests_oracle.rs",
     "src/discovery/pause/cycle_deadline.rs",

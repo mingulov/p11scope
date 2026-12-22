@@ -4,6 +4,14 @@
 
 use super::*;
 
+mod graph_consume;
+mod graph_copy;
+mod graph_handoff;
+mod graph_install;
+mod graph_plan;
+mod graph_reclaim;
+mod graph_steps;
+
 impl Engine {
     /// First terminal-graph refusal reason, if any (§1.9).
     #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).

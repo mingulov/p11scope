@@ -6,7 +6,6 @@ use super::*;
 
 mod capture_notes;
 mod counter_start;
-mod exit_tap_notes;
 mod gap_notes;
 mod loss_records;
 mod run_reports;

@@ -4,14 +4,7 @@
 
 use super::*;
 
-mod pending_loader;
-#[cfg(test)]
-#[path = "scan_orch_pin_probe.rs"]
-mod pin_probe;
-mod retained_scan;
 mod view_rotation;
-#[cfg(test)]
-pub(crate) use pin_probe::PinProbeAnswer;
 
 pub(super) type InventoryScan = (ProcessViewId, Vec<ScannedModule>, PinnedObjects);
 

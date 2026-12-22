@@ -10,9 +10,6 @@
 # order. `stay` lists the fields that remain directly on Engine (`views`
 # becomes the view table owner; `module_only` is configuration). `drop_notes`
 # holds the one-line drop-order reason per sensitive field.
-#
-# `pid_class` is declared in selection.rs, not selection/pid_class.rs: the
-# tool can only place a component struct in a direct child of engine.rs.
 
 schema_version = 1
 
@@ -100,7 +97,7 @@ fields = [
 [[component]]
 field = "pid_class"
 struct_name = "PidClassCache"
-owner_file = "src/discovery/engine/selection.rs"
+owner_file = "src/discovery/engine/pid_class.rs"
 fields = [
   "pid_class_cache",
   "pid_cache_hits",
@@ -123,8 +120,8 @@ fields = [
 
 [[component]]
 field = "view_ids"
-struct_name = "ViewIdAllocator"
-owner_file = "src/discovery/engine/views.rs"
+struct_name = "ViewNumbers"
+owner_file = "src/discovery/engine/view_ids.rs"
 fields = [
   "next_view_id",
   "retired_view_ids",
@@ -135,7 +132,7 @@ fields = [
 [[component]]
 field = "expected_exit"
 struct_name = "ExpectedExitState"
-owner_file = "src/discovery/engine/retire.rs"
+owner_file = "src/discovery/engine/expected_exit.rs"
 fields = [
   "expected_target_exit_pending",
   "expected_target_exit",
@@ -264,7 +261,7 @@ fields = [
 [[component]]
 field = "handles"
 struct_name = "HandleState"
-owner_file = "src/discovery/engine/views.rs"
+owner_file = "src/discovery/engine/handles.rs"
 fields = [
   "handle_table",
   "handles_deferred",
@@ -278,7 +275,7 @@ handle_table = "HandleTable rows' only fd handle is Weak<File> (Row@handle_table
 [[component]]
 field = "turnover"
 struct_name = "TurnoverState"
-owner_file = "src/discovery/engine/views.rs"
+owner_file = "src/discovery/engine/turnover.rs"
 fields = [
   "max_scan_pids",
   "polling_rescans_queued",

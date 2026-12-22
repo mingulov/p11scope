@@ -168,7 +168,7 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
 
 /// Drains this thread's typed skipped-export request records.
 fn skipped_export_requests() -> Vec<(ProcessViewId, SkipOrigin)> {
-    use crate::discovery::engine::getter::skipped_exports::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
+    use crate::discovery::engine::attach_debt::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
     SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
@@ -732,7 +732,7 @@ fn owed_getter_pass_maps_refusal_with_additions_open_is_requested() {
 }
 
 /// Mechanical guard for the skipped-export site table
-/// (`getter/skipped_exports.rs`): every export attach outcome is booked
+/// (`attach_debt.rs`): every export attach outcome is booked
 /// through `book_export_attach`, the one helper holding the open half of
 /// the rule, and the attach entry points keep exactly the call sites the
 /// table names. A new attach site, or one booking around the helper,
@@ -748,13 +748,13 @@ fn export_attach_outcomes_book_through_one_helper() {
     // The files the tables below name.
     let named = [
         "src/discovery/engine/getter.rs",
-        "src/discovery/engine/getter/skipped_exports.rs",
-        "src/discovery/engine/loader_arm.rs",
+        "src/discovery/engine/attach_debt.rs",
+        "src/discovery/engine/loader/loader_arm.rs",
         "src/discovery/engine/records.rs",
         "src/discovery/engine/refresh.rs",
         "src/discovery/engine/resume_arm.rs",
-        "src/discovery/engine/tick.rs",
-        "src/discovery/engine/views.rs",
+        "src/discovery/engine/frame.rs",
+        "src/discovery/engine/view_ids.rs",
     ];
     let table = |name: &str| {
         // Built at run time so this guard does not count itself.
@@ -776,7 +776,7 @@ fn export_attach_outcomes_book_through_one_helper() {
     };
     assert_eq!(
         table("note_export_attach_outcome"),
-        owned(&[("src/discovery/engine/getter/skipped_exports.rs", 1)]),
+        owned(&[("src/discovery/engine/attach_debt.rs", 1)]),
         "outcomes are booked only inside the helper"
     );
     assert_eq!(
@@ -820,7 +820,7 @@ fn export_attach_outcomes_book_through_one_helper() {
         table("attach_export_work"),
         owned(&[
             ("src/discovery/engine/getter.rs", 2),
-            ("src/discovery/engine/loader_arm.rs", 1),
+            ("src/discovery/engine/loader/loader_arm.rs", 1),
         ]),
     );
     // The closed-skip debt (KI-54): booked by the shared helper and by
@@ -829,8 +829,8 @@ fn export_attach_outcomes_book_through_one_helper() {
     assert_eq!(
         table("owe_skipped_exports"),
         owned(&[
-            ("src/discovery/engine/getter/skipped_exports.rs", 1),
-            ("src/discovery/engine/loader_arm.rs", 1),
+            ("src/discovery/engine/attach_debt.rs", 1),
+            ("src/discovery/engine/loader/loader_arm.rs", 1),
         ]),
         "the helper and the loader-record scan"
     );
@@ -838,7 +838,7 @@ fn export_attach_outcomes_book_through_one_helper() {
         table("clear_skip_debt"),
         owned(&[
             ("src/discovery/engine/getter.rs", 1),
-            ("src/discovery/engine/views.rs", 1),
+            ("src/discovery/engine/view_ids.rs", 1),
         ]),
         "attach_refreshed_exports and release_view_id"
     );
@@ -849,7 +849,7 @@ fn export_attach_outcomes_book_through_one_helper() {
     );
     assert_eq!(
         table("name_unpaid_skip_debt_at_capture_end"),
-        owned(&[("src/discovery/engine/tick.rs", 1)]),
+        owned(&[("src/discovery/engine/frame.rs", 1)]),
         "settle_frame_deferrals_at_capture_end"
     );
 }

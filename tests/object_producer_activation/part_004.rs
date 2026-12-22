@@ -592,6 +592,8 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// the previous pin matches its parent.
 /// The same lexer measures 165,743 B after adding the nesting tracker,
 /// tail return handling and length relay alongside the INFO_START scrub.
+/// 165,754 B since the file is split: one comment line heads each of its
+/// 11 parts, and the lexer keeps that line's newline. Nothing else changed.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -601,8 +603,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            165743,
-            "52de4eb1e7a1f9fe673d5da23eb293962b997d6ac6b5f42146cdab4c4d726f3e"
+            165754,
+            "eacc80b073906e2254b50817bda739216c2556b6edcb5a32446984fa92b13ea3"
         ),
         "stripped BPF dump must stay byte-identical"
     );

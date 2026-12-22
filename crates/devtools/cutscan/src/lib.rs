@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! cutscan library: syn-based syntax queries for `scripts/dev/cut-items.py`.
+//! cutscan library: syn-based syntax queries for cutting modules.
 //!
 //! The cutter needs exact item spans and R7 visibility rewrites. Doing
 //! that with regular expressions corrupts string literals, misses raw

@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True
 from _loader import load_path
 
 # SLACK hang guards (an outer `timeout` whose expiry can only mean failure)
-# scale with P11SCOPE_TEST_TIME_SCALE, as in test_lane13_evidence.py; the
+# scale with P11SCOPE_TEST_TIME_SCALE; the
 # watchdog bound a case asserts stays literal.
 DEFAULT_TIME_SCALE = 5.0
 

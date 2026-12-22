@@ -7,7 +7,7 @@ ABI_ROUTING_DRIVER_LIBRARY_ONLY=1 . scripts/matrix/verify-abi-routing.sh
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Mirror the Python harnesses (test_lane13_evidence.py): SLACK lifetimes
+# Mirror the Python harnesses: SLACK lifetimes
 # scale with P11SCOPE_TEST_TIME_SCALE, default 5x. No case asserts the
 # runtime duration, so scaling it only adds margin under load.
 abi_scaled_seconds() {

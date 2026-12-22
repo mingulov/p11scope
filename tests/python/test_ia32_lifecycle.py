@@ -27,7 +27,7 @@ GUARD_SOURCE = ROOT / "scripts/matrix/ia32-compat-trace-exec.c"
 EXPECTED_DEFAULT_TESTS = 29
 # SLACK bounds (waits whose expiry can only mean failure: driver guards,
 # custody waits, file markers, teardown reaps) scale with
-# P11SCOPE_TEST_TIME_SCALE, as in test_lane13_evidence.py. SEMANTIC bounds
+# P11SCOPE_TEST_TIME_SCALE. SEMANTIC bounds
 # inside the driver (completion deadlines, guard-timeout escalation,
 # stop/ack state machines) and the mocked poll timeouts, which wait for
 # nothing, stay literal.

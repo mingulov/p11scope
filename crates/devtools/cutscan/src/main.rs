@@ -1,8 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! cutscan command line: thin JSON wrapper over the library queries
-//! used by `scripts/dev/cut-items.py`.
+//! cutscan command line: thin JSON wrapper over the library queries.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

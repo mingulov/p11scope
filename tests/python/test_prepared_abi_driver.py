@@ -22,7 +22,7 @@ EvidenceFixture = runpy.run_path(
 )["EvidenceFixture"]
 
 # SLACK hang guards (an outer `timeout` whose expiry can only mean failure)
-# scale with P11SCOPE_TEST_TIME_SCALE, as in test_lane13_evidence.py.
+# scale with P11SCOPE_TEST_TIME_SCALE.
 DEFAULT_TIME_SCALE = 5.0
 
 

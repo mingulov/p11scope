@@ -25,7 +25,7 @@ FIXTURES = ROOT / "tests/fixtures/root-recorded-launcher"
 HELPER = ROOT / "scripts/recorded-process-exec.py"
 # SLACK bounds (waits whose expiry can only mean failure, and the default
 # launch deadline for cases that do not assert expiry) scale with
-# P11SCOPE_TEST_TIME_SCALE, as in test_lane13_evidence.py. SEMANTIC deadlines
+# P11SCOPE_TEST_TIME_SCALE. SEMANTIC deadlines
 # a case asserts set CASE_DEADLINE or their own bound explicitly and stay
 # literal.
 DEFAULT_TIME_SCALE = 5.0

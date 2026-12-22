@@ -187,20 +187,12 @@ fn hosted_pipeline_checks_the_diagnostic_inventory() {
 /// a validator spelling its flag any other way is invisible to it.
 /// `scripts/gates.sh` is the local entry point
 /// that only invokes the others; `lib.sh`, `cleanup-traps.sh` and `fixtures/`
-/// are not validators. `scripts/run-python-suites.py` is the suite driver whose
-/// RUN registry names other suites' flags as data, not its own argv parsing.
+/// are not validators.
 fn is_self_test_capable(path: &str) -> bool {
     if [
         "scripts/gates.sh",
         "scripts/lib.sh",
         "scripts/cleanup-traps.sh",
-        // Suite-driver registry data is not capability: the RUN row
-        // `("test_h4a_prepost_userspace.py", ["--self-test"])` names another
-        // file's flag, and the driver's own argv parsing implements only
-        // `--list`/`--check` plus suite names. Without this exclusion the
-        // detector demands a hosted `run-python-suites.py --self-test` step
-        // that would fail on the runner, which has no such flag.
-        "scripts/run-python-suites.py",
         // Strict-runner documentation is not capability: the docstring
         // names the strict runners' `--self-test` modes, but the
         // loader's own argv parsing implements only

@@ -26,8 +26,7 @@ SUPERVISOR = ROOT / "scripts" / "system-scope-supervisor.py"
 WORKLOAD_SOURCE = ROOT / "scripts" / "system-scope-workload.c"
 RECEIPT_NS = runpy.run_path(str(RECEIPT))
 SUPERVISOR_NS = runpy.run_path(str(SUPERVISOR))
-# Wall-clock bounds in ShellOwnedLifecycleTest are of two kinds, as in
-# test_lane13_evidence.py. SEMANTIC bounds are what a case asserts (a zero
+# Wall-clock bounds in ShellOwnedLifecycleTest are of two kinds. SEMANTIC bounds are what a case asserts (a zero
 # natural wait that forces the TERM path, a helper's own term/total budget)
 # and stay literal. SLACK bounds only wait for an event that must happen (a
 # marker, a supervisor exit, a harness cap); their expiry is a failure, so

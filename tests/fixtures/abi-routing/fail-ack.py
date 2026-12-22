@@ -12,7 +12,7 @@ import time
 
 
 def _slack(seconds):
-    """Scale a hang-guard bound, as in test_lane13_evidence.py."""
+    """Scale a hang-guard bound by P11SCOPE_TEST_TIME_SCALE."""
     raw = os.environ.get("P11SCOPE_TEST_TIME_SCALE", "").strip() or "5.0"
     try:
         scale = float(raw)

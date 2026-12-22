@@ -22,7 +22,7 @@ WORKLOAD = ROOT / "scripts/matrix/oracle-workload.sh"
 CLEANUP = ROOT / "scripts/matrix/oracle-cgroup-cleanup.py"
 FIXTURE = ROOT / "tests/fixtures/oracle-lifecycle/scenarios.sh"
 # SLACK bounds (waits whose expiry can only mean failure) scale with
-# P11SCOPE_TEST_TIME_SCALE, as in test_lane13_evidence.py. SEMANTIC bounds
+# P11SCOPE_TEST_TIME_SCALE. SEMANTIC bounds
 # a case asserts (the owned-child wait deadline, the wait-query elapsed
 # budget, the cleanup helper's kill deadline, and the negative no-EOF
 # probes) stay literal. Hung-descendant promptness is not timed at all: the

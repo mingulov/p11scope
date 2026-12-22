@@ -17,6 +17,7 @@ include!("tests/part_012.rs");
 include!("tests/part_013.rs");
 include!("tests/part_014.rs");
 include!("tests/part_015.rs");
+include!("tests/part_026.rs");
 include!("tests/part_016.rs");
 include!("tests/part_017.rs");
 include!("tests/part_018.rs");

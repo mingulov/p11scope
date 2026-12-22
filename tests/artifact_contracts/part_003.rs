@@ -119,26 +119,46 @@ fn check_production_attach_order(body: &str) -> Result<(), String> {
     )
 }
 
-fn check_retain_window(items: &[split_sources::Item]) -> Result<(), String> {
-    let mut sites = 0;
-    for item in items {
-        for form in ["self.views.retain(", "discovered.views.retain("] {
-            for (at, _) in item.body.match_indices(form) {
-                sites += 1;
-                let window_start = item.body.floor_char_boundary(at.saturating_sub(400));
-                if !item.body[window_start..at].contains("settle_leader_exits_at_removal") {
-                    return Err(format!(
-                        "a process-view retirement in {}:{} drops the view without first settling its pending leader-exit assessment",
-                        item.file, item.line
-                    ));
-                }
-            }
+/// A view leaves the table only with the settlement's receipt:
+/// `ViewTable::remove` takes `&LeaderExitsSettled`, whose field is private to
+/// the settlement, and `views` is private to the table. The type system holds
+/// that. What it cannot see is checked here: a second removal method on the
+/// table, or a capture path using the inventory's receipt-less drop.
+fn check_retirements(
+    items: &[split_sources::Item],
+    remove_sig: &str,
+    sources: &[(String, String)],
+) -> Result<(), String> {
+    const REMOVALS: [&str; 8] = [
+        "clear", "drain", "extract_if", "pop", "remove", "retain", "swap_remove", "truncate",
+    ];
+    let mut removers = Vec::new();
+    for item in items.iter().filter(|item| item.kind == "fn") {
+        let body: String = item.body.split_whitespace().collect();
+        if item.ty.as_deref() == Some("ViewTable")
+            && REMOVALS
+                .iter()
+                .any(|form| body.contains(&format!("self.views.{form}(")))
+        {
+            removers.push(item.name.as_str());
         }
     }
-    if sites < 4 {
-        return Err(format!(
-            "expected every process-view retirement to be found; got {sites}"
-        ));
+    for (file, text) in sources {
+        let text: String = text.split_whitespace().collect();
+        if text.contains(".drop_inventory_owner(")
+            && file != "src/discovery/inventory/owner_refresh.rs"
+        {
+            return Err(format!(
+                "{file} drops a view without a settlement receipt outside the inventory"
+            ));
+        }
+    }
+    removers.sort_unstable();
+    if removers != ["drop_inventory_owner", "remove"] {
+        return Err(format!("the view table removes views in {removers:?}"));
+    }
+    if !remove_sig.contains("&LeaderExitsSettled") {
+        return Err("a view can be removed without the settlement's receipt".to_string());
     }
     Ok(())
 }
@@ -745,18 +765,25 @@ fn production_attach_check_rejects_call_outside_attach() {
     assert!(check_production_attach_order(&body).is_err());
 }
 
-/// Killing fixture: a retirement without a preceding settle in its
-/// own item fails the per-item window check.
+/// Killing fixtures: a second removal method, and a receipt-less drop from a
+/// capture path.
 #[test]
-fn retain_check_rejects_unsettled_retirement() {
-    let dir = tempfile::tempdir().expect("fixture tempdir");
-    write_fixture_file(
-        &dir,
-        "src/fx.rs",
-        "struct Engine;\n\nimpl Engine {\n    fn settled_first(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n        self.views.retain(|view| keep(view));\n        self.settle_leader_exits_at_removal(y);\n        self.views.retain(|view| keep(view));\n    }\n\n    fn innocent_later_item(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n    }\n\n    fn settled_second(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n        self.views.retain(|view| keep(view));\n    }\n\n    fn unsettled_site(&mut self) {\n        self.views.retain(|view| keep(view));\n    }\n}\n",
+fn retirement_check_rejects_a_new_removal_path() {
+    const TABLE: &str = "struct ViewTable;\n\nimpl ViewTable {\n    fn remove(&mut self, settled: &LeaderExitsSettled) {\n        self.views\n            .extract_if(.., |view| settled.names(view));\n    }\n\n    fn drop_inventory_owner(&mut self, owner: Id) {\n        self.views.retain(|view| view != owner);\n    }\n";
+    let check = |extra: &str| {
+        let dir = tempfile::tempdir().expect("fixture tempdir");
+        write_fixture_file(&dir, "src/fx.rs", &format!("{TABLE}{extra}"));
+        let items = split_sources::production_items_in_at(dir.path(), "src/fx.rs");
+        let sig = split_sources::item_sig_at(dir.path(), "src/fx.rs", "ViewTable::remove");
+        let sources = [("src/fx.rs".to_string(), format!("{TABLE}{extra}"))];
+        check_retirements(&items, &sig, &sources)
+    };
+    check("}\n").unwrap();
+    assert!(check("\n    fn evict(&mut self) {\n        self.views.pop();\n    }\n}\n").is_err());
+    assert!(
+        check("}\n\nfn capture(table: &mut ViewTable) {\n    table.drop_inventory_owner(1);\n}\n")
+            .is_err()
     );
-    let items = split_sources::production_items_in_at(dir.path(), "src/fx.rs");
-    assert!(check_retain_window(&items).is_err());
 }
 
 /// Killing fixture: the tick dispatch sits in a later item while

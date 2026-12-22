@@ -201,11 +201,25 @@ fn every_view_retirement_settles_its_leader_exit_assessment_first() {
     // view's own pidfd, and `settle_terminal_drain` counts every assessment
     // still pending at capture end as a lost uprobe link. So a retirement that
     // drops the view without settling turns an ordinary target exit into a
-    // published capture gap that never happened. This reads every retirement
-    // site rather than the two that were wrong, because the next one added is
-    // the one that will forget.
+    // published capture gap that never happened.
     let items = split_sources::production_items_in("src/discovery/engine.rs");
-    check_retain_window(&items).unwrap();
+    let remove = split_sources::item_sig("src/discovery/engine/view_table.rs", "ViewTable::remove");
+    // The receipt-less drop is visible to the engine's modules only, and they
+    // all live here.
+    let mut sources = Vec::new();
+    let mut folders = vec![std::path::PathBuf::from("src/discovery")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("list discovery sources") {
+            let path = entry.expect("read discovery source entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = fs::read_to_string(&path).expect("read discovery source");
+                sources.push((path.to_str().expect("utf-8 path").to_string(), text));
+            }
+        }
+    }
+    check_retirements(&items, remove, &sources).unwrap();
 }
 
 /// The uretprobe hazard must never be decided by a version comparison.

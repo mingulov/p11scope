@@ -93,6 +93,7 @@ def cutscan_bin():
             crate / "src" / "main.rs",
             crate / "src" / "lib.rs",
             crate / "src" / "mods.rs",
+            *sorted((crate / "src" / "mods").glob("*.rs")),
         ]
         if found.exists() and all(path.exists() for path in sources):
             newest = max(path.stat().st_mtime for path in sources)

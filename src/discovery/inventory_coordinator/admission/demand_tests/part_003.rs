@@ -677,10 +677,13 @@ fn demand_exited_caller_names_the_provider_it_called() {
 /// The nested cell judges the same rows: its list and the product's agree.
 #[test]
 fn demand_loss_rows_and_the_nested_cell_agree() {
-    let checks = include_str!(concat!(
+    // Runtime read, not `include_str!` (depcheck cannot map manifest-concat
+    // include paths).
+    let checks = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/scripts/ci/nest_verify_keysize_checks.py"
-    ));
+    ))
+    .expect("the cell's checks read");
     let list = checks
         .split_once("DEMAND_LOSS_SUBJECTS = frozenset((")
         .and_then(|(_, rest)| rest.split_once("))"))

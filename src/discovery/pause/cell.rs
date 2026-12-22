@@ -132,6 +132,8 @@ impl PauseMap for HashMap<MapData, PauseKey, u64> {
 pub(crate) struct PauseCell {
     map: Option<Box<dyn PauseMap + Send + Sync>>,
     key: Option<PauseKey>,
+    #[cfg(test)]
+    map_id: Option<u32>,
 }
 
 /// A map without a key, for sessions that only script their records.
@@ -145,6 +147,7 @@ impl Default for PauseCell {
                 pad: 0,
                 generation_token: 1,
             }),
+            map_id: None,
         }
     }
 }
@@ -170,6 +173,11 @@ impl PauseCell {
     /// by name. The loaded programs keep their own reference.
     pub(crate) fn take(ebpf: &mut aya::Ebpf, key: Option<PauseKey>) -> anyhow::Result<Self> {
         let map: Option<Map> = ebpf.take_map("PAUSE_PIDS");
+        #[cfg(test)]
+        let map_id = match &map {
+            Some(Map::HashMap(data)) => Some(data.info()?.id()),
+            _ => None,
+        };
         let map = match map {
             Some(map) => {
                 let map = HashMap::<_, PauseKey, u64>::try_from(map).context("PAUSE_PIDS map")?;
@@ -177,7 +185,19 @@ impl PauseCell {
             }
             None => None,
         };
-        Ok(Self { map, key })
+        Ok(Self {
+            map,
+            key,
+            #[cfg(test)]
+            map_id,
+        })
+    }
+
+    /// The kernel's ID of the map this cell holds open, for tests that count
+    /// what a session owns: it is no longer among the loaded object's maps.
+    #[cfg(test)]
+    pub(crate) fn map_id(&self) -> Option<u32> {
+        self.map_id
     }
 
     /// The owned child this cell can pause, if any.

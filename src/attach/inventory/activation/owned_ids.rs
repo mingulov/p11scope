@@ -62,6 +62,10 @@ impl OwnedIds {
             ensure!(id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, id)?);
             ids.maps.insert(id);
         }
+        // The pause cell took its map out of the object and holds it open.
+        let pause = session.pause_cell.map_id().context("PAUSE_PIDS map ID")?;
+        ensure!(id_exists(bpf_cmd::BPF_MAP_GET_NEXT_ID, pause)?);
+        ids.maps.insert(pause);
         for (_, program) in session.ebpf.programs() {
             match program.info() {
                 Ok(info) => {

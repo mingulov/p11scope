@@ -76,6 +76,7 @@ fn cell(script: Script) -> (PauseCell, ScriptedMap) {
             pad: 0,
             generation_token: TOKEN,
         }),
+        map_id: None,
     };
     (cell, map)
 }
@@ -210,6 +211,7 @@ fn a_cell_without_a_child_refuses() {
     let mut cell = PauseCell {
         map: None,
         key: None,
+        map_id: None,
     };
     assert!(cell.arm(&AUTHORITY, TOKEN).is_err());
     assert!(cell.state().is_err());

@@ -5867,6 +5867,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
+    // docs/schema/inventory-v1.md [bullet]
+    KeyopsUnitRow {
+        id: "inv1-class#u17",
+        class: "F",
+        file: "docs/schema/inventory-v1.md",
+        after: None,
+        start: "Top-level `layer_totals` (always present) splits entry counts:",
+        end: Some("## Example (abridged)"),
+        shape_is_table: false,
+        index: 15,
+        parts: &[
+            "- `demand_fallback`: sources that admission on a caller's first call could not queue, or handed back to the ordinary pass. A delay, not loss: the pass binds them in its own rotation.",
+        ],
+        evidence: "entry-classification paragraph",
+    },
     // docs/schema/inventory-v1.md:1858-1859 [para]
     KeyopsUnitRow {
         id: "inv1-class#u14",
@@ -5876,7 +5891,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "Top-level `layer_totals` (always present) splits entry counts:",
         end: Some("## Example (abridged)"),
         shape_is_table: false,
-        index: 15,
+        index: 16,
         parts: &[
             "`notes_suppressed` (present with `notes`) counts distinct notes dropped past the `--max-gaps` bound, which notes share with gaps; it is not a loss.",
         ],
@@ -5891,7 +5906,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "Top-level `layer_totals` (always present) splits entry counts:",
         end: Some("## Example (abridged)"),
         shape_is_table: false,
-        index: 16,
+        index: 17,
         parts: &[
             "A gap's or note's `caller` names a `callers[]` row or is `null`: a caller that folded out of `callers[]` keeps its `pid`, never a dangling id. Under the cgroup scope, membership walks that stop on the shared work limit while decode cursors are still resuming are counted in one `cgroup membership walk incomplete` gap until a complete walk follows. Resume cursors and resume history of member generations a complete walk no longer sees (or a metered generation proof shows gone) are dropped after each accepted pass. Each generation that loses an unfinished cursor names it as one counted `member exited before its scan finished` gap (attributed by pid). Its reason counts the generation's held decode cursors (`D of its T held decode cursors complete`): objects whose cursors the bounded cache did not hold (evicted under pressure, or never retained) are not counted, and the reason says so. A member that exits mid-decode never reads as converged — only its lasting `scan_in_progress` row is gone.",
         ],

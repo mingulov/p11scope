@@ -17,6 +17,7 @@ the same way in tests/fixtures/rocky-kernel-sha256sums/ instead.
 Run: python3 -I tests/python/test_bpf_kernels_contract.py -v
 """
 
+import importlib.util
 import json
 import re
 import sys
@@ -599,8 +600,7 @@ class BpfKernelsContractTests(unittest.TestCase):
         # p11_pw_migrate loads only for --cgroup (spec section 4.4), so
         # both witness legs must probe through the production cgroup
         # path: a --system probe loads no migrate, which the budgeted
-        # guest leg FAILs (missing root) and the budgetless host leg
-        # silently never scores.
+        # guest leg and the host leg FAIL as a missing root.
         driver = (ROOT / "scripts/check-bpf-load-kernels.sh").read_text()
         self.assertIn("--cgroup /sys/fs/cgroup --prearm-module /bin/true", driver)
         self.assertNotIn("--system --prearm-module", driver)
@@ -609,6 +609,23 @@ class BpfKernelsContractTests(unittest.TestCase):
         budgets = json.loads((ROOT / "tests/bpf-verifier-budgets.json").read_text(
             encoding="ascii"))
         self.assertIn("prearm-witness/p11_pw_migrate", budgets["programs"])
+
+    def test_host_leg_fails_when_a_budgeted_program_is_not_loaded(self):
+        job = self.bpf[self.bpf.index("bpf-load-host:"):]
+        for name in ("detailed", "prearm-witness"):
+            call = f"bpf-load-report.py --object {name} --kernel host"
+            self.assertIn(call, job)
+            self.assertIn("--budgets tests/bpf-verifier-budgets.json",
+                          job[job.index(call):job.index(call) + 200])
+        spec = importlib.util.spec_from_file_location(
+            "bpf_load_report", ROOT / "scripts/bpf-load-report.py")
+        report = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(report)
+        budgets = report.read_budgets(ROOT / "tests/bpf-verifier-budgets.json")
+        for name in ("detailed", "prearm-witness"):
+            rows = report.evaluate([], "host", budgets, name)
+            self.assertTrue(rows, f"no host budget for {name}")
+            self.assertEqual({"FAIL"}, {row["status"] for row in rows})
 
     def test_companion_selection_is_pinned_once_and_read_everywhere(self):
         self.assertEqual([], check_companion_pins(self.bpf))

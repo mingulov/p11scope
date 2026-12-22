@@ -42,12 +42,14 @@ EXPECTED_BUDGET_KERNELS = frozenset({
 EXPECTED_GATE1_BUDGET_KERNELS = frozenset({
     "v6.6.157", "v6.12.111", "v6.18.58", "v7.0.14", "v7.3.1", "v7.4",
 })
+# The hosted host-kernel leg scores the two objects doctor loads there.
+EXPECTED_HOST_BUDGET_KERNELS = EXPECTED_BUDGET_KERNELS | {"host"}
 EXPECTED_BUDGET_KERNELS_BY_NAMESPACE = {
-    "detailed": EXPECTED_BUDGET_KERNELS,
+    "detailed": EXPECTED_HOST_BUDGET_KERNELS,
     "inventory": EXPECTED_BUDGET_KERNELS,
     "detailed-gate1": EXPECTED_GATE1_BUDGET_KERNELS,
     "journal-gate1": EXPECTED_GATE1_BUDGET_KERNELS,
-    "prearm-witness": EXPECTED_BUDGET_KERNELS,
+    "prearm-witness": EXPECTED_HOST_BUDGET_KERNELS,
 }
 # Hook slots whose program loads only on some kernels: each kernel budgets
 # exactly one member of each group, and a missing row for the other member

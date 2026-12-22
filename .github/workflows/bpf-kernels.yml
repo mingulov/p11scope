@@ -1019,11 +1019,15 @@ jobs:
           # `host-$(uname -r)` here: the runner release changes under us
           # and the report's exact-string budget lookup would fail every
           # host root. The real release is recorded below for attribution.
-          python3 -I scripts/bpf-load-report.py --kernel host \
+          # Budgets name every expected root, so a program doctor no
+          # longer loads fails this leg too.
+          python3 -I scripts/bpf-load-report.py --object detailed --kernel host \
+            --budgets tests/bpf-verifier-budgets.json \
             --observer-sha256 "$SHA" "$OUT/probe-host.jsonl" 2>&1 | tee "$OUT/table-host.txt"
           test -s "$OUT/table-host.txt"
           echo "# host-release: $(uname -r)" >>"$OUT/table-host.txt"
           python3 -I scripts/bpf-load-report.py --object prearm-witness --kernel host \
+            --budgets tests/bpf-verifier-budgets.json \
             --observer-sha256 "$SHA" "$OUT/witness-probe-host.jsonl" 2>&1 | tee "$OUT/table-witness-host.txt"
           test -s "$OUT/table-witness-host.txt"
           echo "# host-release: $(uname -r)" >>"$OUT/table-witness-host.txt"

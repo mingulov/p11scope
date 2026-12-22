@@ -12,6 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod scan_share;
+use scan_share::ScanShare;
+
 /// Bound for the lifecycle/loader refresh-request queue: one entry per
 /// process-view slot, so queued work can never exceed what the capture
 /// could admit. Excess requests are dropped with explicit truncation
@@ -93,12 +96,6 @@ pub(crate) const MAX_NEWCOMER_ADMISSIONS_PER_TICK: usize = MAX_NEW_VIEWS_PER_TIC
 /// bounds the rescan phase. Provisional — ratify by measurement.
 pub(crate) const MAX_POLLING_RESCANS: usize = 8;
 
-/// Wall-time quantum for one tick's deep-scan phase, in nanoseconds:
-/// refreshed-view rescans plus new-view admissions. The phase stops before
-/// a scan that would exceed it; the remainder defers to the next tick with
-/// explicit evidence. Provisional — ratify by measurement.
-pub(crate) const TICK_DEEP_SCAN_QUANTUM_NS: u64 = 200_000_000;
-
 /// Which over-cap selection ran on an inventory pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryCadence {
@@ -174,7 +171,7 @@ pub(crate) struct DiscoveryScheduler {
     retained_view_cursor: Option<u32>,
     first_scan_class: InventoryScanClass,
     tick_scan_started: bool,
-    tick_quantum_ns: u64,
+    scan_share: ScanShare,
     under_cap_ticks: u64,
     poll_cursor: Option<u32>,
     /// Wall-time deadline for the current tick's deep-scan phase, installed
@@ -244,7 +241,7 @@ impl DiscoveryScheduler {
             retained_view_cursor: None,
             first_scan_class: InventoryScanClass::Retained,
             tick_scan_started: false,
-            tick_quantum_ns: TICK_DEEP_SCAN_QUANTUM_NS,
+            scan_share: ScanShare::new(),
             tick_deadline_ns: None,
             under_cap_ticks: 0,
             poll_cursor: None,
@@ -745,8 +742,12 @@ impl DiscoveryScheduler {
         self.tick_scan_started = false;
         self.prev_tick_start_ns = self.last_tick_start_ns;
         self.last_tick_start_ns = now_ns;
-        self.tick_deadline_ns =
-            Some(now_ns.map_or(0, |now| now.saturating_add(self.tick_quantum_ns)));
+        self.tick_deadline_ns = Some(now_ns.map_or(0, |now| self.scan_share.begin(now)));
+    }
+
+    /// The tick that began a deep-scan phase, if any, is over.
+    pub(crate) fn end_deep_scan_tick(&mut self, now_ns: Option<u64>) {
+        self.scan_share.end(now_ns);
     }
 
     /// The previous tick's deep-scan-phase start (`None` before the second
@@ -770,8 +771,7 @@ impl DiscoveryScheduler {
         if self.tick_deadline_ns.is_some()
             && let Some(start) = self.last_tick_start_ns
         {
-            self.tick_deadline_ns =
-                Some(start.saturating_add(self.tick_quantum_ns.saturating_mul(2)));
+            self.tick_deadline_ns = Some(self.scan_share.extend(start));
         }
     }
 
@@ -913,7 +913,7 @@ impl DiscoveryScheduler {
 
     #[cfg(test)]
     pub(crate) fn set_tick_quantum_ns_for_test(&mut self, tick_quantum_ns: u64) {
-        self.tick_quantum_ns = tick_quantum_ns;
+        self.scan_share.fix_for_test(tick_quantum_ns);
     }
 
     #[cfg(test)]

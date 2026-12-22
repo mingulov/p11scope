@@ -206,6 +206,7 @@ impl Engine {
             self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
         }
         self.tick.end();
+        self.scheduler.end_deep_scan_tick(tick_now());
         self.release_unadmitted_views(new_views);
         // Fix7: a release observed while a retry pends owes
         // the next round immediately — after the unadmitted drops, so

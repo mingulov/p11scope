@@ -958,13 +958,13 @@ impl Engine {
                 [
                     Some(
                         self.publish
-                            .plan
+                            .plan()
                             .slots
                             .iter()
-                            .filter(|s| self.publish.plan.is_active(s.index))
+                            .filter(|s| self.publish.plan().is_active(s.index))
                             .count() as u64,
                     ),
-                    Some(self.publish.plan.slots.len() as u64),
+                    Some(self.publish.plan().slots.len() as u64),
                     Some(outcome.static_failures.len() as u64),
                     Some(u64::from(outcome.detach_failed)),
                 ],

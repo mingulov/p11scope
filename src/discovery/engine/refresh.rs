@@ -166,7 +166,7 @@ impl Engine {
                 DiagnosticPhase::Refresh,
                 [
                     Some(self.refresh_queue.len() as u64),
-                    Some(self.view_table.exec_rearm_views.len() as u64),
+                    Some(self.view_table.exec_rearm_views().len() as u64),
                     None,
                     None,
                 ],

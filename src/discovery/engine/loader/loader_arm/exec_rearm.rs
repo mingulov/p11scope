@@ -70,7 +70,7 @@ impl Engine {
                 },
                 [
                     Some(self.refresh_queue.len() as u64),
-                    Some(self.view_table.exec_rearm_views.len() as u64),
+                    Some(self.view_table.exec_rearm_views().len() as u64),
                     None,
                     None,
                 ],
@@ -233,11 +233,11 @@ impl Engine {
             );
             let old: Vec<_> = self
                 .publish
-                .plan
+                .plan()
                 .slots
                 .iter()
                 .take(136)
-                .filter(|slot| self.publish.plan.is_active(slot.index))
+                .filter(|slot| self.publish.plan().is_active(slot.index))
                 .collect();
             let current: Vec<_> = candidate
                 .plan
@@ -253,7 +253,7 @@ impl Engine {
                 same_id += u64::from(current.iter().any(|after| {
                     before.object == after.object && before.file_offset == after.file_offset
                 }));
-                if let Some(identity) = self.publish.plan.target_object_of(before) {
+                if let Some(identity) = self.publish.plan().target_object_of(before) {
                     same_file += u64::from(current.iter().any(|after| {
                         before.file_offset == after.file_offset
                             && candidate.plan.target_object_of(after).as_ref() == Some(&identity)
@@ -264,7 +264,7 @@ impl Engine {
             }
             diag.note(
                 DiagnosticPhase::Identity,
-                if self.publish.plan.slots.len() > 136 || candidate.plan.slots.len() > 136 {
+                if self.publish.plan().slots.len() > 136 || candidate.plan.slots.len() > 136 {
                     DiagnosticOutcome::Incomplete
                 } else {
                     DiagnosticOutcome::Ok

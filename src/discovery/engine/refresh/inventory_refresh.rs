@@ -911,7 +911,7 @@ impl Engine {
                     DiagnosticOutcome::Begin,
                     [
                         Some(lowered_exec_rearms.len() as u64),
-                        Some(self.view_table.exec_rearm_views.len() as u64),
+                        Some(self.view_table.exec_rearm_views().len() as u64),
                         None,
                         None,
                     ],
@@ -923,7 +923,7 @@ impl Engine {
                     DiagnosticPhase::SettleMarker,
                     DiagnosticOutcome::Ok,
                     [
-                        Some(self.view_table.exec_rearm_views.len() as u64),
+                        Some(self.view_table.exec_rearm_views().len() as u64),
                         Some(self.refresh_queue.len() as u64),
                         None,
                         None,

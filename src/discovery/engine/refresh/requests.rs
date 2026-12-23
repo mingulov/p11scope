@@ -431,12 +431,15 @@ impl Engine {
             .map(|slot| slot.index)
             .filter(|slot| accepted.is_active(*slot))
             .collect();
-        let withheld = withheld.difference(&kept).copied().collect();
+        let withheld: BTreeSet<_> = withheld.difference(&kept).copied().collect();
         self.withhold_targets(candidate, &withheld);
-        self.mark_partial(
-            "live discovery attach",
-            "a declined view's fresh attach targets were withheld for a proven generation",
-        );
+        // A hook that was only not replaced still counts: none is missing.
+        if !withheld.is_empty() {
+            self.mark_partial(
+                "live discovery attach",
+                "a declined view's fresh attach targets were withheld for a proven generation",
+            );
+        }
     }
 
     /// Takes the named slots out of what the candidate attaches. One that was

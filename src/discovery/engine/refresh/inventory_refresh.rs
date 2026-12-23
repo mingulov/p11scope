@@ -928,7 +928,7 @@ impl Engine {
             return Ok(changed || outcome.changed);
         }
         if !outcome.retains_intent() {
-            self.settle_tick_rearms(session, rearms, &outcome);
+            self.settle_tick_rearms(session, rearms.0, &rearms.1, &outcome);
         }
         if Self::should_owe_tick_blocked_static(&outcome, *additions_allowed) {
             self.owe_tick_blocked_static(&outcome.static_failure_targets);

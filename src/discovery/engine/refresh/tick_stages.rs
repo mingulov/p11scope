@@ -365,7 +365,8 @@ impl Engine {
     pub(in crate::discovery::engine) fn settle_tick_rearms(
         &mut self,
         session: &dyn EngineSession,
-        (lowered, completed): (Vec<(ProcessViewId, u64)>, BTreeSet<(ProcessViewId, u64)>),
+        lowered: Vec<(ProcessViewId, u64)>,
+        completed: &BTreeSet<(ProcessViewId, u64)>,
         outcome: &ApplyOutcome,
     ) {
         let _ = &session; // only read by the diagnostic feature
@@ -387,7 +388,7 @@ impl Engine {
                 ],
             );
         });
-        self.settle_applied_exec_rearms(lowered, &completed, outcome);
+        self.settle_applied_exec_rearms(lowered, completed, outcome);
         crate::attach::reexec_diagnostic::observe!(session, |diag| {
             diag.note(
                 DiagnosticPhase::SettleMarker,

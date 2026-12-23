@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: weekly-long-cells
+# Default-branch schedule: once a week run the privileged cells that are
+# too long for every push (campaign=long) on the rolling development ref.
+on:
+  schedule:
+    - cron: '30 4 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: weekly-long-cells-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dispatch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEV_REF: ${{ vars.P11SCOPE_DEV_REF || 'dev/v0.8.2' }}
+    steps:
+      - name: Dispatch the long campaign on the rolling development ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=$DEV_REF
+          if [[ ! "$ref" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'weekly-long-cells: expected a dev/vMAJOR.MINOR.PATCH ref' >&2
+            exit 1
+          fi
+          gh workflow run privileged-tests.yml --ref "$ref" -f campaign=long -R "$GITHUB_REPOSITORY"

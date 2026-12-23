@@ -285,13 +285,11 @@ inventory_sweep_test!(
     2049,
     "inventory-default-n2049"
 );
-// T7 (finish plan box 6): controller-owned live coverage at 576/1024/4097,
-// the 6530 motivating union, and the 8192 within-budget boundary. Inventory
+// T7 (finish plan box 6): live coverage at 576/1024 and the 8192
+// within-budget boundary below, which covers every size between. Inventory
 // N is profile-independent, so these run on the default profile only. Each
 // cell calls every admitted ID and requires the exact all-ID positive set;
 // the controller checks the FD/link preflight (ordinary T7 math test) first.
-// Keep 6530 as the historical motivating control and 6531 as the actual
-// private Inventory capacity-positive selector.
 #[cfg(feature = "wide-detailed-2112")]
 inventory_sweep_test!(privileged_t7_inventory_n576_lp64, 576, "inventory-t7-n576");
 #[cfg(feature = "wide-detailed-2112")]

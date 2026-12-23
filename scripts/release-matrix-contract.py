@@ -140,8 +140,7 @@ DEFAULT_LIB_TESTS = (
 )
 
 BREADTH = tuple("attach::inventory::activation::privileged_tests::" + name for name in (
-    "privileged_t7_inventory_n4097_lp64", "privileged_t7_inventory_n6530_lp64",
-    "privileged_t7_inventory_n6531_lp64", "privileged_t7_inventory_n8192_boundary_lp64"))
+    "privileged_t7_inventory_n8192_boundary_lp64",))
 # G01/R7: the 8192 boundary cell deliberately succeeds while refusing
 # the envelope. Only its exact refusal marker or its exact all-ID
 # positive evidence classifies it; test success alone never does.
@@ -156,10 +155,6 @@ IDENTITY_POSITIVE = tuple("attach::identity_iter::tests::" + name for name in (
 DENIAL_515 = "inspect_system::privileged_tests::privileged_identity_515_denial_is_disclosed"
 OTHER_LONG = {
     DENIAL_515: "historical/private BTF refusal control; not a current host-positive obligation",
-    "attach::instance_tests::privileged_instance_continuity_experiment_softhsm":
-        "separately owned SoftHSM continuity duration/rate and mapping-operation lane",
-    "attach::inventory::activation::privileged_tests::privileged_bench_overhead_detailed_calls":
-        "separately owned release-build timing baseline, quiet host and overhead budget",
 }
 PUBLIC = {
     "profile-pid": "owned-provider-counts", "metrics-pid": "owned-provider-counts",

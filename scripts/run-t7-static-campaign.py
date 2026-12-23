@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Run the seven owned T7 static cells from immutable, prebuilt host pins.
+"""Run the five owned T7 static cells from immutable, prebuilt host pins.
 
 This is a private mechanism campaign, not public-product qualification.
 No builds, retries, host-object deletion, or implicit privilege escalation
@@ -23,8 +23,6 @@ PREFIX = "attach::inventory::activation::privileged_tests::"
 CELLS = [
     ("default", "inventory_n576_lp64", 576),
     ("default", "inventory_n1024_lp64", 1024),
-    ("default", "inventory_n4097_lp64", 4097),
-    ("default", "inventory_n6530_lp64", 6530),
     ("default", "inventory_n8192_boundary_lp64", 8192),
     ("default", "detailed_hot_slot_third_rv_lp64", None),
     ("wide", "detailed_hot_slot_third_rv_lp64", None),

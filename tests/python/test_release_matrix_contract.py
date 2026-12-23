@@ -59,10 +59,10 @@ sys.exit(1)
 '''
 _MIXED_DISPATCH_SUDO = ("#!/usr/bin/python3\n" + _FAKE_SUDO_HELPER
                         + "\n" + _MIXED_DISPATCH_SUDO_DRIVER)
-LIB_A = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64"
-LIB_B = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64"
+LIB_A = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n576_lp64"
+LIB_B = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n1024_lp64"
 LIB_C = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64"
-LIB_D = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64"
+LIB_D = "attach::inventory::activation::privileged_tests::privileged_t7_detailed_hot_slot_third_rv_lp64"
 PID_TEST = "tests::the_pid_filter_probe_reaches_the_kernel"
 CLASSIC_MULTI = "attach::inventory::activation::privileged_tests::privileged_classic_pid_scope_forced_multi_names_the_target_or_refuses_lp64"
 CAPTURE_MULTI = "attach::inventory::capture::privileged_tests::privileged_inventory_capture_multi_pid_scope_excludes_foreign_and_reused_pid_lp64"

@@ -140,7 +140,7 @@ def check_job_spans_fast_if(name, job):
 
 RUNTIME_FILES = ("ci.yml", "privileged-tests.yml", "bpf-kernels.yml",
                  "upgrade-cells.yml", "package-preview.yml", "split-proof.yml",
-                 "daily-full-dispatch.yml")
+                 "daily-full-dispatch.yml", "weekly-long-cells.yml")
 
 SCRIPT_REF = re.compile(
     r"(?:^|[\s;&|(`$\"'=])((?:\./|\$GITHUB_WORKSPACE/)?scripts/"

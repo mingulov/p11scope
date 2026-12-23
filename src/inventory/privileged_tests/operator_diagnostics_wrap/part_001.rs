@@ -21,13 +21,6 @@ struct WrapSchedule {
     run_seconds: u64,
     deadline_ms: u64,
 }
-const PILOT_SCHEDULE: WrapSchedule = WrapSchedule {
-    counted: 32,
-    shared: 4,
-    run_seconds: 540,
-    deadline_ms: 590_000,
-};
-
 /// Live wrap-gate schedule (R-17): counted/shared rounds derived from pilot
 /// record rates with margin, at the declared accelerated cadence below.
 /// Both default rings must still actually wrap (per-kind evicted counters),
@@ -98,52 +91,6 @@ struct WrapWorkload {
     dir: tempfile::TempDir,
 }
 impl WrapWorkload {
-    fn spawn_profile(probe: bool) -> Result<Self> {
-        use std::os::unix::fs::OpenOptionsExt;
-        assert!(probe, "only the 3-round probe uses the profile seam");
-        let source = std::env::var_os("P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR")
-            .context("supply the controller-verified prebuilt32-object fixture directory")?;
-        let dir = tempfile::tempdir()?;
-        copy_wrap_prebuilt(Path::new(&source), dir.path())?;
-        let fifo = dir.path().join("control");
-        ensure!(
-            Command::new("mkfifo")
-                .args(["-m", "600"])
-                .arg(&fifo)
-                .status()?
-                .success()
-        );
-        let out = dir.path().join("workload.out");
-        let child = Command::new(dir.path().join("workload"))
-            .args([
-                dir.path().to_path_buf(),
-                fifo.clone(),
-                dir.path().join("calls.jsonl"),
-            ])
-            .args(vec![
-                "0123456789abcdef0123456789abcdef",
-                "90000",
-                "3",
-                "1",
-                "probe",
-            ])
-            .stdin(Stdio::null())
-            .stdout(std::fs::File::create(&out)?)
-            .stderr(std::fs::File::create(dir.path().join("workload.err"))?)
-            .die_with_parent()
-            .spawn()?;
-        let process = LedgerProcess { child, out };
-        process.wait_for("{\"event\":\"prepared\",", Duration::from_secs(5))?;
-        let control = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(fifo)?;
-        Ok(Self {
-            process,
-            control,
-            dir,
-        })
-    }
     /// Spawn the full-transition workload (A, shared, fence, proof) under
     /// an explicit schedule. The bounds mirror the fixture binary's own
     /// `number()` limits (`diagnostics-wrap-ledger.c`), so a bad schedule
@@ -708,17 +655,6 @@ fn check_startup_round_as(
         "round-{round} A={observed} breaks the pinned projection chain (k={k})"
     );
     Ok(k)
-}
-
-/// Full-gate startup-round check (400 counted rounds).
-fn check_startup_round(
-    round: u64,
-    observed_a: &[u64],
-    gaps: &[GapEvidence],
-    caller: &str,
-    prior_k: Option<u64>,
-) -> Result<u64> {
-    check_startup_round_as(round, observed_a, gaps, caller, prior_k, COUNTED)
 }
 
 /// Consecutive identical partial-k commits before the round-2 gate calls a

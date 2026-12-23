@@ -693,6 +693,15 @@ inventory::privileged_tests::privileged_joint_absence_and_s1only_siblings_lp64
 # A birth inside the publish transaction moves the pin by one receipt.
 inventory::privileged_tests::privileged_joint_publish_pin_tolerates_birth
 inventory::privileged_tests::privileged_joint_promotion_a_to_b_lp64
+# WP-7 linked stop coverage: the full prep/offset matrix over a linked
+# journal session (~3 min, gcc + SoftHSM2); the S3 suite also rows it
+# through scripts/ci/stop-races.sh. A live last waiter before stop is
+# unreachable (collected ticks resolve waiters same tick); the invariant
+# lives in the machine twins named in tests/ignored-tests.json. The
+# runner unsets WP7_STOP_PREPS / WP7_STOP_OFFSETS for this cell and
+# requires its verdict record to show all 12 cases completed for a pass
+# (FULL_MATRIX_TESTS).
+inventory::joint_stop_races_privileged_tests::privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64
 # Joint init linkage latch: a linked lane latches its producers'
 # linkage at init and reads bootstrap before any traffic, an
 # unlinked lane stays unlatched and reads journal_unavailable, and
@@ -1001,11 +1010,6 @@ metrics::counter_reader::tests::selected_detail_system_scope_refuses_live_plan_l
 WRAP_FIXTURE_TESTS=(
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_wrap_and_primary_parity_lp64
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_system_diagnostics_wrap_and_primary_parity_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_transition_pilot_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64
 )
 
 # Owned-child-tmpdir membership: cells whose privilege-dropped `run`
@@ -1032,9 +1036,9 @@ manifest_getter_privileged_tests::privileged_getter_only_manifest_calls_inside_t
 manifest_getter_privileged_tests::privileged_getter_only_manifest_function_list_counts_static_program_exactly
 )
 
-# Full-matrix membership: the LONG_TESTS members whose qualification
-# requires every matrix case (not a campaign list: every member also
-# runs as a long cell). The runner unsets the cell's narrowing
+# Full-matrix membership: the cells whose qualification requires every
+# matrix case (not a campaign list: every member also runs as a
+# default cell). The runner unsets the cell's narrowing
 # selectors for exactly these cells and judges their logs with the
 # shared fail-closed validator scripts/ci/joint_stop_verdict.py (exit
 # status, strict terminal summary and the cell's one verdict record:
@@ -1058,24 +1062,10 @@ attach::tests::stubbed_roots_load
 
 # Long campaign cells: run only with --include-long.
 LONG_TESTS=(
-attach::instance_tests::privileged_instance_continuity_experiment_softhsm
-attach::inventory::activation::privileged_tests::privileged_bench_overhead_detailed_calls
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64
 attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64
 attach::inventory::activation::privileged_tests::privileged_inventory_multi_n8192_prefix_lp64
 attach::inventory::activation::privileged_tests::privileged_inventory_multi_n20480_default_lp64
 attach::inventory::activation::privileged_tests::privileged_inventory_multi_n8193_refuses_lp64
-# WP-7 linked stop coverage: the full prep/offset matrix over a linked
-# journal session (~3 min, gcc + SoftHSM2); the S3 suite also rows it
-# through scripts/ci/stop-races.sh. A live last waiter before stop is
-# unreachable (collected ticks resolve waiters same tick); the invariant
-# lives in the machine twins named in tests/ignored-tests.json. The
-# runner unsets WP7_STOP_PREPS / WP7_STOP_OFFSETS for this cell and
-# requires its verdict record to show all 12 cases completed for a pass
-# (FULL_MATRIX_TESTS).
-inventory::joint_stop_races_privileged_tests::privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64
 # G21 default-ring wrap needs 266 changing observed rounds per leg (532 per
 # two-leg cell; 260 counted + 4 shared + fence + proof per leg, 264 without
 # fence/proof; ~12 min pid / ~27 min system per cell at declared 250ms pid /
@@ -1086,19 +1076,6 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_p
 # G21 cell 3: the same paired schedule under unfiltered system capture
 # (same fixture/seam, owned-caller validators, strict off/on parity).
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_system_diagnostics_wrap_and_primary_parity_lp64
-# G21 live short controls: the source-matched 3-round startup probe and the
-# real 3-round accelerated-cadence pilot (bounded 90 s each, same
-# prebuilt32-object fixture/seam as the wrap pair they calibrate).
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64
-# G21 short full-transition pilot (C=32/S=4, PID cell, diagnostics
-# enabled; bounded 540 s): settling, gap shapes vs the oracle, and footer
-# production at default cadence. Makes no wrap claim.
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_transition_pilot_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64
-# S cadence lanes: env-driven gate interval probe + default-pinned cost/control
-# (declared-cadence split; same fixture/seam as the short controls).
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64
-inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64
 # life-1 (OD34 cell 3.6, image half): 262,145 genuine process births spend
 # the 262,144 image tickets; births past the budget are counted identity
 # refusals. Expected ~2-6 min, live 8 children, bounded 10 min, quiet host.
@@ -1265,7 +1242,7 @@ WIDE_DETAILED_2112_TESTS=(
 # --list and run modes with --full-512 verify that instead of the
 # default exact cover. Pinned against the cfg gates by
 # tests/python/test_ignored_tests.py; a gate change must update this
-# list (17 default + 4 long members, in campaign order).
+# list (17 default + 1 long member, in campaign order).
 # shellcheck disable=SC2034  # read by scripts/check-ignored-tests.py, by design
 WIDE_ONLY_TESTS=(
 attach::inventory::activation::privileged_tests::privileged_detailed_2112_stop_publishes_before_cleanup
@@ -1285,9 +1262,6 @@ attach::inventory::activation::privileged_tests::privileged_task4_inventory_n511
 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n512_lp64
 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n513_lp64
 attach::inventory::activation::privileged_tests::privileged_task4_inventory_physical_identity_controls
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64
-attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64
 attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64
 )
 

@@ -55,22 +55,7 @@ The independent native helper can check it with
 reports32physical caller/object pairs,96calls and three complete per-round
 ACKs. Missing calls, foreign physical targets, wrong phases and unacknowledged
 rounds fail. This native check establishes fixture behavior, not BPF attribution
-or a startup-fence result; the short installed diagnostic probe is separate.
-
-The new ignored selector is
-`inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64`.
-It uses the same absolute `P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR` input seam,
-with freshly source-matched probe-capable C inputs, default1s production cadence
-and a90s bound. Actual committed A1 triggers round2; actual A2, or A1 with
-the exact caller-bound per-pair (1,2] startup-fence gap on all32pairs, triggers
-round3. The terminal oracle accepts only genuine ordinary A3, or A2 with an
-explicit per-pair AwaitingFence disposition and the third unit placed from
-base2 on every pair. Both raw observation and exact retained-reference
-checks are required. Each C round must finish before its next read PRE; that
-read's POST must precede the next issued round. The probe exposes actual
-read/decision facts, not a private checkpoint value. Compilation/installed
-execution of this new selector remains separate from its native helper and
-standalone validator checks; do not run the old long gate as a substitute.
+or a startup-fence result.
 
 ## Paired default-ring useful wrap
 
@@ -89,19 +74,6 @@ excludes function offset, so the fixture provides one slot body per
 distinct physical object (`libdemotion-common-00..31.so`):32genuine pairs,
 each advancing one unit per round on its own A/B provider pair. The
 original ten-call installed control is independent.
-
-A separately selected short pilot,
-`privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64`,
-uses a scoped thread-local10ms scan cadence through the same actual
-`run_classic_finalizing`/NativeLane/coordinator path and unchanged default
-recorder. Production builds and all unselected tests retain the1s cadence.
-The pilot prints declared cadence, real elapsed wall time, actual pass count,
-raw read PRE/POST values and actual per-kind footer totals. Its evidence applies
-to the declared accelerated engine cadence; it does not establish default CLI
-cadence or disabled/enabled cost. The scoped override restores on normal return,
-nested calls and panic and cannot alter another thread's test. Run this short
-pilot before choosing any longer one-pair schedule; no guessed per-call record
-multiplier or arbitrary1200s expectation is an acceptance fact.
 
 The new `diagnostics-wrap-ledger.c` physical entry-count fixture uses one PID,
 32 indexed A/B2.40 table pairs and32common ELFs with one distinct real entry
@@ -179,15 +151,6 @@ publication with null pair/decision/read context. The oracle ties that stage
 to the independently committed A milestone through its unique module; it
 preserves those nulls. Pending recovery instead has its own correlated placed
 result. Real producer-export controls cover both paths.
-
-Before full measurement, the separately selected
-`inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_transition_pilot_lp64`
-uses C=32/S=4, default cadence/capacities and its existing540s bound. It requires
-the exact caller ranges `(32+r-1,32+r]` repeated32, A32 ordinary /31fenced per
-edge, B1 per edge, complete unwrapped diagnostic history and the independent
-native schedule/ledger. Missing, malformed, evicted or mismatched history and
-shared/fence/proof deviations fail qualification. It reports measured settling;
-it does not qualify the264-round wrap schedule, ring wrap or cost.
 
 Both default rings must really evict: CountObservation eviction proves the
 ordinary ring filled, and OwnershipTransition/CaptureHealth eviction proves

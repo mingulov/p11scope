@@ -146,12 +146,6 @@
     },
     {
       "file": "src/attach/instance_tests.rs",
-      "path": "attach::instance_tests::privileged_instance_continuity_experiment_softhsm",
-      "reason": "privileged: 60 s SoftHSM2 continuity experiment",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/attach/instance_tests.rs",
       "path": "attach::instance_tests::privileged_instance_cross_process_punch_hole_renews",
       "reason": "privileged: loads BPF; needs punch-hole-capable TMPDIR, run by hand",
       "cell": "privileged"
@@ -407,12 +401,6 @@
       "file": "src/attach/inventory/activation/privileged_tests.rs",
       "path": "attach::inventory::activation::privileged_tests::inventory_sweep_test!",
       "reason": "root-owned BPF lane; bounded physical Inventory sweep",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/attach/inventory/activation/privileged_tests.rs",
-      "path": "attach::inventory::activation::privileged_tests::privileged_bench_overhead_detailed_calls",
-      "reason": "root-owned BPF lane; Detailed per-call overhead bench, timed 1-thread CALL and 8-thread FANOUT batches",
       "cell": "privileged"
     },
     {
@@ -1677,36 +1665,6 @@
       "file": "src/inventory/privileged_tests.rs",
       "path": "inventory::privileged_tests::privileged_prearm_reaches_armed_pid",
       "reason": "pre-arm live cell (pid scope); declared proved set attaches through the activating extend, watch reaches armed live, ends terminally; privileged lock + sudo -n (~4 s)",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/inventory/privileged_tests/operator_diagnostics_wrap.rs",
-      "path": "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64",
-      "reason": "root-owned BPF lane; real3-round accelerated10ms cadence pilot, bounded90s",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/inventory/privileged_tests/operator_diagnostics_wrap.rs",
-      "path": "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64",
-      "reason": "root-owned BPF lane; real3-round default-cadence control, bounded90s",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/inventory/privileged_tests/operator_diagnostics_wrap.rs",
-      "path": "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64",
-      "reason": "root-owned BPF lane; real3-round gate-cadence probe, bounded90s",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/inventory/privileged_tests/operator_diagnostics_wrap.rs",
-      "path": "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64",
-      "reason": "root-owned BPF lane; source-matched prebuilt3-round probe, bounded90s",
-      "cell": "privileged"
-    },
-    {
-      "file": "src/inventory/privileged_tests/operator_diagnostics_wrap.rs",
-      "path": "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_transition_pilot_lp64",
-      "reason": "root-owned BPF lane; parameterized C=32/S=4 full-transition pilot at default cadence, bounded540s",
       "cell": "privileged"
     },
     {

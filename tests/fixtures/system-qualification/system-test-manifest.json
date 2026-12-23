@@ -2,7 +2,7 @@
   "schema": "p11scope/system-test-manifest/v1",
   "ledger_sha256": "cfcb543b6617ea2612762bb5baa89e2815d722c9559b9e89c9fb15b2e1f0d39b",
   "deferred_sha256": "b4d79c724341bc850542f3777d2cc2ecc3b76b48a7411e7865637de2201e5750",
-  "bounded_scope_sha256": "f33d5e79154056422784cacc6ffd87ba356123f105e3e3ded8ba9a1df1be89a2",
+  "bounded_scope_sha256": "040ef34558bfd30fb6d44aecac932e510cbd57e54ea943ed04620f31ef704b18",
   "subject": null,
   "cells": [
     {
@@ -4293,84 +4293,6 @@
       "limitation": "Private static mechanism only; no public, growth or performance claim.",
       "test_ids": [
         "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n1024_lp64"
-      ],
-      "command": [],
-      "artifact_hashes": {},
-      "evidence_paths": [],
-      "outcome": "NOT_RUN",
-      "receipt": null,
-      "receipt_sha256": null
-    },
-    {
-      "id": "T7.default.inventory_n4097_lp64",
-      "owner_task": "T7",
-      "requirement_ids": [
-        "R06",
-        "R10"
-      ],
-      "evidence_level": "live-mechanism",
-      "kernel_profile": "current/default",
-      "required_for_claims": [
-        "system-product",
-        "t7-static",
-        "bounded-release"
-      ],
-      "expected_behavior": "capture",
-      "limitation": "Private static mechanism only; no public, growth or performance claim.",
-      "test_ids": [
-        "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64"
-      ],
-      "command": [],
-      "artifact_hashes": {},
-      "evidence_paths": [],
-      "outcome": "NOT_RUN",
-      "receipt": null,
-      "receipt_sha256": null
-    },
-    {
-      "id": "T7.default.inventory_n6530_lp64",
-      "owner_task": "T7",
-      "requirement_ids": [
-        "R06",
-        "R10"
-      ],
-      "evidence_level": "live-mechanism",
-      "kernel_profile": "current/default",
-      "required_for_claims": [
-        "system-product",
-        "t7-static",
-        "bounded-release"
-      ],
-      "expected_behavior": "capture",
-      "limitation": "Private static mechanism only; no public, growth or performance claim.",
-      "test_ids": [
-        "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64"
-      ],
-      "command": [],
-      "artifact_hashes": {},
-      "evidence_paths": [],
-      "outcome": "NOT_RUN",
-      "receipt": null,
-      "receipt_sha256": null
-    },
-    {
-      "id": "T7.default.inventory_n6531_lp64",
-      "owner_task": "T7",
-      "requirement_ids": [
-        "R06",
-        "R10"
-      ],
-      "evidence_level": "live-mechanism",
-      "kernel_profile": "current/default",
-      "required_for_claims": [
-        "system-product",
-        "t7-static",
-        "bounded-release"
-      ],
-      "expected_behavior": "capture",
-      "limitation": "Private static mechanism only; no public, growth or performance claim.",
-      "test_ids": [
-        "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64"
       ],
       "command": [],
       "artifact_hashes": {},

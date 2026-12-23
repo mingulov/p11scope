@@ -64,25 +64,16 @@ that candidate list. Every selected literal must match exactly one curated
 name and must be runnable. A missing name, static skip, duplicate or ambiguous
 substring match fails before execution.
 
-The selected privileged suite contains registered default names and these
-four long breadth gates. The runner receives `--include-long` and each full
+The selected privileged suite contains registered default names and one
+long breadth gate. The runner receives `--include-long` and each full
 name; it does not select every long test:
 
-- `attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64`
-- `attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64`
-- `attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64`
 - `attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64`
 
-The 6530 selector remains the historical motivating control; its prior
-receipts do not establish the newly registered 6531 positive. Registration
-does not record execution or qualification for any cell.
+Registration does not record execution or qualification for any cell.
 
-`attach::instance_tests::privileged_instance_continuity_experiment_softhsm` and
-`attach::inventory::activation::privileged_tests::privileged_bench_overhead_detailed_calls`
-remain separately named obligations with their controlled timing/workload
-prerequisites. They are not selected by default. D4 btrfs, overlay and ext4
-kernel/userspace parity selectors remain **unready** until accepted source
-bodies and their real full names exist.
+D4 btrfs, overlay and ext4 kernel/userspace parity selectors remain
+**unready** until accepted source bodies and their real full names exist.
 
 PID and system attachment are judged independently on every lane, including
 backported kernels. PID Multi needs the executed

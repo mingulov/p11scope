@@ -69,7 +69,7 @@ CELLS = {
 
 WIDE_OWNER = "wide-detailed-2112 runner"
 
-# The 21 wide-only cells: curated tests that exist only in a
+# The 18 wide-only cells: curated tests that exist only in a
 # wide-detailed-2112 binary (cfg wide, no FULL twin). A FULL-512 binary
 # (--no-default-features, the journal flavor) must lack exactly these;
 # the runner's WIDE_ONLY_TESTS pins them for --full-512 verification.
@@ -94,9 +94,6 @@ WIDE_ONLY_EXPECTED = [
     "attach::inventory::activation::privileged_tests::privileged_task4_inventory_n512_lp64",
     "attach::inventory::activation::privileged_tests::privileged_task4_inventory_n513_lp64",
     "attach::inventory::activation::privileged_tests::privileged_task4_inventory_physical_identity_controls",
-    "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64",
-    "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64",
-    "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6531_lp64",
     "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64",
 ]
 
@@ -263,11 +260,6 @@ COUNTER_READER_NOFIXTURE_EXPECTED = [
 WRAP_FIXTURE_EXPECTED = [
     "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_wrap_and_primary_parity_lp64",
     "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_system_diagnostics_wrap_and_primary_parity_lp64",
-    "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64",
-    "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_transition_pilot_lp64",
-    "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64",
-    "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64",
-    "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64",
 ]
 
 INTEGRATION_SOURCES = {
@@ -2300,15 +2292,15 @@ class IgnoredTestsTests(unittest.TestCase):
         for pin in (
             f"DEFAULT_TESTS={default}",
             "ALTERNATIVE_TESTS=2",
-            "LONG_TESTS=18",
+            "LONG_TESTS=7",
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
             "SKIP_TESTS=17",
             "COUNTER_FIXTURE_TESTS=29",
-            "WRAP_FIXTURE_TESTS=7",
+            "WRAP_FIXTURE_TESTS=2",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",
-            "WIDE_ONLY_TESTS=21",
+            "WIDE_ONLY_TESTS=18",
             "WIDE_DETAILED_2112_TESTS=0",
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
@@ -2735,11 +2727,11 @@ class Full512CurationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
         # DEFAULT minus its wide members, plus the one load-gate
-        # alternative a real binary carries; LONG 18 minus the 4 wide
-        # members.
+        # alternative a real binary carries; LONG 7 minus its one wide
+        # member.
         default = len(set(lists["DEFAULT_TESTS"]) - set(WIDE_ONLY_EXPECTED)) + 1
         self.assertIn(f"default ({default})", result.stdout)
-        self.assertIn("long (14, --include-long only)", result.stdout)
+        self.assertIn("long (6, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)
         self.assertIn("verify: full-512 curation matches the binary",

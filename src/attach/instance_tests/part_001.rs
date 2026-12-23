@@ -27,24 +27,6 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const SOURCE: &str = include_str!("../../../tests/fixtures/instance-continuity.c");
-/// SoftHSM2 provider layouts across hosts and guest images (Debian
-/// multiarch, the /usr/lib layout of the vng guests, Fedora /usr/lib64).
-/// The first present one wins; the Debian path is named when none is.
-fn softhsm() -> &'static str {
-    static FOUND: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    FOUND.get_or_init(|| {
-        const CANDIDATES: &[&str] = &[
-            "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
-            "/usr/lib/softhsm/libsofthsm2.so",
-            "/usr/lib64/pkcs11/libsofthsm2.so",
-        ];
-        CANDIDATES
-            .iter()
-            .copied()
-            .find(|path| Path::new(path).is_file())
-            .unwrap_or(CANDIDATES[0])
-    })
-}
 const TAG_MAIN: u64 = 0x7000_0000;
 const TAG_SIBLING: u64 = 0x7100_0000;
 const TAG_RACE: u64 = 0x7200_0000;

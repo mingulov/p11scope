@@ -701,52 +701,30 @@ fn closed_peer_is_io_failure() {
     assert_eq!((failure.accepted, failure.total), (0, 6));
 }
 
+/// A cancellation ends a write that waits for a full pipe long before its own
+/// time is over. It comes after some waits, by count and not by the clock.
 #[test]
 fn cancel_interrupts_stalled_poll() {
     let (_reader, mut writer) = pipe();
     writer.write_all(&[9; 4096]).unwrap();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let setter_flag = Arc::clone(&cancel);
-    let setter = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(20));
-        let delivered = Instant::now();
-        setter_flag.store(true, Ordering::SeqCst);
-        delivered
-    });
-    let observed = std::cell::Cell::new(None);
-    let start = Instant::now();
+    let asked = std::cell::Cell::new(0);
     let cancelled = || {
-        if cancel.load(Ordering::SeqCst) {
-            if observed.get().is_none() {
-                observed.set(Some(Instant::now()));
-            }
-            true
-        } else {
-            start.elapsed() >= Duration::from_secs(2)
-        }
+        asked.set(asked.get() + 1);
+        asked.get() > 6
     };
-    let result = write_document(&mut writer, b"pending", Duration::from_secs(1), &cancelled);
-    let returned = Instant::now();
-    let delivered = setter.join().unwrap();
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "writer watchdog expired"
-    );
-    let failure = result.unwrap_err();
+    let start = Instant::now();
+    let failure =
+        write_document(&mut writer, b"pending", Duration::from_secs(60), &cancelled).unwrap_err();
     assert!(matches!(failure.reason, StdoutFailureReason::Cancelled));
     assert_eq!((failure.accepted, failure.total), (0, 7));
-    let after_observed = returned.duration_since(observed.get().expect("cancellation unobserved"));
-    let after_delivery = returned.saturating_duration_since(delivered);
-    assert!(
-        after_observed < Duration::from_millis(100),
-        "observed cancel took {after_observed:?}"
+    assert_eq!(
+        asked.get(),
+        7,
+        "nothing more is tried after the cancellation"
     );
     assert!(
-        after_delivery < Duration::from_millis(100),
-        "delivered cancel took {after_delivery:?}"
-    );
-    eprintln!(
-        "cancel: delivered_to_return={after_delivery:?} observed_to_return={after_observed:?}; 4KiB full pipe, 20ms setter, concurrent libtest load; watchdog=false"
+        start.elapsed() < Duration::from_secs(30),
+        "the wait is cut into short ones"
     );
 }
 

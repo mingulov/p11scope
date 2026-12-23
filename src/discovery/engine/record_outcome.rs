@@ -51,8 +51,8 @@ pub(super) enum DiscoveryRecordOutcome {
     /// re-inserts its resolving stamps or restores its record).
     LoaderScanDeferred,
     /// The look after an arm was cut short from outside, by the capture's
-    /// stop, a used-up allowance or a pending hook retirement. It is still
-    /// owed.
+    /// stop, a used-up allowance or an attach that was put off or refused. It
+    /// is still owed.
     LoaderScanCut {
         /// Hooks were taken off meanwhile, so the plan is another one.
         changed: bool,

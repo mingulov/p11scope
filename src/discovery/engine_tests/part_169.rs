@@ -217,6 +217,37 @@ fn an_arm_during_a_hook_retirement_is_made_afterwards() {
     }
 }
 
+/// An attach that is refused, as when another process ended just then, leaves
+/// the look owed too. When it is refused every time, the look ends with a row.
+#[test]
+fn a_look_whose_attach_was_refused_stays_owed() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+    let _pipes = map();
+    session.refuse_preflights([true]);
+    service_arm_catchup_only(&mut engine, &mut session, true, false);
+    assert!(!shows_provider(&engine, key.view, &library));
+    assert!(engine.loader.pending_loader_arm_scans.contains(&key));
+    assert_eq!(unfinished_look_rows(&engine), 0);
+    service_arm_catchup_only(&mut engine, &mut session, true, false);
+    assert!(shows_provider(&engine, key.view, &library));
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let (_library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+    let _pipes = map();
+    session.refuse_preflights([true; 50]);
+    let mut refused = 0;
+    while engine.loader.pending_loader_arm_scans.contains(&key) {
+        assert_eq!(unfinished_look_rows(&engine), 0);
+        assert!(refused < 50, "the look never ends");
+        service_arm_catchup_only(&mut engine, &mut session, true, false);
+        refused += 1;
+    }
+    assert!(refused > 1);
+    assert_eq!(unfinished_look_rows(&engine), 1);
+}
+
 /// A look that no allowance is large enough for ends with a row. It is not
 /// owed for ever.
 #[test]

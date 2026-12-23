@@ -86,8 +86,8 @@ impl Engine {
                 || self.frame_work_exhausted()
                 || self.budget.stopped_now().is_some()
                 || records_pending
-                || self.retire.barrier_pending()
                 // At the end no frame works records off before the look.
+                || (last && self.retire.barrier_pending())
                 || (!last && self.discovery_backlog_pending(session.staged_discovery_len()))
                 || !self.pressure.is_idle()
                 || !self.terminal.is_clear()

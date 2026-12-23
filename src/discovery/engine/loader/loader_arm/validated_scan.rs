@@ -828,13 +828,16 @@ impl Engine {
         } else {
             lose_unperformed_dynamic_work(&mut self.timings, &collected.dynamic);
         }
-        // The other scans are repeated by their caller.
         if record_path {
             self.name_put_off_report(&outcome, brought, subject);
-        }
-        // Put off by a pending hook retirement: nothing was applied.
-        if !record_path && outcome.disposition == ApplyDisposition::Deferred {
-            return Ok(DiscoveryRecordOutcome::LoaderScanCut { changed });
+        } else if !outcome.accepted() {
+            // Nothing was applied. A pending hook retirement ends; any other
+            // refusal is tried again as often as a cut scan.
+            let pid = self.view_table.views()[position].pid();
+            if outcome.disposition == ApplyDisposition::Deferred || self.tick.retry_cut_scan(pid) {
+                return Ok(DiscoveryRecordOutcome::LoaderScanCut { changed });
+            }
+            self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
         }
         Ok(DiscoveryRecordOutcome::applied(changed, required_complete))
     }

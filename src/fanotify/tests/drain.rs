@@ -29,7 +29,7 @@ fn learn_drain_loop_defers_remark_until_period() {
     let deps = super::DrainDeps {
         spawner,
         mountinfo: table,
-        remark_period: Duration::from_secs(3600),
+        remark_due: Box::new(|since| since >= Duration::from_secs(3600)),
         poll_timeout_ms: 50,
     };
     let (group, _pipe_write) = pipe_group();
@@ -95,7 +95,7 @@ fn learn_drain_loop_files_gap_when_spawn_refused() {
     let deps = super::DrainDeps {
         spawner,
         mountinfo: table,
-        remark_period: Duration::from_millis(100),
+        remark_due: Box::new(|since| since >= Duration::from_millis(100)),
         poll_timeout_ms: 50,
     };
     let (group, _pipe_write) = pipe_group();

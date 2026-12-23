@@ -511,12 +511,12 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
     }
     // The scene and the run control stay on the run thread: the
     // coordinator borrows `!Send` engine state, so only the channel ends
-    // cross into it. The deadline starts after the scene build, like the
-    // direct run it replaces.
+    // cross into it.
     let (wedge_tx, wedge_rx) = mpsc::channel::<()>();
     // Main-held release: a send frees the worker's hold on every path.
     let release = wedge_tx.clone();
     drop(wedge_tx);
+    let (held_tx, held_rx) = mpsc::channel::<()>();
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let record = std::sync::Arc::new(std::sync::Mutex::new(None::<Pass0Record>));
     let worker = std::thread::spawn({
@@ -524,8 +524,20 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
         let record = std::sync::Arc::clone(&record);
         move || {
             let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
-            let deadline = Instant::now() + Duration::from_millis(50);
-            let control = CollectionControl::new(Some(deadline));
+            // The deadline has passed for the wait on the worker. The run
+            // itself learns it when the worker holds its collection, so that
+            // it starts one, however slow the machine is.
+            let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let deadline = Instant::now();
+            let clock_held = std::sync::Arc::clone(&held);
+            let now = move || {
+                if clock_held.load(Ordering::SeqCst) {
+                    Instant::now()
+                } else {
+                    deadline - Duration::from_millis(1)
+                }
+            };
+            let control = CollectionControl::with_clock(Some(deadline), now.clone());
             let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
             let calls = driver.collections.clone();
             let seen = driver.job_controls.clone();
@@ -535,6 +547,8 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
                     // real value; the hold models a worker stalled past the
                     // deadline with no further progress.
                     let collected = job();
+                    held.store(true, Ordering::SeqCst);
+                    let _ = held_tx.send(());
                     let _ = wedge_rx.recv();
                     collected
                 })
@@ -542,6 +556,7 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
             let stop_requested = || false;
             let mut loop_clock = clock(&stop_requested);
             loop_clock.deadline = Some(deadline);
+            loop_clock.now = &now;
             let mut pass_publications = 0;
             // The stall-window override is thread-local: it must be set on
             // the run thread, like the domination twins do.
@@ -580,6 +595,7 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
             done.store(true, Ordering::SeqCst);
         }
     });
+    held_rx.recv().expect("the run starts its pass-0 collection");
     let outer = Duration::from_secs(10);
     let start = Instant::now();
     while !done.load(Ordering::SeqCst) && start.elapsed() < outer {

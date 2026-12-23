@@ -137,7 +137,8 @@ pub(super) fn production_remark_spawner(
 pub(super) struct DrainDeps {
     pub(super) spawner: Box<RemarkSpawner>,
     pub(super) mountinfo: std::path::PathBuf,
-    pub(super) remark_period: std::time::Duration,
+    /// Whether a re-mark is due this long after the last one.
+    pub(super) remark_due: Box<dyn Fn(std::time::Duration) -> bool + Send>,
     pub(super) poll_timeout_ms: i32,
 }
 
@@ -147,7 +148,7 @@ pub(super) fn production_drain_deps() -> DrainDeps {
     DrainDeps {
         spawner: Box::new(production_remark_spawner),
         mountinfo: std::path::PathBuf::from("/proc/self/mountinfo"),
-        remark_period: std::time::Duration::from_secs(30),
+        remark_due: Box::new(|since| since >= std::time::Duration::from_secs(30)),
         poll_timeout_ms: 200,
     }
 }

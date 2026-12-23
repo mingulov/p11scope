@@ -525,7 +525,7 @@ pub(super) fn drain_loop(
             }
             break;
         }
-        if last_remark.elapsed() >= deps.remark_period {
+        if (deps.remark_due)(last_remark.elapsed()) {
             last_remark = std::time::Instant::now();
             // Ignore marks live one re-mark period at most: a change the
             // kernel never reports as a modification (a write through a

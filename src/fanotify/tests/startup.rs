@@ -277,7 +277,8 @@ fn learn_begin_drain_handoff_reaches_drain() {
         deps.mountinfo,
         std::path::PathBuf::from("/proc/self/mountinfo")
     );
-    assert_eq!(deps.remark_period, std::time::Duration::from_secs(30));
+    assert!(!(deps.remark_due)(std::time::Duration::from_millis(29_999)));
+    assert!((deps.remark_due)(std::time::Duration::from_secs(30)));
     assert_eq!(deps.poll_timeout_ms, 200);
     let dummy = std::fs::File::open("/dev/null").unwrap();
     let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(
@@ -542,8 +543,8 @@ fn learn_production_spawner_runs_boxed_job() {
 /// (recorded for exact budget and cursor counts) and feeds a
 /// scripted outcome evolving the adopted state, while the sends are
 /// collected. The first adoption send precedes the second spawn
-/// (prompt every-tick adoption, ~50ms after the first spawn with
-/// the next spawn ~500ms out — wall-clock polls force both sides);
+/// (every-tick adoption: the next spawn is not due before the test has
+/// the first adoption);
 /// each spawn is built from the adopted state; the gap is sent
 /// exactly once. Dropping either adopt call in the loop, or
 /// building the periodic job with the wrong budget or cursor,
@@ -552,6 +553,7 @@ fn learn_production_spawner_runs_boxed_job() {
 /// every decision compares exact typed records.)
 #[test]
 fn learn_drain_loop_adopts_and_threads_periodic() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -618,10 +620,15 @@ fn learn_drain_loop_adopts_and_threads_periodic() {
             true
         },
     );
+    let allowed = Arc::new(AtomicUsize::new(1));
+    let (due_script, due_allowed) = (Arc::clone(&script), Arc::clone(&allowed));
     let deps = super::DrainDeps {
         spawner,
         mountinfo: table,
-        remark_period: Duration::from_millis(500),
+        // Due as often as the test has allowed, however long that takes.
+        remark_due: Box::new(move |_| {
+            due_script.lock().unwrap().spawns.len() < due_allowed.load(Relaxed)
+        }),
         poll_timeout_ms: 50,
     };
     let (group, _pipe_write) = pipe_group();
@@ -646,25 +653,14 @@ fn learn_drain_loop_adopts_and_threads_periodic() {
             let _ = done_tx.send(());
         })
         .unwrap();
-    // Gate on the first spawn (event-driven, immune to thread
-    // startup lag), then prove the adoption send precedes the
-    // second spawn: intact, the send lands one tick (~50ms) after
-    // the spawn and the next spawn is a full period (~500ms) out,
-    // both forced by wall-clock poll timeouts; without the
-    // every-tick adopt, nothing is sent until that next due tick.
-    let gate = Instant::now() + Duration::from_secs(30);
-    while script.lock().unwrap().spawns.is_empty() {
-        assert!(Instant::now() < gate, "first spawn never captured");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    std::thread::sleep(Duration::from_millis(250));
-    let first = rx.try_recv().expect("the first adoption is sent promptly");
+    // The second spawn is not allowed yet, so only the adoption on every
+    // tick can send this; without it the message never comes.
+    let first = rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the first adoption is sent before another spawn is due");
     assert!(matches!(first, super::LearnMsg::Unavailable));
-    assert_eq!(
-        script.lock().unwrap().spawns.len(),
-        1,
-        "the send precedes the second spawn"
-    );
+    assert_eq!(script.lock().unwrap().spawns.len(), 1);
+    allowed.store(usize::MAX, Relaxed);
     // Let the rhythm run two more spawns, then stop and join.
     let gate = Instant::now() + Duration::from_secs(30);
     while script.lock().unwrap().spawns.len() < 3 {
@@ -800,7 +796,7 @@ fn learn_drain_loop_adopts_before_spawn() {
     let deps = super::DrainDeps {
         spawner,
         mountinfo: table,
-        remark_period: Duration::from_millis(250),
+        remark_due: Box::new(|since| since >= Duration::from_millis(250)),
         poll_timeout_ms: 1000,
     };
     let (group, _pipe_write) = pipe_group();

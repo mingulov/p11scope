@@ -70,10 +70,6 @@ pub(super) fn index_batch_entries(
     by_binding
 }
 
-/// Why calls have no key details when the check of a birth never finished.
-const BIRTH_NOT_CHECKED: &str =
-    "the check of the process was cut short too often; its later calls have no key details either";
-
 /// One provider instance of one process image.
 type InstanceOf = (u64, u64, crate::discovery::instances::InstanceId);
 
@@ -85,13 +81,16 @@ fn instance_of(entry: &PreparedAdmission) -> Option<InstanceOf> {
     Some((image.task_cookie, image.exec_id, router))
 }
 
-/// The calls of each instance in the batch.
-fn calls_per_instance(batch: &PreparedSemanticBatch) -> BTreeMap<InstanceOf, usize> {
-    let mut calls = BTreeMap::new();
-    for instance in batch.entries.iter().filter_map(instance_of) {
-        *calls.entry(instance).or_insert(0) += 1;
+/// The births of these instances were given up: their calls in the batch
+/// have no key details.
+fn lose_calls_of(batch: &mut PreparedSemanticBatch, given_up: &BTreeSet<InstanceOf>) {
+    for entry in &mut batch.entries {
+        if instance_of(entry).is_some_and(|instance| given_up.contains(&instance))
+            && let Some(Ok(input)) = &mut entry.input
+        {
+            input.lose_details(CallLoss::BirthNotChecked);
+        }
     }
-    calls
 }
 
 /// What a refusal of the whole batch costs: the calls at the provider
@@ -807,31 +806,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             causes: refused_causes,
         };
         let mut reoffers = Vec::new();
-        let mut calls = None;
+        let mut given_up = BTreeSet::new();
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
                 // The observer gave up, so it says what that cost.
                 if matches!(
                     refusal,
                     BirthRefusal::Native(crate::attach::BirthObservationRefusal::TakeDeadline)
-                ) && let Some(caller) = caller
-                {
-                    let lost = link
-                        .entry
-                        .and_then(|entry| instance_of(&batch.entries[entry]))
-                        .and_then(|instance| {
-                            calls
-                                .get_or_insert_with(|| calls_per_instance(batch))
-                                .get(&instance)
-                                .copied()
-                        })
-                        .unwrap_or(0);
-                    self.registry.note_calls_without_details(
-                        caller,
-                        None,
-                        lost as u64,
-                        BIRTH_NOT_CHECKED,
-                    );
+                ) {
+                    let entry = link.entry.map(|entry| &batch.entries[entry]);
+                    given_up.extend(entry.and_then(instance_of));
                 }
                 let pid = caller
                     .and_then(|caller| self.adapter.record(caller))
@@ -862,6 +846,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                 }
             }
+        }
+        if !given_up.is_empty() {
+            lose_calls_of(batch, &given_up);
         }
         births.order_for_native_reads();
         let unfinished = !cut.is_empty() || !unread.is_empty();

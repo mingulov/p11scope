@@ -16,7 +16,7 @@ impl CallerRegistry {
     pub(super) fn reduce_with_joint_path(
         &mut self,
         id: RegistryInstanceId,
-        input: &AdmittedInstanceCall,
+        input: &mut AdmittedInstanceCall,
         mut ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) -> Result<u64, crate::semantics_edge::resources::SemanticResourceRefusal> {
         // An admission whose retained original could not be certified
@@ -256,8 +256,8 @@ impl CallerRegistry {
         // the ended segment's reason in the degraded window);
         // proved-irrelevant calls never count, and a call staging
         // already counted is never counted twice.
-        if !direct_counted_in_stage {
-            state.feed.note_direct_reduction(&input.facts.function);
+        if direct_counted_in_stage || state.feed.note_direct_reduction(&input.facts.function) {
+            input.lose_details(CallLoss::HistoryEnded);
         }
         let reducer = state.semantics.as_mut().expect("materialized above");
         let mut outer = NoSink;
@@ -297,6 +297,7 @@ impl CallerRegistry {
             .get_mut(&id)
             .expect("retained edge");
         debug_assert_eq!(record.feed.mode(), FeedMode::Joint);
+        let queued = record.feed.staged_len() as u64;
         let (feed, reducer_slot) = (&mut record.feed, &mut record.semantics);
         let reducer = reducer_slot.as_mut().expect("materialized above");
         let (_, refused) = feed.ordered_fallback(
@@ -309,6 +310,7 @@ impl CallerRegistry {
         );
         debug_assert_eq!(feed.mode(), FeedMode::S1Only);
         self.joint_feed.feed_closed();
+        self.count_lost_staged_calls(id, queued, CallLoss::HistoryEnded);
         self.record_gap(joint_ended_gap(caller, format!("joint_fallback_{cause}")));
         // The replay releases each drained head, and without a ledger
         // (the no-owner and stashed-admission callers) the releases

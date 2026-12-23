@@ -149,13 +149,15 @@ impl JointStaging {
     /// selected birth receipt the call started before attach; on
     /// a receipt-holding feed whose last segment ended and has
     /// not yet resumed, it counts under that segment's reason.
-    pub(crate) fn note_direct_reduction(&mut self, function: &str) {
+    /// Returns whether the call lost the details its key history would
+    /// have given it: the segment had ended before it.
+    pub(crate) fn note_direct_reduction(&mut self, function: &str) -> bool {
         if proved_irrelevant(function) {
-            return;
+            return false;
         }
         if self.selected_receipt.is_none() {
             self.pre_attach_direct = self.pre_attach_direct.saturating_add(1);
-            return;
+            return false;
         }
         match self.degraded_window {
             Some(DegradedWindow::Fallback) => {
@@ -167,8 +169,9 @@ impl JointStaging {
             Some(DegradedWindow::Watchdog) => {
                 self.watchdog_unsealed = self.watchdog_unsealed.saturating_add(1);
             }
-            None => {}
+            None => return false,
         }
+        true
     }
 
     /// Seal quanta refused for correlation (multi-call seals H9 does

@@ -763,3 +763,150 @@ fn calls_whose_process_cannot_be_checked_in_time_are_named() {
         );
     }
 }
+
+/// Publish what is pending, service by service.
+fn publish_all(fixture: &mut MachineScene) {
+    fixture.machine.begin_commit(true).unwrap();
+    serve_until_published(fixture);
+}
+
+fn serve_until_published(fixture: &mut MachineScene) {
+    use crate::inventory_semantics::JointServiceProgress;
+    for _ in 0..2_000 {
+        match fixture.service(64) {
+            Ok(JointServiceProgress::Published) => return,
+            Ok(JointServiceProgress::Pending) => {}
+            Err(reason) => panic!("the commit must not refuse: {reason:?}"),
+        }
+    }
+    panic!(
+        "stuck in {:?}; {:?}",
+        fixture.machine.diagnostic_snapshot_for_test(),
+        watchdog_scope_gaps(fixture)
+    );
+}
+
+/// A call can lose its key details for two reasons at once: its process
+/// could not be checked in time, and its instance is retired. It counts
+/// once, for the first of them.
+#[test]
+fn a_call_with_two_causes_is_counted_once() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    let pid = std::process::id();
+    for (function, at) in [("C_SignInit", 2), ("C_SignUpdate", 3), ("C_SignFinal", 4)] {
+        fixture.scene.push(pid, 0, function, at);
+    }
+    let registry = fixture.scene.real.scene.coordinator.registry_mut();
+    let caller = registry
+        .instance_semantic_edges()
+        .next()
+        .expect("the primed instance")
+        .caller;
+    registry.retire_caller(caller, "process exited".into(), 0);
+    let h0 = fixture.scene.real.h0.clone();
+    h0.0.borrow_mut().io.script.late_receipt_reads = usize::MAX;
+    publish_all(&mut fixture);
+    assert_eq!(
+        watchdog_named_losses(&fixture),
+        [(3, "the check of the process for them was cut short")]
+    );
+}
+
+/// The check of a new process is always cut short, so its birth is given
+/// up. Its calls count once for that, not again for what follows from it.
+#[test]
+fn the_calls_of_a_birth_that_was_given_up_are_counted_once() {
+    for retired in [false, true] {
+        let mut fixture = MachineScene::new(1);
+        let pid = std::process::id();
+        for (function, at) in [("C_CreateObject", 1), ("C_SignInit", 2)] {
+            fixture.scene.push(pid, 0, function, at);
+        }
+        let h0 = fixture.scene.real.h0.clone();
+        fixture.machine.begin_commit(true).unwrap();
+        fixture.reach_phase("Births");
+        h0.0.borrow_mut().io.script.late_receipt_reads = usize::MAX;
+        for _ in 0..2_000 {
+            if fixture.machine.diagnostic_snapshot_for_test().0 != "Births" {
+                break;
+            }
+            fixture.service(1).unwrap();
+        }
+        if retired {
+            // Before the calls are applied.
+            assert!(watchdog_named_losses(&fixture).is_empty());
+            let coordinator = &mut fixture.scene.real.scene.coordinator;
+            let caller = coordinator.adapter().live_id(pid).expect("it is known");
+            coordinator
+                .registry_mut()
+                .retire_caller(caller, "process exited".into(), 0);
+        }
+        h0.0.borrow_mut().io.script.late_receipt_reads = 0;
+        serve_until_published(&mut fixture);
+        let losses = watchdog_named_losses(&fixture);
+        assert_eq!(losses.len(), 1, "retired {retired}: {losses:?}");
+        assert_eq!(losses[0].0, 2, "retired {retired}: {losses:?}");
+        assert!(losses[0].1.contains("cut short too often"), "{losses:?}");
+    }
+}
+
+/// Two processes cannot be read in time for their seals. One call of the
+/// commit reads one of them and leaves the rest to the next call, so the
+/// events that wait meanwhile are read; nothing is lost by that.
+#[test]
+fn a_commit_call_stops_at_the_time_for_reads() {
+    let mut fixture = MachineScene::new(2);
+    fixture.prime(2);
+    let pid = std::process::id();
+    fixture.scene.push(pid, 0, "C_SignInit", 3);
+    fixture.scene.push(pid, 1, "C_SignInit", 4);
+    let h0 = fixture.scene.real.h0.clone();
+    fixture.machine.begin_commit(true).unwrap();
+    fixture.reach_phase("Audited");
+    let slow = 6;
+    h0.0.borrow_mut().io.script.late_receipt_reads = slow;
+    let mut calls = 0;
+    while h0.0.borrow().io.script.late_receipt_reads != 0 {
+        let before = h0.0.borrow().io.script.late_receipt_reads;
+        fixture.service(8_192).unwrap();
+        let reads = before - h0.0.borrow().io.script.late_receipt_reads;
+        assert!(reads <= 1, "{reads} reads in one call");
+        calls += 1;
+        assert!(calls < 100, "the reads never come");
+    }
+    assert!(calls >= slow);
+    serve_until_published(&mut fixture);
+    assert!(watchdog_named_losses(&fixture).is_empty());
+}
+
+/// The key history of a process ends while none of its calls wait. Its
+/// later calls are counted without key details, and a row says so.
+#[test]
+fn calls_after_the_end_of_a_key_history_are_named() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    let pid = std::process::id();
+    fixture.scene.push(pid, 0, "C_SignInit", 2);
+    let h0 = fixture.scene.real.h0.clone();
+    fixture.machine.begin_commit(true).unwrap();
+    fixture.reach_phase("Audited");
+    h0.0.borrow_mut().io.script.late_receipt_reads = usize::MAX;
+    serve_until_published(&mut fixture);
+    let before = watchdog_named_losses(&fixture);
+    assert_eq!(before, [(1, "the proof of their key history failed")]);
+    h0.0.borrow_mut().io.script.late_receipt_reads = 0;
+    for (function, at) in [("C_SignUpdate", 3), ("C_SignFinal", 4)] {
+        fixture.scene.push(pid, 0, function, at);
+    }
+    // The first commit may have asked for the next one itself.
+    let _ = fixture.machine.begin_commit(true);
+    serve_until_published(&mut fixture);
+    assert_eq!(
+        watchdog_named_losses(&fixture),
+        [
+            (1, "the proof of their key history failed"),
+            (2, "the key history of their process had already ended"),
+        ]
+    );
+}

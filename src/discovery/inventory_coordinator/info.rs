@@ -562,7 +562,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn disclose_settled_aggregates_for_final(&mut self) -> bool {
         let adapter = &self.adapter;
         self.registry
-            .name_calls_without_details(|caller| adapter.record(caller).map(|record| record.pid));
+            .name_lost_calls(|caller| adapter.record(caller).map(|record| record.pid));
         let staged = self.registry.stage_settled_aggregates();
         // A trailing loss-window outage rows with the other settled
         // aggregates instead of dropping with the run.

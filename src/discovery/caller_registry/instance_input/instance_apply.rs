@@ -212,13 +212,18 @@ impl CallerRegistry {
                                 // onto the fresh receipt; the reseed
                                 // disposes a doomed backlog first, counted
                                 // under the segment's reason.
-                                let reseed = self
+                                let feed = &mut self
                                     .instance_state
                                     .semantics
                                     .get_mut(&id)
                                     .expect("retained edge")
-                                    .feed
-                                    .try_reselect_joint(&grant.receipt);
+                                    .feed;
+                                let backlog = if feed.reseed_doomed_awaiting() {
+                                    feed.staged_len() as u64
+                                } else {
+                                    0
+                                };
+                                let reseed = feed.try_reselect_joint(&grant.receipt);
                                 // Reselection disposes a doomed
                                 // backlog first (releases pend):
                                 // kindle the flush.
@@ -226,6 +231,11 @@ impl CallerRegistry {
                                 match reseed {
                                     Ok(()) => {
                                         self.joint_feed.feed_opened();
+                                        self.count_lost_staged_calls(
+                                            id,
+                                            backlog,
+                                            CallLoss::HistoryEnded,
+                                        );
                                         // The voided window stays counted beside
                                         // this recovery: one row per reseed.
                                         self
@@ -432,9 +442,23 @@ impl CallerRegistry {
         }
     }
 
+    /// Apply one admitted call at its instance. Every admitted call comes
+    /// through here once, so this is where one without key details counts.
     pub(in crate::discovery::caller_registry) fn apply_instance_call(
         &mut self,
-        input: AdmittedInstanceCall,
+        mut input: AdmittedInstanceCall,
+        ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) {
+        self.reduce_instance_call(&mut input, ledger);
+        if let Some(why) = input.details_lost {
+            let module = self.records.module_id(&input.key.module);
+            self.count_lost_calls(input.caller, module, 1, why);
+        }
+    }
+
+    fn reduce_instance_call(
+        &mut self,
+        input: &mut AdmittedInstanceCall,
         mut ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
         let Some(id) = self.instance_state.by_key.get(&input.key).copied() else {
@@ -505,7 +529,7 @@ impl CallerRegistry {
             state.reasons.insert(reason);
             state.lossy = true;
             if retired {
-                self.note_lost_calls(id, 1, "their provider instance was already retired");
+                input.lose_details(CallLoss::InstanceRetired);
             }
             return;
         }
@@ -584,7 +608,7 @@ impl CallerRegistry {
         let joint_path = self.joint_feed.accounting();
         let linked = self.journal_linked();
         let refused = if joint_path {
-            self.reduce_with_joint_path(id, &input, ledger.as_deref_mut())
+            self.reduce_with_joint_path(id, input, ledger.as_deref_mut())
         } else {
             let state = self
                 .instance_state
@@ -597,8 +621,8 @@ impl CallerRegistry {
             // (`started_before_attach` for a feed without a witnessed
             // birth): without this the whole section read
             // `unavailable` with the observed calls unaccounted.
-            if linked {
-                state.feed.note_direct_reduction(&input.facts.function);
+            if linked && state.feed.note_direct_reduction(&input.facts.function) {
+                input.lose_details(CallLoss::HistoryEnded);
             }
             state
                 .semantics

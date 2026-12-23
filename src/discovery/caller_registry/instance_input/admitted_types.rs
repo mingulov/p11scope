@@ -96,6 +96,7 @@ impl AdmittedInstanceCall {
             joint_resource: None,
             collected_origin: None,
             plain_s1: None,
+            details_lost: None,
         }
     }
 
@@ -338,6 +339,16 @@ impl AdmittedInstanceCall {
             "one admission is retained as plain S1 once"
         );
         self.plain_s1 = Some(cause);
+    }
+
+    /// This call will have no key details, because of `why`. An earlier
+    /// cause stays, so the call is counted once
+    /// ([`CallerRegistry::count_lost_calls`]); one that was retained as
+    /// plain S1 has a row of its own.
+    pub(crate) fn lose_details(&mut self, why: CallLoss) {
+        if self.plain_s1.is_none() {
+            self.details_lost.get_or_insert(why);
+        }
     }
 
     /// Journal per-call authority (H8): this admitted call's

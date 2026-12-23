@@ -130,16 +130,17 @@ impl CallerRegistry {
         (calls, callers.len())
     }
 
-    /// Calls assigned to `id` whose key details are gone.
-    pub(super) fn note_lost_calls(
+    /// Calls that waited at `id` for their key details, and whose queue was
+    /// given up. They were applied without a loss, so they count here.
+    pub(super) fn count_lost_staged_calls(
         &mut self,
         id: RegistryInstanceId,
         calls: u64,
-        why: &'static str,
+        why: CallLoss,
     ) {
         if let Some(record) = self.instance_state.records.get(&id) {
             let (caller, module) = (record.caller, record.module);
-            self.note_calls_without_details(caller, Some(module), calls, why);
+            self.count_lost_calls(caller, Some(module), calls, why);
         }
     }
 
@@ -241,7 +242,7 @@ impl CallerRegistry {
             // The discard drained staging on a possibly-ended feed:
             // reseed arms may have opened while the tick visit lags.
             self.note_feed_changed(*id);
-            self.note_lost_calls(*id, depth as u64, "the commit that held them was given up");
+            self.count_lost_staged_calls(*id, depth as u64, CallLoss::CommitGivenUp);
             calls = calls.saturating_add(depth as u64);
             feeds = feeds.saturating_add(1);
             stuck.push(*id);

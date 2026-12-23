@@ -146,6 +146,7 @@ pub(crate) fn admit_call_from_evidence(
             .joint_resource
             .filter(|origin| origin.matches_native(evidence.domain)),
         plain_s1: None,
+        details_lost: None,
     })
 }
 

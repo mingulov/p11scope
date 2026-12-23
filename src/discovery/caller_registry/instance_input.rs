@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::{
-    BudgetRefusal, CallerId, CallerRegistry, MappingState, ModuleId, ModuleKey, Mutation,
+    BudgetRefusal, CallLoss, CallerId, CallerRegistry, MappingState, ModuleId, ModuleKey, Mutation,
     RegistryGap,
 };
 use crate::attach::capture::NativeDomainId;
@@ -298,6 +298,9 @@ pub(crate) struct AdmittedInstanceCall {
     /// journal original and reduces as plain S1 (its observed return is
     /// kept) with a counted gap, never stopping the lane.
     plain_s1: Option<PlainS1Cause>,
+    /// Why this call will have no key details, once that is known. The
+    /// first cause stays; the call is counted under it when it is applied.
+    details_lost: Option<CallLoss>,
 }
 
 enum InstanceScope {

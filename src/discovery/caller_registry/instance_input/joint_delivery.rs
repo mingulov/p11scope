@@ -88,7 +88,7 @@ impl CallerRegistry {
                 // names them in its own row.
                 let calls = batch.delivered_units() as u64;
                 if calls != 0 && !take_failed.is_some_and(|refusal| refusal.capture_ended()) {
-                    self.note_lost_calls(id, calls, "the proof of their key history failed");
+                    self.count_lost_staged_calls(id, calls, CallLoss::ProofFailed);
                 }
                 // A fenced void ending this feed queues one reseed birth
                 // for its image; an unfenced take-failure ending queues

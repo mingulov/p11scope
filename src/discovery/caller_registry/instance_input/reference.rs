@@ -54,6 +54,7 @@ pub(crate) fn call(
         joint_resource: None,
         collected_origin: None,
         plain_s1: None,
+        details_lost: None,
     }
 }
 pub(crate) enum Scope {

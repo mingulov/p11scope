@@ -317,11 +317,8 @@ fn a_birth_that_is_never_checked_in_time_ends_with_a_named_loss() {
         assert!(pass < 100, "the checks end");
     }
     assert_eq!(checks, 8);
+    // Its calls carry the cause until they are applied.
     let registry = scene.real.scene.coordinator.registry();
-    let rows = registry.calls_without_details_for_test();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].1, 1);
-    assert!(rows[0].2.contains("cut short too often"), "{rows:?}");
     assert_eq!(
         registry
             .staged_gaps_for_test()

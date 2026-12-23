@@ -589,8 +589,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .semantic_bindings
             .callers_of_images(domain, shed_images)
         {
-            let pid = self.adapter.record(caller).map(|record| record.pid);
-            self.registry.note_unrouted_caller(caller, pid, calls);
+            self.registry
+                .count_lost_calls(caller, None, calls, CallLoss::Unrouted);
         }
         if !other_shed_reasons.is_empty() {
             let total: u64 = other_shed_reasons.iter().map(|(_, count)| count).sum();
@@ -712,8 +712,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // found no binding for their image. Counted here, armed on
         // the lane's router after staging like the marks.
         let mut binding_misses: u64 = 0;
-        // Calls whose receipt could not be checked in time, per process.
-        let mut unproven: BTreeMap<CallerId, u64> = BTreeMap::new();
         let staged: Vec<(
             Option<CallerId>,
             u64,
@@ -752,15 +750,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     && coverage.image() == evidence.image()
                                     && coverage.instances().contains(&evidence.router())
                             });
-                            if coverage.is_none()
+                            let unproven = coverage.is_none()
                                 && cut.iter().any(|receipt| {
                                     receipt.domain() == evidence.domain()
                                         && receipt.image() == evidence.image()
                                         && receipt.instances().contains(&evidence.router())
-                                })
-                            {
-                                *unproven.entry(caller).or_insert(0) += 1;
-                            }
+                                });
                             // Joined is historical evidence: a call without same-batch
                             // current proof (cached, quiet provider) still adds
                             // history-only API returns under a disclosed reason, never
@@ -769,9 +764,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 Some(coverage) => CallStanding::Current(coverage),
                                 None => CallStanding::Historical(InstanceReason::SemanticLoss),
                             };
-                            let admitted = admit_call_from_evidence(
+                            let mut admitted = admit_call_from_evidence(
                                 evidence, binding, subset, standing, barrier,
                             );
+                            if unproven && let Ok(call) = &mut admitted {
+                                call.lose_details(CallLoss::ReceiptCut);
+                            }
                             // Current admissions only: historical calls never
                             // seal, so they arm no mint.
                             if admitted.is_ok()
@@ -816,14 +814,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 (caller, token, converted)
             })
             .collect();
-        for (caller, calls) in unproven {
-            self.registry.note_calls_without_details(
-                caller,
-                None,
-                calls,
-                "the check of the process for them was cut short",
-            );
-        }
         for (module, rv) in init_taps {
             self.registry.note_module_init(module, rv);
         }

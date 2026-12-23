@@ -26,7 +26,9 @@ use crate::discovery::caller_registry::instance_input::{
     RegistryInstanceId, admit_call_from_evidence, admit_registration_from_coverage,
     finalize_invalidation, tail_loss_from_negative,
 };
-use crate::discovery::caller_registry::{CallerLifecycle, ModuleLifecycle, NoteKind, module_init};
+use crate::discovery::caller_registry::{
+    CallLoss, CallerLifecycle, ModuleLifecycle, NoteKind, module_init,
+};
 use crate::discovery::instances::{MAX_INSTANCES, MAX_PENDING, Route};
 #[cfg(test)]
 use crate::discovery::native_binding::CallerLookup;

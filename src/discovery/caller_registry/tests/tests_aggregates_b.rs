@@ -652,3 +652,56 @@ pub(super) fn tiny_gap_limits_keep_every_slot_for_per_drain_gaps() {
     assert_eq!(registry.gaps().len(), 3);
     assert_eq!(registry.gaps_suppressed(), 0);
 }
+
+/// Very many processes lose calls: a few rows name one process each, one
+/// row for each cause has the rest, and the rows of the stop find room.
+#[test]
+pub(super) fn lost_calls_of_many_processes_leave_room_for_the_stop_rows() {
+    let mut registry = CallerRegistry::new(RegistryLimits::default_limits());
+    for caller in 0..5_000 {
+        for (why, calls) in [
+            (CallLoss::HistoryEnded, 2),
+            (CallLoss::ReceiptCut, 1),
+            (CallLoss::Unrouted, 3),
+        ] {
+            registry.count_lost_calls(CallerId(caller), None, calls, why);
+        }
+    }
+    registry.enter_terminal_phase();
+    registry.stage_settled_aggregates();
+    for n in 0..TERMINAL_GAP_RESERVE {
+        registry.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: format!("terminal-{n}"),
+            reason: "y".into(),
+            budget: None,
+            units: None,
+        });
+    }
+    registry.publish();
+    assert_eq!(registry.gaps_suppressed(), 0);
+    let reasons = |why: CallLoss| -> Vec<&str> {
+        let rows = registry.gaps().iter();
+        rows.filter(|gap| gap.reason.ends_with(why.reason()))
+            .map(|gap| gap.reason.as_str())
+            .collect()
+    };
+    for (why, each) in [
+        (CallLoss::HistoryEnded, 2),
+        (CallLoss::ReceiptCut, 1),
+        (CallLoss::Unrouted, 3),
+    ] {
+        let rows = reasons(why);
+        assert_eq!(rows.len(), 65, "{why:?}");
+        assert_eq!(
+            rows[64],
+            format!(
+                "{} calls of further processes: {}",
+                (5_000 - 64) * each,
+                why.reason()
+            )
+        );
+    }
+}

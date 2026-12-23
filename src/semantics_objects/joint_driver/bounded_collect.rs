@@ -16,6 +16,12 @@ impl RawJointQuantum {
         (!self.ordinary.is_empty()).then(|| cuts.start.consumed())
     }
 
+    /// Whether every record up to the final read position was read.
+    pub(crate) fn ends_at_q(&self, q: &crate::attach::CollectedFinishQ) -> bool {
+        let end = self.cuts.as_ref().and_then(|cuts| cuts.end.as_ref());
+        end.is_some_and(|end| q.events_at_bound(end))
+    }
+
     /// The production cursor-bound collector.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn collect_bounded_with_adapter<S: BoundedRecordSource>(

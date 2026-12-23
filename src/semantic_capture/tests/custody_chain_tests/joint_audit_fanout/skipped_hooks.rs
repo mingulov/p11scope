@@ -361,3 +361,35 @@ fn signatures_go_to_the_known_key_when_nothing_was_skipped() {
         assert_eq!(after[key], signed + 5);
     }
 }
+
+/// The final read stops at a skip more than once, and still ends only when
+/// every call was read.
+#[test]
+fn the_final_read_goes_on_behind_a_skip() {
+    for (before, after) in [(0, 3), (3, 0), (3, 3)] {
+        let mut scene = SigningScene::settled(2);
+        let start = scene.fate();
+        scene.sign(before);
+        scene.check();
+        scene.skip(1);
+        scene.check();
+        scene.sign(after);
+        scene.machine.enable_finish_fixture(Vec::new());
+        scene.machine.begin_finish().unwrap();
+        let finished = (0..8192).any(|_| {
+            use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
+            let progress = scene.machine.poll_finish(1);
+            matches!(progress, Ok(JointCommitProgress::Published(_)))
+        });
+        assert!(finished, "{before} {after}: {:#?}", scene.rows());
+        assert_eq!(scene.machine.scene.drain.source().pending_records(), 0);
+        let fate = scene.fate() - start;
+        assert_eq!(
+            fate.joined + fate.shed,
+            scene.all_of((before + after) as u64).joined,
+            "{before} {after}: {fate:?} {:#?}",
+            scene.rows()
+        );
+        assert_eq!(fate, scene.all_of((before + after) as u64), "{before} {after}");
+    }
+}

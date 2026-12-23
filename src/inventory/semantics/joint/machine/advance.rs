@@ -729,7 +729,11 @@ impl LiveJointMachine {
                     ),
                 };
                 retain_on_refusal!(Phase::PreparationAttempted(original), prepared);
-                if q.is_some() && original.attempted == 0 && coordinator.collected_stop_candidate()
+                // An empty quantum is the last one only when nothing is left
+                // to read before Q; a skip can end a read earlier.
+                if q.is_some_and(|q| original.raw.ends_at_q(q))
+                    && original.attempted == 0
+                    && coordinator.collected_stop_candidate()
                 {
                     (Phase::FinishStopReady(original), Ok(Step::Yield))
                 } else {

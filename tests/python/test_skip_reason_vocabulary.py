@@ -105,10 +105,12 @@ PRODUCER_CONSTANTS = (
     # reason a metrics-lane capture files when it loses short-lived
     # processes, under its own subject.
     "METRICS_SHORT_LIVED_REASON",
-    # Counting-coverage, owned-pause and member-stop gaps: one
-    # counting reason, three pause reasons and one member-stop reason
+    # Counting-coverage, owned-pause and member-stop gaps: three
+    # counting reasons, three pause reasons and one member-stop reason
     # under their own subjects.
     "COVERAGE_RETIRED_REASON",
+    "REWRITTEN_FILE_REASON",
+    "REWRITTEN_FILE_PAUSE_REASON",
     "PAUSE_ARM_FAILED_REASON",
     "PAUSE_RELEASE_UNPROVEN_REASON",
     "PAUSE_STOP_DOUBT_REASON",
@@ -252,7 +254,11 @@ def producer_reasons():
         const["LEARNED_PROOF_BUDGET_REASON"],
     }
     metrics = {const["METRICS_SHORT_LIVED_REASON"]}
-    coverage = {const["COVERAGE_RETIRED_REASON"]}
+    coverage = {
+        const["COVERAGE_RETIRED_REASON"],
+        const["REWRITTEN_FILE_REASON"],
+        const["REWRITTEN_FILE_PAUSE_REASON"],
+    }
     pause = {
         const["PAUSE_ARM_FAILED_REASON"],
         const["PAUSE_RELEASE_UNPROVEN_REASON"],
@@ -271,7 +277,7 @@ def producer_reasons():
         and len(run_tree) == 3
         and len(learned) == 18
         and len(metrics) == 1
-        and len(coverage) == 1
+        and len(coverage) == 3
         and len(pause) == 3
         and len(member_stop) == 1
         and len(handoff) == 12

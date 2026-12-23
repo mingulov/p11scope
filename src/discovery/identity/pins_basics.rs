@@ -15,6 +15,7 @@ impl PinnedObjects {
             superseded_keys: BTreeSet::new(),
             refused_keys: BTreeSet::new(),
             proven_collision_keys: BTreeSet::new(),
+            rewritten: BTreeMap::new(),
             ambiguous_keys: BTreeSet::new(),
             ambiguity_published: BTreeSet::new(),
             ownership: BTreeMap::new(),
@@ -183,6 +184,7 @@ impl PinnedObjects {
     /// an equal raw `ObjectKey` with any unequal full identity rejects the whole group.
     pub fn absorb(&mut self, other: PinnedObjects) -> Vec<Skipped> {
         self.bump_revision();
+        self.absorb_rewritten(&other);
         // Incoming proofs never transfer: the overlay heuristic can
         // join different files under one ID (the collapsed arm in
         // `insert_entry_with_aliases`), so an incoming proof must

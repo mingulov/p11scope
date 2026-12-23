@@ -171,13 +171,18 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
-    // Coverage-retire gaps keep their subject and their one finite
-    // reason; the affected-slot count rides in
+    // Coverage-retire gaps keep their subject and their finite
+    // reasons; the affected-slot count rides in
     // `evidence.coverage_retired_slots`, the interval in the record's
     // `coverage_retired` unobserved window. Anything else under the
     // subject falls through to the fail-closed generic below instead
     // of breaking the closed vocabulary.
-    if s.subject == COVERAGE_RETIRED_SUBJECT && s.reason.as_str() == COVERAGE_RETIRED_REASON {
+    if s.subject == COVERAGE_RETIRED_SUBJECT
+        && matches!(
+            s.reason.as_str(),
+            COVERAGE_RETIRED_REASON | REWRITTEN_FILE_REASON | REWRITTEN_FILE_PAUSE_REASON
+        )
+    {
         return SkippedOut {
             name: s.subject.clone(),
             reason: s.reason.clone(),

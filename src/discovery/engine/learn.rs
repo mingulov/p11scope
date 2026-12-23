@@ -205,6 +205,14 @@ impl LearnState {
         &self.run_learned_modules
     }
 
+    /// The tables that name `key` were read from bytes it no longer has.
+    pub(in crate::discovery::engine) fn forget_run_modules_of(&mut self, key: ObjectKey) {
+        self.run_learned_modules.retain(|module| {
+            let mut entries = module.tables.iter().flat_map(|table| &table.entries);
+            module.key != key && entries.all(|entry| entry.object != key)
+        });
+    }
+
     /// `identity` still waits in the staging queue.
     pub(in crate::discovery) fn is_queued(&self, identity: (u64, u64)) -> bool {
         self.pending_learned

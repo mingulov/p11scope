@@ -365,6 +365,8 @@ impl PinnedObjects {
             return Some(id);
         }
         if !same_key.is_empty() {
+            let rewritten =
+                matches!(same_key[..], [kept] if self.by_id[&kept].was_rewritten_as(&entry));
             if let Some(id) =
                 self.rotate_same_file_generation(key, &same_key, entry, incoming_scan_only)
             {
@@ -374,6 +376,9 @@ impl PinnedObjects {
             // key. The only rejection that marks a proven collision.
             self.reject_key(key);
             self.proven_collision_keys.insert(key);
+            if rewritten {
+                self.rewritten.insert(key, same_key.into_iter().collect());
+            }
             return None;
         }
         let id = PinnedObjectId(self.next_id);
@@ -583,7 +588,11 @@ impl PinnedObjects {
             .collect::<Vec<_>>()
         {
             self.ambiguity_published.insert(key);
-            skipped.push(ambiguous_identity_skip());
+            skipped.push(if self.rewritten.contains_key(&key) {
+                rewritten_file_skip()
+            } else {
+                ambiguous_identity_skip()
+            });
         }
     }
 }

@@ -284,7 +284,7 @@ impl Engine {
         let Some(now) = crate::attach::monotonic_ns() else {
             return;
         };
-        let active: BTreeSet<plan::ModuleId> = self
+        let mut active: BTreeSet<plan::ModuleId> = self
             .publish
             .plan()
             .slots
@@ -292,6 +292,7 @@ impl Engine {
             .filter(|slot| self.publish.plan().is_active(slot.index))
             .flat_map(|slot| slot.module_ids.iter().copied())
             .collect();
+        active.append(&mut self.modules_read_again());
         self.retire.coverage_retire.close_revived(&active, now);
     }
 }

@@ -783,17 +783,24 @@ A provider that returns with changed evidence while the slot budget is
 full drops that tick's candidate until the provider leaves, instead of
 reviving onto its retired slot. Rare, self-healing and fail-closed.
 
-### A provider file rewritten during a capture is no longer counted
+### A provider file rewritten during a capture has a gap
 
 When the bytes of a provider file change while a capture runs, p11scope
 cannot tell whether the functions are still where they were. Once it has
 read a process that uses the file again, it takes its probes out of that
-file. Calls until then are counted, later ones are not, and the report
-reads PARTIAL with the gap `counting probes were retired mid-capture; calls
-in the retire window were not observed`. Other providers are not affected.
-A package upgrade puts a new file in place of the old one and does not
-change the bytes of the one in use. Start a new capture after rewriting a
-provider file.
+file, and then reads and hooks the new bytes as a new file. The report shows
+the calls before and after the change apart, names the gap between them, and
+reads PARTIAL. A file that is rewritten again and again is read again after a
+pause that grows up to 60 seconds. Other providers are not affected.
+
+The file is not hooked again on an overlay file system (a container's own
+layer), on kernels before 6.6, and with `--module-only`, which reads no
+process a second time. A file named with `--prearm-module` or a manifest
+loses what these add to an ordinary scan, and a function table that was known
+only because a process had asked for it during the capture is hooked again only
+when a process asks for it again. A package upgrade puts a
+new file in place of the old one and does not change the bytes of the one in
+use.
 
 ### Copy-up in-place truncation
 

@@ -172,6 +172,9 @@ pub struct PinnedObjects {
     /// marked keys unconditionally and propagates the marker, with
     /// ambiguity riding the same provenance.
     pub(super) proven_collision_keys: BTreeSet<ObjectKey>,
+    /// The refused keys proved to be one file with new bytes (`rewritten`),
+    /// each with the objects of its old bytes.
+    pub(super) rewritten: BTreeMap<ObjectKey, BTreeSet<PinnedObjectId>>,
     pub(super) ambiguous_keys: BTreeSet<ObjectKey>,
     pub(super) ambiguity_published: BTreeSet<ObjectKey>,
     pub(super) ownership: BTreeMap<ProcessViewId, ViewClaims>,
@@ -219,6 +222,7 @@ impl Clone for PinnedObjects {
             superseded_keys: self.superseded_keys.clone(),
             refused_keys: self.refused_keys.clone(),
             proven_collision_keys: self.proven_collision_keys.clone(),
+            rewritten: self.rewritten.clone(),
             ambiguous_keys: self.ambiguous_keys.clone(),
             ambiguity_published: self.ambiguity_published.clone(),
             ownership: self.ownership.clone(),

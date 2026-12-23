@@ -1566,7 +1566,7 @@ metrics lane only. Each record is
   itself.
 
 Counting-coverage retirements file under their own subject. Each record
-is `{name: "counting coverage", reason}` with `reason` exactly:
+is `{name: "counting coverage", reason}` with `reason` one of:
 
 - `counting probes were retired mid-capture; calls in the retire
   window were not observed`: a mid-capture global retirement detached
@@ -1581,6 +1581,16 @@ is `{name: "counting coverage", reason}` with `reason` exactly:
   module; a retire after the module's last window closed folds into the
   last one when 8 are already held, and counts in the record's
   `coverage_retired_folded`.
+- `a provider file was rewritten during the capture; calls after the
+  change were not counted until its new bytes were hooked`: the bytes of
+  a hooked provider file changed in place. Its probes were taken off, and
+  the file was read again as a new one; its calls from then on have a
+  record of their own. A file whose new bytes show no complete function
+  table gets no probes.
+- `a provider file was rewritten again and again; its new bytes were read
+  only after a pause of up to 60 seconds, and calls in the pause were not
+  counted`: each further rewrite within a minute doubles the pause before
+  the file is read again.
 
 Owned-pause arm failures file under their own subject. Each record is
 `{name: "owned pause", reason}` with `reason` exactly:

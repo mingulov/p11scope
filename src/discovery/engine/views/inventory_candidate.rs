@@ -99,6 +99,7 @@ impl Engine {
     ) -> Result<LiveCandidate> {
         self.retire
             .note_rejected(candidate_pins.newly_rejected_keys(self.publish.pinned()));
+        self.note_rewritten_files(&candidate_pins, &[]);
         if self.publish.pinned().has_overlay_uncertainty()
             || candidate_pins.has_overlay_uncertainty()
         {

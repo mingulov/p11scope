@@ -3,6 +3,7 @@
 //! split-from: src/attach.rs
 
 use super::*;
+use crate::discovery::engine::OldHooks;
 mod admission;
 pub(super) use admission::{is_quarantine_stopped, stopped_attachment_admission};
 
@@ -333,6 +334,42 @@ impl Session {
             blocked,
             retired,
         )
+    }
+
+    /// The hooks left in the old bytes of a rewritten file. A link leaves the
+    /// registry when its descriptor is closed, and the close returns after the
+    /// kernel took the hook off; what the cleanup worker still holds, or could
+    /// not close, counts as left.
+    pub(crate) fn old_hooks(
+        &self,
+        slots: &BTreeSet<u32>,
+        objects: &BTreeSet<PinnedObjectId>,
+    ) -> OldHooks {
+        let failed = self.detach.quarantine().iter().any(|unit| match unit {
+            DetachQuarantine::Global => true,
+            DetachQuarantine::Slot(slot) => slots.contains(slot),
+            DetachQuarantine::Dynamic { object, .. } => objects.contains(object),
+        });
+        let covered = |link: &RegisteredLink| link.slots().iter().any(|slot| slots.contains(slot));
+        if failed
+            || self.native_retirement.takes_off(slots)
+            || !self.deferred.slots().is_disjoint(slots)
+            || self.links.iter().any(covered)
+        {
+            return OldHooks::Function;
+        }
+        let follows_loader = |link: &RegisteredLink| match link {
+            RegisteredLink::DynamicUProbe {
+                object, context, ..
+            } if objects.contains(object) => Some(*context),
+            _ => None,
+        };
+        let contexts: Vec<_> = self.links.iter().filter_map(follows_loader).collect();
+        if contexts.is_empty() {
+            OldHooks::Off
+        } else {
+            OldHooks::Loader(contexts)
+        }
     }
 
     /// Whether a detached slot's counts are final and nothing is in

@@ -27,6 +27,7 @@ pub(super) fn record_scanned_candidate(
                 // survives absorb into the committed set; a bare
                 // unproven rejected-key mark is not replayable.
                 pinned.proven_collision_keys.insert(entry.raw.key);
+                pinned.rewritten.remove(&entry.raw.key);
                 pinned.ambiguous_keys.insert(entry.raw.key);
                 skipped.push(Skipped {
                     subject: entry.raw.path.clone(),

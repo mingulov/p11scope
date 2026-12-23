@@ -1650,7 +1650,19 @@ COVERAGE_RETIRED_REASON = (
     "counting probes were retired mid-capture; "
     "calls in the retire window were not observed"
 )
-COVERAGE_RETIRED_REASONS = {COVERAGE_RETIRED_REASON}
+REWRITTEN_FILE_REASON = (
+    "a provider file was rewritten during the capture; "
+    "calls after the change were not counted until its new bytes were hooked"
+)
+REWRITTEN_FILE_PAUSE_REASON = (
+    "a provider file was rewritten again and again; its new bytes were read "
+    "only after a pause of up to 60 seconds, and calls in the pause were not counted"
+)
+COVERAGE_RETIRED_REASONS = {
+    COVERAGE_RETIRED_REASON,
+    REWRITTEN_FILE_REASON,
+    REWRITTEN_FILE_PAUSE_REASON,
+}
 # Owned-pause arm failures: a run whose pause arm failed before the first
 # epoch files one fixed gap row under its own subject (render.rs
 # `capture_skipped_out` pause arm). The failed arm's count rides in

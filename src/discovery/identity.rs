@@ -58,6 +58,7 @@ mod pins_views;
 mod prearm_pin;
 mod repeated_scans;
 mod retained;
+mod rewritten;
 mod scanned_bind;
 mod scanned_bind_modules;
 
@@ -71,6 +72,7 @@ pub use self::pins_table::*;
 pub(crate) use self::prearm_pin::*;
 pub(crate) use self::repeated_scans::*;
 pub use self::retained::*;
+use self::rewritten::*;
 pub use self::scanned_bind::*;
 pub use self::scanned_bind_modules::*;
 

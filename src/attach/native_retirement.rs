@@ -103,6 +103,15 @@ impl NativeRetirement {
         self.pending.is_some() || self.preflight.is_some() || self.collected.is_some()
     }
 
+    /// Whether hooks of `slots` may still be on their way out.
+    pub(super) fn takes_off(&self, slots: &BTreeSet<u32>) -> bool {
+        self.collected_blocking()
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| !pending.ticket.retired_slots().is_disjoint(slots))
+    }
+
     pub(super) fn collected_blocking(&self) -> bool {
         self.preflight.is_some() || self.collected.is_some()
     }

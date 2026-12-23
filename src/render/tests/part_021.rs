@@ -503,7 +503,14 @@ fn every_internal_skip_publishes_a_documented_reason() {
                 RUN_TREE_MEMBERSHIP_UNKNOWN,
             ][..],
         ),
-        (COVERAGE_RETIRED_SUBJECT, &[COVERAGE_RETIRED_REASON]),
+        (
+            COVERAGE_RETIRED_SUBJECT,
+            &[
+                COVERAGE_RETIRED_REASON,
+                REWRITTEN_FILE_REASON,
+                REWRITTEN_FILE_PAUSE_REASON,
+            ],
+        ),
         (
             PAUSE_SKIP_SUBJECT,
             &[

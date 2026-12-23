@@ -28,6 +28,18 @@ impl EngineSession for ScriptedSession {
             .filter(|slot| retired.contains(&(*slot as usize)))
             .collect()
     }
+    fn old_hooks(&self, slots: &BTreeSet<u32>, objects: &BTreeSet<PinnedObjectId>) -> OldHooks {
+        let detached = self.detached_slot_indices.concat();
+        let mut links = self.dynamic_export_links.clone();
+        links.retain(|link| objects.contains(&link.1));
+        if self.detached_hooks_linger || slots.iter().any(|slot| !detached.contains(slot)) {
+            OldHooks::Function
+        } else if links.is_empty() {
+            OldHooks::Off
+        } else {
+            OldHooks::Loader(links.iter().map(|link| link.0).collect())
+        }
+    }
     fn revival_finalized(&self, slot: u32) -> bool {
         self.scripted_revival_finalized.contains(&slot)
     }
@@ -348,6 +360,11 @@ impl EngineSession for ScriptedSession {
         hooked: BTreeSet<PinnedObjectId>,
         objects: &PinnedObjects,
     ) -> BTreeSet<PinnedObjectId> {
+        if !hooked.is_empty()
+            && let Some(before) = &mut *self.before_file_check.borrow_mut()
+        {
+            before();
+        }
         // Most fixture pins are invented and match no file.
         if !self.preflight_checks_pins {
             return BTreeSet::new();

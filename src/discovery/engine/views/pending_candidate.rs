@@ -49,6 +49,7 @@ impl Engine {
             .note_rejected(pinned.newly_rejected_keys(self.publish.pinned()));
         self.retire
             .note_superseded(pinned.newly_superseded_keys(self.publish.pinned()));
+        self.note_rewritten_files(&pinned, &raw_modules);
         let (_, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
         skipped.extend(overlay_skips);
         if self.publish.pinned().has_overlay_uncertainty() || pinned.has_overlay_uncertainty() {
@@ -571,6 +572,7 @@ impl Engine {
         for view in retirements {
             self.retire_view_or_keep_with_gap(&mut pinned, *view, &carry_objects);
         }
+        pinned.note_rewritten(self.rewritten_files.waiting_among(keys));
         let skipped = pinned.reapply_rejected_keys(keys);
         let mut raw_modules: Vec<ScannedModule> = self
             .publish

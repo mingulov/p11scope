@@ -45,6 +45,10 @@ owned_state! {
     }
 }
 
+fn is_forgotten(input: &PrearmPinnedInput) -> bool {
+    input.proved.is_empty() && input.non_executable.is_empty()
+}
+
 impl CaptureInputs {
     /// The processes the capture covers.
     pub(in crate::discovery::engine) fn scope(&self) -> &Scope {
@@ -229,6 +233,7 @@ impl CaptureInputs {
             staged
                 .inputs
                 .iter()
+                .filter(|entry| !is_forgotten(entry))
                 .any(|entry| entry.key == input.key && (any_path || entry.path == input.path))
         })
     }
@@ -237,7 +242,23 @@ impl CaptureInputs {
     /// were joined before ([`Self::absorb_learned_pins`]).
     pub(in crate::discovery::engine) fn stage_learned(&mut self, input: PrearmPinnedInput) {
         if let Some(staged) = self.prearm_input.as_mut() {
-            staged.inputs.push(input);
+            let mut known = staged.inputs.iter_mut();
+            match known.find(|entry| entry.key == input.key && entry.path == input.path) {
+                Some(entry) => *entry = input,
+                None => staged.inputs.push(input),
+            }
+        }
+    }
+
+    /// The functions known from the old bytes of a rewritten file are where
+    /// they were no more. The file keeps its place in the list.
+    pub(in crate::discovery::engine) fn forget_functions_of(&mut self, key: ObjectKey) {
+        if let Some(PrearmInput { pins, inputs }) = &mut self.prearm_input {
+            for input in inputs.iter_mut().filter(|input| input.key == key) {
+                input.proved.clear();
+                input.non_executable.clear();
+            }
+            pins.admit_rewritten(key);
         }
     }
 

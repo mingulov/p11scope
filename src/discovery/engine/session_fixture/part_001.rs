@@ -39,6 +39,8 @@ pub(crate) struct ScriptedSession {
     /// slot links plus their attach-complete stamps. Empty unless a test
     /// sets them; production `Session` supplies the real ones.
     pub(crate) scripted_links: BTreeSet<u32>,
+    /// The kernel has not let go of detached function hooks yet.
+    pub(crate) detached_hooks_linger: bool,
     pub(crate) scripted_stamps: BTreeMap<u32, u64>,
     /// When set, every slot an `attach_targets` call attaches gets this
     /// attach-complete stamp (first stamp wins) and a live link, like
@@ -116,6 +118,8 @@ pub(crate) struct ScriptedSession {
     pub(crate) dynamic_loader_reports_added: bool,
     pub(crate) dynamic_loader_links: Vec<(LoaderContextId, PinnedObjectId, u64, u64)>,
     /// Runs once during the loader-link query, after the engine's first pin check.
+    /// Runs before every check of the files that get new hooks.
+    pub(crate) before_file_check: RefCell<Option<Box<dyn FnMut()>>>,
     pub(crate) before_dynamic_loader_query: RefCell<Option<Box<dyn FnOnce()>>>,
     /// Runs once before the next loader link is installed. Tests use
     /// actual child I/O here to map a provider after inventory's rescan.

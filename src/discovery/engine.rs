@@ -147,6 +147,7 @@ mod records_dispatch;
 mod refresh;
 mod resume_arm;
 mod retire;
+mod rewritten_files;
 mod scan_orch;
 mod selection;
 pub(crate) mod skip_dedup;
@@ -226,6 +227,8 @@ use self::refresh::*;
 use self::resume_arm::*;
 pub(crate) use self::retire::EngineSession;
 use self::retire::*;
+pub(crate) use self::rewritten_files::OldHooks;
+use self::rewritten_files::*;
 use self::scan_orch::*;
 use self::selection::*;
 use self::telemetry::*;
@@ -320,6 +323,7 @@ pub struct Engine {
     frame: FrameState,
     leader_exit: LeaderExitState,
     retire: RetireState,
+    rewritten_files: RewrittenFiles,
     loader: LoaderState,
     /// Shared teardown-deferral budget for the current window: at most
     /// 1 s of teardown waiting in total across every scan sharing it.

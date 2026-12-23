@@ -12,7 +12,20 @@ impl PublishState {
         &mut self,
         source: PinnedObjects,
     ) -> Vec<Skipped> {
-        self.pinned.absorb(source)
+        let refused = self.pinned.refused_count();
+        let skipped = self.pinned.absorb(source);
+        if self.pinned.refused_count() != refused {
+            // The plan still names objects that have just lost their pin.
+            self.note_plan_moved();
+        }
+        skipped
+    }
+
+    /// The next scan may pin the rewritten file under `key` again.
+    pub(in crate::discovery::engine) fn admit_rewritten(&mut self, key: ObjectKey) {
+        self.pinned.admit_rewritten(key);
+        self.note_mutation();
+        self.note_plan_moved();
     }
 
     /// Lets `view` refer to `module`'s objects too, adding at most

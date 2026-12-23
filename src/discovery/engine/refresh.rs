@@ -161,6 +161,8 @@ impl Engine {
             // the batch gate, and this tick is their second line.
             return Ok(false);
         }
+        // Before the walk may be left out: a rewritten file needs no walk.
+        self.read_rewritten_files(session, pending_views, crate::attach::monotonic_ns());
         // Waiting requests need the walk now: the next records may bring more
         // than their queue has room for.
         if self.tick.leaves_the_scope_walk_to_the_last_part() && self.refresh_queue.is_empty() {

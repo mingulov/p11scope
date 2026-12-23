@@ -176,6 +176,7 @@ include!("engine_tests/part_163.rs");
 include!("engine_tests/part_165.rs");
 include!("engine_tests/part_169.rs");
 include!("engine_tests/part_174.rs");
+include!("engine_tests/part_173.rs");
 include!("engine_tests/part_134.rs");
 include!("engine_tests/part_135.rs");
 include!("engine_tests/part_136.rs");

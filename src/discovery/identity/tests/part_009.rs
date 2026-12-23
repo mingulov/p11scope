@@ -610,6 +610,74 @@
         assert!(acc.rejects(key));
         assert_eq!(acc.pinned().count(), 0);
         assert!(!skipped.is_empty(), "the rewrite is disclosed, not silent");
+        assert!(acc.rewritten().keys().eq([&key]));
+
+        // Once it is let in again it is a file like any other.
+        acc.admit_rewritten(key);
+        let mut again = image_pins(&[(key, "bbbbbbbb", 2)]);
+        reback(&mut again, &file);
+        assert!(acc.absorb(again).is_empty());
+        assert!(!acc.rejects(key));
+        assert_eq!(acc.pinned().count(), 1);
+        assert_eq!(acc.pinned().next().unwrap().sha256, "bbbbbbbb");
+    }
+
+    /// It does not matter which state of the file comes in first. Two readings
+    /// of one state that differ prove no rewrite.
+    #[test]
+    fn a_rewrite_is_proved_in_both_orders() {
+        let key = ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: INODE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = backing_file(&dir, "provider.so");
+        let state = |sha: &str, is_now: bool| {
+            let mut pins = image_pins(&[(key, sha, 1)]);
+            reback(&mut pins, &file);
+            if is_now {
+                let entry = pins.by_id.values_mut().next().unwrap();
+                entry.pin = pin_of(&entry.file).unwrap();
+            }
+            pins
+        };
+        for (first, second, rewritten) in [(false, true, true), (true, false, true), (true, true, false)] {
+            let mut pins = state("aaaaaaaa", first);
+            pins.absorb(state("bbbbbbbb", second));
+            assert!(pins.rejects(key));
+            assert_eq!(pins.rewritten().contains_key(&key), rewritten, "{first} {second}");
+        }
+    }
+
+    /// Two files that show one device and inode are never taken for one file
+    /// that was rewritten, whichever set brings the contradiction in.
+    #[test]
+    fn two_files_under_one_key_are_not_a_rewrite() {
+        let key = ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: INODE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let files = [backing_file(&dir, "a.so"), backing_file(&dir, "b.so")];
+        let pinned = |sha: &str, ctime, file| {
+            let mut pins = image_pins(&[(key, sha, ctime)]);
+            reback(&mut pins, file);
+            pins.by_id.values_mut().next().unwrap().mapping.mount_id += ctime as u64;
+            pins
+        };
+        // Equal digests, so that the refusal is the one for two files.
+        let mut two = pinned("aaaaaaaa", 1, &files[0]);
+        two.absorb(pinned("aaaaaaaa", 2, &files[1]));
+        assert!(two.rejects(key) && two.rewritten().is_empty());
+
+        let mut one = pinned("aaaaaaaa", 1, &files[0]);
+        one.absorb(pinned("bbbbbbbb", 2, &files[0]));
+        assert!(one.rejects(key) && one.rewritten().contains_key(&key));
+        for (mut first, second) in [(two.clone(), one.clone()), (one, two)] {
+            first.absorb(second);
+            assert!(first.rejects(key));
+            assert!(first.rewritten().is_empty());
+        }
     }
 
     #[test]

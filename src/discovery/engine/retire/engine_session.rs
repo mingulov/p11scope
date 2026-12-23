@@ -210,6 +210,10 @@ pub(crate) trait EngineSession {
     fn detach_failures(&self) -> &[String];
     fn lifecycle_tracking_unavailable(&self) -> Option<&str>;
     fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()>;
+    /// The hooks left in the old bytes of a rewritten file.
+    fn old_hooks(&self, _: &BTreeSet<u32>, _: &BTreeSet<PinnedObjectId>) -> OldHooks {
+        OldHooks::Function
+    }
     /// The files the preflight would refuse because they changed since their
     /// pin was made. One that cannot be read is left to the preflight.
     fn changed_files(
@@ -368,6 +372,9 @@ impl EngineSession for Session {
     }
     fn revival_finalized(&self, slot: u32) -> bool {
         Session::revival_finalized(self, slot)
+    }
+    fn old_hooks(&self, slots: &BTreeSet<u32>, objects: &BTreeSet<PinnedObjectId>) -> OldHooks {
+        Session::old_hooks(self, slots, objects)
     }
     fn slot_attached_at(&self, slot: u32) -> Option<u64> {
         Session::slot_attached_at(self, slot)

@@ -55,19 +55,22 @@ impl Engine {
             .filter(|slot| changed.contains(&slot.object))
             .map(|slot| slot.index)
             .collect();
-        let mappers: BTreeSet<_> = candidate
-            .modules
-            .iter()
-            .filter(|module| {
-                changed.contains(&module.object)
-                    || module
-                        .entry_objects
-                        .iter()
-                        .flatten()
-                        .any(|id| changed.contains(id))
-            })
-            .map(|module| module.scanned.view)
-            .collect();
+        let mut again = BTreeSet::new();
+        for id in &changed {
+            let Some(key) = candidate.pinned.summary(*id).map(|file| file.key) else {
+                continue;
+            };
+            let has_it = |module: &&ReconciledModule| {
+                module.object == *id || module.entry_objects.iter().flatten().any(|it| it == id)
+            };
+            let rows = candidate.modules.iter().filter(has_it);
+            let mut mappers: BTreeSet<_> = rows.map(|module| module.scanned.view).collect();
+            if self.rewritten_files.reads_at_once(key, &mappers) {
+                again.append(&mut mappers);
+            } else {
+                self.read_later(key, mappers);
+            }
+        }
         self.withhold_targets(candidate, &withheld);
         candidate.loader_plan_proof = None;
         candidate.left_out = true;
@@ -77,7 +80,7 @@ impl Engine {
                 self.mark_partial(&row.subject, &row.reason);
             }
         }
-        self.scan_again(&mappers, newcomers)
+        self.scan_again(&again, newcomers)
     }
 
     /// Takes the files that changed since the first scan out of the start.

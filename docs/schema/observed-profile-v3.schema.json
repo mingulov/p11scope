@@ -717,6 +717,8 @@
                   "the terminal kernel evidence read failed; loss is unproven",
                   "the reaped child's tail drain reached its deadline; its events are unproven",
                   "counting probes were retired mid-capture; calls in the retire window were not observed",
+                  "a provider file was rewritten during the capture; calls after the change were not counted until its new bytes were hooked",
+                  "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted",
                   "the pause arm failed before the first epoch; the owned child ran without pause protection",
                   "the release after a failed pause arm could not be proven; the owned child may have waited stopped",
                   "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed",

@@ -963,3 +963,8 @@ pub(super) const DISCOVERY_SUBJECT: &str = "discovery subject";
 pub(crate) const COVERAGE_RETIRED_SUBJECT: &str = "counting coverage";
 pub(crate) const COVERAGE_RETIRED_REASON: &str =
     "counting probes were retired mid-capture; calls in the retire window were not observed";
+/// A provider file rewritten during the capture files its rows under the same
+/// subject: its hooks are taken off and set anew.
+pub(crate) const REWRITTEN_FILE_SUBJECT: &str = COVERAGE_RETIRED_SUBJECT;
+pub(crate) const REWRITTEN_FILE_REASON: &str = "a provider file was rewritten during the capture; calls after the change were not counted until its new bytes were hooked";
+pub(crate) const REWRITTEN_FILE_PAUSE_REASON: &str = "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted";

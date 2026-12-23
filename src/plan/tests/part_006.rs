@@ -941,3 +941,59 @@ fn a_learned_file_is_classed_by_its_evidence_not_as_operator_named() {
     assert_eq!(class(&[], false), Some("operator"));
 }
 
+/// A learned provider may take the partial path, where its proved exports are
+/// charged before any table function is chosen. With the table nearly full
+/// the choice has to count them, or more is admitted than fits.
+#[test]
+fn a_learned_provider_partial_counts_its_proved_exports() {
+    let object = PinnedObjectId(31);
+    // One published table of functions that are chosen one by one.
+    let mut module = provider_with_tables(31, "/opt/p11.so", 1, 68, true);
+    for entry in &mut module.scanned.tables[0].entries {
+        entry.name = "C_GetOperationState";
+    }
+    let learned = PrearmPlanPiece {
+        object,
+        key: scanned_key(object),
+        learned: true,
+        ..prearm_piece(vec![
+            ("C_GetFunctionList".into(), 0x9_0000),
+            ("C_GetInterface".into(), 0x9_0008),
+            ("C_GetInterfaceList".into(), 0x9_0010),
+        ])
+    };
+    let policy = AdmissionPolicy::detailed_sized(512);
+    for free in [3, 4, 10, 40, 70] {
+        let plan = build_from_sources_with(
+            std::slice::from_ref(&module),
+            &[],
+            std::slice::from_ref(&learned),
+            |key, _| u32::try_from(key.inode).ok().map(PinnedObjectId),
+            |_, _| true,
+            None,
+            None,
+            ExistingAllocation {
+                slots: 512 - free,
+                active: &BTreeMap::new(),
+                revivable: &BTreeMap::new(),
+                retired_keys: &BTreeMap::new(),
+                retired_slots: &BTreeSet::new(),
+                prior_slots: &[],
+                prior_identities: &BTreeMap::new(),
+                owned: &BTreeMap::new(),
+                first_plan: None,
+                first_plan_had_provider: false,
+            },
+            false,
+            policy,
+            AdmissionScope::Shared,
+            false,
+        );
+        // With no room for a table function beside the three exports, the
+        // provider is refused whole.
+        let expected = if free <= 3 { 0 } else { free };
+        assert_eq!(plan.slots.len(), expected, "{free} slots free");
+        assert_eq!(plan.modules_skipped.len(), 1, "{free} slots free: named");
+    }
+}
+

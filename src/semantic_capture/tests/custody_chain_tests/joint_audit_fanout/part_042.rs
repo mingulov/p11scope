@@ -397,6 +397,60 @@ fn joint_frame_preflight_keeps_targets_and_birth_selection_on_retry() {
     );
 }
 
+/// A process that cannot be read in time for its seal waits behind the
+/// others, and after a fixed number of reads its key history ends with a
+/// named loss. It never stalls the frame.
+#[test]
+fn a_process_that_is_never_read_in_time_holds_up_no_other_seal() {
+    let mut fixture = CanonicalFanoutScene::prior_sealed();
+    fixture.push_two("C_SignInit", 2);
+    let fault = FrameFault::clean();
+    let mut frame = fixture.audited(2, 2, &fault);
+    let h0 = fixture.scene.real.h0.clone();
+    let mut ports = fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .joint_frame_ports(&fixture.scene.producers)
+        .unwrap();
+    frame.bind_targets(&ports).unwrap();
+    let mut takes = CutTakesOf {
+        inner: NativeFrameBirths {
+            h0: &h0,
+            attached: &fixture.attached,
+            retained: &mut fixture.births,
+            seen: Vec::new(),
+            unreadable: false,
+        },
+        slow: None,
+        cuts: 0,
+    };
+    let mut served_after = None;
+    let mut steps = 0;
+    loop {
+        steps += 1;
+        assert!(steps < 200, "the frame never ends");
+        frame.seal_next(&mut ports, &mut takes, &fault).unwrap();
+        if !takes.inner.seen.is_empty() {
+            served_after.get_or_insert(takes.cuts);
+        }
+        if frame.deliver_next(&mut ports).unwrap() == QuantumSealProgress::Complete {
+            break;
+        }
+    }
+    assert_eq!(served_after, Some(1), "the other one waits for one read");
+    assert_eq!(takes.cuts, 9, "eight reads, and the one that ends it");
+    drop(takes);
+    let feeds = fixture.feeds();
+    assert!(feeds.iter().all(|feed| feed.staged == 0));
+    assert_eq!(feeds.iter().filter(|feed| feed.fallback).count(), 1);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    let rows = registry.calls_without_details_for_test();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, 1);
+}
+
 /// A parked retry keeps a genuine later history loss: the frame
 /// retries one contended take with both feeds staged, parks exactly
 /// one consumer, absorbs a real fault move to pin the baseline, then

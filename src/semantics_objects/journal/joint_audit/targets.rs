@@ -407,6 +407,7 @@ impl IngestedJointQuantum {
                 stuck_streak: 0,
                 parked: false,
                 last_stuck_gap: None,
+                cut_takes: 0,
                 mode,
                 provisional: tentative,
             }

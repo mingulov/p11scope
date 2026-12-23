@@ -275,6 +275,8 @@ impl IngestedJointQuantum {
             .take_failed
             .filter(|refusal| refusal.capture_ended());
         let forced = batch.forced_disposition();
+        let take_was_cut = batch.audited().failure().take_failed
+            == Some(crate::attach::BirthObservationRefusal::TakeDeadline);
         match outcome {
             FailureBatchProgress::NegativeDelivered(completed) => {
                 if !completed.matches(&batch) {
@@ -414,6 +416,19 @@ impl IngestedJointQuantum {
             FailureBatchProgress::Complete(FailureApplyOutcome::Retried) => {
                 self.active = None;
                 self.consumers[index].failure = FailureReplayCursor::default();
+                if take_was_cut && index == self.cursor {
+                    // One read is spent and counted, so this cannot go on
+                    // for ever; the visit is charged like any other.
+                    let alone = self.pending == 1;
+                    self.postpone_cut_take();
+                    *pools.steps() = before.saturating_sub(1);
+                    diagnosis.note_failure_retried();
+                    return Ok(if alone {
+                        QuantumSealProgress::LocalPending
+                    } else {
+                        QuantumSealProgress::DeliveryReady
+                    });
+                }
                 // Nothing was delivered and the next visit replays the
                 // same spans: no progress, so the running Audited bound
                 // can end a seal that only ever retries. Record the

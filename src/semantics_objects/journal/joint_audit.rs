@@ -415,6 +415,10 @@ pub(crate) enum ParkProgress {
     Yielded,
 }
 
+/// Reads of one process that may run out of time before the frame goes on
+/// without its key details. The other consumers are served in between.
+const MAX_CUT_TAKES: u8 = 8;
+
 struct FrameConsumer {
     target: JointFeedTarget,
     state: ConsumerState,
@@ -430,6 +434,9 @@ struct FrameConsumer {
     /// The last failure gap that streaked this consumer, for the
     /// park gap's named cause.
     last_stuck_gap: Option<super::JournalGap>,
+    /// Reads of this process for its seal that ran out of time. Never taken
+    /// back: at the bound the consumer is parked, whatever moved in between.
+    cut_takes: u8,
     /// This target's feed mode, for reconciling a provisional state.
     mode: FeedMode,
     /// Classified Pending only by a still-filling original's all-key

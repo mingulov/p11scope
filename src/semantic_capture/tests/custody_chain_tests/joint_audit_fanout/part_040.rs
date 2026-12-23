@@ -275,6 +275,28 @@ impl JointBirthEvidenceSource for FailTakesAlways {
     }
 }
 
+/// Every take of the first target asked for runs out of time; the others
+/// are served.
+struct CutTakesOf<'a> {
+    inner: NativeFrameBirths<'a>,
+    slow: Option<crate::discovery::caller_registry::instance_input::RegistryInstanceId>,
+    cuts: usize,
+}
+impl JointBirthEvidenceSource for CutTakesOf<'_> {
+    fn take_for(
+        &mut self,
+        target: &JointFeedTarget,
+        binding: &SemanticCallerBinding,
+        cut: crate::semantics_objects::journal::SealCut,
+    ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
+        if *self.slow.get_or_insert(target.id()) == target.id() {
+            self.cuts += 1;
+            return Err(BirthObservationRefusal::TakeDeadline);
+        }
+        self.inner.take_for(target, binding, cut)
+    }
+}
+
 /// Fail one birth-evidence take with partition contention, then
 /// serve native takes: the transient-take twin's stand-in.
 struct FailTakeOnce<'a> {

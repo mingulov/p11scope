@@ -104,6 +104,19 @@ impl IngestedJointQuantum {
         }
     }
 
+    /// The process of the current consumer could not be read in time. That
+    /// says nothing about it, so it is read again, after the others: it
+    /// moves behind them. At the bound it is parked, and its next delivery
+    /// ends its key history with a named, counted loss.
+    pub(super) fn postpone_cut_take(&mut self) {
+        let consumer = &mut self.consumers[self.cursor];
+        consumer.cut_takes = consumer.cut_takes.saturating_add(1);
+        consumer.parked |= consumer.cut_takes >= MAX_CUT_TAKES;
+        self.consumers[self.cursor..].rotate_left(1);
+        self.skip_completed_consumers();
+        self.reset_park();
+    }
+
     /// Reset sliced park cursors: frame progress moved consumers, so
     /// any parked run in progress restarts fresh next watchdog fire
     /// instead of resuming past newly stuck consumers.

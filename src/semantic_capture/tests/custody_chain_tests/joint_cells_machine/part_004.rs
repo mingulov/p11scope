@@ -725,6 +725,14 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
         self.inner.physical_gaps_collected(domain, gaps, raw)
     }
 
+    fn begin_read_pass(&self) {
+        self.inner.begin_read_pass();
+    }
+
+    fn receipt_pass_over(&self) -> bool {
+        self.inner.receipt_pass_over()
+    }
+
     fn validate_current(
         &mut self,
         receipt: &crate::semantic_capture::CurrentPartitionReceipt,

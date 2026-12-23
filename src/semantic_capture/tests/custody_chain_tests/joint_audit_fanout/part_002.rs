@@ -517,7 +517,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         let file = candidate.receipt.endpoint().file_slot;
         let result = capture.finish_birth(
             candidate,
-            absence,
+            absence.as_ref(),
             input,
             binding,
             self.attached,

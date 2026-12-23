@@ -474,6 +474,10 @@ impl<N: JointNativeIo, W: ReadyBirthLookup + ?Sized> JointBirthEvidenceSource
             .map_err(|_| BirthObservationRefusal::SessionBorrowed)?;
         native.recheck_birth(witness, self.capture, self.attached, binding, cut)
     }
+
+    fn read_pass_over(&self) -> bool {
+        self.capture.read_pass_over()
+    }
 }
 
 struct NativeFault<'io, 'native, N>(&'io RefCell<&'native mut N>);

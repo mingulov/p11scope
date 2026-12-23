@@ -285,6 +285,9 @@ impl crate::semantics_objects::journal::joint_audit::JointBirthEvidenceSource
     > {
         panic!("disposed provenance cannot enter a positive seal or native birth read")
     }
+    fn read_pass_over(&self) -> bool {
+        false
+    }
 }
 
 /// Read the same real native health cell that Capture::raise_fault changes.

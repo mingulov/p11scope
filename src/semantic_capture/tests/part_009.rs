@@ -608,6 +608,101 @@ fn the_reads_of_a_pass_share_one_slice() {
     assert!(!harness.capture.read_pass_over());
 }
 
+/// A check of a current receipt that is cut short may be repeated until the
+/// checks of the pass took four slices together, however many receipts
+/// there are. Past that nothing is read.
+#[test]
+fn the_receipt_checks_of_a_pass_end_after_four_slices() {
+    let mut harness = JointBirthHarness::new();
+    harness.push_create(1);
+    let mut raw = harness.collect();
+    let (mut report, _) = harness.route(&mut raw);
+    let receipt = report.take_current().pop().unwrap();
+    let slice = harness.capture.limits.scan_slice;
+    for (before, reads) in [(Duration::ZERO, 4), (slice / 2, 4)] {
+        harness.capture.begin_read_pass();
+        // One finished read of `before` first.
+        harness.io.receipt_advance = before;
+        harness
+            .capture
+            .validate_current_with(&mut harness.io, &receipt, &mut report)
+            .expect("a finished read counts");
+        harness.io.receipt_advance = Duration::ZERO;
+        harness.io.late_receipt_reads = 100;
+        let started = harness.io.now;
+        for _ in 0..10 {
+            assert_eq!(
+                harness
+                    .capture
+                    .validate_current_with(&mut harness.io, &receipt, &mut report),
+                Err(CurrentReceiptRefusal::Deadline)
+            );
+        }
+        assert_eq!(100 - harness.io.late_receipt_reads, reads);
+        assert_eq!(harness.io.now - started, slice * 4 - before);
+        harness.io.late_receipt_reads = 0;
+    }
+}
+
+/// The last look at the process is cut short, after the birth was made from
+/// a proof of absence: everything it was made from is still there, and the
+/// same birth can be made again.
+#[test]
+fn a_birth_from_an_absence_survives_a_cut_last_check() {
+    use crate::semantics_objects::journal::tests::{NativeBirthRows, NativePublisher};
+    let mut harness = JointBirthHarness::new();
+    harness.push_ordinary(ImageIdentity::default());
+    let mut quiet = harness.collect();
+    let (_, admitted) = harness.route(&mut quiet);
+    quiet.classify_ordinary(&admitted).unwrap();
+    harness.ingest(quiet, &admitted);
+    harness.io.local = 2;
+    let negative = harness.absence();
+    harness.io.local = 3;
+    harness.push_create(1);
+    let mut raw = harness.collect();
+    let (mut report, admitted) = harness.route(&mut raw);
+    let (_, proof) = harness.ingest(raw, &admitted);
+    let publisher = NativePublisher::build();
+    let (row, control, _) = publisher.publish(&["0", "0", "0", "0", "1"]);
+    let mut rows = NativeBirthRows { row, control };
+    let candidate = report
+        .take_current()
+        .pop()
+        .unwrap()
+        .into_birth_candidate()
+        .unwrap_or_else(|_| panic!("actual New candidate"));
+    let mut offer = BirthOffer::new(candidate);
+    offer.absence = Some(negative);
+    for cut in [true, true, false] {
+        let absence = offer.absence.take();
+        assert!(absence.is_some(), "the proof of absence is kept");
+        let witness = harness
+            .capture
+            .finish_birth(
+                offer.take(),
+                absence.as_ref(),
+                &admitted,
+                harness.fixture.binding_for_collected(harness.caller),
+                harness.fixture.attachment(),
+                &proof,
+                &harness.adapter,
+                &mut rows,
+            )
+            .unwrap();
+        assert_eq!(witness.receipt().birth_cut(), 1, "born from the absence");
+        harness.io.late_receipt_reads = usize::from(cut);
+        let confirmed =
+            harness
+                .capture
+                .confirm_birth(&mut harness.io, witness, &mut offer, absence);
+        assert_eq!(
+            confirmed.err(),
+            cut.then_some(crate::attach::BirthObservationRefusal::TakeDeadline)
+        );
+    }
+}
+
 /// Round 13 ruling 1: the capture's three never-clearing latches
 /// (stopped, spent authority, failed coverage) are final take
 /// refusals, each with its own variant, so delivery falls back at

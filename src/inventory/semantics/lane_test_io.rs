@@ -193,6 +193,11 @@ pub(crate) trait LaneTestIo {
         receipt: &CurrentPartitionReceipt,
         report: &mut TickReport,
     ) -> Result<(), CurrentReceiptRefusal>;
+    /// The read budget of the capture behind this I/O, if it has one.
+    fn begin_read_pass(&self) {}
+    fn receipt_pass_over(&self) -> bool {
+        true
+    }
     /// The real H0 tick plus the production stash merge and batch
     /// construction.
     fn tick(&mut self, domain: NativeDomainId) -> Result<SemanticBatch, SemanticRefusal>;

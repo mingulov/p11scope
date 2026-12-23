@@ -428,6 +428,28 @@ impl AttestedSemanticLane {
     /// substituted H0 I/O, the same H0 validation runs through it.
     /// At its close (success or refusal) the latched cause, if any,
     /// is synced into the shell stop cell.
+    /// A pass of work starts: the reads of processes have all its time.
+    pub(crate) fn begin_read_pass(&self) {
+        #[cfg(test)]
+        if let Some(test) = self.test_io.as_ref() {
+            test.begin_read_pass();
+        }
+        if let Some(live) = self.live.as_ref() {
+            live.capture.begin_read_pass();
+        }
+    }
+
+    /// Whether this pass has no time left to check another receipt.
+    pub(crate) fn receipt_pass_over(&self) -> bool {
+        #[cfg(test)]
+        if let Some(test) = self.test_io.as_ref() {
+            return test.receipt_pass_over();
+        }
+        self.live
+            .as_ref()
+            .is_none_or(|live| live.capture.receipt_pass_over())
+    }
+
     pub(crate) fn validate_current(
         &mut self,
         receipt: &CurrentPartitionReceipt,

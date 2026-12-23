@@ -208,6 +208,7 @@ impl LiveJointMachine {
         if !budget.available() {
             return Ok(JointCommitProgress::Pending);
         }
+        lane.begin_read_pass();
         if finish.q.is_none() {
             budget.spend(1);
             match io.observe_finish_q(lane, self.binding.grant()) {

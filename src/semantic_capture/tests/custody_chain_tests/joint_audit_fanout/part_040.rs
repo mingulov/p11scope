@@ -240,6 +240,9 @@ impl JointBirthEvidenceSource for NativeFrameBirths<'_> {
             witness.fresh_evidence_with(io, rows, capture, self.attached, binding)
         }
     }
+    fn read_pass_over(&self) -> bool {
+        self.h0.0.borrow().capture.read_pass_over()
+    }
 }
 
 struct RefuseOneBirth<'a> {
@@ -255,6 +258,9 @@ impl JointBirthEvidenceSource for RefuseOneBirth<'_> {
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         self.inner.unreadable = self.refused == Some(target.caller());
         self.inner.take_for(target, binding, cut)
+    }
+    fn read_pass_over(&self) -> bool {
+        self.inner.read_pass_over()
     }
 }
 
@@ -272,6 +278,9 @@ impl JointBirthEvidenceSource for FailTakesAlways {
  _cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         Err(self.refusal)
+    }
+    fn read_pass_over(&self) -> bool {
+        false
     }
 }
 
@@ -295,6 +304,9 @@ impl JointBirthEvidenceSource for CutTakesOf<'_> {
         }
         self.inner.take_for(target, binding, cut)
     }
+    fn read_pass_over(&self) -> bool {
+        self.inner.read_pass_over()
+    }
 }
 
 /// Fail one birth-evidence take with partition contention, then
@@ -315,6 +327,9 @@ impl JointBirthEvidenceSource for FailTakeOnce<'_> {
             return Err(BirthObservationRefusal::CurrentPartition);
         }
         self.inner.take_for(target, binding, cut)
+    }
+    fn read_pass_over(&self) -> bool {
+        self.inner.read_pass_over()
     }
 }
 

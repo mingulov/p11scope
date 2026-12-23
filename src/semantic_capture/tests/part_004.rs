@@ -254,7 +254,7 @@ impl JointBirthHarness {
         self.capture
             .finish_birth(
                 candidate,
-                absence,
+                absence.as_ref(),
                 admitted,
                 self.fixture.binding_for_collected(self.caller),
                 self.fixture.attachment(),

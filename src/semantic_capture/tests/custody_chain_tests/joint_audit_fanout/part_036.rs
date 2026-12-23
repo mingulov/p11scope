@@ -596,7 +596,7 @@ fn joint_birth_queued_registrations_preserve_actual_first_slot() {
                 let HeldH0 { capture, io, .. } = &mut *owned;
                 capture.validate_birth_candidate(io, &candidate, false)?;
                 let witness = capture.finish_birth(
-                    candidate, absence, input, binding, &attached, proof, adapter, &mut rows,
+                    candidate, absence.as_ref(), input, binding, &attached, proof, adapter, &mut rows,
                 )?;
                 native_rows.push((witness.receipt().domain(), rows));
                 Ok(witness)

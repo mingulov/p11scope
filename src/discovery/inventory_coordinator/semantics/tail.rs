@@ -415,6 +415,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         batch: crate::inventory_semantics::SemanticBatch,
         floor: Option<u64>,
     ) {
+        lane.begin_read_pass();
         let Some(mut prepared) = self.prepare_semantic_batch(lane, batch, floor) else {
             return;
         };

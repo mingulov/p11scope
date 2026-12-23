@@ -96,6 +96,14 @@ impl LaneTestIo for SharedH0 {
         assert_eq!(self.0.borrow_mut().stash.push_all(receipts, outcomes), 0);
     }
 
+    fn begin_read_pass(&self) {
+        self.0.borrow().capture.begin_read_pass();
+    }
+
+    fn receipt_pass_over(&self) -> bool {
+        self.0.borrow().capture.receipt_pass_over()
+    }
+
     fn validate_current(
         &mut self,
         receipt: &CurrentPartitionReceipt,

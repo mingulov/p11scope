@@ -341,11 +341,12 @@ impl CaptureIo for ScriptIo {
         _: ImageIdentity,
         endpoint: Endpoint,
         _: u32,
-        _: Instant,
+        deadline: Instant,
     ) -> Result<ReceiptState, CurrentReceiptRefusal> {
         self.now += self.receipt_advance;
         if self.late_receipt_reads > 0 {
             self.late_receipt_reads -= 1;
+            self.now = self.now.max(deadline);
             return Err(CurrentReceiptRefusal::Deadline);
         }
         if let Some(refusal) = self.receipt_refusal {

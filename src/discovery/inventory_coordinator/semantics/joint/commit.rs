@@ -171,6 +171,10 @@ impl JointBirthEvidenceSource for BorrowedBirths<'_> {
     > {
         self.0.take_for(target, binding, cut)
     }
+
+    fn read_pass_over(&self) -> bool {
+        self.0.read_pass_over()
+    }
 }
 
 pub(super) struct BorrowedFault<'a>(&'a dyn FaultEpoch);
@@ -486,7 +490,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let mut births = BorrowedBirths(births);
         let fault = BorrowedFault(fault);
-        while *remaining != 0 {
+        // A seal reads its process. The reads of a pass share its time, so
+        // the frame waits for the next pass once that is used up.
+        while *remaining != 0 && !births.read_pass_over() {
             let before = *remaining;
             // Seal and delivery take separate port scopes (ports are
             // re-created per scope elsewhere too) so the seal outcome

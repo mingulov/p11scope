@@ -505,6 +505,9 @@ impl JointBirthEvidenceSource for NoFrameBirths {
     ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
         panic!("collection-wide loss must fan out before any fresh per-domain birth");
     }
+    fn read_pass_over(&self) -> bool {
+        false
+    }
 }
 
 #[test]

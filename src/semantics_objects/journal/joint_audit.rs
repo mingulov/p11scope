@@ -196,6 +196,10 @@ pub(crate) trait JointBirthEvidenceSource {
         binding: &SemanticCallerBinding,
         cut: crate::semantics_objects::journal::SealCut,
     ) -> Result<SessionBirthEvidence, crate::attach::BirthObservationRefusal>;
+
+    /// Whether the reads of this pass have used up its time: the frame goes
+    /// on with the next pass.
+    fn read_pass_over(&self) -> bool;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

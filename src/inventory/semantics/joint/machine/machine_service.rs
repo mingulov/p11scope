@@ -58,6 +58,7 @@ impl LiveJointMachine {
         if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
+        lane.begin_read_pass();
         if stage_events_ahead(io, lane, coordinator, budget, None) > 0 {
             // Conservative: staged events may feed new absence inputs, so
             // the next Idle poll re-scans instead of trusting the flag.

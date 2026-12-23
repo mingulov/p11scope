@@ -1001,9 +1001,6 @@ impl LiveJointMachine {
                 base,
             } => {
                 budget.spend(1);
-                if let Some(capture) = lane.live_capture_mut() {
-                    capture.begin_read_pass();
-                }
                 // D2 structural exit: every pass accounts at the
                 // wrapper's single point. Only a batch that is not
                 // this lane's escapes as Err (owner refusals) and

@@ -705,7 +705,7 @@ fn doomed_segment_birth_refusals_with(
                 let HeldH0 { capture, io, .. } = &mut *owned;
                 capture.validate_birth_candidate(io, &candidate, false)?;
                 let witness = capture.finish_birth(
-                    candidate, absence, input, binding, &attached, proof, adapter, &mut rows,
+                    candidate, absence.as_ref(), input, binding, &attached, proof, adapter, &mut rows,
                 )?;
                 Ok(witness)
             },

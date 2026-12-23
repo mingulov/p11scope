@@ -96,7 +96,7 @@ fn joint_birth_reservation_keeps_original_until_one_install() {
                     let HeldH0 { capture, io, .. } = &mut *owned;
                     capture.validate_birth_candidate(io, &candidate, false)?;
                     let witness = capture.finish_birth(
-                        candidate, absence, input, binding, &attached, proof, adapter, &mut rows,
+                        candidate, absence.as_ref(), input, binding, &attached, proof, adapter, &mut rows,
                     )?;
                     native_rows.push((witness.receipt().domain(), rows));
                     Ok(witness)
@@ -306,6 +306,9 @@ fn finish_reserved_birth_frame(
  cut: crate::semantics_objects::journal::SealCut,
         ) -> Result<SessionBirthEvidence, BirthObservationRefusal> {
             self.0.take_for(target, binding, cut)
+        }
+        fn read_pass_over(&self) -> bool {
+            self.0.read_pass_over()
         }
     }
     struct Fault<'a>(&'a dyn crate::semantics_objects::journal::FaultEpoch);
@@ -519,7 +522,7 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
                 let HeldH0 { capture, io, .. } = &mut *owned;
                 capture.validate_birth_candidate(io, &candidate, false)?;
                 let refused = capture.finish_birth(
-                    candidate, absence, input, binding, &attached, proof, adapter, &mut rows,
+                    candidate, absence.as_ref(), input, binding, &attached, proof, adapter, &mut rows,
                 );
                 assert!(
                     refused.is_err(),

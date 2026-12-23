@@ -63,10 +63,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut coverages = Vec::new();
         let mut cut = Vec::new();
         let mut validation = crate::semantic_capture::TickReport::default();
-        if let Some(capture) = lane.live_capture_mut() {
-            capture.begin_read_pass();
-        }
-        for receipt in &current {
+        // A check that was cut short is repeated after the others, as long
+        // as the pass has time for it.
+        let mut waiting: std::collections::VecDeque<_> = current.iter().collect();
+        while let Some(receipt) = waiting.pop_front() {
             self.observe_proven_image(receipt);
             // A late provider can first appear in this SAME collected batch,
             // before its NoteMapping is applied. Borrow only the frozen
@@ -141,6 +141,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             match validated {
                 Ok(coverage) => coverages.push(coverage),
+                Err(CurrentReceiptRefusal::Deadline) if !lane.receipt_pass_over() => {
+                    waiting.push_back(receipt);
+                }
                 // Costs only the calls that need it, named below.
                 Err(CurrentReceiptRefusal::Deadline) => cut.push(receipt),
                 Err(reason) => {

@@ -191,7 +191,7 @@ fn an_arm_during_a_hook_retirement_is_made_afterwards() {
     for at_the_start in [false, true] {
         let (child, mut engine, _modules) = engine_with_one_accepted_provider();
         let (view, pid) = (engine.view_table.views[0].id(), child.pid());
-        let mut arm = |engine: &mut Engine| {
+        let arm = |engine: &mut Engine| {
             let mut session = ScriptedSession::default();
             let mut pending = PendingViewRetirements::new();
             if at_the_start {

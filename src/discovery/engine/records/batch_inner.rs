@@ -5,6 +5,20 @@
 use super::*;
 
 impl Engine {
+    /// Renew the capture work interval at a pass boundary
+    /// (controller ruling 11:38): the work ceiling is a renewing
+    /// budget, never a capture-lifetime sticky stop. When the
+    /// previous interval exhausted it, file the one deduped named
+    /// gap; the new interval retries with a fresh allowance.
+    pub(in crate::discovery::engine) fn renew_pass_allowance(&mut self) {
+        if self.budget.pass_owner().end_pass().is_some() {
+            self.note_object_skips(vec![Skipped {
+                subject: WORK_INTERVAL_GAP_SUBJECT.into(),
+                reason: WORK_INTERVAL_GAP_REASON.into(),
+            }]);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_discovery_batch_with(
         &mut self,
@@ -20,17 +34,7 @@ impl Engine {
         self.intake.begin_batch();
         // A new pass restores the refresh relief sweep.
         self.refresh_queue.begin_pass();
-        // Renew the capture work interval at this batch boundary
-        // (controller ruling 11:38): the work ceiling is a renewing
-        // budget, never a capture-lifetime sticky stop. When the
-        // previous interval exhausted it, file the one deduped named
-        // gap; the new interval retries with a fresh allowance.
-        if self.budget.pass_owner().end_pass().is_some() {
-            self.note_object_skips(vec![Skipped {
-                subject: WORK_INTERVAL_GAP_SUBJECT.into(),
-                reason: WORK_INTERVAL_GAP_REASON.into(),
-            }]);
-        }
+        self.renew_pass_allowance();
         self.budget.set_deadline(deadline);
         let result = self.apply_discovery_batch_inner(
             session,

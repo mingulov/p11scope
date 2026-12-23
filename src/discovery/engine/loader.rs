@@ -433,24 +433,41 @@ impl Engine {
         loop {
             let due = self.loader.due_arm_scans();
             let owed = due.len();
-            if owed == 0 || crate::attach::monotonic_ns().is_none_or(|now| now >= ends) {
+            if owed == 0
+                || self.cancellation_requested()
+                || crate::attach::monotonic_ns().is_none_or(|now| now >= ends)
+            {
                 break;
             }
+            // No look is made while hooks are being removed.
+            match self.poll_global_retirement_barrier(session) {
+                Some((RetirementPoll::Pending, _)) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    continue;
+                }
+                Some((RetirementPoll::Refused, _)) => break,
+                Some((RetirementPoll::Settled, _)) | None => {}
+            }
+            // Each round is a pass of its own: the last frame, or a look that
+            // was cut, may have used the allowance up.
+            self.renew_pass_allowance();
+            self.begin_teardown_pass();
             self.loader.look_turn = LookTurn::Last;
-            changed |= self
-                .with_live_frame(|engine| {
-                    engine
-                        .service_loader_arm_scans(
-                            due,
-                            &mut *session,
-                            &mut additions_allowed,
-                            &mut pending_views,
-                            false,
-                        )
-                        .map_err(anyhow::Error::from)
-                })?
-                .changed();
-            if self.loader.due_arm_scans().len() >= owed {
+            let (looked, out_of_time) = self.with_live_frame(|engine| {
+                let looked = engine
+                    .service_loader_arm_scans(
+                        due,
+                        &mut *session,
+                        &mut additions_allowed,
+                        &mut pending_views,
+                        false,
+                    )
+                    .map_err(anyhow::Error::from)?;
+                Ok((looked, engine.frame_work_exhausted()))
+            })?;
+            changed |= looked.changed();
+            let cut = out_of_time || self.budget.waits_for_next_pass();
+            if !cut && self.loader.due_arm_scans().len() >= owed {
                 break;
             }
         }

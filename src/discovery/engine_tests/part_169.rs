@@ -556,3 +556,49 @@ fn a_look_owed_at_the_end_of_a_capture_is_made() {
         assert_eq!(named, stopped, "stopped: {stopped}");
     }
 }
+
+/// The last frame may have used the allowance up, a look may be cut, and hooks
+/// may still be on their way out: the look is made within its time anyway.
+#[test]
+fn a_look_owed_at_the_end_is_made_after_a_busy_last_frame() {
+    #[derive(Debug, PartialEq)]
+    enum Busy {
+        UsedUp,
+        CutOnce,
+        Removal,
+    }
+    for busy in [Busy::UsedUp, Busy::CutOnce, Busy::Removal] {
+        let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+        let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+        let _pipes = map();
+        match busy {
+            Busy::UsedUp => {
+                engine.budget.charge(u64::MAX);
+                assert!(engine.budget.stopped_now().is_some());
+            }
+            Busy::CutOnce => {
+                engine.loader.authority_entered_for_test = Some(Box::new(|engine| {
+                    engine.budget.charge(u64::MAX);
+                }));
+            }
+            Busy::Removal => {
+                let slots = engine.publish.plan.slots.clone();
+                let retirement = crate::attach::RetirementFixture::new(
+                    &slots,
+                    &engine.publish.pinned,
+                    Box::new(|owned, _| {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        drop(owned);
+                        Ok(())
+                    }),
+                );
+                session.global_retirement = Some(std::cell::RefCell::new(retirement));
+                let ticket = session.begin_global_static_retirement(&slots).unwrap().unwrap();
+                engine.retire.begin_barrier(ticket);
+            }
+        }
+        engine.look_before_the_end(&mut session).unwrap();
+        assert!(shows_provider(&engine, key.view, &library), "{busy:?}");
+        assert!(!engine.owes_a_look(), "{busy:?}");
+    }
+}

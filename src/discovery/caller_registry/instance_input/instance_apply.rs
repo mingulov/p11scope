@@ -586,7 +586,7 @@ impl CallerRegistry {
                 Err(refusal) => {
                     self.refuse_instance_resource(
                         id,
-                        &input,
+                        input,
                         module,
                         refusal,
                         ledger.as_deref_mut(),
@@ -633,7 +633,7 @@ impl CallerRegistry {
         let refused = match refused {
             Ok(refused) => refused,
             Err(refusal) => {
-                self.refuse_instance_resource(id, &input, module, refusal, ledger);
+                self.refuse_instance_resource(id, input, module, refusal, ledger);
                 return;
             }
         };

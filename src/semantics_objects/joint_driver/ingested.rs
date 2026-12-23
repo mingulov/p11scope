@@ -63,6 +63,7 @@ impl RawProvenance {
     ) -> Result<(), RawQuantumRefusal> {
         if !self.producers.same_producers(producers)
             || !adapter
+                .session
                 .resource_producers
                 .as_ref()
                 .is_some_and(|own| own.same_producers(producers))

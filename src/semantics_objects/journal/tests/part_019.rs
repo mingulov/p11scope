@@ -17,7 +17,7 @@ fn stream_takeover_credits_the_aborted_scoped_lease_it_replaces() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -46,7 +46,7 @@ fn stream_takeover_credits_the_aborted_scoped_lease_it_replaces() {
         let aborted = harness
             .owner
             .adapter()
-            .scoped_recovery
+            .voids.scoped_recovery
             .as_ref()
             .expect("the scoped void is mid-rows");
         assert!(aborted.lease.is_some(), "the scoped void holds its lease");
@@ -100,7 +100,7 @@ fn stream_doom_preserve_yields_when_basis_spends_the_last_unit() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -137,17 +137,17 @@ fn scoped_preserve_never_reads_a_queued_claim_before_paying() {
     assert_eq!(harness.ingest(&abandon), JournalDisposition::AbandonStaged);
     {
         let adapter = harness.owner.adapter_mut();
-        let staged = adapter.open.values().next().expect("one open").begin;
+        let staged = adapter.staged.open.values().next().expect("one open").begin;
         let claim = keepup_claim_for_begin(&staged, staged.session_word());
         adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity_of_begin(&staged))
             .or_default()
             .entry(key)
             .or_default()
             .push_back(claim);
-        adapter.claim_counts += 1;
+        adapter.claim_store.claim_counts += 1;
         adapter.index_claim(key);
     }
     harness.owner.adapter_mut().break_scoped_for_watchdog(&[(
@@ -180,7 +180,7 @@ fn scoped_preserve_never_reads_a_queued_claim_before_paying() {
         }
     }
     assert!(
-        !harness.owner.adapter().keys[&key].refused,
+        !harness.owner.adapter().domains.keys[&key].refused,
         "a neutral queued return disposes the abandoned read per call"
     );
 }
@@ -214,7 +214,7 @@ fn localized_raw_refusal_visits_journal_rows_per_credit() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -260,10 +260,10 @@ fn localized_raw_refusal_visits_journal_rows_per_credit() {
         failure.fill_rejection(done);
     }
     let adapter = harness.owner.adapter();
-    assert!(adapter.keys[&proof.key].refused, "the tainted key refuses");
+    assert!(adapter.domains.keys[&proof.key].refused, "the tainted key refuses");
     assert!(
         adapter
-            .open
+            .staged.open
             .values()
             .all(|entry| !adapter.is_tainted(entry.image)),
         "every tainted image's staged row drops"
@@ -362,7 +362,7 @@ fn stream_void_preserves_one_key_per_credit() {
             harness
                 .owner
                 .adapter()
-                .keys
+                .domains.keys
                 .get(&proof.key)
                 .expect("fenced key")
                 .void_fence,
@@ -371,7 +371,7 @@ fn stream_void_preserves_one_key_per_credit() {
         );
     }
     assert!(
-        harness.owner.adapter().open.is_empty(),
+        harness.owner.adapter().staged.open.is_empty(),
         "the stream void drains every open"
     );
     assert!(
@@ -475,19 +475,19 @@ fn scoped_taint_removal_charges_each_entry_once() {
         JournalDisposition::AbandonStaged,
         "the collision abandonment stages"
     );
-    assert_eq!(harness.owner.adapter().open.len(), 75);
-    harness.owner.adapter_mut().stream_broken = false;
+    assert_eq!(harness.owner.adapter().staged.open.len(), 75);
+    harness.owner.adapter_mut().stream.stream_broken = false;
     harness.owner.break_scoped_after_running_abandon(&[]);
     let mut calls = 0u64;
     let voided = loop {
-        let before = harness.owner.adapter().open.len();
+        let before = harness.owner.adapter().staged.open.len();
         let mut budget = 1usize;
         let progress = harness
             .owner
             .void_ingest_break_bounded(&mut budget)
             .expect("the bounded void never refuses its own budget");
         calls += 1;
-        let after = harness.owner.adapter().open.len();
+        let after = harness.owner.adapter().staged.open.len();
         assert!(
             before - after <= 1,
             "one recovery unit drops at most one open ({before} -> {after})"
@@ -500,11 +500,11 @@ fn scoped_taint_removal_charges_each_entry_once() {
     };
     assert!(voided, "the scoped void applies");
     assert!(
-        harness.owner.adapter().open.is_empty(),
+        harness.owner.adapter().staged.open.is_empty(),
         "every affected open is removed"
     );
     assert_eq!(
-        harness.owner.adapter().derived_absent.len(),
+        harness.owner.adapter().taint.derived_absent.len(),
         75,
         "every dropped open records its absence"
     );
@@ -537,7 +537,7 @@ fn scoped_void_runs_bounded_and_resumes_across_yields() {
         harness.ingest(&begin);
     }
     assert_eq!(
-        harness.owner.adapter().open.len(),
+        harness.owner.adapter().staged.open.len(),
         75,
         "all barrier opens stage"
     );
@@ -547,7 +547,7 @@ fn scoped_void_runs_bounded_and_resumes_across_yields() {
         harness.owner.adapter().has_seal_barrier(),
         "the unbound opens bar seals before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     harness.owner.break_scoped_after_running_abandon(&[]);
     // Tiny budgets yield with partial, persisting progress: the
     // first slice classifies (nothing wiped yet), later slices
@@ -570,7 +570,7 @@ fn scoped_void_runs_bounded_and_resumes_across_yields() {
         "the first slice is still classifying"
     );
     assert_eq!(
-        harness.owner.adapter().open.len(),
+        harness.owner.adapter().staged.open.len(),
         75,
         "classification wipes nothing"
     );
@@ -608,7 +608,7 @@ fn scoped_void_runs_bounded_and_resumes_across_yields() {
         "the resumed void takes the scoped branch"
     );
     assert!(
-        harness.owner.adapter().open.is_empty(),
+        harness.owner.adapter().staged.open.is_empty(),
         "every wiped open leaves the map"
     );
     assert!(
@@ -707,13 +707,13 @@ fn object_journal_ingest_break_void_drops_pre_break_begin() {
     let create = function_id("C_CreateObject");
     let begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&begin);
-    assert!(!scene.adapter.open.is_empty(), "the BEGIN stages");
+    assert!(!scene.adapter.staged.open.is_empty(), "the BEGIN stages");
     let failure = scene
         .adapter
         .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
     assert_eq!(failure.gap, JournalGap::IngestBreakLoss);
     assert!(
-        scene.adapter.open.is_empty(),
+        scene.adapter.staged.open.is_empty(),
         "the void drops staged custody"
     );
     let producers = scene.producers();
@@ -734,7 +734,7 @@ fn object_journal_ingest_break_void_drops_pre_break_begin() {
         JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin),
         "the pre-void BEGIN is gone: the END never converts"
     );
-    assert!(scene.adapter.open.is_empty(), "no entry is recreated");
+    assert!(scene.adapter.staged.open.is_empty(), "no entry is recreated");
 }
 
 #[test]
@@ -774,10 +774,10 @@ fn object_journal_ingest_break_prepaid_storage_covers_fenced_void() {
     assert_eq!(failure.gap, JournalGap::IngestBreakLoss);
     assert_eq!(
         failure.fence,
-        Some(scene.adapter.consumed_through),
+        Some(scene.adapter.stream.consumed_through),
         "the void records its fence"
     );
-    let state = scene.adapter.keys.get(&proof.key).expect("live key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("live key");
     assert!(
         state.refused,
         "the preserved abandonment refuses its live key"
@@ -829,7 +829,7 @@ fn object_journal_audit_void_records_fence_on_failure() {
         7,
         None,
         1,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -843,10 +843,10 @@ fn object_journal_audit_void_records_fence_on_failure() {
     assert_eq!(failure.gap, JournalGap::Malformed);
     assert_eq!(
         failure.fence,
-        Some(scene.adapter.consumed_through),
+        Some(scene.adapter.stream.consumed_through),
         "an audit void records its fence"
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let below = BootstrapReceipt::scripted(
         proof,
         BirthKind::AbsenceAppearance,

@@ -254,9 +254,9 @@ impl IngestedJointQuantum {
         assert!(!adapter.is_tainted((exact.key.cookie, exact.key.exec)));
         assert!(adapter.is_tainted((image.key.cookie, image.key.exec)));
         assert!(!adapter.is_tainted((healthy.key.cookie, healthy.key.exec)));
-        assert!(adapter.keys[&exact.key].s1only_original_refused);
-        assert!(!adapter.keys[&image.key].s1only_original_refused);
-        assert!(!adapter.keys[&healthy.key].s1only_original_refused);
+        assert!(adapter.domains.keys[&exact.key].s1only_original_refused);
+        assert!(!adapter.domains.keys[&image.key].s1only_original_refused);
+        assert!(!adapter.domains.keys[&healthy.key].s1only_original_refused);
         assert_eq!(self.pending_refused_proof(adapter, exact.key), Some(exact));
         assert_eq!(self.pending_refused_proof(adapter, image.key), Some(image));
         assert_eq!(self.pending_refused_proof(adapter, healthy.key), None);
@@ -269,10 +269,22 @@ impl IngestedJointQuantum {
             &mut self.raw_failure.as_mut().unwrap().scope,
             SealFailureScope::AffectedDomains(purported),
         );
-        let healthy_refused = adapter.keys[&healthy.key].refused;
-        adapter.keys.edit().get_mut(&healthy.key).unwrap().refused = true;
+        let healthy_refused = adapter.domains.keys[&healthy.key].refused;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&healthy.key)
+            .unwrap()
+            .refused = true;
         assert_eq!(self.pending_refused_proof(adapter, healthy.key), None);
-        adapter.keys.edit().get_mut(&healthy.key).unwrap().refused = healthy_refused;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&healthy.key)
+            .unwrap()
+            .refused = healthy_refused;
         self.raw_failure.as_mut().unwrap().scope =
             SealFailureScope::AffectedDomains(vec![image.domain()]);
         assert_eq!(self.pending_refused_proof(adapter, exact.key), None);
@@ -282,6 +294,7 @@ impl IngestedJointQuantum {
         // The same genuine original's flag, retained era and refusal must
         // all still qualify against the original immutable union.
         adapter
+            .domains
             .keys
             .edit()
             .get_mut(&exact.key)
@@ -293,21 +306,47 @@ impl IngestedJointQuantum {
         assert_eq!(self.pending_refused_proof(adapter, exact.key), None);
         self.raw_failure.as_mut().unwrap().gap = original_gap;
         adapter
+            .domains
             .keys
             .edit()
             .get_mut(&exact.key)
             .unwrap()
             .s1only_original_refused = true;
 
-        adapter.keys.edit().get_mut(&exact.key).unwrap().era = exact.era.checked_add(1).unwrap();
+        adapter.domains.keys.edit().get_mut(&exact.key).unwrap().era =
+            exact.era.checked_add(1).unwrap();
         assert_eq!(self.pending_refused_proof(adapter, exact.key), None);
-        adapter.keys.edit().get_mut(&exact.key).unwrap().era = exact.era;
-        adapter.keys.edit().get_mut(&exact.key).unwrap().era_ended = true;
+        adapter.domains.keys.edit().get_mut(&exact.key).unwrap().era = exact.era;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&exact.key)
+            .unwrap()
+            .era_ended = true;
         assert_eq!(self.pending_refused_proof(adapter, exact.key), None);
-        adapter.keys.edit().get_mut(&exact.key).unwrap().era_ended = false;
-        adapter.keys.edit().get_mut(&exact.key).unwrap().refused = false;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&exact.key)
+            .unwrap()
+            .era_ended = false;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&exact.key)
+            .unwrap()
+            .refused = false;
         assert_eq!(self.pending_refused_proof(adapter, exact.key), None);
-        adapter.keys.edit().get_mut(&exact.key).unwrap().refused = true;
+        adapter
+            .domains
+            .keys
+            .edit()
+            .get_mut(&exact.key)
+            .unwrap()
+            .refused = true;
 
         assert!(self.raw_failure.as_ref().unwrap().h3_voided.is_none());
         self.raw_failure.as_mut().unwrap().h3_voided = Some(self.audit.h0_below);

@@ -27,7 +27,7 @@ fn object_journal_fenced_taint_evidence_lifts_for_fresh_birth() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -38,7 +38,7 @@ fn object_journal_fenced_taint_evidence_lifts_for_fresh_birth() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     assert_eq!(
         scene.ingest(&staged),
         JournalDisposition::Contradiction(JournalContradiction::SequenceRegression),
@@ -74,7 +74,7 @@ fn object_journal_fenced_taint_evidence_lifts_for_fresh_birth() {
     let grant = SessionBirthGrant::scripted(
         proof,
         BirthKind::AbsenceAppearance,
-        scene.adapter.consumed_through,
+        scene.adapter.stream.consumed_through,
         scene.closure_generation(),
     );
     assert_eq!(
@@ -119,7 +119,7 @@ fn object_journal_void_fenced_dead_binding_mints_fresh_incarnation() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -134,13 +134,13 @@ fn object_journal_void_fenced_dead_binding_mints_fresh_incarnation() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused,
         "the void dooms the key on negative evidence"
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let reborn = scene.attest_function("C_CreateObject");
     assert_ne!(
         reborn.key, proof.key,
@@ -201,8 +201,8 @@ fn fallback_fence_doomed_scene() -> (Scene, JournalDomainProof, BootstrapReceipt
     assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
     let doom = scene.seal(&bootstrap).expect_err("seal-time doom");
     assert_eq!(doom.gap, JournalGap::DomainTainted);
-    assert!(scene.adapter.keys[&proof.key].refused);
-    assert_eq!(*scene.adapter.voided_through, 0, "no void in this run");
+    assert!(scene.adapter.domains.keys[&proof.key].refused);
+    assert_eq!(*scene.adapter.stream.voided_through, 0, "no void in this run");
     (scene, proof, bootstrap)
 }
 
@@ -215,7 +215,7 @@ fn object_journal_fallback_close_mints_fenced_successor() {
     // doomed (the live refusal storm: no void ever fences it).
     let stuck = scene.attest_function("C_CreateObject");
     assert_eq!(stuck.key, proof.key, "an unfenced death mints nothing");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let decision = scene
         .adapter
         .fence_destroyed_proof(&proof, fence)
@@ -361,7 +361,7 @@ fn fallback_fence_straddle(
     let (mut scene, proof, _) = fallback_fence_doomed_scene();
     let create = function_id("C_CreateObject");
     let call = begin_bytes(1, 3, create, 0);
-    let begin_at = scene.adapter.consumed_through + 1;
+    let begin_at = scene.adapter.stream.consumed_through + 1;
     let refused_single = matches!(
         shape,
         StraddleShape::RefusedReturnedAfter
@@ -370,17 +370,17 @@ fn fallback_fence_straddle(
             | StraddleShape::RefusedReturnedThenRefused
     );
     if shape == StraddleShape::TwoRefused || refused_single {
-        scene.adapter.limits.open_calls = scene.adapter.open.len();
+        scene.adapter.limits.open_calls = scene.adapter.staged.open.len();
     }
     if !matches!(
         shape,
         StraddleShape::BeginAbove | StraddleShape::RefusedAbove
     ) {
         scene.ingest(&call);
-        assert_eq!(scene.adapter.consumed_through, begin_at);
+        assert_eq!(scene.adapter.stream.consumed_through, begin_at);
     }
     if shape == StraddleShape::OpenThenRefused {
-        scene.adapter.limits.open_calls = scene.adapter.open.len();
+        scene.adapter.limits.open_calls = scene.adapter.staged.open.len();
     }
     let second = begin_bytes(1, 4, create, 0);
     if matches!(
@@ -395,7 +395,7 @@ fn fallback_fence_straddle(
     ) {
         let refused = usize::from(shape == StraddleShape::TwoRefused) + 1;
         assert_eq!(
-            scene.adapter.refused.len(),
+            scene.adapter.staged.refused.len(),
             refused,
             "{shape:?}: control: the capacity refusals are retained"
         );
@@ -409,7 +409,7 @@ fn fallback_fence_straddle(
     if refused_single {
         let refused = 1 + usize::from(shape == StraddleShape::RefusedReturnedThenRefused);
         assert_eq!(
-            scene.adapter.refused.len(),
+            scene.adapter.staged.refused.len(),
             refused,
             "{shape:?}: control: refused"
         );
@@ -417,7 +417,7 @@ fn fallback_fence_straddle(
     if shape == StraddleShape::RefusedReturnedBefore {
         scene.ingest_ordinary(ordinary_for(&call, FAILED));
         assert!(
-            scene.adapter.refused[0].corroborated_return.is_some(),
+            scene.adapter.staged.refused[0].corroborated_return.is_some(),
             "control: the refused row's return is corroborated"
         );
     }
@@ -440,9 +440,9 @@ fn fallback_fence_straddle(
         // Unrelated rows land after the BEGIN, before the close.
         let other = begin_bytes(2, 9, function_id("C_GetAttributeValue"), 0);
         scene.ingest(&other);
-        assert!(scene.adapter.consumed_through > begin_at);
+        assert!(scene.adapter.stream.consumed_through > begin_at);
     }
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     scene
         .adapter
         .fence_destroyed_proof(&proof, fence)
@@ -456,7 +456,7 @@ fn fallback_fence_straddle(
     ) {
         scene.ingest_ordinary(ordinary_for(&call, FAILED));
         assert!(
-            scene.adapter.refused[0]
+            scene.adapter.staged.refused[0]
                 .corroborated_return
                 .is_some_and(|at| at > fence),
             "control: the refused row's return lands after the fence"
@@ -467,27 +467,27 @@ fn fallback_fence_straddle(
             scene.ingest_ordinary(ordinary_for(&call, FAILED)),
             JournalDisposition::ReturnObserved
         );
-        assert!(scene.adapter.consumed_through > fence);
+        assert!(scene.adapter.stream.consumed_through > fence);
     }
     if shape == StraddleShape::BeginAbove {
         scene.ingest(&call);
-        birth_cut = scene.adapter.consumed_through;
+        birth_cut = scene.adapter.stream.consumed_through;
     }
     if shape == StraddleShape::RefusedAbove {
-        scene.adapter.limits.open_calls = scene.adapter.open.len();
+        scene.adapter.limits.open_calls = scene.adapter.staged.open.len();
         assert_eq!(
             scene.ingest(&call),
             JournalDisposition::BeginRefusedCapacity,
             "control: the above-fence call is a capacity refusal"
         );
-        birth_cut = scene.adapter.consumed_through;
+        birth_cut = scene.adapter.stream.consumed_through;
         assert!(
             birth_cut > fence,
             "control: the refused BEGIN is above the fence"
         );
         scene.ingest_ordinary(ordinary_for(&call, FAILED));
         assert!(
-            scene.adapter.refused[0]
+            scene.adapter.staged.refused[0]
                 .corroborated_return
                 .is_some_and(|at| at > birth_cut),
             "control: its return lands past the cut"
@@ -526,15 +526,15 @@ fn fallback_fence_straddle(
     let gap = scene.seal(&rebirth).err().map(|failure| failure.gap);
     let straddler = scene
         .adapter
-        .death_marks
+        .domains.death_marks
         .get(&reborn.key)
         .and_then(|marks| marks.straddler);
-    let sealed = scene.adapter.keys[&reborn.key].sealed_through;
+    let sealed = scene.adapter.domains.keys[&reborn.key].sealed_through;
     if reseed_before_close {
         // A new episode: the reseed of the refused birth's image.
         scene.adapter.clear_bootstraps_for_reseed(COOKIE, EXEC);
     }
-    let close_at = scene.adapter.consumed_through;
+    let close_at = scene.adapter.stream.consumed_through;
     let decision = scene
         .adapter
         .fence_destroyed_proof(&reborn, close_at)
@@ -553,18 +553,18 @@ fn object_journal_unfenced_refused_tail_flags_no_bound() {
     let proof = scene.attest_function("C_CreateObject");
     assert_eq!(proof.key.incarnation, 0, "control: no predecessor");
     let create = function_id("C_CreateObject");
-    scene.adapter.limits.open_calls = scene.adapter.open.len();
+    scene.adapter.limits.open_calls = scene.adapter.staged.open.len();
     for sequence in [3, 4] {
         assert_eq!(
             scene.ingest(&begin_bytes(1, sequence, create, 0)),
             JournalDisposition::BeginRefusedCapacity
         );
     }
-    assert_eq!(scene.adapter.refused.len(), 2, "control: two refused rows");
+    assert_eq!(scene.adapter.staged.refused.len(), 2, "control: two refused rows");
     let birth = BootstrapReceipt::scripted(
         proof,
         BirthKind::AttachObserved,
-        scene.adapter.consumed_through,
+        scene.adapter.stream.consumed_through,
         scene.closure_generation(),
     );
     let visits_before = scene.adapter.barrier_row_visits_for_test();
@@ -572,7 +572,7 @@ fn object_journal_unfenced_refused_tail_flags_no_bound() {
     let visits = scene.adapter.barrier_row_visits_for_test() - visits_before;
     let marks = scene
         .adapter
-        .death_marks
+        .domains.death_marks
         .get(&proof.key)
         .map(|marks| (marks.straddler, marks.straddlers_unscanned));
     // No entry at all: the mismatch arm records death marks only
@@ -607,12 +607,12 @@ fn object_journal_unfenced_mismatch_flags_no_straddler_bound() {
     let second = begin_bytes(1, 4, create, 0);
     scene.ingest(&first);
     scene.ingest(&second);
-    let birth_cut = scene.adapter.consumed_through;
+    let birth_cut = scene.adapter.stream.consumed_through;
     // An unrelated later row on another thread: whichever row
     // decides, an open row stays unvisited past it.
     scene.ingest(&begin_bytes(2, 9, function_id("C_GetAttributeValue"), 0));
     // Every call stays open at the seal.
-    assert_eq!(scene.adapter.open.len(), 3, "control: three open rows");
+    assert_eq!(scene.adapter.staged.open.len(), 3, "control: three open rows");
     // An attach-observed birth decides through the seal scan (an
     // exec-marker birth refuses before it).
     let birth = BootstrapReceipt::scripted(
@@ -624,7 +624,7 @@ fn object_journal_unfenced_mismatch_flags_no_straddler_bound() {
     let gap = scene.seal(&birth).err().map(|failure| failure.gap);
     let marks = scene
         .adapter
-        .death_marks
+        .domains.death_marks
         .get(&proof.key)
         .map(|marks| (marks.straddler, marks.straddlers_unscanned));
     assert_eq!(
@@ -778,7 +778,7 @@ fn doom_unsealed_successor(
     let receipt = BootstrapReceipt::attest(&scene.adapter, &grant).expect("successor birth");
     doom_sealed_key(scene, &receipt, thread);
     assert_eq!(
-        scene.adapter.keys[&successor.key].sealed_through, 0,
+        scene.adapter.domains.keys[&successor.key].sealed_through, 0,
         "the successor never validated a birth"
     );
 }
@@ -801,5 +801,5 @@ fn doom_sealed_key(scene: &mut Scene, receipt: &BootstrapReceipt, thread: u64) {
     assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
     let doom = scene.seal(receipt).expect_err("seal-time doom");
     assert_eq!(doom.gap, JournalGap::DomainTainted);
-    assert!(scene.adapter.keys[&receipt.proof().key].refused);
+    assert!(scene.adapter.domains.keys[&receipt.proof().key].refused);
 }

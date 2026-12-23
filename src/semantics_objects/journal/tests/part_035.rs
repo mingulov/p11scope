@@ -161,7 +161,7 @@ fn object_journal_exec_marker_cut_backdate_floors_at_fence() {
     };
     scene.ingest_ordinary(fork);
     scene.ingest(&begin_bytes_image(1, 1, create, 0, (cookie, EXEC)));
-    *scene.adapter.voided_through.edit() = 3;
+    *scene.adapter.stream.voided_through.edit() = 3;
     assert_eq!(
         scene
             .adapter
@@ -300,7 +300,7 @@ fn object_journal_closure_generation_binds_seal() {
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         advanced,
     );
     let refused = scene
@@ -328,7 +328,7 @@ fn object_journal_closure_generation_binds_seal() {
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         advanced,
     );
     let success = scene
@@ -388,9 +388,9 @@ fn object_journal_stop_provider_continues() {
     // as unjournaled, never terminal proof and never a
     // contradiction. Stop Q is no terminal bound.
     let late = end_bytes(&held, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 90);
-    let consumed = scene.adapter.consumed_through;
+    let consumed = scene.adapter.stream.consumed_through;
     assert_eq!(scene.ingest(&late), JournalDisposition::Refused);
-    assert_eq!(scene.adapter.consumed_through, consumed + 1);
+    assert_eq!(scene.adapter.stream.consumed_through, consumed + 1);
     assert_eq!(scene.ingest(&held), JournalDisposition::Refused);
     // Seals and attestations refuse; sealed history stays.
     let frontier = scene.adapter.consumed_frontier();
@@ -505,7 +505,7 @@ fn object_journal_void_fence_is_monotonic() {
         7,
         None,
         1,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -518,7 +518,7 @@ fn object_journal_void_fence_is_monotonic() {
         .expect_err("malformed tick refuses");
     assert_eq!(failure.gap, JournalGap::Malformed);
     assert!(failure.effects.effects.is_empty());
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     assert_eq!(fence, 2);
     let below = BootstrapReceipt::scripted(
         proof,
@@ -551,7 +551,7 @@ fn object_journal_void_fence_is_monotonic() {
         7,
         None,
         1,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let frontier = scene.adapter.consumed_frontier();
@@ -571,11 +571,11 @@ fn object_journal_void_fence_is_monotonic() {
         7,
         None,
         1,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let frontier = scene.adapter.consumed_frontier();
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let failure = scene
         .seal_explicit(
             &malformed,

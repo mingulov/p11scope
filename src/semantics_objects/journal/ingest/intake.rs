@@ -41,7 +41,7 @@ impl JournalAdapter {
                 return JournalDisposition::Contradiction(JournalContradiction::UnclosedEndpoint);
             }
         }
-        if self.image_taint_blocks(image, *self.voided_through)
+        if self.image_taint_blocks(image, *self.stream.voided_through)
             && !(call_establishes_object_proof(function)
                 && self.quarantine_recovery_candidate(image))
         {
@@ -55,7 +55,7 @@ impl JournalAdapter {
             self.note_derived_absence(image, key, function);
             return JournalDisposition::Refused;
         }
-        if self.open.contains_key(&key) {
+        if self.staged.open.contains_key(&key) {
             let evidence = self.contradiction_evidence(key);
             self.taint_image_at(
                 image,
@@ -66,7 +66,7 @@ impl JournalAdapter {
         }
         // Floors track observed sequences even for refused begins: a later
         // begin below an observed sequence is genuinely regressive.
-        match self.floors.get(&begin.thread()) {
+        match self.thread_order.floors.get(&begin.thread()) {
             Some(floor) if *floor >= begin.sequence() => {
                 let evidence = self.contradiction_evidence(key);
                 self.taint_image_at(
@@ -80,8 +80,8 @@ impl JournalAdapter {
         }
         // Budget pressure evidences its window (a void past it lifts
         // the taint): only genuine contradictions taint permanently.
-        if !self.floors.contains_key(&begin.thread())
-            && self.floors.len() >= self.limits.thread_floors
+        if !self.thread_order.floors.contains_key(&begin.thread())
+            && self.thread_order.floors.len() >= self.limits.thread_floors
         {
             let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
@@ -91,8 +91,11 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::FloorExhausted);
         }
-        if !self.physical_return_floors.contains_key(&begin.pid_tgid())
-            && self.physical_return_floors.len() >= self.limits.thread_floors
+        if !self
+            .thread_order
+            .physical_return_floors
+            .contains_key(&begin.pid_tgid())
+            && self.thread_order.physical_return_floors.len() >= self.limits.thread_floors
         {
             let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
@@ -103,6 +106,7 @@ impl JournalAdapter {
             return JournalDisposition::Contradiction(JournalContradiction::FloorExhausted);
         }
         let floor = self
+            .thread_order
             .physical_return_floors
             .entry(begin.pid_tgid())
             .or_default();
@@ -116,8 +120,10 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::SequenceRegression);
         }
-        self.floors.insert(begin.thread(), begin.sequence());
-        if self.open.len() >= self.limits.open_calls {
+        self.thread_order
+            .floors
+            .insert(begin.thread(), begin.sequence());
+        if self.staged.open.len() >= self.limits.open_calls {
             return self.refuse_begin(ordinal, &begin, image);
         }
         // One shared reservation owner (N1c): the open begin takes
@@ -138,8 +144,8 @@ impl JournalAdapter {
         }
         let inserted = identity_of_begin(&begin);
         // The replacing entry carries no S1-only subject.
-        self.s1only_open.remove(&key);
-        if let Some(old) = self.open.insert(
+        self.staged.s1only_open.remove(&key);
+        if let Some(old) = self.staged.open.insert(
             key,
             OpenEntry {
                 begin_ordinal: ordinal,
@@ -172,7 +178,7 @@ impl JournalAdapter {
         begin: &ValidatedJournalBegin,
         image: (u64, u64),
     ) -> JournalDisposition {
-        if self.refused.len() >= self.limits.refused_begins {
+        if self.staged.refused.len() >= self.limits.refused_begins {
             let key = (begin.thread(), begin.sequence());
             // Budget pressure evidences its window (a void past it
             // lifts the taint): only genuine contradictions taint
@@ -187,7 +193,7 @@ impl JournalAdapter {
         }
         let refused = RefusedBegin::of_begin(ordinal, begin, image);
         self.retained_refused_inc(&refused);
-        self.refused.edit().push(refused);
+        self.staged.refused.edit().push(refused);
         JournalDisposition::BeginRefusedCapacity
     }
 
@@ -197,7 +203,7 @@ impl JournalAdapter {
         end: ValidatedJournalEnd,
     ) -> JournalDisposition {
         let key = (end.thread(), end.sequence());
-        let Some(entry) = self.open.get(&key) else {
+        let Some(entry) = self.staged.open.get(&key) else {
             let image = end_image(&end);
             if self.is_tainted(image) {
                 // On a tainted image the release is the taint working
@@ -230,9 +236,11 @@ impl JournalAdapter {
                             JournalContradiction::EndBeginMismatch,
                         );
                     }
-                    self.contradictions.note(TaintCause::Contradiction(
-                        JournalContradiction::TerminalBeforeBegin,
-                    ));
+                    self.diagnosis
+                        .contradictions
+                        .note(TaintCause::Contradiction(
+                            JournalContradiction::TerminalBeforeBegin,
+                        ));
                     return JournalDisposition::Contradiction(
                         JournalContradiction::TerminalBeforeBegin,
                     );
@@ -277,9 +285,11 @@ impl JournalAdapter {
                         JournalContradiction::EndBeginMismatch,
                     );
                 }
-                self.contradictions.note(TaintCause::Contradiction(
-                    JournalContradiction::TerminalBeforeBegin,
-                ));
+                self.diagnosis
+                    .contradictions
+                    .note(TaintCause::Contradiction(
+                        JournalContradiction::TerminalBeforeBegin,
+                    ));
                 return JournalDisposition::Contradiction(
                     JournalContradiction::TerminalBeforeBegin,
                 );
@@ -292,7 +302,7 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin);
         };
-        if self.image_taint_blocks(entry.image, *self.voided_through)
+        if self.image_taint_blocks(entry.image, *self.stream.voided_through)
             && !call_establishes_object_proof(entry.function)
         {
             return JournalDisposition::Refused;
@@ -343,7 +353,7 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::EndBeginMismatch);
         }
-        self.open.get_mut(&key).expect("open entry").end = Some(StagedEnd { ordinal, end });
+        self.staged.open.get_mut(&key).expect("open entry").end = Some(StagedEnd { ordinal, end });
         JournalDisposition::EndStaged
     }
 
@@ -353,7 +363,7 @@ impl JournalAdapter {
         abandon: ValidatedJournalAbandon,
     ) -> JournalDisposition {
         let key = (abandon.thread(), abandon.sequence());
-        let Some(entry) = self.open.get(&key) else {
+        let Some(entry) = self.staged.open.get(&key) else {
             // Pre-BEGIN removals carry no staged custody to dispose; the
             // accompanying fault independently invalidates. Without a BEGIN
             // the key is unrepresentable, never silently absorbed.
@@ -367,9 +377,11 @@ impl JournalAdapter {
                 // proves, so the arrival consumes blindly. The lift
                 // purge keeps stripping state-changing shed absences
                 // before an image goes clean.)
-                self.contradictions.note(TaintCause::Contradiction(
-                    JournalContradiction::TerminalBeforeBegin,
-                ));
+                self.diagnosis
+                    .contradictions
+                    .note(TaintCause::Contradiction(
+                        JournalContradiction::TerminalBeforeBegin,
+                    ));
                 return JournalDisposition::Contradiction(
                     JournalContradiction::TerminalBeforeBegin,
                 );
@@ -382,7 +394,7 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin);
         };
-        if self.image_taint_blocks(entry.image, *self.voided_through) {
+        if self.image_taint_blocks(entry.image, *self.stream.voided_through) {
             return JournalDisposition::Refused;
         }
         if entry.end.is_some() || entry.abandon.is_some() {
@@ -395,7 +407,7 @@ impl JournalAdapter {
             );
             return JournalDisposition::Contradiction(JournalContradiction::DuplicateTerminal);
         }
-        self.open.get_mut(&key).expect("open entry").abandon =
+        self.staged.open.get_mut(&key).expect("open entry").abandon =
             Some(StagedAbandon { ordinal, abandon });
         JournalDisposition::AbandonStaged
     }
@@ -412,14 +424,14 @@ impl JournalAdapter {
         event: &p11scope_ebpf_common::Event,
     ) -> JournalDisposition {
         use p11scope_ebpf_common::event_type;
-        if self.stopped || self.invalidated {
+        if self.stream.stopped || self.stream.invalidated {
             return JournalDisposition::Refused;
         }
         if event.event_type != event_type::CALL || is_pending_rv(event.rv) {
             return JournalDisposition::OrdinaryCounted;
         }
         let mut matches = Vec::new();
-        for (key, entry) in &self.open {
+        for (key, entry) in &self.staged.open {
             if entry.corroborated_return.is_none()
                 && ordinary_matches_begin(event, ordinal, &entry.begin, entry.begin_ordinal)
             {
@@ -427,7 +439,7 @@ impl JournalAdapter {
             }
         }
         let mut refused_matches = Vec::new();
-        for (index, refused) in self.refused.iter().enumerate() {
+        for (index, refused) in self.staged.refused.iter().enumerate() {
             if refused.corroborated_return.is_none()
                 && ordinary_matches_refused(event, ordinal, refused)
             {
@@ -441,7 +453,7 @@ impl JournalAdapter {
                 .chain(
                     refused_matches
                         .iter()
-                        .map(|index| (self.refused[*index].image, None)),
+                        .map(|index| (self.staged.refused[*index].image, None)),
                 )
                 .collect();
             for (image, evidence) in evidenced {
@@ -460,7 +472,7 @@ impl JournalAdapter {
                 .chain(
                     refused_matches
                         .iter()
-                        .map(|index| (self.refused[*index].image, None)),
+                        .map(|index| (self.staged.refused[*index].image, None)),
                 )
                 .collect();
             for (image, evidence) in evidenced {
@@ -473,14 +485,14 @@ impl JournalAdapter {
             return JournalDisposition::Contradiction(JournalContradiction::AmbiguousReturn);
         }
         if let Some((key, _, _)) = matches.first() {
-            let mut entry = self.open.get_mut(key).expect("matched open entry");
+            let mut entry = self.staged.open.get_mut(key).expect("matched open entry");
             entry.corroborated_return = Some(ordinal);
             entry.negative_return |=
                 !super::super::state::return_leaves_no_lifecycle_effect(entry.function, event.rv);
             return JournalDisposition::ReturnObserved;
         }
         if let Some(index) = refused_matches.first() {
-            self.refused.edit()[*index].corroborated_return = Some(ordinal);
+            self.staged.refused.edit()[*index].corroborated_return = Some(ordinal);
             return JournalDisposition::ReturnObserved;
         }
         JournalDisposition::OrdinaryCounted

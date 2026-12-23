@@ -42,7 +42,7 @@ fn joint_raw_adapter_equal_id_foreign_allocation_refuses_genuine_raw() {
     let raw = collect(&mut owner, &pool, &retained, &events, []);
     let before = pool.snapshot().charged_bytes;
     assert!(raw.matches_producers(&retained));
-    owner.adapter.resource_producers = Some(foreign);
+    owner.adapter.session.resource_producers = Some(foreign);
     assert_eq!(
         raw.ready_for_ingest(owner.adapter(), &retained),
         Err(RawQuantumRefusal::ForeignCapture),
@@ -263,7 +263,7 @@ fn joint_empty_and_capacity_raw_dispositions_need_no_drain_grant() {
         .dispose_without_ingest(&mut owner, &retained, RawDisposeReason::Empty)
         .unwrap_or_else(|(_, reason)| panic!("genuine empty disposition: {reason:?}"));
     assert!(empty.failure().is_none());
-    assert!(owner.adapter.keys.is_empty() && owner.adapter.drain_pins.is_empty());
+    assert!(owner.adapter.domains.keys.is_empty() && owner.adapter.session.drain_pins.is_empty());
     assert_eq!(owner.adapter.consumed_through_for_test(), 0);
     let begin = begin_bytes(1, 1, function_id("C_Sign"), 0);
     drain.source_mut().push_record(begin.to_vec());
@@ -299,7 +299,7 @@ fn joint_empty_and_capacity_raw_dispositions_need_no_drain_grant() {
     assert_eq!(owner.adapter.consumed_through_for_test(), 1);
     let capacity_frontier = capacity.frontier();
     assert!(capacity_frontier == owner.adapter.consumed_frontier());
-    assert!(owner.adapter.keys.is_empty() && owner.adapter.drain_pins.is_empty());
+    assert!(owner.adapter.domains.keys.is_empty() && owner.adapter.session.drain_pins.is_empty());
     drain
         .source_mut()
         .push_record(end_bytes_absent(&begin, 0, ENTRY_NS + 100).to_vec());
@@ -352,7 +352,7 @@ fn joint_stopped_raw_has_only_a_terminal_negative_disposition() {
         .unwrap_or_else(|(_, reason)| panic!("stopped raw disposal: {reason:?}"));
     assert_eq!(negative.failure().unwrap().gap, JournalGap::Stopped);
     assert_eq!(owner.ledger().census(), 0);
-    assert!(owner.adapter.stopped);
+    assert!(owner.adapter.stream.stopped);
 }
 
 #[test]
@@ -386,7 +386,7 @@ fn joint_unlocalizable_raw_loss_never_becomes_an_empty_prefix() {
         .dispose_without_ingest(&mut owner, &retained, RawDisposeReason::TerminalLoss)
         .unwrap_or_else(|(_, reason)| panic!("malformed raw disposal: {reason:?}"));
     assert_eq!(negative.failure().unwrap().gap, JournalGap::Malformed);
-    assert!(owner.adapter.invalidated && owner.adapter.stream_broken);
+    assert!(owner.adapter.stream.invalidated && owner.adapter.stream.stream_broken);
     assert_eq!(owner.adapter.consumed_through_for_test(), 0);
     assert_eq!(owner.ledger().census(), 0);
 }
@@ -419,7 +419,7 @@ fn joint_unlinked_broken_stream_resyncs_next_collect() {
     raw.dispose_without_ingest(&mut owner, &retained, RawDisposeReason::TerminalLoss)
         .unwrap_or_else(|(_, reason)| panic!("malformed raw disposal: {reason:?}"));
     assert!(
-        owner.adapter.invalidated && owner.adapter.stream_broken,
+        owner.adapter.stream.invalidated && owner.adapter.stream.stream_broken,
         "the failed disposal breaks the stream"
     );
     // The next tick's Idle collect on the same unlinked lane re-syncs.
@@ -441,7 +441,7 @@ fn joint_unlinked_broken_stream_resyncs_next_collect() {
         next.err()
     );
     assert!(
-        !(owner.adapter.invalidated || owner.adapter.stream_broken),
+        !(owner.adapter.stream.invalidated || owner.adapter.stream.stream_broken),
         "the re-sync clears the broken stream"
     );
 }
@@ -551,7 +551,7 @@ fn joint_unlinked_discarded_stream_resyncs_next_collect() {
     raw.dispose_without_ingest(&mut owner, &retained, RawDisposeReason::TerminalLoss)
         .unwrap_or_else(|(_, reason)| panic!("discarded raw disposal: {reason:?}"));
     assert!(
-        owner.adapter.invalidated && owner.adapter.stream_broken,
+        owner.adapter.stream.invalidated && owner.adapter.stream.stream_broken,
         "the failed disposal breaks the stream"
     );
     // The next tick's collect on the same unlinked lane re-syncs.
@@ -579,7 +579,7 @@ fn joint_unlinked_discarded_stream_resyncs_next_collect() {
         next.err()
     );
     assert!(
-        !(owner.adapter.invalidated || owner.adapter.stream_broken),
+        !(owner.adapter.stream.invalidated || owner.adapter.stream.stream_broken),
         "the re-sync clears the broken stream"
     );
 }
@@ -618,10 +618,10 @@ fn joint_linked_broken_stream_resyncs_above_a_fenced_loss() {
         "the disposal discloses its named gap"
     );
     assert!(
-        owner.adapter.invalidated && owner.adapter.stream_broken,
+        owner.adapter.stream.invalidated && owner.adapter.stream.stream_broken,
         "the failed disposal breaks the stream"
     );
-    let lost_through = owner.adapter.consumed_through;
+    let lost_through = owner.adapter.stream.consumed_through;
     let mut drain =
         EventDrain::over_domain(ScriptedRecords::records([vec![1, 2, 3]], 1), events.clone());
     let next = RawJointQuantum::collect_bounded_with_adapter(
@@ -640,11 +640,11 @@ fn joint_linked_broken_stream_resyncs_above_a_fenced_loss() {
         next.err()
     );
     assert!(
-        !(owner.adapter.invalidated || owner.adapter.stream_broken),
+        !(owner.adapter.stream.invalidated || owner.adapter.stream.stream_broken),
         "the re-sync clears the broken stream"
     );
     assert_eq!(
-        *owner.adapter.voided_through, lost_through,
+        *owner.adapter.stream.voided_through, lost_through,
         "the fence lands exactly on the consumed history, never above it"
     );
 }
@@ -659,9 +659,9 @@ fn joint_linked_invalidated_stream_at_ordinal_exhaustion_keeps_gap_refusal() {
     assert!(retained.journal_linked());
     let pool = SemanticResourcePool::default();
     let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
-    owner.adapter.stream_broken = true;
-    owner.adapter.invalidated = true;
-    owner.adapter.consumed_through = u64::MAX;
+    owner.adapter.stream.stream_broken = true;
+    owner.adapter.stream.invalidated = true;
+    owner.adapter.stream.consumed_through = u64::MAX;
     let mut drain =
         EventDrain::over_domain(ScriptedRecords::records([vec![1, 2, 3]], 1), events.clone());
     let next = RawJointQuantum::collect_bounded_with_adapter(
@@ -697,9 +697,9 @@ fn joint_linked_broken_stream_without_disposal_keeps_gap_refusal() {
     for stopped in [false, true] {
         let pool = SemanticResourcePool::default();
         let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
-        owner.adapter.stream_broken = true;
-        owner.adapter.invalidated = stopped;
-        owner.adapter.stopped = stopped;
+        owner.adapter.stream.stream_broken = true;
+        owner.adapter.stream.invalidated = stopped;
+        owner.adapter.stream.stopped = stopped;
         let mut drain =
             EventDrain::over_domain(ScriptedRecords::records([vec![1, 2, 3]], 1), events.clone());
         let next = RawJointQuantum::collect_bounded_with_adapter(
@@ -755,8 +755,8 @@ fn joint_linked_ingest_break_voids_then_resyncs_above_a_fence() {
         Ok(false),
         "a healthy stream is never voided"
     );
-    owner.adapter.stream_broken = true;
-    owner.adapter.consumed_through = 7;
+    owner.adapter.stream.stream_broken = true;
+    owner.adapter.stream.consumed_through = 7;
     assert!(
         matches!(
             collect(&mut owner),
@@ -768,10 +768,10 @@ fn joint_linked_ingest_break_voids_then_resyncs_above_a_fence() {
     );
     assert_eq!(owner.void_ingest_break(), Ok(true));
     assert!(
-        owner.adapter.invalidated,
+        owner.adapter.stream.invalidated,
         "the break is now an unlocalized loss"
     );
-    assert_eq!(owner.adapter.last_audit_failure, Some(7));
+    assert_eq!(owner.adapter.audit.last_audit_failure, Some(7));
     assert_eq!(
         owner.void_ingest_break(),
         Ok(false),
@@ -779,10 +779,10 @@ fn joint_linked_ingest_break_voids_then_resyncs_above_a_fence() {
     );
     assert!(collect(&mut owner).is_ok(), "the next collect re-syncs");
     assert_eq!(
-        *owner.adapter.voided_through, 7,
+        *owner.adapter.stream.voided_through, 7,
         "fenced at the consumed history"
     );
-    assert!(!(owner.adapter.stream_broken || owner.adapter.invalidated));
+    assert!(!(owner.adapter.stream.stream_broken || owner.adapter.stream.invalidated));
 }
 
 #[test]
@@ -795,8 +795,8 @@ fn joint_ingest_break_prepaid_storage_covers_fenced_void() {
     assert!(retained.journal_linked());
     let pool = SemanticResourcePool::default();
     let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
-    owner.adapter.stream_broken = true;
-    owner.adapter.consumed_through = 7;
+    owner.adapter.stream.stream_broken = true;
+    owner.adapter.stream.consumed_through = 7;
     let bound = owner
         .void_storage_bound_for_test()
         .expect("finite void bound");
@@ -821,13 +821,13 @@ fn joint_ingest_break_void_keeps_stopped_and_exhausted_lanes_fail_closed() {
     let _ = &events;
     for (stopped, exhausted) in [(true, false), (false, true)] {
         let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
-        owner.adapter.stream_broken = true;
-        owner.adapter.stopped = stopped;
+        owner.adapter.stream.stream_broken = true;
+        owner.adapter.stream.stopped = stopped;
         if exhausted {
-            owner.adapter.consumed_through = u64::MAX;
+            owner.adapter.stream.consumed_through = u64::MAX;
         }
         assert_eq!(owner.void_ingest_break(), Ok(false));
-        assert!(!owner.adapter.invalidated);
+        assert!(!owner.adapter.stream.invalidated);
     }
 }
 

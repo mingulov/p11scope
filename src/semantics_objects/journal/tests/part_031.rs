@@ -152,7 +152,7 @@ fn object_journal_seal_acknowledges_h3_loss_through_finalizer() {
         &mut lane,
         TickReport::scripted_with_disposition(vec![invalidation(4)], Vec::new(), None, None, false),
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let grant = SessionBirthGrant::scripted(
         proof,
         BirthKind::AbsenceAppearance,
@@ -428,7 +428,7 @@ fn object_journal_joint_tick_forwards_void_report() {
     assert_eq!(acknowledgement.for_producers(&producers), Some(voided));
     // A clean seal acknowledges nothing. The clean evidence covers
     // the post-quantum watermark (fence + 2 records).
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let mut finalizer = RecordingFinalizer {
         next: H3DispositionEvidence::scripted_clean(fence + 2),
         acked: Vec::new(),
@@ -526,7 +526,7 @@ fn object_journal_joint_tick_refuses_foreign_admission() {
         .tick(Some(2), 0, &bootstrap, &foreign, &mut births)
         .expect_err("foreign admission refuses the quantum");
     assert_eq!(failure.gap, JournalGap::DrainMismatch);
-    assert_eq!(scene.adapter.consumed_through, 0, "nothing collected");
+    assert_eq!(scene.adapter.stream.consumed_through, 0, "nothing collected");
 }
 
 #[test]
@@ -663,7 +663,7 @@ fn object_journal_fault_continuity_chains_across_collections() {
     scene.ingest(&end_bytes(&first, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("first seal passes");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     let second = begin_bytes(1, 2, create, 0);
     scene.ingest(&second);
     scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
@@ -673,7 +673,7 @@ fn object_journal_fault_continuity_chains_across_collections() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -689,10 +689,10 @@ fn object_journal_fault_continuity_chains_across_collections() {
         scene.adapter.last_seal_wait(),
         crate::semantics_objects::journal::SealWait::AttributionPending
     );
-    assert_eq!(scene.adapter.last_fault, Some(8));
-    assert_eq!(scene.adapter.audit_fault_absorbed_chain, 1);
-    assert_eq!(scene.adapter.audit_fault_absorbed_reread, 0);
-    assert_eq!(scene.adapter.void_audit, 0);
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
+    assert_eq!(scene.adapter.diagnosis.audit_fault_absorbed_chain, 1);
+    assert_eq!(scene.adapter.diagnosis.audit_fault_absorbed_reread, 0);
+    assert_eq!(scene.adapter.diagnosis.void_audit, 0);
     // A repeat seal still waits for the same attribution on a
     // clean audit: the pin holds, nothing voids, and no new
     // absorb counts.
@@ -705,10 +705,10 @@ fn object_journal_fault_continuity_chains_across_collections() {
         )
         .expect_err("repeat seal still waits for attribution");
     assert_eq!(repeat.gap, JournalGap::BoundNotReady);
-    assert_eq!(scene.adapter.last_fault, Some(8));
-    assert_eq!(scene.adapter.audit_fault_absorbed_chain, 1);
-    assert_eq!(scene.adapter.audit_fault_absorbed_reread, 0);
-    assert_eq!(scene.adapter.void_audit, 0);
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
+    assert_eq!(scene.adapter.diagnosis.audit_fault_absorbed_chain, 1);
+    assert_eq!(scene.adapter.diagnosis.audit_fault_absorbed_reread, 0);
+    assert_eq!(scene.adapter.diagnosis.void_audit, 0);
 }
 
 #[test]
@@ -739,8 +739,8 @@ fn object_journal_seal_rereads_fault_at_seal_time() {
             &moved,
         )
         .expect("seal-time fault move absorbs");
-    assert_eq!(scene.adapter.audit_fault_absorbed_reread, 1);
-    assert_eq!(scene.adapter.last_fault, Some(8));
+    assert_eq!(scene.adapter.diagnosis.audit_fault_absorbed_reread, 1);
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
     // The fresh baseline holds: the old epoch no longer chains.
     let stale = scene
         .adapter
@@ -786,7 +786,7 @@ fn object_journal_reader_discards_void_the_seal() {
     assert_eq!(failure.gap, JournalGap::Discarded);
     // A clean re-collection seals genuinely new history above the
     // fence. The void cleared admission claims: re-attest.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
     let next_end = end_bytes(&next, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60);

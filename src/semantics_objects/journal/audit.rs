@@ -297,9 +297,9 @@ impl JournalAdapter {
         self.check_collection_owner(audit)?;
         let seal_epoch = fault.fault_epoch();
         if let Err(gap) = audit.check(
-            self.last_fault,
-            self.h3_voided_below,
-            self.closure_generation,
+            self.audit.last_fault,
+            self.audit.h3_voided_below,
+            self.audit.closure_generation,
             &seal_epoch,
         ) {
             // An absorbed post-collection fault returns Ok with the
@@ -310,7 +310,7 @@ impl JournalAdapter {
         }
         // The audit passed: pin the cumulative baseline. Past the first
         // seal this is a no-op (the chain rule already equated them).
-        self.last_fault = Some(audit.fault_after);
+        self.audit.last_fault = Some(audit.fault_after);
         Ok(())
     }
 
@@ -335,10 +335,10 @@ impl JournalAdapter {
                 && audit.fault_before == audit.fault_after
                 && let Ok(epoch) = seal_epoch
                 && epoch >= audit.fault_after
-                && self.last_fault.is_none_or(|last| epoch >= last)
+                && self.audit.last_fault.is_none_or(|last| epoch >= last)
             {
                 if let Some(other) =
-                    audit.independent_gap(self.h3_voided_below, self.closure_generation)
+                    audit.independent_gap(self.audit.h3_voided_below, self.audit.closure_generation)
                 {
                     // Independent loss/pending/exhaustion/closure denies
                     // the absorb: refuse with its named disposition below.
@@ -351,10 +351,18 @@ impl JournalAdapter {
                         // bracket behind the pin keeps its FaultChanged
                         // void below (never regress, never hide a broken
                         // reader as pending).
-                        if self.last_fault.is_none_or(|last| audit.fault_after >= last) {
+                        if self
+                            .audit
+                            .last_fault
+                            .is_none_or(|last| audit.fault_after >= last)
+                        {
                             gap = other;
-                            if self.last_fault.is_none_or(|last| audit.fault_after > last) {
-                                self.last_fault = Some(audit.fault_after);
+                            if self
+                                .audit
+                                .last_fault
+                                .is_none_or(|last| audit.fault_after > last)
+                            {
+                                self.audit.last_fault = Some(audit.fault_after);
                             }
                         }
                     } else {
@@ -386,27 +394,28 @@ impl JournalAdapter {
                     // baseline absorbs again but counts nothing —
                     // neither reread nor chain. Retried seals must not
                     // inflate the count with the metering budget.
-                    let already_absorbed = self.last_fault.is_some_and(|last| last == epoch);
+                    let already_absorbed = self.audit.last_fault.is_some_and(|last| last == epoch);
                     if !already_absorbed {
                         if audit.fault_before != audit.fault_after
                             || self
+                                .audit
                                 .last_fault
                                 .is_some_and(|last| audit.fault_before != last)
                         {
-                            self.audit_fault_absorbed_chain =
-                                self.audit_fault_absorbed_chain.saturating_add(1);
+                            self.diagnosis.audit_fault_absorbed_chain =
+                                self.diagnosis.audit_fault_absorbed_chain.saturating_add(1);
                         } else {
-                            self.audit_fault_absorbed_reread =
-                                self.audit_fault_absorbed_reread.saturating_add(1);
+                            self.diagnosis.audit_fault_absorbed_reread =
+                                self.diagnosis.audit_fault_absorbed_reread.saturating_add(1);
                         }
                     }
-                    let was_audit_failure = self.last_audit_failure;
-                    self.last_audit_failure = Some(self.consumed_through);
+                    let was_audit_failure = self.audit.last_audit_failure;
+                    self.audit.last_audit_failure = Some(self.stream.consumed_through);
                     let freshest = audit.fault_after.max(epoch);
-                    if self.last_fault.is_none_or(|last| freshest > last) {
-                        self.last_fault = Some(freshest);
+                    if self.audit.last_fault.is_none_or(|last| freshest > last) {
+                        self.audit.last_fault = Some(freshest);
                     } else {
-                        self.last_audit_failure = was_audit_failure;
+                        self.audit.last_audit_failure = was_audit_failure;
                     }
                     return Ok(());
                 }
@@ -431,20 +440,20 @@ impl JournalAdapter {
         } else {
             SealFailureScope::Unqualified
         };
-        self.last_audit_failure = Some(self.consumed_through);
+        self.audit.last_audit_failure = Some(self.stream.consumed_through);
         let effects = ObjectEffects::default();
         let mut h3_voided = None;
         let mut fence = None;
         let mut mode = RecoveryMode::ScopeOnly;
         match gap {
             JournalGap::FaultSaturated => {
-                self.stopped = true;
+                self.stream.stopped = true;
             }
             JournalGap::H3Exhausted => {
                 // The H0 allocator is dead: no future history can
                 // certify, so the adapter stops (invalidating tracked
                 // keys) instead of waiting forever.
-                self.stopped = true;
+                self.stream.stopped = true;
                 mode = RecoveryMode::Stop;
             }
             JournalGap::FaultChanged
@@ -472,10 +481,10 @@ impl JournalAdapter {
                 };
                 // Keyrows B1: the failure records the void's fence, so
                 // the feed it closes refuses below-fence receipts.
-                fence = Some(self.consumed_through);
+                fence = Some(self.stream.consumed_through);
                 // Diagnostic-only (Task 0): the audit above voided the
                 // seal. The refusal below is unchanged.
-                self.void_audit = self.void_audit.saturating_add(1);
+                self.diagnosis.void_audit = self.diagnosis.void_audit.saturating_add(1);
                 // Diagnostic-only (scope round): the audit-void split by
                 // sub-cause. The FaultChanged site (chain check vs
                 // seal-time re-read) is reconstructed from the audit plus
@@ -487,51 +496,56 @@ impl JournalAdapter {
                     JournalGap::FaultChanged => {
                         if audit.fault_before != audit.fault_after
                             || self
+                                .audit
                                 .last_fault
                                 .is_some_and(|last| audit.fault_before != last)
                         {
-                            self.audit_fault_changed_chain =
-                                self.audit_fault_changed_chain.saturating_add(1);
+                            self.diagnosis.audit_fault_changed_chain =
+                                self.diagnosis.audit_fault_changed_chain.saturating_add(1);
                         } else {
-                            self.audit_fault_changed_reread =
-                                self.audit_fault_changed_reread.saturating_add(1);
+                            self.diagnosis.audit_fault_changed_reread =
+                                self.diagnosis.audit_fault_changed_reread.saturating_add(1);
                         }
                     }
                     JournalGap::H3Loss => {
-                        self.audit_h3_loss = self.audit_h3_loss.saturating_add(1);
+                        self.diagnosis.audit_h3_loss =
+                            self.diagnosis.audit_h3_loss.saturating_add(1);
                     }
                     JournalGap::Discarded => {
-                        self.audit_discarded = self.audit_discarded.saturating_add(1);
+                        self.diagnosis.audit_discarded =
+                            self.diagnosis.audit_discarded.saturating_add(1);
                     }
                     JournalGap::Malformed => {
-                        self.audit_malformed = self.audit_malformed.saturating_add(1);
+                        self.diagnosis.audit_malformed =
+                            self.diagnosis.audit_malformed.saturating_add(1);
                     }
                     JournalGap::CounterUnprovable => {
-                        self.audit_counter_unprovable =
-                            self.audit_counter_unprovable.saturating_add(1);
+                        self.diagnosis.audit_counter_unprovable =
+                            self.diagnosis.audit_counter_unprovable.saturating_add(1);
                     }
                     JournalGap::FaultUnreadable => {
-                        self.audit_fault_unreadable = self.audit_fault_unreadable.saturating_add(1);
+                        self.diagnosis.audit_fault_unreadable =
+                            self.diagnosis.audit_fault_unreadable.saturating_add(1);
                     }
                     JournalGap::ResourceUnavailable => {
-                        self.audit_resource_unavailable =
-                            self.audit_resource_unavailable.saturating_add(1);
+                        self.diagnosis.audit_resource_unavailable =
+                            self.diagnosis.audit_resource_unavailable.saturating_add(1);
                     }
                     _ => {}
                 }
                 // The voided consumption interval binds future keys too:
                 // births naming a cut below it refuse even when their key
                 // did not exist at the void.
-                let fenced = (*self.voided_through).max(self.consumed_through);
-                *self.voided_through.edit() = fenced;
+                let fenced = (*self.stream.voided_through).max(self.stream.consumed_through);
+                *self.stream.voided_through.edit() = fenced;
                 if gap == JournalGap::H3Loss {
                     // Forgive the voided H0 interval: re-presented
                     // barriers at or below it wait for clean
                     // evidence instead of voiding twice. The void
                     // report acknowledges the consumed barrier to
                     // the finalizer through the joint tick.
-                    self.h3_voided_below = self.h3_voided_below.max(audit.h0_below);
-                    h3_voided = Some(self.h3_voided_below);
+                    self.audit.h3_voided_below = self.audit.h3_voided_below.max(audit.h0_below);
+                    h3_voided = Some(self.audit.h3_voided_below);
                 }
                 if gap == JournalGap::FaultChanged {
                     // Re-baseline the cumulative chain on the
@@ -543,8 +557,8 @@ impl JournalAdapter {
                     let freshest = audit
                         .fault_after
                         .max(seal_epoch.unwrap_or(audit.fault_after))
-                        .max(self.last_fault.unwrap_or(0));
-                    self.last_fault = Some(freshest);
+                        .max(self.audit.last_fault.unwrap_or(0));
+                    self.audit.last_fault = Some(freshest);
                 }
             }
             JournalGap::H3Pending | JournalGap::ClosureStale => {}

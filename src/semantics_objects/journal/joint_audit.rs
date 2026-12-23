@@ -151,7 +151,7 @@ fn allocation_bytes<T>(capacity: usize) -> Option<usize> {
 }
 
 fn one_failure_bound(adapter: &JournalAdapter, model: &ObjectSemantics) -> Option<usize> {
-    let keys = adapter.keys.len();
+    let keys = adapter.domains.keys.len();
     let (objects, sessions) = model.audit_loss_record_counts();
     // Collection failure only retires each live view/session once. The
     // abandonment pass and void pass can each add one unheld-domain gap per

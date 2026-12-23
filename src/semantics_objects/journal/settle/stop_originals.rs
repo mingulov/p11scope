@@ -38,14 +38,14 @@ impl JournalAdapter {
     ) -> Option<AdmittedJournalClaim> {
         let mut vacated = false;
         let mut popped = None;
-        if let Some(claimants) = self.claims.edit().get_mut(identity) {
+        if let Some(claimants) = self.claim_store.claims.edit().get_mut(identity) {
             if let Some(ordinals) = claimants.get_mut(&key) {
                 popped = ordinals.pop_front();
                 if let Some(claim) = popped {
-                    self.claim_counts -= 1;
+                    self.claim_store.claim_counts -= 1;
                     assert!(
                         Self::advance_physical_return_floor(
-                            &mut self.physical_return_floors,
+                            &mut self.thread_order.physical_return_floors,
                             identity.pid_tgid,
                             claim.return_ns
                         ),
@@ -62,7 +62,7 @@ impl JournalAdapter {
             self.unindex_claim(key);
         }
         if vacated {
-            self.claims.edit().remove(identity);
+            self.claim_store.claims.edit().remove(identity);
         }
         popped
     }
@@ -183,7 +183,7 @@ impl JournalAdapter {
     ) -> Result<StopOriginalOutcome, joint_driver::RawQuantumRefusal> {
         use joint_driver::RawQuantumRefusal;
         let shape = shape_of_entry(entry);
-        let claimants = self.claims.get(&shape.identity);
+        let claimants = self.claim_store.claims.get(&shape.identity);
         let my_claims = claimants
             .and_then(|claimants| claimants.get(&key))
             .map_or(0, |claims| claims.len());
@@ -260,11 +260,12 @@ impl JournalAdapter {
         };
         let floors_ok = match entry.end {
             Some(_) => self
+                .thread_order
                 .physical_return_floors
                 .contains_key(&shape.identity.pid_tgid),
             None => true,
         };
-        let bound = self.image_keys.get(&entry.image);
+        let bound = self.domains.image_keys.get(&entry.image);
         let evidence = StopOriginalEvidence {
             my_claims,
             claiming_keys,

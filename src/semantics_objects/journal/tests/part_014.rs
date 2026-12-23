@@ -19,12 +19,12 @@ fn keepup_admit_fresh(scene: &mut Scene, thread: u64) -> AdmittedInstanceCall {
 /// scratch.
 fn naive_retained_counts(adapter: &JournalAdapter) -> BTreeMap<CallIdentity, usize> {
     let mut counts = BTreeMap::new();
-    for entry in adapter.open.values() {
+    for entry in adapter.staged.open.values() {
         if entry.converted_ticket.is_none() {
             *counts.entry(identity_of_begin(&entry.begin)).or_default() += 1;
         }
     }
-    for refused in &adapter.refused {
+    for refused in &adapter.staged.refused {
         *counts.entry(refused.identity()).or_default() += 1;
     }
     counts
@@ -34,19 +34,19 @@ fn naive_retained_counts(adapter: &JournalAdapter) -> BTreeMap<CallIdentity, usi
 /// open member names a live unconverted entry of that identity and
 /// every refused member a held refused shape of it.
 fn indexed_retained_counts(adapter: &JournalAdapter) -> BTreeMap<CallIdentity, usize> {
-    assert!(!adapter.retained_census_drift, "census never drifts");
-    for (identity, members) in &adapter.retained_counts {
+    assert!(!adapter.staged.retained_census_drift, "census never drifts");
+    for (identity, members) in &adapter.staged.retained_counts {
         for member in members {
             match member {
                 RetainedMember::Open(native) => {
-                    let entry = adapter.open.get(native).expect("open member staged");
+                    let entry = adapter.staged.open.get(native).expect("open member staged");
                     assert!(entry.converted_ticket.is_none(), "open member unconverted");
                     assert_eq!(identity_of_begin(&entry.begin), *identity);
                 }
                 RetainedMember::Refused(shape) => {
                     assert_eq!(shape.identity, *identity);
                     assert!(
-                        adapter.refused.iter().any(|held| held.shape() == *shape),
+                        adapter.staged.refused.iter().any(|held| held.shape() == *shape),
                         "refused member held"
                     );
                 }
@@ -54,7 +54,7 @@ fn indexed_retained_counts(adapter: &JournalAdapter) -> BTreeMap<CallIdentity, u
         }
     }
     adapter
-        .retained_counts
+        .staged.retained_counts
         .iter()
         .map(|(identity, members)| (*identity, members.len()))
         .collect()
@@ -64,14 +64,14 @@ fn indexed_retained_counts(adapter: &JournalAdapter) -> BTreeMap<CallIdentity, u
 /// names under the exact shape rules.
 fn naive_retained_named(adapter: &JournalAdapter, claim: &AdmittedJournalClaim) -> usize {
     adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| {
             entry.converted_ticket.is_none() && claim_names_shape(&shape_of_entry(entry), claim)
         })
         .count()
         + adapter
-            .refused
+            .staged.refused
             .iter()
             .filter(|entry| claim_names_shape(&entry.shape(), claim))
             .count()
@@ -126,7 +126,7 @@ fn joint_keepup_no_prune_step_at_5120_while_keys_live() {
     let mut scene = keepup_scene_with_retained(5_120);
     scene.adapter.set_prune_oracle_for_test(true);
     keepup_attest_paired(&mut scene, 5_120);
-    assert_eq!(scene.adapter.claim_counts, 5_120);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 5_120);
     scene.adapter.reset_test_claim_costs_for_test();
     for index in 0..10 {
         let admitted = keepup_admit_fresh(&mut scene, 100_001 + index);
@@ -148,10 +148,10 @@ fn joint_keepup_cap_boundary_twins_5119_5120_5121() {
     let mut scene = keepup_scene_with_retained(5_120);
     scene.adapter.set_prune_oracle_for_test(true);
     keepup_attest_paired(&mut scene, 5_119);
-    assert_eq!(scene.adapter.claim_counts, 5_119);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 5_119);
     keepup_attest_paired(&mut scene, 1);
     assert_eq!(
-        scene.adapter.claim_counts, 5_120,
+        scene.adapter.claim_store.claim_counts, 5_120,
         "the 5,120th claim still fits below the cap check"
     );
     for (step, n) in [5_121, 5_122].into_iter().enumerate() {
@@ -161,7 +161,7 @@ fn joint_keepup_cap_boundary_twins_5119_5120_5121() {
             Err(AttestationRefusal::ClaimsExhausted),
             "claim {n} refuses at the cap"
         );
-        assert_eq!(scene.adapter.claim_counts, 5_120);
+        assert_eq!(scene.adapter.claim_store.claim_counts, 5_120);
     }
 }
 
@@ -232,14 +232,14 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                     for _ in 0..1 + rng.below(3) {
                         scene.attest();
                     }
-                    if scene.adapter.claim_counts + scene.pending_claims.len() <= cap {
+                    if scene.adapter.claim_store.claim_counts + scene.pending_claims.len() <= cap {
                         scene.prepare_claims();
                     }
                 }
                 8 => {
                     let admitted = keepup_admit_fresh(&mut scene, fresh_thread);
                     fresh_thread += 1;
-                    let floors = scene.adapter.physical_return_floors.clone();
+                    let floors = scene.adapter.thread_order.physical_return_floors.clone();
                     let naive_named = naive_retained_named(
                         &scene.adapter,
                         &AdmittedJournalClaim {
@@ -253,17 +253,17 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                         },
                     );
                     let cap = scene.adapter.limits.open_calls + scene.adapter.limits.refused_begins;
-                    let at_cap = scene.adapter.claim_counts >= cap;
-                    let dirty_before = scene.adapter.claims_prune_dirty;
+                    let at_cap = scene.adapter.claim_store.claim_counts >= cap;
+                    let dirty_before = scene.adapter.claim_store.claims_prune_dirty;
                     let naive_drop: usize = scene
                         .adapter
-                        .claims
+                        .claim_store.claims
                         .values()
                         .flat_map(|claimants| claimants.iter())
                         .filter(|(key, _)| !scene.adapter.key_is_live(**key))
                         .map(|(_, ordinals)| ordinals.len())
                         .sum();
-                    let pre_count = scene.adapter.claim_counts;
+                    let pre_count = scene.adapter.claim_store.claim_counts;
                     scene.adapter.reset_test_claim_costs_for_test();
                     let result = scene.adapter.attest_key(&admitted);
                     // Both oracles apply whenever the claim check is
@@ -301,7 +301,7 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                         }
                         let dropped = if dirty_before { naive_drop } else { 0 };
                         assert_eq!(
-                            scene.adapter.claim_counts,
+                            scene.adapter.claim_store.claim_counts,
                             pre_count - dropped + usize::from(result.is_ok()),
                             "prune drops exactly the dead-key claims"
                         );
@@ -329,7 +329,7 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                             if let Some((fp, key)) =
                                 scene
                                     .adapter
-                                    .claims
+                                    .claim_store.claims
                                     .iter()
                                     .next()
                                     .and_then(|(fp, claimants)| {
@@ -347,13 +347,13 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                             // any at-cap claim).
                             let cap = scene.adapter.limits.open_calls
                                 + scene.adapter.limits.refused_begins;
-                            if scene.adapter.claim_counts < cap
+                            if scene.adapter.claim_store.claim_counts < cap
                                 && !scene.adapter.is_tainted((COOKIE, EXEC))
-                                && let Some(key) = scene.adapter.keys.keys().next().copied()
+                                && let Some(key) = scene.adapter.domains.keys.keys().next().copied()
                             {
                                 scene
                                     .adapter
-                                    .keys
+                                    .domains.keys
                                     .edit()
                                     .get_mut(&key)
                                     .expect("key held")
@@ -470,8 +470,8 @@ fn joint_keepup_retained_index_keeps_rewrite_rules() {
         scene.ingest(&refused),
         JournalDisposition::BeginRefusedCapacity
     );
-    let open_begin = scene.adapter.open.values().next().expect("one open").begin;
-    let refused_shape = scene.adapter.refused[0].shape();
+    let open_begin = scene.adapter.staged.open.values().next().expect("one open").begin;
+    let refused_shape = scene.adapter.staged.refused[0].shape();
     assert_eq!(
         indexed_retained_counts(&scene.adapter),
         naive_retained_counts(&scene.adapter)
@@ -522,14 +522,14 @@ fn joint_keepup_retained_census_drift_rebuilds_exactly() {
     let create = function_id("C_CreateObject");
     let begin = begin_bytes(1, 1, create, 0);
     assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
-    let staged = scene.adapter.open.values().next().expect("one open").begin;
+    let staged = scene.adapter.staged.open.values().next().expect("one open").begin;
     let identity = identity_of_begin(&staged);
     let claim = keepup_claim_for_begin(&staged, staged.session_word());
     // Drift: the census lost the member, as a missed update would.
-    scene.adapter.retained_counts.clear();
-    scene.adapter.retained_census_drift = true;
+    scene.adapter.staged.retained_counts.clear();
+    scene.adapter.staged.retained_census_drift = true;
     assert_eq!(scene.adapter.retained_named(&identity, &claim), 1);
-    assert!(!scene.adapter.retained_census_drift, "the read rebuilt it");
+    assert!(!scene.adapter.staged.retained_census_drift, "the read rebuilt it");
     assert_eq!(
         indexed_retained_counts(&scene.adapter),
         naive_retained_counts(&scene.adapter)
@@ -546,12 +546,12 @@ fn joint_keepup_retained_census_drift_stops_debug_builds() {
     assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
     let (native, staged) = scene
         .adapter
-        .open
+        .staged.open
         .iter()
         .map(|(native, entry)| (*native, entry.begin))
         .next()
         .expect("one open");
-    scene.adapter.retained_counts.clear();
+    scene.adapter.staged.retained_counts.clear();
     scene
         .adapter
         .retained_member_dec(identity_of_begin(&staged), RetainedMember::Open(native));
@@ -601,8 +601,8 @@ fn joint_keepup_prune_drops_only_dead_keys_and_makes_room() {
             &end_bytes(begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50),
         );
     }
-    assert_eq!(scene.adapter.claim_counts, 8);
-    assert!(!scene.adapter.claims_prune_dirty);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 8);
+    assert!(!scene.adapter.claim_store.claims_prune_dirty);
     let key_a = scene.attest().key;
     // Killing B's image (a real setter) dirties the prune without
     // touching A's live claims. Cause incidental to the control.
@@ -610,8 +610,8 @@ fn joint_keepup_prune_drops_only_dead_keys_and_makes_room() {
         (COOKIE + 1, EXEC),
         TaintCause::Contradiction(JournalContradiction::DuplicateBegin),
     );
-    assert!(scene.adapter.claims_prune_dirty);
-    assert_eq!(scene.adapter.claim_counts, 8);
+    assert!(scene.adapter.claim_store.claims_prune_dirty);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 8);
     assert_eq!(
         indexed_retained_counts(&scene.adapter),
         naive_retained_counts(&scene.adapter)
@@ -626,9 +626,9 @@ fn joint_keepup_prune_drops_only_dead_keys_and_makes_room() {
         .expect("room after prune");
     let (_, _, prunes) = scene.adapter.test_claim_costs_for_test();
     assert_eq!(prunes, 1);
-    assert_eq!(scene.adapter.claim_counts, 5);
-    assert!(!scene.adapter.claims_prune_dirty);
-    for claimants in scene.adapter.claims.values() {
+    assert_eq!(scene.adapter.claim_store.claim_counts, 5);
+    assert!(!scene.adapter.claim_store.claims_prune_dirty);
+    for claimants in scene.adapter.claim_store.claims.values() {
         for key in claimants.keys() {
             assert_eq!(*key, key_a, "only A's live claims survive");
         }
@@ -662,34 +662,34 @@ fn joint_keepup_prune_flag_announced_by_later_push() {
         assert_eq!(scene.ingest(&begin), expected);
     }
     keepup_attest_paired(&mut scene, 8);
-    assert_eq!(scene.adapter.claim_counts, 8);
-    assert!(!scene.adapter.claims_prune_dirty);
-    let key = *scene.adapter.keys.keys().next().expect("one key");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 8);
+    assert!(!scene.adapter.claim_store.claims_prune_dirty);
+    let key = *scene.adapter.domains.keys.keys().next().expect("one key");
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key)
         .expect("key held")
         .refused = true;
-    assert!(!scene.adapter.claims_prune_dirty);
+    assert!(!scene.adapter.claim_store.claims_prune_dirty);
     // Make room and push for the dead key: rule (b) announces it.
     let (fp, _) = scene
         .adapter
-        .claims
+        .claim_store.claims
         .iter()
         .next()
         .and_then(|(fp, claimants)| claimants.keys().next().map(|_| *fp))
         .map(|fp| (fp, key))
         .expect("claims filed");
     scene.adapter.consume_claim(&fp, key);
-    assert_eq!(scene.adapter.claim_counts, 7);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 7);
     let admitted = keepup_admit_fresh(&mut scene, 100_001);
     scene
         .adapter
         .attest_key(&admitted)
         .expect("below-cap push succeeds");
-    assert!(scene.adapter.claims_prune_dirty);
+    assert!(scene.adapter.claim_store.claims_prune_dirty);
     // The at-cap claim prunes all eight dead claims and succeeds.
     // Rule (b) re-announces: the surviving claim is pruneable too.
     scene.adapter.reset_test_claim_costs_for_test();
@@ -700,8 +700,8 @@ fn joint_keepup_prune_flag_announced_by_later_push() {
         .expect("room after prune");
     let (_, _, prunes) = scene.adapter.test_claim_costs_for_test();
     assert_eq!(prunes, 1);
-    assert_eq!(scene.adapter.claim_counts, 1);
-    assert!(scene.adapter.claims_prune_dirty);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1);
+    assert!(scene.adapter.claim_store.claims_prune_dirty);
     // Fill again: the next at-cap claim prunes once more.
     for thread in 100_003..100_010u64 {
         let admitted = keepup_admit_fresh(&mut scene, thread);
@@ -710,7 +710,7 @@ fn joint_keepup_prune_flag_announced_by_later_push() {
             .attest_key(&admitted)
             .expect("below-cap push succeeds");
     }
-    assert_eq!(scene.adapter.claim_counts, 8);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 8);
     scene.adapter.reset_test_claim_costs_for_test();
     let admitted = keepup_admit_fresh(&mut scene, 100_010);
     scene
@@ -719,7 +719,7 @@ fn joint_keepup_prune_flag_announced_by_later_push() {
         .expect("room after second prune");
     let (_, _, prunes) = scene.adapter.test_claim_costs_for_test();
     assert_eq!(prunes, 1);
-    assert_eq!(scene.adapter.claim_counts, 1);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1);
 }
 
 #[test]
@@ -745,11 +745,11 @@ fn joint_keepup_lost_begin_claims_cleared_by_loss_void() {
             .attest_key(&admitted)
             .expect("orphan claim files");
     }
-    assert_eq!(scene.adapter.claim_counts, PAIRED + ORPHANS);
+    assert_eq!(scene.adapter.claim_store.claim_counts, PAIRED + ORPHANS);
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("clean seal succeeds");
     assert_eq!(
-        scene.adapter.claim_counts, ORPHANS,
+        scene.adapter.claim_store.claim_counts, ORPHANS,
         "paired claims convert; orphans persist across a clean seal"
     );
     // A second clean generation converts without touching orphans:
@@ -762,10 +762,10 @@ fn joint_keepup_lost_begin_claims_cleared_by_loss_void() {
         scene.attest();
     }
     scene.prepare_claims();
-    assert_eq!(scene.adapter.claim_counts, PAIRED + ORPHANS);
+    assert_eq!(scene.adapter.claim_store.claim_counts, PAIRED + ORPHANS);
     scene.seal(&bootstrap).expect("second clean seal succeeds");
     assert_eq!(
-        scene.adapter.claim_counts, ORPHANS,
+        scene.adapter.claim_store.claim_counts, ORPHANS,
         "orphan count stays flat across clean seals"
     );
     // The collection that observes the ring loss voids everything
@@ -789,11 +789,11 @@ fn joint_keepup_lost_begin_claims_cleared_by_loss_void() {
         .expect_err("observed loss voids the seal");
     assert_eq!(failure.gap, JournalGap::Discarded);
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the loss void disposes every claim, orphans included"
     );
     assert!(
-        scene.adapter.claims.is_empty(),
+        scene.adapter.claim_store.claims.is_empty(),
         "no orphan fingerprint survives the void"
     );
 }
@@ -818,12 +818,12 @@ fn joint_keepup_sync_return_lost_abandon_consumes_its_claim() {
     pad.slot = 99;
     scene.ingest_ordinary(pad);
     scene.prepare_claims();
-    assert_eq!(scene.adapter.claim_counts, 1);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1);
     let bootstrap = scene.bootstrap(proof, 0);
     let success = scene.seal(&bootstrap).expect("corroborated bound seals");
     assert!(success.prefix.settled().iter().any(|call| call.abandoned));
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the abandoned call's claim converted with its begin"
     );
 }
@@ -845,7 +845,7 @@ fn joint_keepup_seal_validation_census_is_linear_in_retained() {
     }
     let proof = scene.attest_calls(OPENS);
     scene.prepare_claims();
-    assert_eq!(scene.adapter.claim_counts, OPENS);
+    assert_eq!(scene.adapter.claim_store.claim_counts, OPENS);
     let bootstrap = scene.bootstrap(proof, 0);
     scene.adapter.reset_test_claim_costs_for_test();
     let bound = scene.adapter.seal_charge_bound_for_test((COOKIE, EXEC));

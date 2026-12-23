@@ -576,13 +576,14 @@ impl JournalAdapter {
         let ledger = self.ledger.generation().ok_or(BirthCutRefusal::Ledger)?;
         if !producers.matches_events(cut.events())
             || !self
+                .session
                 .resource_producers
                 .as_ref()
                 .is_some_and(|retained| retained.same_producers(producers))
         {
             return Err(BirthCutRefusal::Foreign);
         }
-        if self.stream_broken || self.invalidated || self.stopped {
+        if self.stream.stream_broken || self.stream.invalidated || self.stream.stopped {
             // OD33/R-50 (v0.5.0): an S1-only lane links no
             // object-journal producer, so no Joint certification
             // depends on this stream. The disposal that broke it
@@ -611,26 +612,27 @@ impl JournalAdapter {
             // leaves no frontier to fence) and a stopped adapter keep
             // the fail-closed refusal.
             let linked = producers.journal_linked();
-            let resyncs = !self.stopped
-                && (!linked || (self.invalidated && self.consumed_through != u64::MAX));
+            let resyncs = !self.stream.stopped
+                && (!linked
+                    || (self.stream.invalidated && self.stream.consumed_through != u64::MAX));
             if !resyncs {
                 return Err(BirthCutRefusal::Gap);
             }
             if linked {
-                let fenced = (*self.voided_through).max(self.consumed_through);
-                *self.voided_through.edit() = fenced;
+                let fenced = (*self.stream.voided_through).max(self.stream.consumed_through);
+                *self.stream.voided_through.edit() = fenced;
                 // Diagnostic-only (Task 0): the re-sync above fenced
                 // one void. The fence is unchanged.
-                self.void_resync = self.void_resync.saturating_add(1);
+                self.diagnosis.void_resync = self.diagnosis.void_resync.saturating_add(1);
             }
-            self.stream_broken = false;
-            self.invalidated = false;
-            self.stream_boundary = Some(cut.clone());
+            self.stream.stream_broken = false;
+            self.stream.invalidated = false;
+            self.stream.stream_boundary = Some(cut.clone());
         }
-        match &self.stream_boundary {
+        match &self.stream.stream_boundary {
             Some(boundary) if boundary.same_boundary(cut) => {}
-            None if self.consumed_through == 0 && cut.is_initial() => {
-                self.stream_boundary = Some(cut.clone());
+            None if self.stream.consumed_through == 0 && cut.is_initial() => {
+                self.stream.stream_boundary = Some(cut.clone());
             }
             _ => return Err(BirthCutRefusal::Prefix),
         }
@@ -646,24 +648,33 @@ impl JournalAdapter {
     }
 
     pub(crate) fn accepts_birth_cut(&self, cut: &JournalBirthCut) -> bool {
-        !self.stream_broken
-            && !self.invalidated
-            && !self.stopped
+        !self.stream.stream_broken
+            && !self.stream.invalidated
+            && !self.stream.stopped
             && self.ledger.generation() == Some(cut.binding.ledger)
-            && cut.ordinal.0 <= self.consumed_through
-            && self.stream_boundary.as_ref().is_some_and(|boundary| {
-                boundary.cursor() == cut.binding.cursor
-                    && boundary.events().id() == cut.binding.events
-            })
-            && self.resource_producers.as_ref().is_some_and(|producers| {
-                producers.native_domain() == cut.binding.native
-                    && producers.events_id() == cut.binding.events
-            })
+            && cut.ordinal.0 <= self.stream.consumed_through
+            && self
+                .stream
+                .stream_boundary
+                .as_ref()
+                .is_some_and(|boundary| {
+                    boundary.cursor() == cut.binding.cursor
+                        && boundary.events().id() == cut.binding.events
+                })
+            && self
+                .session
+                .resource_producers
+                .as_ref()
+                .is_some_and(|producers| {
+                    producers.native_domain() == cut.binding.native
+                        && producers.events_id() == cut.binding.events
+                })
     }
 
     pub(crate) fn quiet_sighting_at(&self, image: ImageIdentity, cut: &JournalBirthCut) -> bool {
         self.accepts_birth_cut(cut)
             && self
+                .domains
                 .sightings
                 .get(&(image.task_cookie, image.exec_id))
                 .is_some_and(|sighting| {

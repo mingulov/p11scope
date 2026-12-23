@@ -22,6 +22,7 @@ impl JournalAdapter {
         grant: &SessionDrainGrant,
     ) -> Result<(), DrainBindRefusal> {
         if !self
+            .domains
             .keys
             .keys()
             .any(|key| key.domain_tag == grant.domain_tag)
@@ -31,17 +32,20 @@ impl JournalAdapter {
         // A single adapter has one ordered EVENTS/clock namespace;
         // native domains may share that drain, never independent drains.
         if self
+            .session
             .drain_pins
             .values()
             .any(|pinned| *pinned != grant.events_id)
         {
             return Err(DrainBindRefusal::DrainConflict);
         }
-        match self.drain_pins.get(&grant.domain_tag) {
+        match self.session.drain_pins.get(&grant.domain_tag) {
             Some(pinned) if *pinned == grant.events_id => Ok(()),
             Some(_) => Err(DrainBindRefusal::DrainConflict),
             None => {
-                self.drain_pins.insert(grant.domain_tag, grant.events_id);
+                self.session
+                    .drain_pins
+                    .insert(grant.domain_tag, grant.events_id);
                 Ok(())
             }
         }
@@ -51,10 +55,11 @@ impl JournalAdapter {
     /// unterminated, on an image whose taint (if any) quarantines only
     /// fenced history.
     pub(in crate::semantics_objects::journal) fn key_is_live(&self, key: JournalDomainKey) -> bool {
-        self.keys
+        self.domains
+            .keys
             .get(&key)
             .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
-            && !self.image_taint_blocks((key.cookie, key.exec), *self.voided_through)
+            && !self.image_taint_blocks((key.cookie, key.exec), *self.stream.voided_through)
     }
 
     /// Whether a converted sibling still blocks a new key for its
@@ -69,10 +74,10 @@ impl JournalAdapter {
         &self,
         sibling: JournalDomainKey,
     ) -> bool {
-        self.keys.get(&sibling).is_none_or(|state| {
+        self.domains.keys.get(&sibling).is_none_or(|state| {
             state.void_fence == 0
                 || state.sealed_through > state.void_fence
-                || state.sealed_through > *self.voided_through
+                || state.sealed_through > *self.stream.voided_through
         })
     }
 
@@ -83,8 +88,9 @@ impl JournalAdapter {
         image: (u64, u64),
     ) -> Vec<JournalDomainKey> {
         #[cfg(test)]
-        self.note_seal_apply_visits(self.image_keys.get(&image).map_or(0, Vec::len));
-        self.image_keys
+        self.note_seal_apply_visits(self.domains.image_keys.get(&image).map_or(0, Vec::len));
+        self.domains
+            .image_keys
             .get(&image)
             .cloned()
             .unwrap_or_default()
@@ -100,7 +106,8 @@ impl JournalAdapter {
         identity: CallIdentity,
         member: RetainedMember,
     ) {
-        self.retained_counts
+        self.staged
+            .retained_counts
             .entry(identity)
             .or_default()
             .push(member);
@@ -130,12 +137,12 @@ impl JournalAdapter {
         identity: CallIdentity,
         member: RetainedMember,
     ) {
-        let removed = match self.retained_counts.get_mut(&identity) {
+        let removed = match self.staged.retained_counts.get_mut(&identity) {
             Some(members) => match members.iter().position(|held| *held == member) {
                 Some(at) => {
                     members.swap_remove(at);
                     if members.is_empty() {
-                        self.retained_counts.remove(&identity);
+                        self.staged.retained_counts.remove(&identity);
                     }
                     true
                 }
@@ -145,7 +152,7 @@ impl JournalAdapter {
         };
         if !removed {
             debug_assert!(removed, "retained census drift: member never counted");
-            self.retained_census_drift = true;
+            self.staged.retained_census_drift = true;
         }
     }
 
@@ -153,7 +160,7 @@ impl JournalAdapter {
     /// unconverted opens plus refused begins.
     pub(in crate::semantics_objects::journal) fn rebuild_retained_census(&mut self) {
         let mut rebuilt: BTreeMap<CallIdentity, Vec<RetainedMember>> = BTreeMap::new();
-        for (native, entry) in &self.open {
+        for (native, entry) in &self.staged.open {
             if entry.converted_ticket.is_none() {
                 rebuilt
                     .entry(identity_of_begin(&entry.begin))
@@ -161,14 +168,14 @@ impl JournalAdapter {
                     .push(RetainedMember::Open(*native));
             }
         }
-        for refused in &self.refused {
+        for refused in &self.staged.refused {
             rebuilt
                 .entry(refused.identity())
                 .or_default()
                 .push(RetainedMember::Refused(refused.shape()));
         }
-        self.retained_counts = rebuilt;
-        self.retained_census_drift = false;
+        self.staged.retained_counts = rebuilt;
+        self.staged.retained_census_drift = false;
     }
 
     /// How many retained staged BEGINs this claim names under the exact
@@ -180,21 +187,26 @@ impl JournalAdapter {
         identity: &CallIdentity,
         claim: &AdmittedJournalClaim,
     ) -> usize {
-        if self.retained_census_drift {
+        if self.staged.retained_census_drift {
             self.rebuild_retained_census();
         }
-        self.retained_counts.get(identity).map_or(0, |members| {
-            members
-                .iter()
-                .filter(|member| match member {
-                    RetainedMember::Open(native) => self.open.get(native).is_some_and(|entry| {
-                        entry.converted_ticket.is_none()
-                            && claim_names_shape(&shape_of_entry(entry), claim)
-                    }),
-                    RetainedMember::Refused(shape) => claim_names_shape(shape, claim),
-                })
-                .count()
-        })
+        self.staged
+            .retained_counts
+            .get(identity)
+            .map_or(0, |members| {
+                members
+                    .iter()
+                    .filter(|member| match member {
+                        RetainedMember::Open(native) => {
+                            self.staged.open.get(native).is_some_and(|entry| {
+                                entry.converted_ticket.is_none()
+                                    && claim_names_shape(&shape_of_entry(entry), claim)
+                            })
+                        }
+                        RetainedMember::Refused(shape) => claim_names_shape(shape, claim),
+                    })
+                    .count()
+            })
     }
 
     /// Claim one admitted fingerprint for its key, queueing its H0
@@ -209,7 +221,7 @@ impl JournalAdapter {
         // Stamp the filing pass first (fix2): every production claim
         // carries its taint epoch, so the expiry sweep prunes only
         // pre-expiry claims. Callers pass 0; the stamp here is truth.
-        claim.filed_pass = self.fallback_pass;
+        claim.filed_pass = self.domains.fallback_pass;
         let fingerprint = claim.returned;
         let identity = fingerprint.identity();
         #[cfg(test)]
@@ -218,10 +230,11 @@ impl JournalAdapter {
         #[cfg(test)]
         {
             // One index probe replaces the retained scan.
-            self.test_claim_scan_visits += 1;
-            self.test_claim_calls += 1;
+            self.claim_store.test_claim_scan_visits += 1;
+            self.claim_store.test_claim_calls += 1;
         }
         if self
+            .thread_order
             .physical_return_floors
             .get(&fingerprint.pid_tgid)
             .is_some_and(|floor| fingerprint.entry_ns < *floor)
@@ -232,25 +245,28 @@ impl JournalAdapter {
             return Err(AttestationRefusal::InvocationStale);
         }
         if !self
+            .thread_order
             .physical_return_floors
             .contains_key(&fingerprint.pid_tgid)
-            && self.physical_return_floors.len() >= self.limits.thread_floors
+            && self.thread_order.physical_return_floors.len() >= self.limits.thread_floors
         {
             #[cfg(test)]
             self.record_claim_trace_for_test(claim_trace_start);
             return Err(AttestationRefusal::ClaimsExhausted);
         }
-        self.physical_return_floors
+        self.thread_order
+            .physical_return_floors
             .entry(fingerprint.pid_tgid)
             .or_default();
-        if self.claim_counts >= self.limits.open_calls + self.limits.refused_begins {
+        if self.claim_store.claim_counts >= self.limits.open_calls + self.limits.refused_begins {
             #[cfg(test)]
             {
                 // Differential oracle: a skipped prune must drop nothing.
                 // Gated behind the test-only switch: the re-scan is
                 // O(claims) per claim, so only opted-in tests pay it.
-                if !self.claims_prune_dirty && self.test_prune_oracle {
+                if !self.claim_store.claims_prune_dirty && self.claim_store.test_prune_oracle {
                     let doomed: usize = self
+                        .claim_store
                         .claims
                         .values()
                         .flat_map(|claimants| claimants.iter())
@@ -260,10 +276,11 @@ impl JournalAdapter {
                     debug_assert_eq!(doomed, 0, "skipped prune would drop claims");
                 }
             }
-            if self.claims_prune_dirty {
+            if self.claim_store.claims_prune_dirty {
                 self.prune_dead_claims();
             }
-            if self.claim_counts >= self.limits.open_calls + self.limits.refused_begins {
+            if self.claim_store.claim_counts >= self.limits.open_calls + self.limits.refused_begins
+            {
                 #[cfg(test)]
                 self.record_claim_trace_for_test(claim_trace_start);
                 return Err(AttestationRefusal::ClaimsExhausted);
@@ -281,6 +298,7 @@ impl JournalAdapter {
         // Same-key double-filing still taints (genuine double-ingest,
         // pinned by the identical-begins cells): only dead olds move.
         let dead_olds: Vec<JournalDomainKey> = self
+            .claim_store
             .claims
             .get(&identity)
             .map(|claimants| {
@@ -292,14 +310,16 @@ impl JournalAdapter {
             })
             .unwrap_or_default();
         for old in &dead_olds {
-            if let Some(claimants) = self.claims.edit().get_mut(&identity)
+            if let Some(claimants) = self.claim_store.claims.edit().get_mut(&identity)
                 && let Some(removed) = claimants.remove(old)
             {
-                self.claim_counts = self.claim_counts.saturating_sub(removed.len());
+                self.claim_store.claim_counts =
+                    self.claim_store.claim_counts.saturating_sub(removed.len());
                 self.unindex_claims(*old, removed.len());
             }
         }
         let mine = self
+            .claim_store
             .claims
             .edit()
             .entry(identity)
@@ -314,14 +334,14 @@ impl JournalAdapter {
             "claims file in pass order"
         );
         mine.push_back(claim);
-        self.claim_counts += 1;
+        self.claim_store.claim_counts += 1;
         self.index_claim(key);
         // A claim pushed for an already-dead key is pruneable, and no
         // liveness transition announced it: flag the prune explicitly.
         if !self.key_is_live(key) {
-            self.claims_prune_dirty = true;
+            self.claim_store.claims_prune_dirty = true;
         }
-        if self.claims[&identity]
+        if self.claim_store.claims[&identity]
             .values()
             .map(VecDeque::len)
             .sum::<usize>()
@@ -345,7 +365,7 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn prune_dead_claims_for_test(&mut self) {
         assert!(
-            self.claims_prune_dirty,
+            self.claim_store.claims_prune_dirty,
             "the orphan pose pushes a dead-key claim before pruning"
         );
         self.prune_dead_claims();
@@ -357,32 +377,33 @@ impl JournalAdapter {
     pub(in crate::semantics_objects::journal) fn prune_dead_claims(&mut self) {
         #[cfg(test)]
         {
-            self.test_prune_runs += 1;
+            self.claim_store.test_prune_runs += 1;
         }
         let live: BTreeSet<JournalDomainKey> = self
+            .domains
             .keys
             .keys()
             .copied()
             .filter(|key| self.key_is_live(*key))
             .collect();
-        self.claims.edit().retain(|_, claimants| {
+        self.claim_store.claims.edit().retain(|_, claimants| {
             claimants.retain(|key, _| live.contains(key));
             !claimants.is_empty()
         });
         // The prune rebuilds the per-key claim index in its
         // existing recount pass (fix3 B2): no new scan.
-        self.claims_by_key.clear();
+        self.claim_store.claims_by_key.clear();
         let mut recount = 0usize;
-        for claimants in self.claims.values() {
+        for claimants in self.claim_store.claims.values() {
             for (key, mine) in claimants {
                 recount += mine.len();
                 if !mine.is_empty() {
-                    *self.claims_by_key.entry(*key).or_insert(0) += mine.len();
+                    *self.claim_store.claims_by_key.entry(*key).or_insert(0) += mine.len();
                 }
             }
         }
-        self.claim_counts = recount;
-        self.claims_prune_dirty = false;
+        self.claim_store.claim_counts = recount;
+        self.claim_store.claims_prune_dirty = false;
     }
 
     /// Peek the exact invocation claim after whole-quantum uniqueness
@@ -392,7 +413,8 @@ impl JournalAdapter {
         identity: &CallIdentity,
         key: JournalDomainKey,
     ) -> Option<AdmittedJournalClaim> {
-        self.claims
+        self.claim_store
+            .claims
             .get(identity)
             .and_then(|claimants| claimants.get(&key))
             .and_then(|ordinals| ordinals.front().copied())

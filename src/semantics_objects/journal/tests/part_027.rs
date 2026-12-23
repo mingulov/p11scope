@@ -24,7 +24,7 @@ fn object_journal_quarantine_end_storm_stays_bounded() {
             epoch + 1,
             None,
             0,
-            H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+            H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
             scene.closure_generation(),
         );
         scene
@@ -35,7 +35,7 @@ fn object_journal_quarantine_end_storm_stays_bounded() {
                 SessionBirthEvidence::scripted_for_receipt(&bootstrap),
             )
             .expect_err("storm void voids");
-        let fence = scene.adapter.consumed_through;
+        let fence = scene.adapter.stream.consumed_through;
         let ghost = begin_bytes(thread + 20, 1, create, 0);
         assert_eq!(
             scene.ingest(&end_bytes(&ghost, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 90)),
@@ -52,7 +52,7 @@ fn object_journal_quarantine_end_storm_stays_bounded() {
         let (staged_cut, staged_event) = {
             let staged = scene
                 .adapter
-                .open
+                .staged.open
                 .values()
                 .find(|entry| entry.begin_ordinal > fence)
                 .expect("post-void staged entry");
@@ -89,7 +89,7 @@ fn object_journal_quarantine_end_storm_stays_bounded() {
             .expect("the round tracks after its mint");
     }
     assert_eq!(
-        scene.adapter.keys.len(),
+        scene.adapter.domains.keys.len(),
         6,
         "one incarnation per void, never more"
     );
@@ -138,7 +138,7 @@ fn object_journal_quarantine_end_mint_needs_only_global_fence() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -149,7 +149,7 @@ fn object_journal_quarantine_end_mint_needs_only_global_fence() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // K1 mints on the exit doom and tracks.
     let second = begin_bytes(1, 3, create, 0);
     scene.ingest(&second);
@@ -157,7 +157,7 @@ fn object_journal_quarantine_end_mint_needs_only_global_fence() {
     let (staged_cut, staged_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged entry");
@@ -175,7 +175,7 @@ fn object_journal_quarantine_end_mint_needs_only_global_fence() {
         .expect("an exit doom mints");
     assert_ne!(reborn.key, proof.key, "K1 mints past the exit doom");
     assert_eq!(
-        scene.adapter.keys[&reborn.key].void_fence, 0,
+        scene.adapter.domains.keys[&reborn.key].void_fence, 0,
         "newborn keys start unfenced"
     );
     scene
@@ -209,7 +209,7 @@ fn object_journal_quarantine_end_mint_needs_only_global_fence() {
     scene.ingest(&end_bytes(&third, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 80));
     let (staged_cut, staged_event) = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.begin_ordinal > fence && entry.function == create)
         .map(|entry| {
@@ -269,7 +269,7 @@ fn object_journal_quarantine_end_sibling_needs_only_global_fence() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -280,7 +280,7 @@ fn object_journal_quarantine_end_sibling_needs_only_global_fence() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // S0 binds past the fenced key and tracks.
     let staged = begin_bytes(2, 1, create, 0);
     scene.ingest(&staged);
@@ -289,7 +289,7 @@ fn object_journal_quarantine_end_sibling_needs_only_global_fence() {
     let (sibling_cut, sibling_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged sibling entry");
@@ -304,7 +304,7 @@ fn object_journal_quarantine_end_sibling_needs_only_global_fence() {
         .attest_key(&admitted)
         .expect("a sibling binds past a void-fenced sibling");
     assert_eq!(
-        scene.adapter.keys[&sibling.key].void_fence, 0,
+        scene.adapter.domains.keys[&sibling.key].void_fence, 0,
         "newborn keys start unfenced"
     );
     scene
@@ -351,7 +351,7 @@ fn object_journal_quarantine_end_sibling_needs_only_global_fence() {
     scene.ingest(&end_bytes(&third, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 80));
     let (staged_cut, staged_event) = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.begin_ordinal > fence && entry.function == create)
         .map(|entry| {
@@ -439,7 +439,7 @@ fn seal_abandoned_getattributes_disposes_per_call_and_key_continues() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -453,7 +453,7 @@ fn seal_abandoned_getattributes_disposes_per_call_and_key_continues() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -538,7 +538,7 @@ fn seal_mixed_read_abandonments_refuse_exactly_on_negative_evidence() {
         let outcome = scene.seal(&bootstrap);
         let refused = scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused;
@@ -606,7 +606,7 @@ fn seal_converted_getattributes_abandonment_disposes_and_key_continues() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -649,7 +649,7 @@ fn seal_abandoned_wrapkey_disposes_per_call() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -691,7 +691,7 @@ fn seal_abandoned_getobjectsize_disposes_per_call() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -725,7 +725,7 @@ fn seal_abandoned_signinit_still_dooms_key() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -754,7 +754,7 @@ fn seal_abandoned_setoperationstate_still_dooms_key() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -783,7 +783,7 @@ fn seal_abandoned_digestkey_still_dooms_key() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -813,7 +813,7 @@ fn void_with_staged_getattributes_abandonment_preserves_key_and_rebirths() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -828,7 +828,7 @@ fn void_with_staged_getattributes_abandonment_preserves_key_and_rebirths() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused,
@@ -839,7 +839,7 @@ fn void_with_staged_getattributes_abandonment_preserves_key_and_rebirths() {
         "the void taints no image for an effect-free abandonment"
     );
     // The key rebirths above the fence and a later read binds.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let reproof = scene.attest_function("C_GetAttributeValue");
     assert_eq!(reproof, proof);
     scene.ingest(&begin_bytes(1, 2, getattr, 0));
@@ -856,7 +856,7 @@ fn void_with_staged_getattributes_abandonment_preserves_key_and_rebirths() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("rebound key")
             .refused,

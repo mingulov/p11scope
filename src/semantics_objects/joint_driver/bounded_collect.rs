@@ -74,10 +74,10 @@ impl RawJointQuantum {
             reserve,
             Some((
                 &mut adapter.ledger,
-                &adapter.open,
+                &adapter.staged.open,
                 producers,
-                &adapter.tainted_images,
-                &adapter.derived_absent,
+                &adapter.taint.tainted_images,
+                &adapter.taint.derived_absent,
             )),
             0,
         )?;
@@ -96,10 +96,10 @@ impl RawJointQuantum {
                 fault,
                 Some((
                     &mut adapter.ledger,
-                    &adapter.open,
+                    &adapter.staged.open,
                     producers,
-                    &adapter.tainted_images,
-                    &adapter.derived_absent,
+                    &adapter.taint.tainted_images,
+                    &adapter.taint.derived_absent,
                 )),
                 |drain, rows, work, ordinary, journal| {
                     Self::read_bounded_slice(drain, rows, work, stop, ordinary, journal)
@@ -206,10 +206,10 @@ impl RawJointQuantum {
             fault,
             Some((
                 &mut adapter.ledger,
-                &adapter.open,
+                &adapter.staged.open,
                 producers,
-                &adapter.tainted_images,
-                &adapter.derived_absent,
+                &adapter.taint.tainted_images,
+                &adapter.taint.derived_absent,
             )),
             |drain, rows, work, ordinary, journal| {
                 Self::read_bounded_slice(drain, rows, work, stop, ordinary, journal)

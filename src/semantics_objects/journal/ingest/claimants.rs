@@ -35,18 +35,18 @@ impl JournalAdapter {
         model: &mut ObjectSemantics,
         gap: JournalGap,
     ) -> SealFailure {
-        let upper = self.consumed_through;
+        let upper = self.stream.consumed_through;
         let mut effects = self.preserve_abandonment_refusals(model, upper);
         effects
             .effects
             .extend(self.fence_void(model, upper).effects);
-        self.invalidated = true;
+        self.stream.invalidated = true;
         self.void_staged_start();
         // Bind future births at void time, like reject_audit: births
         // naming a cut below the void refuse even when their key did
         // not exist at the void, without waiting for the re-sync.
-        let fenced = (*self.voided_through).max(upper);
-        *self.voided_through.edit() = fenced;
+        let fenced = (*self.stream.voided_through).max(upper);
+        *self.stream.voided_through.edit() = fenced;
         SealFailure {
             take_failed: None,
             scope: self.affected_failure_scope(),
@@ -77,7 +77,7 @@ impl JournalAdapter {
     }
 
     pub(in crate::semantics_objects::journal) fn has_s1only_subjects(&self) -> bool {
-        !self.s1only_open.is_empty()
+        !self.staged.s1only_open.is_empty()
     }
 
     /// Remove one open entry, keeping the S1-only subject index exact.
@@ -85,17 +85,17 @@ impl JournalAdapter {
         &mut self,
         native: JournalNativeKey,
     ) -> Option<OpenEntry> {
-        let removed = self.open.remove(&native)?;
+        let removed = self.staged.open.remove(&native)?;
         if removed.s1only_subject.is_some() {
-            self.s1only_open.remove(&native);
+            self.staged.s1only_open.remove(&native);
         }
         Some(removed)
     }
 
     /// Drop every open entry (a bulk free) and the S1-only subject index.
     pub(in crate::semantics_objects::journal) fn clear_open(&mut self) {
-        self.open.clear();
-        self.s1only_open.clear();
+        self.staged.open.clear();
+        self.staged.s1only_open.clear();
     }
 
     /// Whether every queued claim on this identity reports a return that
@@ -106,14 +106,17 @@ impl JournalAdapter {
         identity: &CallIdentity,
         function: u32,
     ) -> bool {
-        self.claims.get(identity).is_none_or(|claimants| {
-            claimants
-                .values()
-                .flat_map(|claims| claims.iter())
-                .all(|claim| {
-                    super::super::state::return_leaves_no_lifecycle_effect(function, claim.rv)
-                })
-        })
+        self.claim_store
+            .claims
+            .get(identity)
+            .is_none_or(|claimants| {
+                claimants
+                    .values()
+                    .flat_map(|claims| claims.iter())
+                    .all(|claim| {
+                        super::super::state::return_leaves_no_lifecycle_effect(function, claim.rv)
+                    })
+            })
     }
 
     /// One owed taint-overflow step (paid by the caller): mark the next
@@ -123,37 +126,39 @@ impl JournalAdapter {
     /// at enqueue, so yielding between steps never double-applies.
     pub(in crate::semantics_objects::journal) fn taint_overflow_step(&mut self, _paid: Paid) {
         loop {
-            if self.taint_overflow_pending.is_empty() {
-                self.taint_overflow_after = None;
+            if self.taint.taint_overflow_pending.is_empty() {
+                self.taint.taint_overflow_after = None;
                 return;
             }
-            let Some((image, at)) =
-                next_after(&self.taint_overflow_pending, self.taint_overflow_after)
-                    .map(|(image, at)| (image, *at))
-            else {
-                self.taint_overflow_after = None;
+            let Some((image, at)) = next_after(
+                &self.taint.taint_overflow_pending,
+                self.taint.taint_overflow_after,
+            )
+            .map(|(image, at)| (image, *at)) else {
+                self.taint.taint_overflow_after = None;
                 continue;
             };
             let key = self
+                .domains
                 .image_keys
                 .get(&image)
                 .and_then(|listed| listed.get(at))
                 .copied();
             let Some(key) = key else {
-                self.taint_overflow_pending.remove(&image);
-                self.taint_overflow_after = Some(image);
-                if self.taint_overflow_pending.is_empty() {
-                    self.taint_overflow_after = None;
+                self.taint.taint_overflow_pending.remove(&image);
+                self.taint.taint_overflow_after = Some(image);
+                if self.taint.taint_overflow_pending.is_empty() {
+                    self.taint.taint_overflow_after = None;
                 }
                 return;
             };
             let lived = self.key_is_live(key);
-            if let Some(state) = self.keys.edit().get_mut(&key) {
+            if let Some(state) = self.domains.keys.edit().get_mut(&key) {
                 state.tainted = true;
                 self.note_tainted_mark(key);
             }
-            self.claims_prune_dirty |= lived;
-            self.taint_overflow_pending.insert(image, at + 1);
+            self.claim_store.claims_prune_dirty |= lived;
+            self.taint.taint_overflow_pending.insert(image, at + 1);
             return;
         }
     }
@@ -177,7 +182,7 @@ impl JournalAdapter {
             assert_eq!(claim.admission, original.admission);
             assert_eq!(claim.return_ns, original.return_ns);
         }
-        if let Some(state) = self.keys.edit().get_mut(&key) {
+        if let Some(state) = self.domains.keys.edit().get_mut(&key) {
             state.s1only_original_refused = true;
         }
         self.ledger.release_h8open(entry.begin_ordinal);
@@ -185,14 +190,18 @@ impl JournalAdapter {
 
     #[cfg(test)]
     pub(crate) fn restrict_thread_floors_for_test(&mut self, limit: usize) {
-        assert!(self.floors.is_empty() && self.physical_return_floors.is_empty());
+        assert!(
+            self.thread_order.floors.is_empty()
+                && self.thread_order.physical_return_floors.is_empty()
+        );
         assert!(limit <= self.limits.thread_floors);
         self.limits.thread_floors = limit;
     }
 
     #[cfg(test)]
     pub(crate) fn proof_refused_for_test(&self, proof: JournalDomainProof) -> bool {
-        self.keys
+        self.domains
+            .keys
             .get(&proof.key)
             .is_some_and(|state| state.era == proof.era && state.refused)
     }
@@ -206,9 +215,13 @@ impl JournalAdapter {
         frontier: ConsumptionOrdinal,
     ) -> bool {
         !self.has_s1only_subjects()
-            && self.claim_counts == 0
-            && !self.refused.iter().any(|entry| entry.cut <= frontier.0)
-            && self.open.values().all(|entry| {
+            && self.claim_store.claim_counts == 0
+            && !self
+                .staged
+                .refused
+                .iter()
+                .any(|entry| entry.cut <= frontier.0)
+            && self.staged.open.values().all(|entry| {
                 entry.begin_ordinal <= frontier.0
                     && entry.raw_resource.as_ref().is_some_and(|resource| {
                         self.ledger.matches_unconverted_original(
@@ -248,7 +261,7 @@ impl JournalAdapter {
         &self,
         frontier: ConsumptionOrdinal,
     ) -> Option<&'static str> {
-        self.open.values().find_map(|entry| {
+        self.staged.open.values().find_map(|entry| {
             let key = entry.s1only_subject?;
             let (Some(end), Some(origin), Some(resource)) =
                 (entry.end, entry.collected_origin, entry.raw_resource)
@@ -388,7 +401,7 @@ impl JournalAdapter {
         &self,
         shape: &StagedShape,
     ) -> Option<&BTreeMap<JournalDomainKey, VecDeque<AdmittedJournalClaim>>> {
-        let claimants = self.claims.get(&shape.identity)?;
+        let claimants = self.claim_store.claims.get(&shape.identity)?;
         claimants
             .values()
             .flatten()
@@ -402,7 +415,8 @@ impl JournalAdapter {
         &self,
         identity: &CallIdentity,
     ) -> bool {
-        self.claims
+        self.claim_store
+            .claims
             .get(identity)
             .is_some_and(|claimants| claimants.values().any(|claims| !claims.is_empty()))
     }

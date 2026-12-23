@@ -18,7 +18,7 @@ fn seal_post_collection_reread_absorbs_without_void() {
     scene
         .seal(&bootstrap)
         .expect("clean seal pins the baseline");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     // New history under a clean bracket; the seal-time cell moved
     // after the collection closed.
     scene.attest();
@@ -47,9 +47,9 @@ fn seal_post_collection_reread_absorbs_without_void() {
         after.audit_fault_changed_reread, 0,
         "absorbs count no void bucket"
     );
-    assert_eq!(scene.adapter.last_fault, Some(9));
+    assert_eq!(scene.adapter.audit.last_fault, Some(9));
     assert!(
-        scene.adapter.last_audit_failure.is_some(),
+        scene.adapter.audit.last_audit_failure.is_some(),
         "absorb still trips the absence chain"
     );
     assert_eq!(scene.adapter.voided_through_for_test(), 0);
@@ -97,9 +97,9 @@ fn seal_between_collection_fault_absorbs_without_void() {
         after.audit_fault_changed_chain, 0,
         "absorbs count no void bucket"
     );
-    assert_eq!(scene.adapter.last_fault, Some(8));
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
     assert!(
-        scene.adapter.last_audit_failure.is_some(),
+        scene.adapter.audit.last_audit_failure.is_some(),
         "absorb still trips the absence chain"
     );
     assert_eq!(scene.adapter.voided_through_for_test(), 0);
@@ -141,8 +141,8 @@ fn repeat_fault_observation_absorbs_silently() {
             &moved,
         )
         .expect("first observation absorbs");
-    let tripped = scene.adapter.last_audit_failure;
-    assert_eq!(scene.adapter.last_fault, Some(9));
+    let tripped = scene.adapter.audit.last_audit_failure;
+    assert_eq!(scene.adapter.audit.last_fault, Some(9));
     scene.attest();
     let again = begin_bytes(1, 3, create, 0);
     scene.ingest(&again);
@@ -173,7 +173,7 @@ fn repeat_fault_observation_absorbs_silently() {
         (0, 0),
         "absorbs count no void bucket"
     );
-    assert_eq!(scene.adapter.last_audit_failure, tripped);
+    assert_eq!(scene.adapter.audit.last_audit_failure, tripped);
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn repeat_fault_observation_absorb_counts_once() {
         1,
         "the first absorb counts"
     );
-    let tripped = scene.adapter.last_audit_failure;
+    let tripped = scene.adapter.audit.last_audit_failure;
     scene.attest();
     let again = begin_bytes(1, 3, create, 0);
     scene.ingest(&again);
@@ -354,7 +354,7 @@ fn repeat_fault_observation_absorb_counts_once() {
         after.audit_fault_absorbed_chain, 0,
         "the stale-bracket repeat counts nothing new"
     );
-    assert_eq!(scene.adapter.last_audit_failure, tripped);
+    assert_eq!(scene.adapter.audit.last_audit_failure, tripped);
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn post_absorb_absence_birth_refuses_until_void() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("H3 loss voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // Control: the post-void rebirth births above the fence while no
     // absorb tripped past it.
     let mut other = AttestationFixture::new(image_default());
@@ -424,7 +424,7 @@ fn post_absorb_absence_birth_refuses_until_void() {
     let next = begin_bytes(1, 2, create, 0);
     scene.ingest(&next);
     scene.ingest(&end_bytes(&next, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
-    let tripped_through = scene.adapter.consumed_through;
+    let tripped_through = scene.adapter.stream.consumed_through;
     assert!(
         tripped_through > fence,
         "the absorb trips past the void fence"
@@ -440,9 +440,9 @@ fn post_absorb_absence_birth_refuses_until_void() {
         .seal_at(&resume, 8)
         .expect_err("the absorb vetoes its own reconversion");
     assert_eq!(failure.gap, JournalGap::BootstrapMismatch);
-    assert_eq!(scene.adapter.last_fault, Some(8));
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
     assert_eq!(
-        scene.adapter.last_audit_failure,
+        scene.adapter.audit.last_audit_failure,
         Some(tripped_through),
         "the absorb trips the chain past the fence"
     );
@@ -525,7 +525,7 @@ fn seal_huge_fault_cell_saturates_without_absorb() {
         .expect_err("a saturated cell voids");
     assert_eq!(failure.gap, JournalGap::FaultSaturated);
     assert!(
-        scene.adapter.stopped,
+        scene.adapter.stream.stopped,
         "saturation stops the adapter like the domain leg"
     );
 }
@@ -584,7 +584,7 @@ fn seal_chain_plus_discard_voids_with_discard() {
     scene
         .seal(&bootstrap)
         .expect("clean seal pins the baseline");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
     scene.ingest(&next);
@@ -797,7 +797,7 @@ fn seal_reread_plus_h3_pending_refuses_without_void() {
     assert_eq!(failure.gap, JournalGap::H3Pending);
     assert_eq!(failure.fence, None, "pending fences nothing");
     assert!(
-        scene.adapter.last_audit_failure.is_some(),
+        scene.adapter.audit.last_audit_failure.is_some(),
         "audit-level pending trips the absence chain (domain-level would not)"
     );
     let after = scene.adapter.joint_void_diagnosis();
@@ -853,7 +853,7 @@ fn seal_reread_plus_h3_exhausted_stops() {
         )
         .expect_err("reread plus exhaustion must not absorb");
     assert_eq!(failure.gap, JournalGap::H3Exhausted);
-    assert!(scene.adapter.stopped, "exhaustion stops the adapter");
+    assert!(scene.adapter.stream.stopped, "exhaustion stops the adapter");
     let after = scene.adapter.joint_void_diagnosis();
     assert_eq!(after.audit_fault_absorbed_chain, 0);
     assert_eq!(after.audit_fault_absorbed_reread, 0);

@@ -477,7 +477,7 @@ fn seal_stage_tainted_and_success_count_through_seals() {
     // DomainTainted: the same key refused counts its gate.
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("key held")
@@ -490,16 +490,16 @@ fn seal_stage_tainted_and_success_count_through_seals() {
     // Gauges: open/refused/claims reflect retained staging.
     assert_eq!(
         counts.open_staged,
-        scene.adapter.open.len() as u64,
+        scene.adapter.staged.open.len() as u64,
         "open gauge matches"
     );
     assert_eq!(
         counts.refused_staged,
-        scene.adapter.refused.len() as u64,
+        scene.adapter.staged.refused.len() as u64,
         "refused gauge matches"
     );
     assert_eq!(
-        counts.claims_held, scene.adapter.claim_counts as u64,
+        counts.claims_held, scene.adapter.claim_store.claim_counts as u64,
         "claims gauge matches"
     );
 }
@@ -667,7 +667,7 @@ fn seal_stage_fresh_birth_no_history_counts_through_seal() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -678,7 +678,7 @@ fn seal_stage_fresh_birth_no_history_counts_through_seal() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let mut pad = ordinary_for(&begin, 0);
     pad.slot = 99;
     scene.ingest_ordinary(pad);

@@ -45,10 +45,12 @@ impl JournalAdapter {
         if !std::ptr::eq(bootstrap, target.bootstrap())
             || key.caller != target.caller().0
             || self
+                .domains
                 .keys
                 .get(&key)
                 .is_none_or(|state| state.era != proof.era)
             || self
+                .session
                 .resource_producers
                 .as_ref()
                 .is_none_or(|own| own.native_domain().journal_tag() != key.domain_tag)
@@ -73,8 +75,9 @@ impl JournalAdapter {
                     return Ok(FailureBatchProgress::Yielded);
                 }
                 let next = match batch.cursor.after {
-                    None => self.open.first_key_value(),
+                    None => self.staged.open.first_key_value(),
                     Some(native) => self
+                        .staged
                         .open
                         .range((
                             std::ops::Bound::Excluded(native),
@@ -287,6 +290,7 @@ impl JournalAdapter {
                     // Running path: the walk verified this head
                     // complete, so re-verify exactly or refuse.
                     let entry = self
+                        .staged
                         .open
                         .get(&native)
                         .ok_or(RawQuantumRefusal::DispositionMismatch)?;
@@ -306,7 +310,7 @@ impl JournalAdapter {
                     Some((Some(native), admission, HeadConsumeMode::Exact, None))
                 } else {
                     // Unmapped stop head: re-classify the current entry.
-                    match self.open.get(&native) {
+                    match self.staged.open.get(&native) {
                         None => {
                             // Its open vanished before the walk (dropped
                             // pre-seal): dispose the counted difference.
@@ -484,14 +488,14 @@ impl JournalAdapter {
         // Production-dead (tests only): insurance bumps if a
         // caller ever arrives.
         #[cfg(test)]
-        self.note_births_visits(self.open.len());
+        self.note_births_visits(self.staged.open.len());
         #[cfg(test)]
-        self.note_births_visits(self.refused.len());
-        self.open.values().all(|entry| {
+        self.note_births_visits(self.staged.refused.len());
+        self.staged.open.values().all(|entry| {
             entry.image != image
                 || entry.begin_ordinal > birth_cut
                 || !(self.converts_here(key, live, entry) || entry.converted_for == Some(key))
-        }) && self.refused.iter().all(|refused| {
+        }) && self.staged.refused.iter().all(|refused| {
             refused.image != image
                 || refused.cut > birth_cut
                 || !self.refused_converts_here(key, live, refused)

@@ -192,9 +192,9 @@ impl ReplayBounds {
     /// in a seal poll.
     pub(super) fn sample(adapter: &JournalAdapter, model: &ObjectSemantics) -> Option<Self> {
         Self::from_cardinalities(
-            adapter.open.counts(),
-            adapter.open.len(),
-            adapter.refused.len(),
+            adapter.staged.open.counts(),
+            adapter.staged.open.len(),
+            adapter.staged.refused.len(),
             model.replay_pending_count(),
         )
     }

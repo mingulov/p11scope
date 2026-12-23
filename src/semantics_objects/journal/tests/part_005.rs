@@ -189,7 +189,7 @@ fn object_journal_abandon_unbounded_invalidates_scope() {
     // cut still meets the refused key.
     let readmitted = scene.fixture.admit();
     let reproof = scene.adapter.attest_key(&readmitted).expect("key rebinds");
-    let rebootstrap = scene.bootstrap(reproof, scene.adapter.consumed_through);
+    let rebootstrap = scene.bootstrap(reproof, scene.adapter.stream.consumed_through);
     let frontier = scene.adapter.consumed_frontier();
     let audit = scene.audit();
     let retry = scene
@@ -321,7 +321,7 @@ fn object_journal_abandon_unbounded_invalidates_scope() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let frontier = scene.adapter.consumed_frontier();
@@ -342,7 +342,7 @@ fn object_journal_abandon_unbounded_invalidates_scope() {
         .adapter
         .attest_key(&other.admit())
         .expect("B re-attests");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     assert_eq!(fence, 4);
     // Below the fence refuses; at the fence with no new history waits.
     for (cut, gap) in [
@@ -420,7 +420,7 @@ fn object_journal_abandon_bounded_lost_outcome() {
         )),
         JournalDisposition::AbandonStaged
     );
-    assert_eq!(scene.adapter.consumed_through, 7);
+    assert_eq!(scene.adapter.stream.consumed_through, 7);
     // The birth stays below staged history; the seal derives the
     // model's fence strictly above the pending return cut. The bound
     // is the return cut 5, never the disposal ordinal 7: a mutant
@@ -641,7 +641,7 @@ fn object_journal_busy_before_end() {
         scene.fixture.h0_allocated_below(),
     );
     assert_eq!((first.ingested, first.ordinary), (1, 0));
-    assert_eq!(scene.adapter.consumed_through, 1);
+    assert_eq!(scene.adapter.stream.consumed_through, 1);
     let bootstrap = scene.bootstrap(proof, 0);
     let held = scene
         .seal_collected(&bootstrap, &first)
@@ -674,7 +674,7 @@ fn object_journal_busy_before_end() {
         .adapter
         .collect_from_drain(&mut drain, &scene.descriptors, None, &fault, 0);
     assert_eq!((first.ingested, first.ordinary), (0, 0));
-    assert_eq!(scene.adapter.consumed_through, 0);
+    assert_eq!(scene.adapter.stream.consumed_through, 0);
 
     // The bounded path: Pending at the stop holds the frontier with
     // nothing consumed; Pending below the stop is the ungated-writer
@@ -687,12 +687,12 @@ fn object_journal_busy_before_end() {
         .drain_bounded_to(&mut drain, 0)
         .expect("pending at the stop is legal");
     assert_eq!(outcome, (false, false));
-    assert_eq!(scene.adapter.consumed_through, 0);
+    assert_eq!(scene.adapter.stream.consumed_through, 0);
     let outcome = scene
         .drain_bounded_to(&mut drain, 16)
         .expect("bounded drain consumes to the stop");
     assert_eq!(outcome, (false, false));
-    assert_eq!(scene.adapter.consumed_through, 2);
+    assert_eq!(scene.adapter.stream.consumed_through, 2);
 
     let mut scene = Scene::new(image_default());
     let mut script = BusyScript::new(vec![begin.to_vec()]);
@@ -700,7 +700,7 @@ fn object_journal_busy_before_end() {
     let mut drain = crate::events::EventDrain::over_test_domain(script, 7);
     let outcome = scene.drain_bounded_to(&mut drain, 8);
     assert!(outcome.is_err(), "busy below the stop errors");
-    assert_eq!(scene.adapter.consumed_through, 0);
+    assert_eq!(scene.adapter.stream.consumed_through, 0);
 }
 
 #[test]
@@ -843,7 +843,7 @@ fn object_journal_frontier_requires_complete_disposition() {
         .expect_err("H3 loss refuses");
     assert_eq!(failure.gap, JournalGap::H3Loss);
     // Vacuous resumption at the fence waits for new history.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     assert_eq!(fence, 2);
     let resume = BootstrapReceipt::scripted(
         proof,

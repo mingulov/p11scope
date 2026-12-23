@@ -8,6 +8,139 @@ mod expiry;
 mod marks;
 mod refusals;
 
+/// Which images are tainted, why, and when a quarantine ends.
+pub(super) struct Taint {
+    /// Individually retained taints, capped at the sighting bound (the
+    /// same image population). Past the cap, `taint_overflow` latches
+    /// and every untracked image counts as tainted — the conservative
+    /// bounded fallback: no per-image retention, no silent admission.
+    pub(super) tainted_images: Tracked<BTreeSet<(u64, u64)>>,
+    /// Taint evidence per retained tainted image: `Some(ordinal)` when
+    /// every contradiction evidences explicitly voided history (a
+    /// void-wiped invocation's ordinal — re-presented voided records
+    /// contradicting retained floors), `None` once any contradiction
+    /// evidences unknown effects (a genuine inconsistency, an
+    /// unaccounted abandonment, disposed raw content). A `Some` taint
+    /// lifts for fresh births at/above the void fence covering it; a
+    /// `None` taint never lifts by fence (the TTL quarantine still
+    /// expires it after 16 passes). Same cap as the taint set;
+    /// entries leave with their taint.
+    pub(super) taint_evidence: Tracked<BTreeMap<(u64, u64), Option<u64>>>,
+    pub(super) taint_overflow: Tracked<bool>,
+    /// Taint-overflow key marks still owed: images whose taint
+    /// overflowed the retained set, each with its resume cursor
+    /// into its per-image key list. The irreversible refusal
+    /// (overflow latch plus dropped sighting) publishes at enqueue;
+    /// the per-key marks land through the bounded drain, one unit
+    /// per key, so one credit never marks a whole image at once.
+    /// Bounded by the keyed images; an overflowed image admits no
+    /// new keys, so cursors never invalidate.
+    pub(super) taint_overflow_pending: BTreeMap<(u64, u64), usize>,
+    /// Resume cursor for the overflow drain: the image completed
+    /// last (`None` restarts at the first pending image, wrapping
+    /// past newly enqueued predecessors).
+    pub(super) taint_overflow_after: Option<(u64, u64)>,
+    /// Quarantine expiry index: one `(stamp + TTL, image)` row per
+    /// retained stamped taint, moved on every restamp. Discovery pops
+    /// only due rows (one unit each), so a pass with nothing due
+    /// spends nothing and no live quarantine is ever re-examined.
+    pub(super) taint_expiry: BTreeSet<(u64, (u64, u64))>,
+    /// Images a restamp took out of the drain (their fresh
+    /// quarantine has not expired), with the tainted-era claims
+    /// their interrupted prune already dropped. They stay
+    /// sweep-owned (blocked, never lifted: the record is owed) and
+    /// rejoin the drain when their new expiry row comes due, so a
+    /// restamped image never holds the drain for other expiries.
+    pub(super) sweep_carried: BTreeMap<(u64, u64), usize>,
+    /// Expired images awaiting their bounded sweep (fix3 B2): the
+    /// prune cursors below walk the claim store once for all of
+    /// them, then each finalizes (purge, unblock, record). An image
+    /// stays blocked until its sweep finishes.
+    pub(super) sweep_pending: BTreeMap<(u64, u64), SweepPendingTaint>,
+    /// Claim-prune cursor (fix3 B2): the last identity fully
+    /// examined, plus the last claimant key finished within the
+    /// current identity. A deque that exhausts the slice resumes
+    /// from its front (keeps are idempotent, drops already
+    /// counted), so no positional claim cursor can go stale under
+    /// concurrent file/consume.
+    pub(super) sweep_claims_after: Option<CallIdentity>,
+    pub(super) sweep_claim_key_after: Option<JournalDomainKey>,
+    /// Whether the prune cycle completed for the current pending
+    /// set (fix3 B2): finalize runs only past this.
+    pub(super) sweep_prune_done: bool,
+    /// Absence-purge cursor (fix3 B2): the last derived-absence
+    /// key removed for the image currently finalizing.
+    pub(super) sweep_purge_after: Option<((u64, u64), JournalNativeKey)>,
+    /// Shed-only taint provenance (JK-19b): tainted images whose only
+    /// cause is a shed refusal, hence eligible to lift on timely
+    /// binding. Any non-shed taint promotes the image to permanent by
+    /// removing it here — including re-taints before the early
+    /// return — so a genuine contradiction during grace is never
+    /// cleared by the lift. Terminals expected-absent because of
+    /// taint never reach `taint_image`, so a bursting shed-tainted
+    /// image's own later ENDs do not promote. A lifted image leaves
+    /// this set; a later fresh shed re-enters it. Capped at the
+    /// sighting bound; past it the taint lands but never lifts (fail
+    /// closed).
+    pub(super) shed_only_taints: BTreeSet<(u64, u64)>,
+    /// Pass (`fallback_pass`) of each retained tainted image's last
+    /// taint: the TTL quarantine clock. Restamped on every taint
+    /// (even an already-tainted image's: fresh contradictions
+    /// refresh the quarantine). Entries leave with their taint.
+    pub(super) taint_passes: BTreeMap<(u64, u64), u64>,
+    /// Last taint cause per retained tainted image, for the typed
+    /// expiry row. Entries leave with their taint.
+    pub(super) taint_causes: BTreeMap<(u64, u64), TaintCause>,
+    /// Terminals expected-absent because the journal deliberately
+    /// released their BEGIN (JK-19b): (image, native key) pairs whose
+    /// BEGIN was refused-due-to-taint, dropped by a taint, disposed
+    /// as an unclaimable original, or wiped by a void — each with
+    /// the released call's function ordinal. Their terminal keeps the
+    /// Contradiction disposition and telemetry, but it is the release
+    /// working as intended — a bursting shed-tainted image's own later
+    /// ENDs — not new evidence, so it never promotes to a permanent
+    /// taint. Consumed on arrival: a second terminal for one key is
+    /// genuinely duplicative and promotes. Image-scoped, so one
+    /// image's refused keys never excuse another image's unmatched
+    /// terminal. The stored function lets a shed-taint lift purge
+    /// state-changing absences (their terminals must still taint)
+    /// and lets an untainted arrival require an effect-neutral call
+    /// with a clean return. Capped at the open-table bound (the same
+    /// key population); past the cap new keys are not recorded and
+    /// their terminals promote (fail closed).
+    pub(super) derived_absent: BTreeMap<((u64, u64), JournalNativeKey), u32>,
+    /// Shed-taints lifted by timely binding (JK-19b): images whose
+    /// pre-bind sheds stay first-observed / not attributed, eligible
+    /// for the Exec-to-attach birth fallback. Capped like the taint
+    /// set; past the cap the taint stays (fail closed). Only
+    /// `untaint_shed_image` inserts.
+    pub(super) lifted_images: BTreeSet<(u64, u64)>,
+}
+
+impl Taint {
+    pub(super) fn new() -> Self {
+        Self {
+            tainted_images: Tracked::new(BTreeSet::new()),
+            taint_evidence: Tracked::new(BTreeMap::new()),
+            taint_overflow: Tracked::new(false),
+            taint_overflow_pending: BTreeMap::new(),
+            taint_overflow_after: None,
+            taint_expiry: BTreeSet::new(),
+            sweep_carried: BTreeMap::new(),
+            sweep_pending: BTreeMap::new(),
+            sweep_claims_after: None,
+            sweep_claim_key_after: None,
+            sweep_prune_done: false,
+            sweep_purge_after: None,
+            shed_only_taints: BTreeSet::new(),
+            taint_passes: BTreeMap::new(),
+            taint_causes: BTreeMap::new(),
+            derived_absent: BTreeMap::new(),
+            lifted_images: BTreeSet::new(),
+        }
+    }
+}
+
 /// Why one image was tainted: an ingest contradiction, a
 /// negative-only invalidation, a sighting failure, an
 /// other-caller refusal, or a seal-time claim gap.

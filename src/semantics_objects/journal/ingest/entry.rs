@@ -6,7 +6,7 @@ use super::*;
 
 impl JournalAdapter {
     pub(crate) fn consumed_frontier(&self) -> ConsumptionOrdinal {
-        ConsumptionOrdinal(self.consumed_through)
+        ConsumptionOrdinal(self.stream.consumed_through)
     }
 
     /// Ingest one consumed record in delivery order, assigning it the next
@@ -19,7 +19,7 @@ impl JournalAdapter {
     pub(crate) fn ingest_any(&mut self, item: JournalIngestItem) -> JournalDisposition {
         // Direct fixtures/legacy consumers have no cursor-to-ordinal proof.
         // Never permit a later real cut to backfill that missing prefix.
-        self.stream_broken = true;
+        self.stream.stream_broken = true;
         self.ingest_any_from_raw(item, None, false)
     }
 
@@ -28,11 +28,11 @@ impl JournalAdapter {
     /// fenced loss (the caller raises `voided_through`), so no later
     /// birth answers for it as seen history.
     pub(in crate::semantics_objects::journal) fn note_disposed_without_sighting(&mut self) {
-        let Some(next) = self.consumed_through.checked_add(1) else {
-            self.invalidated = true;
+        let Some(next) = self.stream.consumed_through.checked_add(1) else {
+            self.stream.invalidated = true;
             return;
         };
-        self.consumed_through = next;
+        self.stream.consumed_through = next;
     }
 
     /// Assign the next original consumed position and record its actual
@@ -43,11 +43,11 @@ impl JournalAdapter {
         item: &JournalIngestItem,
         proved_irrelevant: bool,
     ) -> Option<ConsumptionOrdinal> {
-        let Some(next) = self.consumed_through.checked_add(1) else {
-            self.invalidated = true;
+        let Some(next) = self.stream.consumed_through.checked_add(1) else {
+            self.stream.invalidated = true;
             return None;
         };
-        self.consumed_through = next;
+        self.stream.consumed_through = next;
         let ordinal = ConsumptionOrdinal(next);
         let mut sighted: [(u64, u64); 2] = [(0, 0); 2];
         let mut sighted_len = 0;
@@ -121,8 +121,8 @@ impl JournalAdapter {
         match item {
             JournalIngestItem::Journal(record) => {
                 if let JournalRecord::Begin(begin) = record
-                    && !self.stopped
-                    && !self.invalidated
+                    && !self.stream.stopped
+                    && !self.stream.invalidated
                 {
                     self.ingest_begin(next, begin, resource)
                 } else {
@@ -149,7 +149,7 @@ impl JournalAdapter {
         history: bool,
         ordinal: u64,
     ) -> bool {
-        if let Some(sighting) = self.sightings.edit().get_mut(&image) {
+        if let Some(sighting) = self.domains.sightings.edit().get_mut(&image) {
             sighting.first_seen = sighting.first_seen.min(ordinal);
             if affecting {
                 sighting.first_affecting = Some(
@@ -164,13 +164,13 @@ impl JournalAdapter {
             }
             return true;
         }
-        if *self.taint_overflow {
+        if *self.taint.taint_overflow {
             return false;
         }
-        if self.sightings.len() >= self.limits.image_sightings {
+        if self.domains.sightings.len() >= self.limits.image_sightings {
             return false;
         }
-        self.sightings.edit().insert(
+        self.domains.sightings.edit().insert(
             image,
             ImageSighting {
                 first_seen: ordinal,
@@ -184,7 +184,7 @@ impl JournalAdapter {
     /// The plan's ingest entry: one audited journal record to its finite
     /// disposition. Wire matching only; no model input.
     pub(crate) fn ingest(&mut self, record: AuditedJournalRecord) -> JournalDisposition {
-        if self.stopped || self.invalidated {
+        if self.stream.stopped || self.stream.invalidated {
             return JournalDisposition::Refused;
         }
         match record.record {

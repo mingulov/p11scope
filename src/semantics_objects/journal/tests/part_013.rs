@@ -15,7 +15,7 @@ fn object_journal_settle_bootstrap_rejection_fails_the_seal() {
     scene.ingest(&end_bytes(&first, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 40));
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("first seal passes");
-    assert!(scene.adapter.open.is_empty());
+    assert!(scene.adapter.staged.open.is_empty());
     // A model-side refusal the adapter mirror never drove: an
     // unbound refused begin fences the model's authority.
     let domain = super::ObjectDomain::sealed(&proof);
@@ -33,10 +33,10 @@ fn object_journal_settle_bootstrap_rejection_fails_the_seal() {
     assert_eq!(failure.gap, JournalGap::ModelRefused);
     // Nothing advanced, nothing pruned, nothing tainted: the key
     // can seal again once authority clears.
-    let state = scene.adapter.keys.get(&proof.key).expect("sealed key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("sealed key");
     assert_eq!(state.sealed_through, 2);
     assert!(!state.refused && !state.tainted);
-    assert!(!scene.adapter.open.is_empty());
+    assert!(!scene.adapter.staged.open.is_empty());
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn object_journal_settle_prefix_contradiction_fails_the_seal() {
         .seal(&bootstrap)
         .expect_err("contradicted alignment fails the seal");
     assert_eq!(failure.gap, JournalGap::ModelRefused);
-    let state = scene.adapter.keys.get(&proof.key).expect("sealed key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("sealed key");
     assert_eq!(state.sealed_through, 1);
     assert!(!state.refused && !state.tainted);
 }
@@ -180,7 +180,7 @@ fn object_journal_held_below_floors_continues_without_claim() {
         "no doomed fence, no refusal: {:?}",
         success.effects.effects
     );
-    assert!(scene.adapter.refused.is_empty());
+    assert!(scene.adapter.staged.refused.is_empty());
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn object_journal_late_terminal_emits_delta() {
         .find(|summary| summary.ticket == ticket)
         .expect("closing prefix carries the terminal delta");
     assert_eq!(delta.begin_cut, 1);
-    assert_eq!(delta.end_cut, Some(scene.adapter.consumed_through));
+    assert_eq!(delta.end_cut, Some(scene.adapter.stream.consumed_through));
     assert!(!delta.abandoned);
 }
 
@@ -761,8 +761,8 @@ fn unjournaled_normalization_precedes_adapter_sightings_and_key_accounting() {
                 let mut scene = Scene::new(image_default());
                 let _proof = scene.attest();
                 scene.bind_session_drain();
-                let keys_before = scene.adapter.keys.len();
-                assert!(scene.adapter.sightings.is_empty());
+                let keys_before = scene.adapter.domains.keys.len();
+                assert!(scene.adapter.domains.sightings.is_empty());
                 if bounded {
                     let mut drain = crate::events::EventDrain::over_test_domain(
                         BusyScript::new(vec![wire.clone()]),
@@ -793,16 +793,16 @@ fn unjournaled_normalization_precedes_adapter_sightings_and_key_accounting() {
                     assert_eq!(collection.malformed_delta, 0);
                     assert_eq!(collection.discarded_delta, 0);
                 }
-                assert_eq!(scene.adapter.consumed_through, 1);
-                let sighting = scene.adapter.sightings.get(&(COOKIE, EXEC)).unwrap();
+                assert_eq!(scene.adapter.stream.consumed_through, 1);
+                let sighting = scene.adapter.domains.sightings.get(&(COOKIE, EXEC)).unwrap();
                 assert_eq!(sighting.first_seen, 1);
                 assert_eq!(sighting.first_affecting, Some(1));
-                assert_eq!(scene.adapter.sightings.len(), 1);
-                assert_eq!(scene.adapter.keys.len(), keys_before);
-                assert!(scene.adapter.open.is_empty());
-                assert!(scene.adapter.floors.is_empty());
-                assert!(scene.adapter.physical_return_floors.is_empty());
-                assert!(scene.adapter.refused.is_empty());
+                assert_eq!(scene.adapter.domains.sightings.len(), 1);
+                assert_eq!(scene.adapter.domains.keys.len(), keys_before);
+                assert!(scene.adapter.staged.open.is_empty());
+                assert!(scene.adapter.thread_order.floors.is_empty());
+                assert!(scene.adapter.thread_order.physical_return_floors.is_empty());
+                assert!(scene.adapter.staged.refused.is_empty());
                 assert!(!scene.adapter.is_tainted((COOKIE, EXEC)));
             }
         }
@@ -819,7 +819,7 @@ fn joint_ordinary_async_target_cannot_make_a_quiet_sighting() {
     let mut event = ordinary_for(&begin, 0);
     event.target_function = function_id("C_GetInfo");
     scene.ingest_ordinary(event);
-    let sighting = scene.adapter.sightings.get(&(COOKIE, EXEC)).unwrap();
+    let sighting = scene.adapter.domains.sightings.get(&(COOKIE, EXEC)).unwrap();
     assert_eq!(sighting.first_seen, 1);
     assert_eq!(
         sighting.first_affecting,
@@ -846,14 +846,14 @@ fn joint_key_binding_precedes_ingest_without_claiming_original_start() {
         .admit_original_event("C_CreateObject", end.payload_base().event);
     let proof = scene.adapter.bind_admitted_key(&admitted).unwrap();
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "binding grants no invocation claim"
     );
-    assert!(scene.adapter.open.is_empty());
+    assert!(scene.adapter.staged.open.is_empty());
     scene.ingest(&begin);
     assert_eq!(scene.adapter.attest_key(&admitted).unwrap(), proof);
     assert_eq!(
-        scene.adapter.claim_counts, 1,
+        scene.adapter.claim_store.claim_counts, 1,
         "normal attestation claims after the original START"
     );
 }
@@ -877,8 +877,8 @@ fn keepup_scene_with_retained(retained: usize) -> Scene {
         };
         assert_eq!(scene.ingest(&begin), expected);
     }
-    assert_eq!(scene.adapter.open.len(), retained.min(4_096));
-    assert_eq!(scene.adapter.refused.len(), retained.saturating_sub(4_096));
+    assert_eq!(scene.adapter.staged.open.len(), retained.min(4_096));
+    assert_eq!(scene.adapter.staged.refused.len(), retained.saturating_sub(4_096));
     scene
 }
 

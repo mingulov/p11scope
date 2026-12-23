@@ -27,13 +27,14 @@ impl JournalAdapter {
         // table clears. The set is replaced, not accumulated: it stays
         // bounded by the open-table limit, and an admission older than
         // the latest void is classified cause-neutrally.
-        self.void_wiped.edit().clear();
-        self.void_wiped.edit().extend(
-            self.open
+        self.voids.void_wiped.edit().clear();
+        self.voids.void_wiped.edit().extend(
+            self.staged
+                .open
                 .iter()
                 .map(|(native, entry)| (*native, entry.begin_ordinal)),
         );
-        debug_assert!(self.void_wiped.len() <= self.limits.open_calls);
+        debug_assert!(self.voids.void_wiped.len() <= self.limits.open_calls);
         // The wiped BEGINs' terminals will arrive unmatched: the void
         // deliberately released them, so they are expected-absent, never
         // new taint evidence — for every wiped call the live entry
@@ -50,6 +51,7 @@ impl JournalAdapter {
         // still promote. Recorded before the table clears, under the
         // same open-table cap (past it, terminals promote).
         let wiped: Vec<((u64, u64), JournalNativeKey, u32)> = self
+            .staged
             .open
             .iter()
             .filter(|(_, entry)| {
@@ -65,13 +67,13 @@ impl JournalAdapter {
         }
         self.clear_open();
         self.ledger.start_h8_void();
-        self.refused.edit().clear();
-        self.retained_counts.clear();
-        self.retained_census_drift = false;
-        self.claims.edit().clear();
-        self.claims_by_key.clear();
-        self.claim_counts = 0;
-        for state in self.keys.edit().values_mut() {
+        self.staged.refused.edit().clear();
+        self.staged.retained_counts.clear();
+        self.staged.retained_census_drift = false;
+        self.claim_store.claims.edit().clear();
+        self.claim_store.claims_by_key.clear();
+        self.claim_store.claim_counts = 0;
+        for state in self.domains.keys.edit().values_mut() {
             state.bootstraps.clear();
         }
     }
@@ -96,7 +98,7 @@ impl JournalAdapter {
         bytes: usize,
         lease: crate::semantics_edge::resources::ResourceLease,
     ) -> ScopedRecovery {
-        self.void_wiped.edit().clear();
+        self.voids.void_wiped.edit().clear();
         ScopedRecovery {
             scope,
             stream: false,
@@ -141,7 +143,7 @@ impl JournalAdapter {
         bytes: usize,
         lease: crate::semantics_edge::resources::ResourceLease,
     ) -> ScopedRecovery {
-        self.void_wiped.edit().clear();
+        self.voids.void_wiped.edit().clear();
         ScopedRecovery {
             scope: ScopedWatchdogBreak::default(),
             stream: true,

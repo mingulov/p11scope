@@ -127,7 +127,7 @@ fn seal_chain_plus_saturation_stops_with_saturated() {
         .expect_err("chain plus saturation must stop");
     assert_eq!(failure.gap, JournalGap::FaultSaturated);
     assert!(
-        scene.adapter.stopped,
+        scene.adapter.stream.stopped,
         "saturation stops even with a moved chain"
     );
     let after = scene.adapter.joint_void_diagnosis();
@@ -154,7 +154,7 @@ fn seal_chain_plus_h3_pending_carries_native_baseline() {
     scene
         .seal(&bootstrap)
         .expect("clean seal pins the baseline");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
     scene.ingest(&next);
@@ -177,7 +177,7 @@ fn seal_chain_plus_h3_pending_carries_native_baseline() {
     assert_eq!(failure.gap, JournalGap::H3Pending);
     assert_eq!(failure.fence, None, "pending fences nothing");
     assert_eq!(
-        scene.adapter.last_fault,
+        scene.adapter.audit.last_fault,
         Some(8),
         "the verified chain close rides the pending refusal"
     );
@@ -220,7 +220,7 @@ fn seal_chain_h3_loss_then_pending_carries_baseline() {
     scene
         .seal(&bootstrap)
         .expect("clean seal pins the baseline");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     // First quantum at the new epoch: real H3 loss.
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
@@ -245,7 +245,7 @@ fn seal_chain_h3_loss_then_pending_carries_baseline() {
     assert!(loss.fence.is_some(), "the loss void fences");
     assert_eq!(loss.h3_voided, Some(8));
     assert_eq!(
-        scene.adapter.last_fault,
+        scene.adapter.audit.last_fault,
         Some(7),
         "the loss void leaves the native pin for the pending carry"
     );
@@ -273,7 +273,7 @@ fn seal_chain_h3_loss_then_pending_carries_baseline() {
     assert_eq!(pending.gap, JournalGap::H3Pending);
     assert_eq!(pending.fence, None, "pending fences nothing");
     assert_eq!(
-        scene.adapter.last_fault,
+        scene.adapter.audit.last_fault,
         Some(8),
         "the pending refusal carries the verified chain close"
     );
@@ -307,7 +307,7 @@ fn seal_chain_h3_pending_distinguishes_later_reread_from_stale_bracket() {
         scene
             .seal(&bootstrap)
             .expect("clean seal pins the baseline");
-        assert_eq!(scene.adapter.last_fault, Some(7));
+        assert_eq!(scene.adapter.audit.last_fault, Some(7));
         if pin == 9 {
             // Advance the pin past the bracket under test: a clean
             // 9/9 collection absorbs the post-collection move.
@@ -318,7 +318,7 @@ fn seal_chain_h3_pending_distinguishes_later_reread_from_stale_bracket() {
             scene
                 .seal_at(&bootstrap, 9)
                 .expect("clean 9/9 absorbs to pin 9");
-            assert_eq!(scene.adapter.last_fault, Some(9));
+            assert_eq!(scene.adapter.audit.last_fault, Some(9));
         }
         scene.attest();
         let next = begin_bytes(1, 3, create, 0);
@@ -351,7 +351,7 @@ fn seal_chain_h3_pending_distinguishes_later_reread_from_stale_bracket() {
         assert_eq!(failure.gap, gap, "pin {pin} with seal reread 9");
         assert_eq!(failure.h3_voided, None, "neither arm acknowledges H3");
         assert_eq!(
-            scene.adapter.last_fault,
+            scene.adapter.audit.last_fault,
             Some(carried),
             "pin {pin} carries its own close"
         );
@@ -445,7 +445,7 @@ fn scoped_wipe_wrong_descriptor_end_taints() {
     let begin = begin_bytes(1, 1, sign, 0);
     let proof = harness.attest();
     harness.ingest(&begin);
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -647,7 +647,7 @@ fn object_journal_linked_resync_fence_admits_only_post_fence_births() {
     let y_begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&y_begin);
     scene.ingest(&end_bytes(&y_begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
-    let lost_through = scene.adapter.consumed_through;
+    let lost_through = scene.adapter.stream.consumed_through;
     assert!(lost_through >= 2, "the pre-loss history was consumed");
     let failure = scene.adapter.refuse_disposed_raw(
         &mut scene.model,
@@ -656,7 +656,7 @@ fn object_journal_linked_resync_fence_admits_only_post_fence_births() {
         JournalGap::Malformed,
     );
     assert_eq!(failure.gap, JournalGap::Malformed);
-    assert!(scene.adapter.invalidated);
+    assert!(scene.adapter.stream.invalidated);
     assert!(scene.adapter.proof_refused_for_test(y_proof));
 
     // The real re-sync on the linked producers fences exactly the
@@ -676,9 +676,9 @@ fn object_journal_linked_resync_fence_admits_only_post_fence_births() {
         "the linked lane re-syncs: {:?}",
         resolved.err()
     );
-    assert!(!(scene.adapter.invalidated || scene.adapter.stream_broken));
+    assert!(!(scene.adapter.stream.invalidated || scene.adapter.stream.stream_broken));
     assert_eq!(
-        *scene.adapter.voided_through, lost_through,
+        *scene.adapter.stream.voided_through, lost_through,
         "the fence is exactly the consumed history"
     );
 

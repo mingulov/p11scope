@@ -279,9 +279,9 @@ fn object_journal_absence_birth_requires_clean_chain() {
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through - 1),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through - 1),
         scene.closure_generation(),
-        scene.adapter.consumed_through + 1,
+        scene.adapter.stream.consumed_through + 1,
     );
     let bootstrap = scene.bootstrap(proof, 0);
     let frontier = scene.adapter.consumed_frontier();
@@ -418,7 +418,7 @@ fn object_journal_fork_sighting_preserves_exec_novelty() {
     scene.ingest_ordinary(fork);
     let sighting = scene
         .adapter
-        .sightings
+        .domains.sightings
         .get(&(COOKIE + 11, EXEC))
         .expect("fork sights the child");
     assert_eq!(sighting.first_seen, 1);
@@ -455,7 +455,7 @@ fn object_journal_fork_sighting_preserves_exec_novelty() {
     scene.ingest(&begin_bytes_image(1, 1, create, 0, (COOKIE + 11, EXEC)));
     let sighting = scene
         .adapter
-        .sightings
+        .domains.sightings
         .get(&(COOKIE + 11, EXEC))
         .expect("call keeps the sighting");
     assert_eq!(sighting.first_history, Some(2));
@@ -522,7 +522,7 @@ fn object_journal_exec_marker_cut_backdates_to_cookie_mint() {
     scene.ingest(&begin_bytes_image(1, 1, create, 0, (cookie, EXEC)));
     let sighting = scene
         .adapter
-        .sightings
+        .domains.sightings
         .get(&(cookie, EXEC))
         .expect("call sights the post-exec image");
     assert_eq!(sighting.first_history, Some(2));

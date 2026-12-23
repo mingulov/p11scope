@@ -21,7 +21,7 @@ impl JournalAdapter {
         cause: TaintCause,
         evidence: Option<u64>,
     ) -> bool {
-        self.contradictions.note(cause);
+        self.diagnosis.contradictions.note(cause);
         if cause == TaintCause::OtherCallerRefused {
             // A shed-taint is lift-eligible only when it lands on a
             // never-tainted image: a shed after a contradiction must
@@ -31,13 +31,13 @@ impl JournalAdapter {
                 self.note_image_taint_at(image, evidence, Some(cause));
                 return false;
             }
-            if self.shed_only_taints.len() < self.limits.image_sightings {
-                self.shed_only_taints.insert(image);
+            if self.taint.shed_only_taints.len() < self.limits.image_sightings {
+                self.taint.shed_only_taints.insert(image);
             }
         } else {
             // Any non-shed taint promotes to permanent, including a
             // re-taint of a shed-tainted image still inside its grace.
-            self.shed_only_taints.remove(&image);
+            self.taint.shed_only_taints.remove(&image);
             if self.is_tainted(image) {
                 self.note_image_taint_at(image, evidence, Some(cause));
                 return false;
@@ -87,20 +87,21 @@ impl JournalAdapter {
         &self,
         native: JournalNativeKey,
     ) -> Option<u64> {
-        self.void_wiped.get(&native).copied()
+        self.voids.void_wiped.get(&native).copied()
     }
 
     /// Drop one tainted image's staged rows (the synchronous drain for
     /// [`Self::taint_image_at`]).
     pub(in crate::semantics_objects::journal) fn taint_image_drain(&mut self, image: (u64, u64)) {
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         // Opens dropped by this taint leave their terminals
         // expected-absent: record their keys so the unmatched
         // terminals do not promote a shed-taint to permanent. The
         // stored function lets a later lift purge state-changing
         // absences (their terminals must still taint).
         let dropped_keys: Vec<(JournalNativeKey, u32)> = self
+            .staged
             .open
             .iter()
             .filter(|(_, entry)| entry.image == image)
@@ -113,14 +114,18 @@ impl JournalAdapter {
         }
         self.remove_open_where(|_, entry| entry.image == image);
         #[cfg(test)]
-        self.note_seal_apply_visits(self.refused.len().saturating_mul(2));
+        self.note_seal_apply_visits(self.staged.refused.len().saturating_mul(2));
         let dropped: Vec<RefusedBegin> = self
+            .staged
             .refused
             .iter()
             .filter(|refused| refused.image == image)
             .copied()
             .collect();
-        self.refused.edit().retain(|refused| refused.image != image);
+        self.staged
+            .refused
+            .edit()
+            .retain(|refused| refused.image != image);
         #[cfg(test)]
         self.note_seal_apply_visits(dropped.len());
         for refused in &dropped {
@@ -140,29 +145,31 @@ impl JournalAdapter {
     /// closed). A lifted image is recorded for the Exec-to-attach
     /// birth fallback.
     pub(crate) fn untaint_shed_image(&mut self, image: (u64, u64)) {
-        if *self.taint_overflow || !self.tainted_images.contains(&image) {
+        if *self.taint.taint_overflow || !self.taint.tainted_images.contains(&image) {
             return;
         }
-        if !self.shed_only_taints.contains(&image) {
+        if !self.taint.shed_only_taints.contains(&image) {
             return;
         }
-        if !self.lifted_images.contains(&image)
-            && self.lifted_images.len() >= self.limits.image_sightings
+        if !self.taint.lifted_images.contains(&image)
+            && self.taint.lifted_images.len() >= self.limits.image_sightings
         {
             return;
         }
-        self.tainted_images.edit().remove(&image);
-        self.taint_evidence.edit().remove(&image);
-        self.shed_only_taints.remove(&image);
-        self.lifted_images.insert(image);
+        self.taint.tainted_images.edit().remove(&image);
+        self.taint.taint_evidence.edit().remove(&image);
+        self.taint.shed_only_taints.remove(&image);
+        self.taint.lifted_images.insert(image);
         // The lift keeps neutral absences but purges state-changing
         // ones: a destroy that outlived the taint is unattributed
         // state change, so its terminal must still taint (fail
         // closed) instead of riding the lift into a clean image.
-        self.derived_absent.retain(|(absent_image, _), function| {
-            *absent_image != image || disposes_unclaimable_original(*function)
-        });
-        self.claims_prune_dirty = true;
+        self.taint
+            .derived_absent
+            .retain(|(absent_image, _), function| {
+                *absent_image != image || disposes_unclaimable_original(*function)
+            });
+        self.claim_store.claims_prune_dirty = true;
     }
 
     /// Whether this image's shed-taint lifted on timely binding, so a
@@ -170,7 +177,7 @@ impl JournalAdapter {
     /// above its unattributed pre-bind sheds. Only `untaint_shed_image`
     /// grants this; voids, absences and contradiction taints never do.
     pub(crate) fn shed_taint_lifted(&self, image: (u64, u64)) -> bool {
-        self.lifted_images.contains(&image)
+        self.taint.lifted_images.contains(&image)
     }
 
     /// Record one (image, key) whose terminal is expected-absent
@@ -188,8 +195,8 @@ impl JournalAdapter {
         key: JournalNativeKey,
         function: u32,
     ) {
-        if self.derived_absent.len() < self.limits.open_calls {
-            self.derived_absent.insert((image, key), function);
+        if self.taint.derived_absent.len() < self.limits.open_calls {
+            self.taint.derived_absent.insert((image, key), function);
         }
     }
 
@@ -202,7 +209,7 @@ impl JournalAdapter {
         image: (u64, u64),
         key: JournalNativeKey,
     ) -> Option<u32> {
-        self.derived_absent.remove(&(image, key))
+        self.taint.derived_absent.remove(&(image, key))
     }
 
     /// Refuse an image S1 proved to be another caller's (its calls shed
@@ -213,14 +220,14 @@ impl JournalAdapter {
     /// closed: its staging keeps holding the seal). Returns whether the
     /// image is refused.
     pub(crate) fn refuse_other_caller_image(&mut self, image: (u64, u64)) -> bool {
-        if self.image_keys.contains_key(&image) {
+        if self.domains.image_keys.contains_key(&image) {
             return false;
         }
         // Shed history is observed-but-unattributed
         // (attach-observed-like), so a void fencing it lifts the
         // quarantine for fresh births above; timely binding still
         // lifts through `untaint_shed_image`.
-        let evidence = self.consumed_through;
+        let evidence = self.stream.consumed_through;
         self.taint_image_at(image, TaintCause::OtherCallerRefused, Some(evidence));
         true
     }
@@ -238,15 +245,15 @@ impl JournalAdapter {
     /// never reseeds — the shed-then-bind refusal without a lift stays.
     /// Untracked images never reseed.
     pub(crate) fn novelty_broken_reseed_eligible(&self, image: (u64, u64)) -> bool {
-        if self.image_taint_blocks(image, *self.voided_through) {
+        if self.image_taint_blocks(image, *self.stream.voided_through) {
             return false;
         }
-        let Some(sighting) = self.sightings.get(&image) else {
+        let Some(sighting) = self.domains.sightings.get(&image) else {
             return false;
         };
         sighting
             .first_affecting
-            .is_none_or(|at| at <= *self.voided_through)
+            .is_none_or(|at| at <= *self.stream.voided_through)
     }
 
     /// Promote one image's taint to permanent for independent
@@ -261,7 +268,7 @@ impl JournalAdapter {
     /// subjects are unknown effects: the taint holds until the TTL
     /// quarantine expires (then re-taints on arrival).
     pub(in crate::semantics_objects::journal) fn promote_image_taint(&mut self, image: (u64, u64)) {
-        self.shed_only_taints.remove(&image);
+        self.taint.shed_only_taints.remove(&image);
         self.note_image_taint_at(image, None, None);
     }
 
@@ -278,18 +285,18 @@ impl JournalAdapter {
         evidence: Option<u64>,
         cause: Option<TaintCause>,
     ) {
-        if !self.tainted_images.contains(&image)
-            && self.tainted_images.len() >= self.limits.image_sightings
+        if !self.taint.tainted_images.contains(&image)
+            && self.taint.tainted_images.len() >= self.limits.image_sightings
         {
-            if !*self.taint_overflow {
-                *self.taint_overflow.edit() = true;
-                self.claims_prune_dirty = true;
+            if !*self.taint.taint_overflow {
+                *self.taint.taint_overflow.edit() = true;
+                self.claim_store.claims_prune_dirty = true;
             }
-            if self.sightings.edit().remove(&image).is_some() {
-                self.claims_prune_dirty = true;
+            if self.domains.sightings.edit().remove(&image).is_some() {
+                self.claim_store.claims_prune_dirty = true;
             }
-            if self.image_keys.contains_key(&image) {
-                self.taint_overflow_pending.entry(image).or_insert(0);
+            if self.domains.image_keys.contains_key(&image) {
+                self.taint.taint_overflow_pending.entry(image).or_insert(0);
             }
             return;
         }
@@ -298,25 +305,28 @@ impl JournalAdapter {
         // paths uniformly, restamping on every re-taint. Overflowed
         // (unretained) images skip: no entry exists to expire (fail
         // closed, documented residual).
-        let stamp = self.fallback_pass;
-        if let Some(previous) = self.taint_passes.insert(image, stamp) {
-            self.taint_expiry
+        let stamp = self.domains.fallback_pass;
+        if let Some(previous) = self.taint.taint_passes.insert(image, stamp) {
+            self.taint
+                .taint_expiry
                 .remove(&(previous.saturating_add(TAINT_TTL_PASSES), image));
         }
-        self.taint_expiry
+        self.taint
+            .taint_expiry
             .insert((stamp.saturating_add(TAINT_TTL_PASSES), image));
         // A restamp ends the image's place in the drain: its fresh
         // quarantine has not expired, so it waits (still owned, its
         // drops so far carried) and the drain serves the rest.
-        if let Some(pending) = self.sweep_pending.remove(&image) {
-            *self.sweep_carried.entry(image).or_insert(0) += pending.pruned;
+        if let Some(pending) = self.taint.sweep_pending.remove(&image) {
+            *self.taint.sweep_carried.entry(image).or_insert(0) += pending.pruned;
             if self
+                .taint
                 .sweep_purge_after
                 .is_some_and(|(purging, _)| purging == image)
             {
-                self.sweep_purge_after = None;
+                self.taint.sweep_purge_after = None;
             }
-            if self.sweep_pending.is_empty() {
+            if self.taint.sweep_pending.is_empty() {
                 self.reset_sweep_cursors();
             }
         }
@@ -324,14 +334,15 @@ impl JournalAdapter {
         // drops the stored cause so the expiry row reads honest
         // `unknown` instead of a stale earlier label.
         if let Some(cause) = cause {
-            self.taint_causes.insert(image, cause);
+            self.taint.taint_causes.insert(image, cause);
         } else {
-            self.taint_causes.remove(&image);
+            self.taint.taint_causes.remove(&image);
         }
-        if self.tainted_images.edit().insert(image) {
-            self.claims_prune_dirty = true;
+        if self.taint.tainted_images.edit().insert(image) {
+            self.claim_store.claims_prune_dirty = true;
         }
-        self.taint_evidence
+        self.taint
+            .taint_evidence
             .edit()
             .entry(image)
             .and_modify(|kept| {
@@ -356,12 +367,13 @@ impl JournalAdapter {
     /// expire (JK-19b: shed ⟺ unrouted, so nothing routable resumes;
     /// timely binding still lifts via the shed grace).
     pub(in crate::semantics_objects::journal) fn taint_expired(&self, image: (u64, u64)) -> bool {
-        if self.shed_only_taints.contains(&image) {
+        if self.taint.shed_only_taints.contains(&image) {
             return false;
         }
-        self.taint_passes
+        self.taint
+            .taint_passes
             .get(&image)
-            .is_some_and(|at| self.fallback_pass.saturating_sub(*at) >= TAINT_TTL_PASSES)
+            .is_some_and(|at| self.domains.fallback_pass.saturating_sub(*at) >= TAINT_TTL_PASSES)
     }
 
     /// A tainted image blocks until a removal lifts it:
@@ -377,8 +389,8 @@ impl JournalAdapter {
         image: (u64, u64),
         fence: u64,
     ) -> bool {
-        if !self.tainted_images.contains(&image) {
-            return *self.taint_overflow && !self.sightings.contains_key(&image);
+        if !self.taint.tainted_images.contains(&image) {
+            return *self.taint.taint_overflow && !self.domains.sightings.contains_key(&image);
         }
         if fence == 0 {
             return true;
@@ -391,6 +403,7 @@ impl JournalAdapter {
             return true;
         }
         !self
+            .taint
             .taint_evidence
             .get(&image)
             .is_some_and(|evidence| evidence.is_some_and(|at| at <= fence))
@@ -406,7 +419,7 @@ impl JournalAdapter {
         &mut self,
         image: (u64, u64),
     ) -> bool {
-        if !self.tainted_images.contains(&image) {
+        if !self.taint.tainted_images.contains(&image) {
             return false;
         }
         // A pending image stays blocked until its bounded sweep
@@ -417,20 +430,23 @@ impl JournalAdapter {
         if self.sweep_owns(image) || self.taint_expired(image) {
             return false;
         }
-        let lifts = *self.voided_through > 0
+        let lifts = *self.stream.voided_through > 0
             && self
+                .taint
                 .taint_evidence
                 .get(&image)
-                .is_some_and(|evidence| evidence.is_some_and(|at| at <= *self.voided_through));
+                .is_some_and(|evidence| {
+                    evidence.is_some_and(|at| at <= *self.stream.voided_through)
+                });
         if !lifts {
             return false;
         }
-        self.tainted_images.edit().remove(&image);
-        self.taint_evidence.edit().remove(&image);
-        self.shed_only_taints.remove(&image);
+        self.taint.tainted_images.edit().remove(&image);
+        self.taint.taint_evidence.edit().remove(&image);
+        self.taint.shed_only_taints.remove(&image);
         self.purge_state_changing_absences(image);
-        self.reentry_taint_lifts = self.reentry_taint_lifts.saturating_add(1);
-        self.claims_prune_dirty = true;
+        self.diagnosis.reentry_taint_lifts = self.diagnosis.reentry_taint_lifts.saturating_add(1);
+        self.claim_store.claims_prune_dirty = true;
         true
     }
 
@@ -443,13 +459,15 @@ impl JournalAdapter {
         &mut self,
         image: (u64, u64),
     ) {
-        self.derived_absent.retain(|(absent_image, _), function| {
-            *absent_image != image || disposes_unclaimable_original(*function)
-        });
+        self.taint
+            .derived_absent
+            .retain(|(absent_image, _), function| {
+                *absent_image != image || disposes_unclaimable_original(*function)
+            });
     }
 
     /// Whether taint-overflow key marks are still owed.
     pub(crate) fn has_taint_overflow_pending(&self) -> bool {
-        !self.taint_overflow_pending.is_empty()
+        !self.taint.taint_overflow_pending.is_empty()
     }
 }

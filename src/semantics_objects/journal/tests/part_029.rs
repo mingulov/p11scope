@@ -242,10 +242,10 @@ fn object_journal_unclaimed_entry_past_audit_bound_ends_named() {
         let (begin, end) = producer_agreement_pair("C_SignInit", |_, _| {});
         assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
         assert_eq!(scene.ingest(&end), JournalDisposition::EndStaged);
-        let staged = *scene.adapter.open.keys().next().expect("staged");
+        let staged = *scene.adapter.staged.open.keys().next().expect("staged");
         scene
             .adapter
-            .open
+            .staged.open
             .get_mut(&staged)
             .expect("staged")
             .collected_origin = origin.map(CollectedCallOrigin::scripted);
@@ -332,7 +332,7 @@ fn object_journal_open_session_seals_its_returned_handle() {
 
 /// Attribution of the scene's one staged entry under `proof`'s key.
 fn staged_attribution(scene: &Scene, proof: JournalDomainProof) -> CallAttribution {
-    let entry = scene.adapter.open.values().next().expect("staged BEGIN");
+    let entry = scene.adapter.staged.open.values().next().expect("staged BEGIN");
     let live = scene.adapter.live_keys_for_image(entry.image);
     scene
         .adapter
@@ -500,7 +500,7 @@ fn object_journal_enriched_claim_mismatch_stays_unclaimed() {
         // moved the identity leaves the BEGIN's own claim still able
         // to arrive: the seal holds.
         let contradicted = {
-            let entry = scene.adapter.open.values().next().expect("staged BEGIN");
+            let entry = scene.adapter.staged.open.values().next().expect("staged BEGIN");
             scene
                 .adapter
                 .identity_claimed(&shape_of_entry(entry).identity)
@@ -525,12 +525,12 @@ fn object_journal_enriched_claim_mismatch_stays_unclaimed() {
     );
     // The absent-session healthy twin really is a rewrite.
     let (scene, _) = begin_only_claim_scene("C_Initialize", |_, _| {}, |_| {});
-    let entry = scene.adapter.open.values().next().unwrap();
+    let entry = scene.adapter.staged.open.values().next().unwrap();
     assert_eq!(entry.begin.session_word(), 0);
     assert_eq!(
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .values()
             .next()
             .unwrap()
@@ -558,7 +558,7 @@ fn object_journal_sealed_call_matches_return_enriched_head() {
         "C_SignInit",
     ] {
         let (mut scene, proof) = enriched_claim_scene(name, |_, _| {}, |_| {});
-        let returned = scene.adapter.open.values().next().unwrap().end.unwrap();
+        let returned = scene.adapter.staged.open.values().next().unwrap().end.unwrap();
         let returned = returned.end.payload_base().event;
         let bootstrap = scene.bootstrap(proof, 0);
         let success = scene.seal(&bootstrap).expect("the enriched call seals");
@@ -664,7 +664,7 @@ fn object_journal_identical_entry_begins_never_share_a_claim() {
         assert!(
             scene
                 .adapter
-                .open
+                .staged.open
                 .values()
                 .all(|entry| entry.converted_ticket.is_none()),
             "{admissions} admissions: nothing converted"
@@ -697,7 +697,7 @@ fn object_journal_c2_original_interval_refusals_preserve_s1() {
         let admitted = scene.fixture.admit_original_event("C_SignUpdate", event);
         assert!(admitted.journal_call_fingerprint().is_none());
         scene.adapter.attest_key(&admitted).unwrap();
-        assert_eq!(scene.adapter.claim_counts, 0);
+        assert_eq!(scene.adapter.claim_store.claim_counts, 0);
         let mut edge = EdgeSemantics::default();
         edge.observe(admitted.s1_facts());
         assert_eq!(
@@ -723,12 +723,12 @@ fn object_journal_c2_native_end_interval_mismatch_keeps_claim() {
     let proof = scene.adapter.attest_key(&admitted).unwrap();
     scene.ingest(&begin);
     scene.ingest(&end_bytes_absent(&begin, 0, ENTRY_NS + 60));
-    let claims = scene.adapter.claims.clone();
+    let claims = scene.adapter.claim_store.claims.clone();
     let failure = scene
         .seal(&scene.bootstrap(proof, 0))
         .expect_err("a different original END interval is not this admission");
     assert_eq!(failure.gap, JournalGap::H3Pending);
-    assert_eq!(scene.adapter.claims, claims);
+    assert_eq!(scene.adapter.claim_store.claims, claims);
 }
 
 #[test]
@@ -754,7 +754,7 @@ fn object_journal_c2_missing_end_pending_physical_return_is_not_completion() {
     );
     assert!(seal.prefix.settled()[0].end_cut.is_none());
     assert_eq!(
-        scene.adapter.physical_return_floors[&native.pid_tgid()],
+        scene.adapter.thread_order.physical_return_floors[&native.pid_tgid()],
         event.ts_ns
     );
     let mut edge = crate::semantics_edge::EdgeSemantics::default();
@@ -777,7 +777,7 @@ fn object_journal_c2_guard_stays_bounded_through_100k_calls() {
             scene.attest_function("C_SignUpdate");
         }
         let begin = begin_bytes(1, sequence, function, 0);
-        let cut = scene.adapter.consumed_through + 1;
+        let cut = scene.adapter.stream.consumed_through + 1;
         assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
         scene.ingest(&end_bytes_absent(&begin, 0, ENTRY_NS + 50));
         let seal = scene
@@ -788,11 +788,11 @@ fn object_journal_c2_guard_stays_bounded_through_100k_calls() {
             seal.prefix.settled()[0].key.admission(),
             scene.paired_admissions[&cut]
         );
-        assert_eq!(scene.adapter.floors.len(), 1);
-        assert_eq!(scene.adapter.physical_return_floors.len(), 1);
-        assert_eq!(scene.adapter.claim_counts, 0);
-        assert!(scene.adapter.open.is_empty());
-        assert!(scene.adapter.refused.is_empty());
+        assert_eq!(scene.adapter.thread_order.floors.len(), 1);
+        assert_eq!(scene.adapter.thread_order.physical_return_floors.len(), 1);
+        assert_eq!(scene.adapter.claim_store.claim_counts, 0);
+        assert!(scene.adapter.staged.open.is_empty());
+        assert!(scene.adapter.staged.refused.is_empty());
     }
 }
 
@@ -818,7 +818,7 @@ fn object_journal_c2_retained_outer_survives_inner_return_fence() {
             .seal(&bootstrap)
             .expect("bounded inner wave advances the physical floor");
     }
-    let floor = scene.adapter.physical_return_floors[&invocation_pid(1)];
+    let floor = scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)];
     assert!(floor > invocation_entry_ns(1, 1) + 100);
     // END retains the exact original physical interval, rather than
     // replacing it with delivery time after the inner calls.
@@ -826,12 +826,12 @@ fn object_journal_c2_retained_outer_survives_inner_return_fence() {
     scene
         .seal(&bootstrap)
         .expect("retained outer completes below the advanced floor");
-    assert!(scene.adapter.open.is_empty());
+    assert!(scene.adapter.staged.open.is_empty());
     assert_eq!(
-        scene.adapter.physical_return_floors[&invocation_pid(1)],
+        scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)],
         floor
     );
-    assert_eq!(scene.adapter.physical_return_floors.len(), 1);
+    assert_eq!(scene.adapter.thread_order.physical_return_floors.len(), 1);
 }
 
 #[test]

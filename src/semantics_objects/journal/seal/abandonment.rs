@@ -46,7 +46,7 @@ impl JournalAdapter {
         let mut taint: BTreeSet<(u64, u64)> = BTreeSet::new();
         let mut neutral_absent: Vec<((u64, u64), JournalNativeKey, u32)> = Vec::new();
         let mut bases: BTreeMap<(u64, u64), PreservedBasis> = BTreeMap::new();
-        for (key, entry) in self.open.iter() {
+        for (key, entry) in self.staged.open.iter() {
             if only_wiped.is_some_and(|wiped| !wiped.contains(key)) {
                 continue;
             }
@@ -103,6 +103,7 @@ impl JournalAdapter {
                 continue;
             }
             let (era, registered) = self
+                .domains
                 .keys
                 .get(&key)
                 .map(|state| (state.era, state.model_registered))
@@ -113,9 +114,14 @@ impl JournalAdapter {
                 effects.effects.extend(refused.effects);
             }
             let lived = self.key_is_live(key);
-            self.keys.edit().get_mut(&key).expect("doomed key").refused = true;
+            self.domains
+                .keys
+                .edit()
+                .get_mut(&key)
+                .expect("doomed key")
+                .refused = true;
             self.note_refused_mark(key, capable);
-            self.claims_prune_dirty |= lived;
+            self.claim_store.claims_prune_dirty |= lived;
         }
         effects
     }
@@ -132,12 +138,13 @@ impl JournalAdapter {
     ) -> ObjectEffects {
         let mut effects = ObjectEffects::default();
         let live: Vec<(JournalDomainKey, u64, bool)> = self
+            .domains
             .keys
             .iter()
             .map(|(key, state)| (*key, state.era, state.model_registered))
             .collect();
         for (key, era, registered) in live {
-            let state = self.keys.edit().get_mut(&key).expect("fenced key");
+            let state = self.domains.keys.edit().get_mut(&key).expect("fenced key");
             state.void_fence = state.void_fence.max(upper);
             if !registered {
                 continue;

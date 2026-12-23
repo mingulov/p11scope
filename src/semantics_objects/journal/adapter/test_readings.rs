@@ -9,26 +9,27 @@ impl JournalAdapter {
     /// rejection work so far.
     #[cfg(test)]
     pub(crate) fn leaf_visits_for_test(&self) -> usize {
-        self.test_leaf_visits.get()
+        self.voids.test_leaf_visits.get()
     }
 
     /// Test-only: count journal rows a Births-path scan examined.
     #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn note_births_visits(&self, rows: usize) {
-        self.test_births_visits
-            .set(self.test_births_visits.get().saturating_add(rows));
+        self.domains
+            .test_births_visits
+            .set(self.domains.test_births_visits.get().saturating_add(rows));
     }
 
     /// Test-only Births-path journal visit meter reading.
     #[cfg(test)]
     pub(crate) fn births_visits_for_test(&self) -> usize {
-        self.test_births_visits.get()
+        self.domains.test_births_visits.get()
     }
 
     /// Test-only Births-path journal visit meter reset.
     #[cfg(test)]
     pub(crate) fn reset_births_visits_for_test(&self) {
-        self.test_births_visits.set(0);
+        self.domains.test_births_visits.set(0);
     }
 
     /// Test-only cumulative paid units through adapter recovery slices
@@ -38,7 +39,7 @@ impl JournalAdapter {
     /// empty-table probes make up the rest.
     #[cfg(test)]
     pub(crate) fn recovery_units_for_test(&self) -> usize {
-        self.test_recovery_units.get()
+        self.voids.test_recovery_units.get()
     }
 
     /// Test-only: void work outstanding on the next Idle tick. Deferred
@@ -54,12 +55,15 @@ impl JournalAdapter {
         if self.rejection_pending() {
             return true;
         }
-        if self.invalidated || self.stopped || self.consumed_through == u64::MAX {
+        if self.stream.invalidated
+            || self.stream.stopped
+            || self.stream.consumed_through == u64::MAX
+        {
             return false;
         }
-        self.stream_broken
-            || self.scoped_break.is_some()
-            || self.scoped_recovery.is_some()
+        self.stream.stream_broken
+            || self.voids.scoped_break.is_some()
+            || self.voids.scoped_recovery.is_some()
             || self.has_taint_overflow_pending()
     }
 
@@ -68,7 +72,8 @@ impl JournalAdapter {
     /// claims, so this bounds every classify/wipe probe in a void.
     #[cfg(test)]
     pub(crate) fn max_queued_claims_for_test(&self) -> usize {
-        self.claims
+        self.claim_store
+            .claims
             .values()
             .map(|claimants| claimants.values().map(VecDeque::len).sum::<usize>())
             .max()
@@ -81,7 +86,8 @@ impl JournalAdapter {
     /// or a wipe excuse probe; settled rows cost their reads alone.
     #[cfg(test)]
     pub(crate) fn unbounded_open_for_test(&self) -> usize {
-        self.open
+        self.staged
+            .open
             .values()
             .filter(|entry| {
                 entry.abandon.as_ref().is_some_and(|staged| {
@@ -97,7 +103,10 @@ impl JournalAdapter {
     /// recovery under the same budget, so a void bound samples this.
     #[cfg(test)]
     pub(crate) fn rejections_for_test(&self) -> (usize, bool) {
-        (self.rejection_queue.len(), self.rejection_active.is_some())
+        (
+            self.rejections.rejection_queue.len(),
+            self.rejections.rejection_active.is_some(),
+        )
     }
 
     /// Test-only pending void scope: stuck domain keys and stuck images
@@ -108,14 +117,14 @@ impl JournalAdapter {
     /// domain once.
     #[cfg(test)]
     pub(crate) fn void_scope_for_test(&self) -> Option<(usize, usize, bool)> {
-        if let Some(recovery) = self.scoped_recovery.as_ref() {
+        if let Some(recovery) = self.voids.scoped_recovery.as_ref() {
             return Some((
                 recovery.scope.domains.len(),
                 recovery.scope.images.len(),
                 recovery.stream,
             ));
         }
-        let scope = self.scoped_break.as_ref()?;
+        let scope = self.voids.scoped_break.as_ref()?;
         Some((scope.domains.len(), scope.images.len(), false))
     }
 
@@ -127,14 +136,15 @@ impl JournalAdapter {
         credit: &Credit<'_>,
     ) {
         let spent = credit.spent();
-        self.test_recovery_units
-            .set(self.test_recovery_units.get() + spent);
+        self.voids
+            .test_recovery_units
+            .set(self.voids.test_recovery_units.get() + spent);
     }
 
     /// Test-only count of terminal-input checks so far.
     #[cfg(test)]
     pub(crate) fn awaits_terminal_checks_for_test(&self) -> usize {
-        self.awaits_terminal_checks.get()
+        self.sealing.awaits_terminal_checks.get()
     }
 
     /// Test-only count of staging rows examined by seal barrier checks
@@ -142,14 +152,14 @@ impl JournalAdapter {
     /// the first barrier when one stands).
     #[cfg(test)]
     pub(crate) fn barrier_row_visits_for_test(&self) -> usize {
-        self.barrier_row_visits.get()
+        self.sealing.barrier_row_visits.get()
     }
 
     /// Test-only count of paid production-seal scan units so far: every
     /// row, identity and prepaid decision unit.
     #[cfg(test)]
     pub(crate) fn seal_scan_units_for_test(&self) -> usize {
-        self.seal_scan_units.get()
+        self.sealing.seal_scan_units.get()
     }
 
     /// Test-only upper bound on the paid units one production seal of
@@ -160,8 +170,8 @@ impl JournalAdapter {
     /// poll bounds from this, never from a bare constant.
     #[cfg(test)]
     pub(crate) fn seal_charge_bound_for_test(&self, image: (u64, u64)) -> usize {
-        let rows = self.open.len() + self.refused.len();
-        let keys = self.image_keys.get(&image).map_or(0, Vec::len);
+        let rows = self.staged.open.len() + self.staged.refused.len();
+        let keys = self.domains.image_keys.get(&image).map_or(0, Vec::len);
         seal_advance_units_bound(rows, keys)
     }
 
@@ -169,14 +179,14 @@ impl JournalAdapter {
     /// poll bounds.
     #[cfg(test)]
     pub(crate) fn key_count_for_test(&self) -> usize {
-        self.keys.len()
+        self.domains.keys.len()
     }
 
     /// Test-only count of rows decided seals' applications visited after
     /// their prepay so far.
     #[cfg(test)]
     pub(crate) fn seal_apply_visits_for_test(&self) -> usize {
-        self.seal_apply_visits.get()
+        self.sealing.seal_apply_visits.get()
     }
 
     /// Test-only: stage `rows` synthetic unconverted open entries cloned
@@ -185,7 +195,12 @@ impl JournalAdapter {
     /// charge, so bounded recovery work has many journal rows to visit.
     #[cfg(test)]
     pub(crate) fn populate_foreign_open_rows_for_test(&mut self, rows: usize) {
-        let template = *self.open.values().next().expect("a retained open entry");
+        let template = *self
+            .staged
+            .open
+            .values()
+            .next()
+            .expect("a retained open entry");
         for index in 0..rows as u64 {
             let native = (u64::MAX - 1, index);
             let mut entry = template;
@@ -206,7 +221,7 @@ impl JournalAdapter {
                 identity_of_begin(&entry.begin),
                 RetainedMember::Open(native),
             );
-            assert!(self.open.insert(native, entry).is_none());
+            assert!(self.staged.open.insert(native, entry).is_none());
         }
     }
 
@@ -218,13 +233,18 @@ impl JournalAdapter {
     /// exact-fit boundary (clear at zero must yield before settlement).
     #[cfg(test)]
     pub(crate) fn populate_foreign_refused_rows_for_test(&mut self, rows: usize) {
-        let template = *self.open.values().next().expect("a retained open entry");
+        let template = *self
+            .staged
+            .open
+            .values()
+            .next()
+            .expect("a retained open entry");
         let foreign = (
             template.image.0 ^ 0x5eed_0001,
             template.image.1 ^ 0x5eed_0001,
         );
         assert!(
-            !self.image_keys.contains_key(&foreign),
+            !self.domains.image_keys.contains_key(&foreign),
             "foreign refused image stays unbound"
         );
         for index in 0..rows as u64 {
@@ -246,7 +266,7 @@ impl JournalAdapter {
                 corroborated_return: None,
             };
             self.retained_refused_inc(&refused);
-            self.refused.edit().push(refused);
+            self.staged.refused.edit().push(refused);
         }
     }
 
@@ -257,13 +277,18 @@ impl JournalAdapter {
     /// (a retry advances nothing, so no settlement credit is owed).
     #[cfg(test)]
     pub(crate) fn populate_unbound_refused_barrier_row_for_test(&mut self, frontier: u64) {
-        let template = *self.open.values().next().expect("a retained open entry");
+        let template = *self
+            .staged
+            .open
+            .values()
+            .next()
+            .expect("a retained open entry");
         let foreign = (
             template.image.0 ^ 0x5eed_0002,
             template.image.1 ^ 0x5eed_0002,
         );
         assert!(
-            !self.image_keys.contains_key(&foreign),
+            !self.domains.image_keys.contains_key(&foreign),
             "unbound refused image stays unbound"
         );
         let refused = RefusedBegin {
@@ -284,7 +309,7 @@ impl JournalAdapter {
             corroborated_return: None,
         };
         self.retained_refused_inc(&refused);
-        self.refused.edit().push(refused);
+        self.staged.refused.edit().push(refused);
     }
 
     /// Test-only: [`Self::populate_unbound_barrier_row_for_test`] whose
@@ -294,12 +319,17 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn populate_unbound_settled_barrier_row_for_test(&mut self, frontier: u64) {
         let end = self
+            .staged
             .open
             .values()
             .find_map(|entry| entry.end)
             .expect("a retained open entry with an END");
         self.populate_unbound_barrier_row_for_test(frontier);
-        let mut entry = self.open.get_mut(&(u64::MAX, 0)).expect("staged barrier");
+        let mut entry = self
+            .staged
+            .open
+            .get_mut(&(u64::MAX, 0))
+            .expect("staged barrier");
         entry.end = Some(StagedEnd {
             ordinal: frontier,
             end: end.end,
@@ -327,7 +357,12 @@ impl JournalAdapter {
         native: JournalNativeKey,
         ordinal: u64,
     ) {
-        let template = *self.open.values().next().expect("a retained open entry");
+        let template = *self
+            .staged
+            .open
+            .values()
+            .next()
+            .expect("a retained open entry");
         let mut entry = template;
         entry.image = (template.image.0 ^ 0x5eed_0000, template.image.1);
         entry.begin_ordinal = ordinal;
@@ -342,7 +377,7 @@ impl JournalAdapter {
         // The barrier's begin ordinal sits at the sealed frontier, which
         // real history already charges; custody needs a unique ticket, so
         // charge a synthetic one past every clear instead of colliding.
-        let custody = u64::MAX / 2 + self.open.len() as u64 + 1_000_000;
+        let custody = u64::MAX / 2 + self.staged.open.len() as u64 + 1_000_000;
         self.ledger
             .charge_h8open(custody, 1)
             .expect("synthetic custody charges");
@@ -350,13 +385,13 @@ impl JournalAdapter {
             identity_of_begin(&entry.begin),
             RetainedMember::Open(native),
         );
-        assert!(self.open.insert(native, entry).is_none());
+        assert!(self.staged.open.insert(native, entry).is_none());
     }
 
     /// Test-only read of the adapter invalidation flag; see above.
     #[cfg(test)]
     pub(crate) fn invalidated_for_test(&self) -> bool {
-        self.invalidated
+        self.stream.invalidated
     }
 
     /// Test-only read of one image's preservation basis progress:
@@ -367,6 +402,7 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn preserve_basis_progress_for_test(&self, image: (u64, u64)) -> (usize, bool) {
         match self
+            .voids
             .scoped_recovery
             .as_ref()
             .and_then(|recovery| recovery.preserve_basis.get(&image))
@@ -384,14 +420,14 @@ impl JournalAdapter {
     /// recovery cannot land, so the machine keeps the latched stop
     /// instead of spending re-arms on it.
     pub(crate) fn lost_quantum_can_resync(&self, linked: bool) -> bool {
-        !self.stopped && (!linked || self.consumed_through != u64::MAX)
+        !self.stream.stopped && (!linked || self.stream.consumed_through != u64::MAX)
     }
 
     /// Stop the adapter (tests: the stopped twin poses the lane the
     /// re-arm pre-check refuses).
     #[cfg(test)]
     pub(crate) fn stop_for_test(&mut self) {
-        self.stopped = true;
+        self.stream.stopped = true;
     }
 
     /// Read-only allocation identity check; this never binds a new producer.
@@ -399,7 +435,8 @@ impl JournalAdapter {
         &self,
         producers: &crate::attach::SessionDrainProducers,
     ) -> bool {
-        self.resource_producers
+        self.session
+            .resource_producers
             .as_ref()
             .is_some_and(|held| held.same_producers(producers))
     }
@@ -411,7 +448,7 @@ impl JournalAdapter {
 
     #[cfg(test)]
     pub(crate) fn image_sighted_for_test(&self, image: (u64, u64)) -> bool {
-        self.sightings.contains_key(&image)
+        self.domains.sightings.contains_key(&image)
     }
 
     /// Tests-only disagreement: replace one open original's collected
@@ -423,7 +460,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         origin: Option<joint_driver::CollectedCallOrigin>,
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.collected_origin = origin;
@@ -438,7 +475,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         function: u32,
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.function = function;

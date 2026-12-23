@@ -6,7 +6,7 @@
 fn object_journal_fenced_lift_refuses_expired_taint() {
     let mut scene = Scene::new(image_default());
     let function = function_id("C_CreateObject");
-    *scene.adapter.voided_through.edit() = 5;
+    *scene.adapter.stream.voided_through.edit() = 5;
     scene.adapter.refuse_pregrant_disposed_raw(
         &mut scene.model,
         &[((COOKIE, EXEC), (1, 1), function)],
@@ -57,7 +57,7 @@ fn object_journal_fenced_lift_refuses_expired_taint() {
 fn object_journal_expired_void_fenced_taint_still_blocks() {
     let mut scene = Scene::new(image_default());
     let function = function_id("C_CreateObject");
-    *scene.adapter.voided_through.edit() = 5;
+    *scene.adapter.stream.voided_through.edit() = 5;
     scene.adapter.refuse_pregrant_disposed_raw(
         &mut scene.model,
         &[((COOKIE, EXEC), (1, 1), function)],
@@ -115,7 +115,7 @@ fn object_journal_seal_refuses_expired_void_fenced_taint() {
     scene
         .adapter
         .note_image_taint_at((COOKIE, EXEC), Some(1), None);
-    *scene.adapter.voided_through.edit() = 5;
+    *scene.adapter.stream.voided_through.edit() = 5;
     for _ in 0..TAINT_TTL_PASSES {
         scene.adapter.tick_fallback_backoff();
     }
@@ -128,7 +128,7 @@ fn object_journal_seal_refuses_expired_void_fenced_taint() {
         .expect_err("an expired taint never seals");
     assert_eq!(failure.gap, JournalGap::ImageTainted);
     assert_eq!(
-        scene.adapter.seal_stages.image_tainted, 1,
+        scene.adapter.diagnosis.seal_stages.image_tainted, 1,
         "the seal fired the image-taint gate exactly once"
     );
 }
@@ -178,10 +178,10 @@ fn object_journal_uses_quorum_mints_past_dead_latest() {
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
     let key_a = proof.key;
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("genesis key")
@@ -222,7 +222,7 @@ fn object_journal_uses_quorum_mints_past_fenced_doomed_live() {
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
     let key_a = proof.key;
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
         .fence_destroyed_proof(&proof, 7)
@@ -256,7 +256,7 @@ fn object_journal_uses_quorum_gates_hold() {
     // Healthy live: proof AGAINST the mint — the key survives.
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     let router = proof.key.router;
     let caller = proof.key.caller;
     assert_eq!(
@@ -278,7 +278,7 @@ fn object_journal_uses_quorum_gates_hold() {
     // Tainted: the TTL quarantine goes first.
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("key")
@@ -300,12 +300,12 @@ fn object_journal_uses_quorum_gates_hold() {
     let caller = proof.key.caller;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("key")
         .refused = true;
-    assert_eq!(*scene.adapter.voided_through, 0);
+    assert_eq!(*scene.adapter.stream.voided_through, 0);
     assert_eq!(
         scene
             .adapter
@@ -316,7 +316,7 @@ fn object_journal_uses_quorum_gates_hold() {
     // Genesis: no latest key needs no successor.
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     let router = proof.key.router;
     let caller = proof.key.caller;
     assert_eq!(
@@ -359,7 +359,7 @@ fn object_journal_uses_quorum_doomed_orphans_counted() {
         scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, end_ns));
         let staged_event = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .filter(|entry| entry.function == create)
             .max_by_key(|entry| entry.begin_ordinal)
@@ -375,8 +375,8 @@ fn object_journal_uses_quorum_doomed_orphans_counted() {
         let filed = scene.adapter.attest_key(&admitted).expect("files");
         assert_eq!(filed.key, key_a, "both file under the live key");
     }
-    assert_eq!(scene.adapter.claim_counts, 2, "two unconverted claims");
-    *scene.adapter.voided_through.edit() = 7;
+    assert_eq!(scene.adapter.claim_store.claim_counts, 2, "two unconverted claims");
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
         .fence_destroyed_proof(&proof, 7)
@@ -417,18 +417,18 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
     assert_eq!(key_a.router, key_b.router, "one shared router");
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .insert(key_b, JournalDomainState::default());
     scene
         .adapter
-        .image_keys
+        .domains.image_keys
         .edit()
         .entry((COOKIE, EXEC))
         .or_default()
         .push(key_b);
     scene.adapter.note_binding_domain_tag(key_b);
-    scene.adapter.binding_latest.insert(
+    scene.adapter.domains.binding_latest.insert(
         JournalDomainKey {
             incarnation: 0,
             ..key_b
@@ -446,7 +446,7 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -476,12 +476,12 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
             },
         )
         .expect("the sibling claim files");
-    assert_eq!(scene.adapter.claim_counts, 1, "one sibling claim");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "one sibling claim");
     // A dooms; the mint lands on A alone.
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("genesis key")
@@ -492,7 +492,7 @@ fn object_journal_uses_quorum_bindings_do_not_cross() {
         .expect("the stuck binding mints");
     assert!(minted.key.same_binding(&key_a), "A's own successor");
     assert!(scene.adapter.key_is_live(key_b), "the sibling lives");
-    assert_eq!(scene.adapter.claim_counts, 1, "the sibling claim kept");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "the sibling claim kept");
     let base_b = JournalDomainKey {
         incarnation: 0,
         ..key_b
@@ -535,28 +535,28 @@ fn object_journal_uses_quorum_ambiguous_binding_refuses() {
     assert_ne!(key_a.domain_tag, key_b.domain_tag);
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .insert(key_b, JournalDomainState::default());
     scene
         .adapter
-        .image_keys
+        .domains.image_keys
         .edit()
         .entry((COOKIE, EXEC))
         .or_default()
         .push(key_b);
     scene.adapter.note_binding_domain_tag(key_b);
-    scene.adapter.binding_latest.insert(
+    scene.adapter.domains.binding_latest.insert(
         JournalDomainKey {
             incarnation: 0,
             ..key_b
         },
         key_b,
     );
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("genesis key")
@@ -568,7 +568,7 @@ fn object_journal_uses_quorum_ambiguous_binding_refuses() {
         Err(UsesQuorumRefusal::AmbiguousBinding),
         "ambiguous bindings refuse, even past a dead latest"
     );
-    assert_eq!(scene.adapter.keys.len(), 2, "nothing inserted");
+    assert_eq!(scene.adapter.domains.keys.len(), 2, "nothing inserted");
     assert_eq!(
         scene.adapter.joint_reentry_counts().uses_quorums,
         0,
@@ -577,7 +577,7 @@ fn object_journal_uses_quorum_ambiguous_binding_refuses() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&key_a)
             .expect("doomed key")
             .era_ended,
@@ -603,11 +603,11 @@ fn object_journal_uses_quorum_budget_refuses() {
     );
     let proof = scene.attest();
     let key_a = proof.key;
-    assert_eq!(scene.adapter.keys.len(), 1, "the budget holds one key");
-    *scene.adapter.voided_through.edit() = 7;
+    assert_eq!(scene.adapter.domains.keys.len(), 1, "the budget holds one key");
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("genesis key")
@@ -619,7 +619,7 @@ fn object_journal_uses_quorum_budget_refuses() {
         Err(UsesQuorumRefusal::KeysExhausted),
         "a full budget refuses the mint"
     );
-    assert_eq!(scene.adapter.keys.len(), 1, "nothing inserted past it");
+    assert_eq!(scene.adapter.domains.keys.len(), 1, "nothing inserted past it");
     assert_eq!(
         scene.adapter.joint_reentry_counts().uses_quorums,
         0,
@@ -636,10 +636,10 @@ fn object_journal_uses_quorum_one_per_era() {
     let mut scene = Scene::new(image_default());
     let proof = scene.attest();
     let key_a = proof.key;
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("genesis key")
@@ -651,7 +651,7 @@ fn object_journal_uses_quorum_one_per_era() {
     assert_eq!(first.key.incarnation, 1, "first successor");
     // The successor fence-doomed in the SAME era: still no
     // second mint — the prior one is not proven dead.
-    let era = scene.adapter.keys.get(&first.key).expect("minted").era;
+    let era = scene.adapter.domains.keys.get(&first.key).expect("minted").era;
     let proof_minted = JournalDomainProof {
         key: first.key,
         era,
@@ -671,9 +671,9 @@ fn object_journal_uses_quorum_one_per_era() {
         Err(UsesQuorumRefusal::AlreadyMinted),
         "one successor per binding per era"
     );
-    assert_eq!(scene.adapter.keys.len(), 2, "no churn");
+    assert_eq!(scene.adapter.domains.keys.len(), 2, "no churn");
     // A new void era re-arms the mint past the doomed prior.
-    *scene.adapter.voided_through.edit() = 9;
+    *scene.adapter.stream.voided_through.edit() = 9;
     let second = scene
         .adapter
         .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller))
@@ -697,7 +697,7 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
     let key_a = proof.key;
     let triple = ((COOKIE, EXEC), key_a.router, key_a.caller);
     assert_eq!(
-        scene.adapter.binding_domain_tags.get(&triple).copied(),
+        scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Unique(key_a.domain_tag)),
         "attestation records the triple"
     );
@@ -709,7 +709,7 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
     };
     scene.adapter.note_binding_domain_tag(key_a2);
     assert_eq!(
-        scene.adapter.binding_domain_tags.get(&triple).copied(),
+        scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Unique(key_a.domain_tag)),
         "same tag stays unique"
     );
@@ -720,14 +720,14 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
     };
     scene.adapter.note_binding_domain_tag(key_b);
     assert_eq!(
-        scene.adapter.binding_domain_tags.get(&triple).copied(),
+        scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Ambiguous),
         "two tags refuse"
     );
     // Another same-tag note never heals it.
     scene.adapter.note_binding_domain_tag(key_a2);
     assert_eq!(
-        scene.adapter.binding_domain_tags.get(&triple).copied(),
+        scene.adapter.domains.binding_domain_tags.get(&triple).copied(),
         Some(DomainTagResolution::Ambiguous),
         "ambiguity sticks"
     );
@@ -735,7 +735,7 @@ fn object_journal_binding_tag_index_unique_ambiguous_sticks() {
     assert_eq!(
         scene
             .adapter
-            .binding_domain_tags
+            .domains.binding_domain_tags
             .get(&((9, 9), key_a.router, key_a.caller))
             .copied(),
         None,
@@ -762,18 +762,18 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
         };
         scene
             .adapter
-            .keys
+            .domains.keys
             .edit()
             .insert(key, JournalDomainState::default());
         scene
             .adapter
-            .image_keys
+            .domains.image_keys
             .edit()
             .entry((COOKIE, EXEC))
             .or_default()
             .push(key);
         scene.adapter.note_binding_domain_tag(key);
-        scene.adapter.binding_latest.insert(
+        scene.adapter.domains.binding_latest.insert(
             JournalDomainKey {
                 incarnation: 0,
                 ..key
@@ -788,7 +788,7 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -804,7 +804,7 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
     assert_eq!(filed.key, key_a, "the template files under key A");
     let template = scene
         .adapter
-        .claims
+        .claim_store.claims
         .values()
         .flat_map(|claimants| claimants.values())
         .flat_map(|mine| mine.iter())
@@ -816,7 +816,7 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
         let identity = CallIdentity::scripted_for_test(1_000_000 + n);
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
@@ -826,14 +826,14 @@ fn object_journal_uses_quorum_indexes_hold_under_volume() {
                 admission: 5000 + n,
                 ..template
             });
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
-    assert_eq!(scene.adapter.claim_counts, 201, "201 staged claims");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 201, "201 staged claims");
     scene.adapter.check_claims_by_key();
     // Fence-doom key A, then mint: resolution finds A's tag
     // among 300 bindings, and all 201 orphans count.
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
         .fence_destroyed_proof(&proof, 7)

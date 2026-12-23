@@ -5,7 +5,7 @@ fn object_journal_fallback_successor_without_progress_backs_off_then_recovers() 
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
     let (mut scene, proof, _) = fallback_fence_doomed_scene();
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     scene
         .adapter
         .fence_destroyed_proof(&proof, fence)
@@ -16,7 +16,7 @@ fn object_journal_fallback_successor_without_progress_backs_off_then_recovers() 
     // first seal dooms it (dead-frame grounding), then its own
     // proof-destroying close fences it.
     doom_unsealed_successor(&mut scene, first, fence, 20);
-    let fence2 = scene.adapter.consumed_through;
+    let fence2 = scene.adapter.stream.consumed_through;
     let decision = scene
         .adapter
         .fence_destroyed_proof(&first, fence2)
@@ -63,7 +63,7 @@ fn object_journal_fallback_successor_without_progress_backs_off_then_recovers() 
     );
     // A second unproductive successor doubles the wait.
     doom_unsealed_successor(&mut scene, second, fence2, 21);
-    let fence3 = scene.adapter.consumed_through;
+    let fence3 = scene.adapter.stream.consumed_through;
     let doubled = scene
         .adapter
         .fence_destroyed_proof(&second, fence3)
@@ -101,11 +101,11 @@ fn object_journal_fallback_successor_without_progress_backs_off_then_recovers() 
     scene.ingest(&call);
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 90));
     scene.seal(&rebirth).expect("validated birth");
-    assert!(scene.adapter.keys[&third.key].sealed_through > 0);
+    assert!(scene.adapter.domains.keys[&third.key].sealed_through > 0);
     doom_sealed_key(&mut scene, &rebirth, 22);
     let reset = scene
         .adapter
-        .fence_destroyed_proof(&third, scene.adapter.consumed_through)
+        .fence_destroyed_proof(&third, scene.adapter.stream.consumed_through)
         .expect("productive successor's close");
     assert_eq!(
         (reset.chain, reset.backoff_passes),
@@ -163,7 +163,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -178,7 +178,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
         scene.adapter.voided_through_for_test() > 0,
         "the prelude voids"
     );
-    let fence0 = scene.adapter.consumed_through;
+    let fence0 = scene.adapter.stream.consumed_through;
     // Post-void establishing proof mints K1 (quarantine-end over the
     // capable doom); K1 births and seals (progress).
     let v1 = begin_bytes(1, 3, create, 0);
@@ -187,7 +187,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
     let (cut1, event1) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence0 && entry.function == create)
             .expect("post-void staged creation");
@@ -215,7 +215,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
         .seal_at(&rebirth1, 8)
         .expect("the incarnation tracks past the void");
     assert!(
-        scene.adapter.keys[&k1.key].sealed_through > 0,
+        scene.adapter.domains.keys[&k1.key].sealed_through > 0,
         "K1 seals: progress"
     );
     // K1 dies recorded dead-frame (tab-churn EXEC_EXIT); its close
@@ -240,10 +240,10 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
         .expect_err("seal-time doom refuses");
     assert_eq!(doom.gap, JournalGap::DomainTainted);
     assert!(
-        scene.adapter.keys[&k1.key].refused,
+        scene.adapter.domains.keys[&k1.key].refused,
         "the doom records dead-frame grounding"
     );
-    let fence1 = scene.adapter.consumed_through;
+    let fence1 = scene.adapter.stream.consumed_through;
     scene
         .adapter
         .fence_destroyed_proof(&k1, fence1)
@@ -258,7 +258,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
         scene.adapter.key_is_live(k2.key),
         "the successor is live-flagged: its S1-only death records nothing"
     );
-    let fence2 = scene.adapter.consumed_through;
+    let fence2 = scene.adapter.stream.consumed_through;
     let decision = scene
         .adapter
         .fence_destroyed_proof(&k2, fence2)
@@ -305,7 +305,7 @@ fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
     let (cut3, event3) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence2 && entry.function == create)
             .expect("post-fence staged creation");
@@ -362,7 +362,7 @@ fn object_journal_fenced_live_key_holds_while_backoff_stands() {
     // Chain-0 close on a dead frame, Death mint, then a chain-1
     // close fencing the successor live (never sealed, no marks).
     let (mut scene, proof, _) = fallback_fence_doomed_scene();
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     scene
         .adapter
         .fence_destroyed_proof(&proof, fence)
@@ -370,7 +370,7 @@ fn object_journal_fenced_live_key_holds_while_backoff_stands() {
     let first = scene.attest_function("C_CreateObject");
     assert_eq!(first.key.incarnation, proof.key.incarnation + 1);
     assert!(scene.adapter.key_is_live(first.key));
-    let fence2 = scene.adapter.consumed_through;
+    let fence2 = scene.adapter.stream.consumed_through;
     let decision = scene
         .adapter
         .fence_destroyed_proof(&first, fence2)
@@ -381,7 +381,7 @@ fn object_journal_fenced_live_key_holds_while_backoff_stands() {
     );
     // Production prelude had early voids (direct cut, mirroring
     // the taint cells); serve nothing: the backoff stands.
-    *scene.adapter.voided_through.edit() = fence2;
+    *scene.adapter.stream.voided_through.edit() = fence2;
     assert_eq!(
         scene.adapter.successor_backoff_for(&first),
         Some(RESEED_COOLDOWN_PASSES),
@@ -395,7 +395,7 @@ fn object_journal_fenced_live_key_holds_while_backoff_stands() {
     scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 70));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.begin_ordinal > fence2 && entry.function == create)
         .expect("post-fence staged creation")
@@ -440,7 +440,7 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -458,7 +458,7 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
     // empty / S1-parked, never converted, never pruned: no pressure).
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&key_a)
         .expect("old key")
@@ -472,12 +472,12 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
     };
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .insert(key_b, JournalDomainState::default());
     scene
         .adapter
-        .image_keys
+        .domains.image_keys
         .edit()
         .entry((key_b.cookie, key_b.exec))
         .or_default()
@@ -487,7 +487,7 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
         incarnation: 0,
         ..key_b
     };
-    let latest = scene.adapter.binding_latest.entry(base).or_insert(key_b);
+    let latest = scene.adapter.domains.binding_latest.entry(base).or_insert(key_b);
     if key_b.incarnation >= latest.incarnation {
         *latest = key_b;
     }
@@ -511,7 +511,7 @@ fn object_journal_remint_transfers_dead_key_claim_without_taint() {
     scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
     let staged_fresh = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.function == create)
         .max_by_key(|entry| entry.begin_ordinal)
@@ -548,7 +548,7 @@ fn object_journal_same_key_double_ingest_still_taints() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -594,7 +594,7 @@ fn object_journal_taint_expires_after_pass_quarantine() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -625,7 +625,7 @@ fn object_journal_taint_expires_after_pass_quarantine() {
     assert!(
         !scene
             .adapter
-            .image_taint_blocks((COOKIE, EXEC), *scene.adapter.voided_through),
+            .image_taint_blocks((COOKIE, EXEC), *scene.adapter.stream.voided_through),
         "expiry unblocks without any void"
     );
     assert!(scene.adapter.key_is_live(key), "the key resumes live");
@@ -634,7 +634,7 @@ fn object_journal_taint_expires_after_pass_quarantine() {
     scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
     let staged_fresh = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.function == create)
         .max_by_key(|entry| entry.begin_ordinal)
@@ -677,7 +677,7 @@ fn object_journal_expiry_sweep_keeps_post_expiry_claim() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -724,7 +724,7 @@ fn object_journal_expiry_sweep_keeps_post_expiry_claim() {
         "only the tainted-era claim prunes"
     );
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "nothing fresh filed pre-sweep"
     );
     assert!(
@@ -738,7 +738,7 @@ fn object_journal_expiry_sweep_keeps_post_expiry_claim() {
     scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
     let staged_fresh = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.function == create)
         .max_by_key(|entry| entry.begin_ordinal)
@@ -767,14 +767,14 @@ fn object_journal_expiry_sweep_keeps_post_expiry_claim() {
     // Conversion consumed the survivor's claim and retired its
     // staging (a refused burn would park it in `refused` instead).
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the fresh claim converted away"
     );
     assert!(
-        scene.adapter.open.is_empty(),
+        scene.adapter.staged.open.is_empty(),
         "conversion retired the fresh staging"
     );
-    assert!(scene.adapter.refused.is_empty(), "nothing refused-burned");
+    assert!(scene.adapter.staged.refused.is_empty(), "nothing refused-burned");
     assert!(
         !scene.adapter.is_tainted((COOKIE, EXEC)),
         "still clean after conversion"
@@ -819,7 +819,7 @@ fn object_journal_expiry_sweep_prunes_pre_expiry_claim() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -845,7 +845,7 @@ fn object_journal_expiry_sweep_prunes_pre_expiry_claim() {
         expired[0].pruned_claims, 1,
         "the pre-expiry claim prunes, counted"
     );
-    assert_eq!(scene.adapter.claim_counts, 0, "nothing survives");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "nothing survives");
 }
 
 /// Twin: a fresh contradiction during quarantine refreshes it

@@ -94,7 +94,7 @@ impl Scene {
         }
         let mut inputs: Vec<(u64, u32, Event)> = self
             .adapter
-            .open
+            .staged.open
             .values()
             .filter(|entry| entry.image == image && entry.converted_ticket.is_none())
             .map(|entry| {
@@ -107,7 +107,7 @@ impl Scene {
             .collect();
         inputs.extend(
             self.adapter
-                .refused
+                .staged.refused
                 .iter()
                 .filter(|entry| entry.image == image)
                 .map(|entry| {
@@ -169,7 +169,7 @@ impl Scene {
             .enumerate()
             .filter_map(|(index, bytes)| {
                 decode_journal_record(bytes, &self.descriptors)
-                    .map(|record| (self.adapter.consumed_through + index as u64 + 1, record))
+                    .map(|record| (self.adapter.stream.consumed_through + index as u64 + 1, record))
             })
             .collect();
         let inputs = decoded

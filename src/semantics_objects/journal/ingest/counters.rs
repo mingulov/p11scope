@@ -10,8 +10,8 @@ impl JournalAdapter {
     /// bounded fallback — an image whose taint could not be recorded
     /// is never silently admitted).
     pub(in crate::semantics_objects::journal) fn is_tainted(&self, image: (u64, u64)) -> bool {
-        self.tainted_images.contains(&image)
-            || (*self.taint_overflow && !self.sightings.contains_key(&image))
+        self.taint.tainted_images.contains(&image)
+            || (*self.taint.taint_overflow && !self.domains.sightings.contains_key(&image))
     }
 
     /// Taint one image permanently: attestation for it is refused, its keys'
@@ -25,7 +25,7 @@ impl JournalAdapter {
     /// only): contradiction counts by kind plus the first taint's
     /// cause. No image identities.
     pub(crate) fn contradiction_diagnosis(&self) -> JournalContradictionDiagnosis {
-        self.contradictions
+        self.diagnosis.contradictions
     }
 
     /// Diagnostic-only (Task 0): count a dispose-side break, but only
@@ -34,11 +34,12 @@ impl JournalAdapter {
     /// instrumentation only, never authority.
     pub(in crate::semantics_objects::journal) fn note_break_dispose(&mut self) {
         if self
+            .session
             .resource_producers
             .as_ref()
             .is_some_and(|producers| producers.journal_linked())
         {
-            self.break_dispose = self.break_dispose.saturating_add(1);
+            self.diagnosis.break_dispose = self.diagnosis.break_dispose.saturating_add(1);
         }
     }
 
@@ -47,11 +48,12 @@ impl JournalAdapter {
     /// only, never authority.
     pub(in crate::semantics_objects::journal) fn note_break_ingest(&mut self) {
         if self
+            .session
             .resource_producers
             .as_ref()
             .is_some_and(|producers| producers.journal_linked())
         {
-            self.break_ingest = self.break_ingest.saturating_add(1);
+            self.diagnosis.break_ingest = self.diagnosis.break_ingest.saturating_add(1);
         }
     }
 
@@ -60,7 +62,8 @@ impl JournalAdapter {
     /// fence and gap). Saturating; instrumentation only, never
     /// authority.
     pub(in crate::semantics_objects::journal) fn note_void_ended_joint_feed(&mut self) {
-        self.voids_ended_joint_feed = self.voids_ended_joint_feed.saturating_add(1);
+        self.diagnosis.voids_ended_joint_feed =
+            self.diagnosis.voids_ended_joint_feed.saturating_add(1);
     }
 
     /// Diagnostic-only (Task 0): adopt a retired owner's event counters
@@ -73,44 +76,44 @@ impl JournalAdapter {
     /// authority.
     /// Current fallback pass clock (diagnostic row ordinals).
     pub(crate) fn fallback_pass_clock(&self) -> u64 {
-        self.fallback_pass
+        self.domains.fallback_pass
     }
 
     pub(crate) fn joint_reentry_counts(&self) -> JointReentryCounts {
         JointReentryCounts {
-            sibling_binds: self.reentry_sibling_binds,
-            incarnations: self.reentry_incarnations,
-            taint_lifts: self.reentry_taint_lifts,
-            quarantine_ends: self.reentry_quarantine_ends,
-            uses_quorums: self.reentry_uses_quorums,
+            sibling_binds: self.diagnosis.reentry_sibling_binds,
+            incarnations: self.diagnosis.reentry_incarnations,
+            taint_lifts: self.diagnosis.reentry_taint_lifts,
+            quarantine_ends: self.diagnosis.reentry_quarantine_ends,
+            uses_quorums: self.diagnosis.reentry_uses_quorums,
         }
     }
 
     pub(crate) fn carry_joint_reentry_counts(&mut self, carried: &JointReentryCounts) {
-        self.reentry_sibling_binds = carried.sibling_binds;
-        self.reentry_incarnations = carried.incarnations;
-        self.reentry_taint_lifts = carried.taint_lifts;
-        self.reentry_quarantine_ends = carried.quarantine_ends;
-        self.reentry_uses_quorums = carried.uses_quorums;
+        self.diagnosis.reentry_sibling_binds = carried.sibling_binds;
+        self.diagnosis.reentry_incarnations = carried.incarnations;
+        self.diagnosis.reentry_taint_lifts = carried.taint_lifts;
+        self.diagnosis.reentry_quarantine_ends = carried.quarantine_ends;
+        self.diagnosis.reentry_uses_quorums = carried.uses_quorums;
     }
 
     pub(crate) fn carry_joint_void_counts(&mut self, carried: &JointVoidCounts) {
-        self.break_dispose = carried.break_dispose;
-        self.break_ingest = carried.break_ingest;
-        self.void_audit = carried.void_audit;
-        self.void_resync = carried.void_resync;
-        self.seal_below_fence = carried.seal_below_fence;
-        self.audit_fault_changed_chain = carried.audit_fault_changed_chain;
-        self.audit_fault_changed_reread = carried.audit_fault_changed_reread;
-        self.audit_h3_loss = carried.audit_h3_loss;
-        self.audit_discarded = carried.audit_discarded;
-        self.audit_malformed = carried.audit_malformed;
-        self.audit_counter_unprovable = carried.audit_counter_unprovable;
-        self.audit_fault_unreadable = carried.audit_fault_unreadable;
-        self.audit_resource_unavailable = carried.audit_resource_unavailable;
-        self.audit_fault_absorbed_chain = carried.audit_fault_absorbed_chain;
-        self.audit_fault_absorbed_reread = carried.audit_fault_absorbed_reread;
-        self.voids_ended_joint_feed = carried.voids_ended_joint_feed;
+        self.diagnosis.break_dispose = carried.break_dispose;
+        self.diagnosis.break_ingest = carried.break_ingest;
+        self.diagnosis.void_audit = carried.void_audit;
+        self.diagnosis.void_resync = carried.void_resync;
+        self.diagnosis.seal_below_fence = carried.seal_below_fence;
+        self.diagnosis.audit_fault_changed_chain = carried.audit_fault_changed_chain;
+        self.diagnosis.audit_fault_changed_reread = carried.audit_fault_changed_reread;
+        self.diagnosis.audit_h3_loss = carried.audit_h3_loss;
+        self.diagnosis.audit_discarded = carried.audit_discarded;
+        self.diagnosis.audit_malformed = carried.audit_malformed;
+        self.diagnosis.audit_counter_unprovable = carried.audit_counter_unprovable;
+        self.diagnosis.audit_fault_unreadable = carried.audit_fault_unreadable;
+        self.diagnosis.audit_resource_unavailable = carried.audit_resource_unavailable;
+        self.diagnosis.audit_fault_absorbed_chain = carried.audit_fault_absorbed_chain;
+        self.diagnosis.audit_fault_absorbed_reread = carried.audit_fault_absorbed_reread;
+        self.diagnosis.voids_ended_joint_feed = carried.voids_ended_joint_feed;
     }
 
     /// Diagnostic-only (bootstrap arms): count one seal bootstrap refusal arm.
@@ -119,7 +122,7 @@ impl JournalAdapter {
         &mut self,
         arm: SealBootstrapArm,
     ) {
-        let counts = &mut self.seal_bootstrap;
+        let counts = &mut self.diagnosis.seal_bootstrap;
         match arm {
             SealBootstrapArm::Take(refusal) => {
                 let index = SealBootstrapCounts::take_index(refusal);
@@ -153,19 +156,19 @@ impl JournalAdapter {
     /// counters across joint-owner replacement. Instrumentation only,
     /// never authority.
     pub(crate) fn carry_seal_bootstrap_counts(&mut self, carried: &SealBootstrapCounts) {
-        self.seal_bootstrap = *carried;
+        self.diagnosis.seal_bootstrap = *carried;
     }
 
     /// Diagnostic-only (bootstrap arms): snapshot the seal bootstrap refusal
     /// arms. Instrumentation only, never authority.
     pub(crate) fn seal_bootstrap_diagnosis(&self) -> SealBootstrapCounts {
-        self.seal_bootstrap
+        self.diagnosis.seal_bootstrap
     }
 
     /// Diagnostic-only (seal stages): count one seal-stage gate.
     /// Saturating; instrumentation only, never authority.
     pub(crate) fn note_seal_stage(&mut self, gate: SealStageGate) {
-        let counts = &mut self.seal_stages;
+        let counts = &mut self.diagnosis.seal_stages;
         match gate {
             SealStageGate::DomainTainted => {
                 counts.domain_tainted = counts.domain_tainted.saturating_add(1);
@@ -239,24 +242,24 @@ impl JournalAdapter {
     pub(crate) fn carry_seal_stage_counts(&mut self, carried: &SealStageCounts) {
         // Gauges are recomputed at diagnosis; only counters carry.
         let gauges = (
-            self.seal_stages.open_staged,
-            self.seal_stages.refused_staged,
-            self.seal_stages.claims_held,
+            self.diagnosis.seal_stages.open_staged,
+            self.diagnosis.seal_stages.refused_staged,
+            self.diagnosis.seal_stages.claims_held,
         );
-        self.seal_stages = *carried;
-        self.seal_stages.open_staged = gauges.0;
-        self.seal_stages.refused_staged = gauges.1;
-        self.seal_stages.claims_held = gauges.2;
+        self.diagnosis.seal_stages = *carried;
+        self.diagnosis.seal_stages.open_staged = gauges.0;
+        self.diagnosis.seal_stages.refused_staged = gauges.1;
+        self.diagnosis.seal_stages.claims_held = gauges.2;
     }
 
     /// Diagnostic-only (seal stages): snapshot the per-stage seal
     /// gates with current staging gauges. Instrumentation only,
     /// never authority.
     pub(crate) fn seal_stage_diagnosis(&self) -> SealStageCounts {
-        let mut counts = self.seal_stages;
-        counts.open_staged = self.open.len() as u64;
-        counts.refused_staged = self.refused.len() as u64;
-        counts.claims_held = self.claim_counts as u64;
+        let mut counts = self.diagnosis.seal_stages;
+        counts.open_staged = self.staged.open.len() as u64;
+        counts.refused_staged = self.staged.refused.len() as u64;
+        counts.claims_held = self.claim_store.claim_counts as u64;
         counts
     }
 
@@ -266,22 +269,22 @@ impl JournalAdapter {
     /// diagnosis below. Instrumentation only, never authority.
     pub(crate) fn joint_void_counts(&self) -> JointVoidCounts {
         JointVoidCounts {
-            break_dispose: self.break_dispose,
-            break_ingest: self.break_ingest,
-            void_audit: self.void_audit,
-            void_resync: self.void_resync,
-            seal_below_fence: self.seal_below_fence,
-            audit_fault_changed_chain: self.audit_fault_changed_chain,
-            audit_fault_changed_reread: self.audit_fault_changed_reread,
-            audit_h3_loss: self.audit_h3_loss,
-            audit_discarded: self.audit_discarded,
-            audit_malformed: self.audit_malformed,
-            audit_counter_unprovable: self.audit_counter_unprovable,
-            audit_fault_unreadable: self.audit_fault_unreadable,
-            audit_resource_unavailable: self.audit_resource_unavailable,
-            audit_fault_absorbed_chain: self.audit_fault_absorbed_chain,
-            audit_fault_absorbed_reread: self.audit_fault_absorbed_reread,
-            voids_ended_joint_feed: self.voids_ended_joint_feed,
+            break_dispose: self.diagnosis.break_dispose,
+            break_ingest: self.diagnosis.break_ingest,
+            void_audit: self.diagnosis.void_audit,
+            void_resync: self.diagnosis.void_resync,
+            seal_below_fence: self.diagnosis.seal_below_fence,
+            audit_fault_changed_chain: self.diagnosis.audit_fault_changed_chain,
+            audit_fault_changed_reread: self.diagnosis.audit_fault_changed_reread,
+            audit_h3_loss: self.diagnosis.audit_h3_loss,
+            audit_discarded: self.diagnosis.audit_discarded,
+            audit_malformed: self.diagnosis.audit_malformed,
+            audit_counter_unprovable: self.diagnosis.audit_counter_unprovable,
+            audit_fault_unreadable: self.diagnosis.audit_fault_unreadable,
+            audit_resource_unavailable: self.diagnosis.audit_resource_unavailable,
+            audit_fault_absorbed_chain: self.diagnosis.audit_fault_absorbed_chain,
+            audit_fault_absorbed_reread: self.diagnosis.audit_fault_absorbed_reread,
+            voids_ended_joint_feed: self.diagnosis.voids_ended_joint_feed,
         }
     }
 
@@ -293,7 +296,7 @@ impl JournalAdapter {
         let mut refused = 0u64;
         let mut tainted = 0u64;
         let mut pending = 0u64;
-        for (key, state) in &self.keys {
+        for (key, state) in &self.domains.keys {
             if state.refused {
                 refused = refused.saturating_add(1);
             }
@@ -322,7 +325,7 @@ impl JournalAdapter {
             audit_fault_absorbed_chain: counts.audit_fault_absorbed_chain,
             audit_fault_absorbed_reread: counts.audit_fault_absorbed_reread,
             voids_ended_joint_feed: counts.voids_ended_joint_feed,
-            keys_total: self.keys.len() as u64,
+            keys_total: self.domains.keys.len() as u64,
             keys_refused: refused,
             keys_tainted: tainted,
             keys_pending: pending,

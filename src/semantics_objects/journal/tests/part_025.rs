@@ -15,7 +15,7 @@ fn object_journal_claims_by_key_prune_rebuilds() {
         scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, end_ns));
         let staged_event = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .filter(|entry| entry.function == create)
             .max_by_key(|entry| entry.begin_ordinal)
@@ -30,9 +30,9 @@ fn object_journal_claims_by_key_prune_rebuilds() {
             .admit_original_event("C_CreateObject", staged_event);
         scene.adapter.attest_key(&admitted).expect("files");
     }
-    assert_eq!(scene.adapter.claim_counts, 2, "two filed claims");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 2, "two filed claims");
     assert_eq!(
-        scene.adapter.claims_by_key.get(&key_a).copied(),
+        scene.adapter.claim_store.claims_by_key.get(&key_a).copied(),
         Some(2),
         "filing indexes both"
     );
@@ -45,9 +45,9 @@ fn object_journal_claims_by_key_prune_rebuilds() {
         "the taint retires the key"
     );
     scene.adapter.prune_dead_claims_for_test();
-    assert_eq!(scene.adapter.claim_counts, 0, "the prune drops both");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "the prune drops both");
     assert!(
-        !scene.adapter.claims_by_key.contains_key(&key_a),
+        !scene.adapter.claim_store.claims_by_key.contains_key(&key_a),
         "pruned keys leave the index"
     );
     scene.adapter.check_claims_by_key();
@@ -117,7 +117,7 @@ fn object_journal_retirement_quarantine_end_flags_prune() {
     }
     let staged_old = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.function == create)
         .max_by_key(|entry| entry.begin_ordinal)
@@ -134,7 +134,7 @@ fn object_journal_retirement_quarantine_end_flags_prune() {
     assert_eq!(filed_old.key, key_a, "old claim under the live key");
     // Fence-doom below fresh proof: the void sits under the next
     // ordinal, the fence is served at once (chain 0, wait 0).
-    *scene.adapter.voided_through.edit() = 2;
+    *scene.adapter.stream.voided_through.edit() = 2;
     scene
         .adapter
         .fence_destroyed_proof(&proof, 2)
@@ -146,7 +146,7 @@ fn object_journal_retirement_quarantine_end_flags_prune() {
     scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 90));
     let staged_fresh = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.function == create)
         .max_by_key(|entry| entry.begin_ordinal)
@@ -159,7 +159,7 @@ fn object_journal_retirement_quarantine_end_flags_prune() {
     assert!(
         scene
             .adapter
-            .open
+            .staged.open
             .values()
             .any(|entry| entry.begin_ordinal > 2 && entry.end.is_some()),
         "fresh proof sits above the fence"
@@ -176,10 +176,10 @@ fn object_journal_retirement_quarantine_end_flags_prune() {
         "the end counts"
     );
     // The retired key's claim prunes; the fresh proof's stays.
-    assert_eq!(scene.adapter.claim_counts, 2, "both claims staged");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 2, "both claims staged");
     scene.adapter.prune_dead_claims_for_test();
     assert_eq!(
-        scene.adapter.claim_counts, 1,
+        scene.adapter.claim_store.claim_counts, 1,
         "only the retired key's claim prunes"
     );
 }
@@ -214,7 +214,7 @@ fn object_journal_retirement_seal_end_drops_unconverted_claim() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -230,7 +230,7 @@ fn object_journal_retirement_seal_end_drops_unconverted_claim() {
     assert_eq!(filed.key, key_a, "claim under the live key");
     let native = scene
         .adapter
-        .open
+        .staged.open
         .iter()
         .find(|(_, entry)| entry.function == create)
         .map(|(native, _)| *native)
@@ -239,14 +239,14 @@ fn object_journal_retirement_seal_end_drops_unconverted_claim() {
         scene.adapter.drop_open_for_test(native),
         "staging drops, claims keep"
     );
-    assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "one unconverted claim");
     foreign_pad(&mut scene);
     let failure = scene.seal(&bootstrap).expect_err("ambiguity ends the era");
     assert_eq!(failure.gap, JournalGap::DomainEnded, "the end names");
     assert!(!scene.adapter.key_is_live(key_a), "the ended key retired");
     scene.adapter.prune_dead_claims_for_test();
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the retired key's claim prunes"
     );
 }
@@ -266,7 +266,7 @@ fn object_journal_retirement_key_taint_drops_unconverted_claim() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -279,20 +279,20 @@ fn object_journal_retirement_key_taint_drops_unconverted_claim() {
         .fixture
         .admit_original_event("C_CreateObject", staged_event);
     scene.adapter.attest_key(&admitted).expect("files");
-    assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "one unconverted claim");
     scene.adapter.surprise_taint_key(key_a);
     assert!(!scene.adapter.key_is_live(key_a), "the tainted key retired");
     assert!(
         scene
             .adapter
-            .death_marks
+            .domains.death_marks
             .get(&key_a)
             .is_some_and(|marks| marks.tainted),
         "the taint marks"
     );
     scene.adapter.prune_dead_claims_for_test();
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the retired key's claim prunes"
     );
 }
@@ -314,7 +314,7 @@ fn object_journal_retirement_image_taint_drops_unconverted_claim() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -327,7 +327,7 @@ fn object_journal_retirement_image_taint_drops_unconverted_claim() {
         .fixture
         .admit_original_event("C_CreateObject", staged_event);
     scene.adapter.attest_key(&admitted).expect("files");
-    assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "one unconverted claim");
     scene
         .adapter
         .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
@@ -338,7 +338,7 @@ fn object_journal_retirement_image_taint_drops_unconverted_claim() {
     );
     scene.adapter.prune_dead_claims_for_test();
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the retired key's claim prunes"
     );
 }
@@ -361,7 +361,7 @@ fn object_journal_retirement_preserves_refused_and_converted() {
     scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let staged_event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged creation")
@@ -379,7 +379,7 @@ fn object_journal_retirement_preserves_refused_and_converted() {
     let bootstrap = scene.bootstrap(proof1, 0);
     scene.seal(&bootstrap).expect("the call converts");
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "conversion consumed the claim"
     );
     // One refused begin parks (image-keyed, counted).
@@ -387,21 +387,21 @@ fn object_journal_retirement_preserves_refused_and_converted() {
     scene.ingest(&parked);
     let parked_begin = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged parked begin")
         .begin;
     scene
         .adapter
-        .refused
+        .staged.refused
         .edit()
         .push(RefusedBegin::of_begin(7, &parked_begin, (COOKIE, EXEC)));
     // One unconverted claim files and stays.
     scene.ingest(&end_bytes(&parked, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
     let staged_parked = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.function == create)
         .expect("staged parked creation")
@@ -416,7 +416,7 @@ fn object_journal_retirement_preserves_refused_and_converted() {
     let filed = scene.adapter.attest_key(&admitted_parked).expect("files");
     assert_eq!(filed.key, key_a, "unconverted claim under the key");
     // Doom and mint: only the unconverted claim orphans.
-    *scene.adapter.voided_through.edit() = 7;
+    *scene.adapter.stream.voided_through.edit() = 7;
     scene
         .adapter
         .fence_destroyed_proof(&proof, 7)
@@ -430,7 +430,7 @@ fn object_journal_retirement_preserves_refused_and_converted() {
         minted.orphaned_claims, 1,
         "only the unconverted claim orphans"
     );
-    assert_eq!(scene.adapter.refused.len(), 1, "the refused begin parks on");
+    assert_eq!(scene.adapter.staged.refused.len(), 1, "the refused begin parks on");
 }
 
 /// Serving a Births pass is one clock step however many fallback
@@ -453,13 +453,13 @@ fn fallback_backoff_pass_is_one_step_over_many_retained_fences() {
         })
         .collect::<Vec<_>>();
     for (index, key) in (0..FENCES).zip(&keys) {
-        scene.adapter.death_marks.entry(*key).or_default().fallback = Some(FallbackFenceMark {
+        scene.adapter.domains.death_marks.entry(*key).or_default().fallback = Some(FallbackFenceMark {
             fence: 1,
             chain: 1,
             expires_at: u64::from(wait_of(index)),
         });
     }
-    let marks = format!("{:?}", scene.adapter.death_marks);
+    let marks = format!("{:?}", scene.adapter.domains.death_marks);
     for pass in 0..8u32 {
         let expected = (0..FENCES)
             .map(|index| Some(wait_of(index).saturating_sub(pass)).filter(|left| *left > 0))
@@ -470,9 +470,9 @@ fn fallback_backoff_pass_is_one_step_over_many_retained_fences() {
             .collect::<Vec<_>>();
         assert_eq!(seen, expected, "pass {pass}: exact remainders");
         scene.adapter.tick_fallback_backoff();
-        assert_eq!(scene.adapter.fallback_pass, u64::from(pass) + 1);
+        assert_eq!(scene.adapter.domains.fallback_pass, u64::from(pass) + 1);
         assert_eq!(
-            format!("{:?}", scene.adapter.death_marks),
+            format!("{:?}", scene.adapter.domains.death_marks),
             marks,
             "a pass visits and rewrites no retained mark"
         );
@@ -531,7 +531,7 @@ fn object_journal_seal_time_exit_doom_mints_past_it() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -542,7 +542,7 @@ fn object_journal_seal_time_exit_doom_mints_past_it() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let grant = SessionBirthGrant::scripted(
         proof,
         BirthKind::AbsenceAppearance,
@@ -558,7 +558,7 @@ fn object_journal_seal_time_exit_doom_mints_past_it() {
         .seal_at(&rebirth, 8)
         .expect("same-key rebirth seals past the void");
     assert!(
-        scene.adapter.keys[&proof.key].sealed_through > fence,
+        scene.adapter.domains.keys[&proof.key].sealed_through > fence,
         "the rebirth seals past the old fence"
     );
     // Seal-time doom: an exit abandonment with corroborated
@@ -580,7 +580,7 @@ fn object_journal_seal_time_exit_doom_mints_past_it() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("doomed key")
             .refused,
@@ -595,7 +595,7 @@ fn object_journal_seal_time_exit_doom_mints_past_it() {
     let grant = SessionBirthGrant::scripted(
         reborn,
         BirthKind::AbsenceAppearance,
-        scene.adapter.consumed_through,
+        scene.adapter.stream.consumed_through,
         scene.closure_generation(),
     );
     let rebirth = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence absence attests");
@@ -655,7 +655,7 @@ fn object_journal_void_storm_stays_bounded_and_recovers() {
             epoch + 1,
             None,
             0,
-            H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+            H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
             scene.closure_generation(),
         );
         let failure = scene
@@ -669,29 +669,29 @@ fn object_journal_void_storm_stays_bounded_and_recovers() {
         assert_eq!(failure.gap, JournalGap::FaultChanged);
         epoch += 1;
         assert!(
-            scene.adapter.rejection_active.is_none() && scene.adapter.scoped_recovery.is_none(),
+            scene.adapter.rejections.rejection_active.is_none() && scene.adapter.voids.scoped_recovery.is_none(),
             "void {round} leaves no pending rejection"
         );
     }
     assert!(
-        scene.adapter.keys.len() <= 3,
+        scene.adapter.domains.keys.len() <= 3,
         "keys stay bounded across the storm: {}",
-        scene.adapter.keys.len()
+        scene.adapter.domains.keys.len()
     );
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "storm voids leave no queued claims"
     );
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("storm key")
             .refused,
         "the mid-storm doom stuck"
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let reborn = scene.attest_function("C_CreateObject");
     assert_ne!(
         reborn.key, proof.key,

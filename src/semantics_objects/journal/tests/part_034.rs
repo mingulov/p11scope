@@ -45,7 +45,7 @@ fn seal_scan_barrier_drops_when_the_image_gains_a_key() {
 #[test]
 fn seal_scan_clear_rescans_after_a_claim_arrives() {
     let (mut scene, bootstrap, audit) = metered_seal_scene(1);
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     let mut state = SealBarrierState::default();
     let (check, _) = metered_scan(&scene, &audit, &bootstrap, &mut state, usize::MAX);
     assert_eq!(check, BarrierCheck::Clear);
@@ -62,11 +62,11 @@ fn seal_scan_clear_rescans_after_a_claim_arrives() {
 #[test]
 fn seal_scan_rescans_when_key_liveness_changes() {
     let (mut scene, bootstrap, audit) = metered_seal_scene(1);
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     let mut state = SealBarrierState::default();
     metered_scan(&scene, &audit, &bootstrap, &mut state, usize::MAX);
     let key = bootstrap.proof().key;
-    scene.adapter.keys.edit().get_mut(&key).unwrap().refused = true;
+    scene.adapter.domains.keys.edit().get_mut(&key).unwrap().refused = true;
     let (_, visits) = metered_scan(&scene, &audit, &bootstrap, &mut state, usize::MAX);
     assert_eq!(visits, rows, "a liveness change rescans");
 }
@@ -85,10 +85,10 @@ fn seal_live_for_image_matches_live_key_list() {
     let mut other = AttestationFixture::new(other_image);
     scene.adapter.attest_key(&other.admit()).expect("attests");
     let check = |adapter: &JournalAdapter| {
-        let images: Vec<(u64, u64)> = adapter.image_keys.keys().copied().collect();
+        let images: Vec<(u64, u64)> = adapter.domains.image_keys.keys().copied().collect();
         for image in images.iter().copied().chain([(COOKIE + 7, EXEC)]) {
             let live = adapter.live_keys_for_image(image);
-            for key in adapter.keys.keys() {
+            for key in adapter.domains.keys.keys() {
                 assert_eq!(
                     adapter.live_for_image(image, key),
                     live.contains(key),
@@ -100,7 +100,7 @@ fn seal_live_for_image_matches_live_key_list() {
     check(&scene.adapter);
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .unwrap()
@@ -117,8 +117,8 @@ fn seal_open_counts_match_recount_at_every_mutation() {
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
     let same = |scene: &Scene, at: &str| {
         assert_eq!(
-            scene.adapter.open.counts(),
-            scene.adapter.open.recount_for_test(),
+            scene.adapter.staged.open.counts(),
+            scene.adapter.staged.open.recount_for_test(),
             "{at}"
         );
     };
@@ -144,13 +144,13 @@ fn seal_open_counts_match_recount_at_every_mutation() {
     let bootstrap = scene.bootstrap(proof, 0);
     let _ = scene.seal(&bootstrap);
     same(&scene, "seal");
-    let k = *scene.adapter.open.keys().next().unwrap();
-    scene.adapter.open.remove(&k);
+    let k = *scene.adapter.staged.open.keys().next().unwrap();
+    scene.adapter.staged.open.remove(&k);
     same(&scene, "remove");
-    scene.adapter.open.clear();
+    scene.adapter.staged.open.clear();
     same(&scene, "clear");
     assert_eq!(
-        scene.adapter.open.counts(),
+        scene.adapter.staged.open.counts(),
         seal_inputs::OpenCounts::default()
     );
 }
@@ -161,7 +161,7 @@ fn seal_open_counts_match_recount_at_every_mutation() {
 #[test]
 fn seal_awaits_only_scan_is_metered() {
     let (scene, bootstrap, audit) = metered_seal_scene(101);
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     let frontier = scene.adapter.consumed_frontier();
     let mut state = SealBarrierState::default();
     let units0 = scene.adapter.seal_scan_units_for_test();
@@ -290,7 +290,7 @@ fn seal_metered_taint_prepays_its_drain() {
     scene.adapter.populate_foreign_open_rows_for_test(100);
     let bootstrap = scene.bootstrap(proof, 0);
     let audit = metered_prepare(&mut scene);
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     assert!(rows > SCOPED_RECOVERY_SLICE, "past one slice: {rows}");
     let (outcome, apply, prepaid) = drive_metered_seal(&mut scene, &audit, &bootstrap);
     let failure = outcome.expect_err("an ambiguous claim taints");
@@ -329,7 +329,7 @@ fn seal_metered_doom_prepays_its_live_set() {
     let audit = metered_prepare(&mut scene);
     let keys = scene
         .adapter
-        .image_keys
+        .domains.image_keys
         .get(&(COOKIE, EXEC))
         .map_or(0, Vec::len);
     assert!(keys > 0);
@@ -396,13 +396,13 @@ fn seal_unbound_barrier_in_flight_offers_one_grace_frame() {
         assert_eq!(failure.gap, JournalGap::BoundNotReady);
         assert_eq!(scene.adapter.last_seal_wait(), SealWait::UnboundStaging);
         if settled {
-            assert_eq!(scene.adapter.seal_unbound_in_flight.get(), None);
+            assert_eq!(scene.adapter.sealing.seal_unbound_in_flight.get(), None);
             assert!(
                 !scene.adapter.take_unbound_in_flight_grace(frontier),
                 "{shape}: settled unbound history retries toward the void shed"
             );
         } else {
-            assert_eq!(scene.adapter.seal_unbound_in_flight.get(), Some(frontier));
+            assert_eq!(scene.adapter.sealing.seal_unbound_in_flight.get(), Some(frontier));
             assert!(
                 scene.adapter.take_unbound_in_flight_grace(frontier),
                 "a BEGIN in flight at the cut is future input"
@@ -451,7 +451,7 @@ fn object_journal_pregrant_release_recovers_at_the_next_attest() {
     let mut begin = begin_bytes(1, 1, sign, 0);
     put_u64(&mut begin, 88, 0x9090_9090_9090_9090);
     begin[126] = 1;
-    *scene.adapter.voided_through.edit() = 5;
+    *scene.adapter.stream.voided_through.edit() = 5;
     let failure = scene.adapter.refuse_pregrant_disposed_raw(
         &mut scene.model,
         &[((COOKIE, EXEC), (1, 1), sign)],
@@ -512,7 +512,7 @@ fn object_journal_unminted_s1only_subject_taints_its_image_permanently() {
     );
     let _ = scene.ingest(&end);
     let image = scene.adapter.pose_unminted_s1only_subject_for_test((1, 1));
-    let frontier = scene.adapter.consumed_through;
+    let frontier = scene.adapter.stream.consumed_through;
     let (failure, pending) = scene
         .adapter
         .refuse_s1only_subjects(&mut scene.model)
@@ -526,7 +526,7 @@ fn object_journal_unminted_s1only_subject_taints_its_image_permanently() {
         "the taint carries no fence: no void can lift it"
     );
     // Even a void past every consumed ordinal leaves it in place.
-    *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+    *scene.adapter.stream.voided_through.edit() = frontier.saturating_add(1_000);
     assert!(!scene.adapter.taint_lifts_at_fence_for_test(image));
     assert!(!scene.adapter.lift_fenced_image_taint(image));
     assert!(scene.adapter.is_tainted(image), "still tainted");
@@ -552,7 +552,7 @@ fn object_journal_unminted_s1only_subject_permanentizes_a_fenced_taint() {
     );
     let _ = scene.ingest(&end);
     let image = scene.adapter.pose_unminted_s1only_subject_for_test((1, 1));
-    let frontier = scene.adapter.consumed_through;
+    let frontier = scene.adapter.stream.consumed_through;
     // A fenced quarantine (the pre-grant shape) already covers the
     // image: the unowned subject must still make it permanent.
     scene
@@ -575,7 +575,7 @@ fn object_journal_unminted_s1only_subject_permanentizes_a_fenced_taint() {
         "the taint carries no fence: no void can lift it"
     );
     // Even a void past every consumed ordinal leaves it in place.
-    *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+    *scene.adapter.stream.voided_through.edit() = frontier.saturating_add(1_000);
     assert!(!scene.adapter.taint_lifts_at_fence_for_test(image));
     assert!(!scene.adapter.lift_fenced_image_taint(image));
     assert!(scene.adapter.is_tainted(image), "still tainted");
@@ -594,7 +594,7 @@ fn object_journal_pregrant_release_state_changing_terminal_after_lift_taints() {
             put_u64(&mut begin, 88, 0x9090_9090_9090_9090);
             begin[126] = 1;
         }
-        *scene.adapter.voided_through.edit() = 5;
+        *scene.adapter.stream.voided_through.edit() = 5;
         scene.adapter.refuse_pregrant_disposed_raw(
             &mut scene.model,
             &[((COOKIE, EXEC), (1, 1), function)],
@@ -637,7 +637,7 @@ fn object_journal_fenced_lift_purges_state_changing_absences() {
             JournalDisposition::BeginAdmitted,
             "{name}"
         );
-        *scene.adapter.voided_through.edit() = 5;
+        *scene.adapter.stream.voided_through.edit() = 5;
         scene.adapter.taint_image_at(
             (COOKIE, EXEC),
             TaintCause::Contradiction(JournalContradiction::TerminalBeforeBegin),
@@ -695,11 +695,11 @@ fn seal_unbound_in_flight_grace_keys_on_the_oldest_row() {
         panic!("the unbound rows barrier the seal");
     };
     assert_eq!(
-        scene.adapter.seal_unbound_in_flight.get(),
+        scene.adapter.sealing.seal_unbound_in_flight.get(),
         Some(frontier - 1)
     );
     // The older row already had its grace at its own frame.
-    scene.adapter.unbound_grace_through.set(frontier - 1);
+    scene.adapter.sealing.unbound_grace_through.set(frontier - 1);
     assert!(
         !scene.adapter.take_unbound_in_flight_grace(frontier),
         "the orphaned older row retries toward the void shed"
@@ -714,9 +714,9 @@ fn seal_unbound_in_flight_grace_keys_on_the_oldest_row() {
 fn reseed_clear_slices_stop_at_the_opened_extent() {
     let mut adapter = JournalAdapter::new(JournalLimits::policy());
     adapter.pose_image_bucket_for_test(0x77, 1, 5);
-    for key in adapter.image_keys[&(0x77, 1)].clone() {
+    for key in adapter.domains.image_keys[&(0x77, 1)].clone() {
         adapter
-            .keys
+            .domains.keys
             .edit()
             .get_mut(&key)
             .expect("posed key")
@@ -738,9 +738,9 @@ fn reseed_clear_slices_stop_at_the_opened_extent() {
         "one visit per cleared key"
     );
     let pinned = |adapter: &JournalAdapter| -> Vec<bool> {
-        adapter.image_keys[&(0x77, 1)]
+        adapter.domains.image_keys[&(0x77, 1)]
             .iter()
-            .map(|key| !adapter.keys[key].bootstraps.is_empty())
+            .map(|key| !adapter.domains.keys[key].bootstraps.is_empty())
             .collect()
     };
     assert_eq!(
@@ -758,23 +758,23 @@ fn reseed_clear_slices_stop_at_the_opened_extent() {
         incarnation: 99,
     };
     adapter
-        .image_keys
+        .domains.image_keys
         .edit()
         .entry((0x77, 1))
         .or_default()
         .push(later);
     adapter
-        .keys
+        .domains.keys
         .edit()
         .insert(later, JournalDomainState::default());
     adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&later)
         .expect("appended key")
         .bootstraps
         .insert(1, 1);
-    let listed = adapter.image_keys[&(0x77, 1)].clone();
+    let listed = adapter.domains.image_keys[&(0x77, 1)].clone();
     assert_eq!(
         listed.len(),
         6,
@@ -878,12 +878,12 @@ fn object_journal_sweep_carried_restamp_stays_owned() {
     let mut budget = 1;
     assert!(adapter.sweep_expired_taints(&mut budget).is_empty());
     assert!(
-        adapter.sweep_pending.contains_key(&image),
+        adapter.taint.sweep_pending.contains_key(&image),
         "the expiry pends"
     );
     adapter.taint_image_at(image, TaintCause::ClaimAmbiguity, Some(1));
     assert!(
-        !adapter.sweep_pending.contains_key(&image) && adapter.sweep_carried.contains_key(&image),
+        !adapter.taint.sweep_pending.contains_key(&image) && adapter.taint.sweep_carried.contains_key(&image),
         "the restamp carries it out of the drain"
     );
     assert!(

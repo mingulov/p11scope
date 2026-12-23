@@ -96,10 +96,10 @@ impl RawJointQuantum {
             producers,
             Some((
                 &mut adapter.ledger,
-                &adapter.open,
+                &adapter.staged.open,
                 producers,
-                &adapter.tainted_images,
-                &adapter.derived_absent,
+                &adapter.taint.tainted_images,
+                &adapter.taint.derived_absent,
             )),
         )
     }

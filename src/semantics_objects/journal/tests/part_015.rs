@@ -408,7 +408,7 @@ fn joint_keepup_seal_promoted_creations_count_their_result_term() {
     let proof = scene.attest_session_function(OTHER, "C_SetAttributeValue");
     scene.prepare_claims();
     let bootstrap = scene.bootstrap(proof, 0);
-    let calls = scene.adapter.open.len();
+    let calls = scene.adapter.staged.open.len();
     let (objects, _) = scene.model.audit_loss_record_counts();
     let bound =
         super::joint_audit::SealEffectBound::sample(&scene.adapter, &scene.model).expect("bound");
@@ -514,7 +514,7 @@ fn joint_keepup_live_feed_claim_cost_flat_while_converting() {
         );
     }
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "the live feed consumes every claim"
     );
 }

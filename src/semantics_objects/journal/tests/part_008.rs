@@ -21,7 +21,7 @@ fn object_journal_birth_after_h3_void_respects_fence() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -223,7 +223,7 @@ fn h3_loss_counts_each_affected_key_exactly_once() {
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("first seal registers");
     scene.adapter.clear_bootstraps_for_reseed(COOKIE, EXEC);
-    let state = scene.adapter.keys.get(&proof.key).expect("sealed key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("sealed key");
     assert!(
         state.bootstraps.is_empty() && state.model_registered,
         "the key reads pending and registered after the reseed clear"
@@ -281,7 +281,7 @@ fn object_journal_novelty_broken_reseed_needs_fenced_clean_history() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -375,7 +375,7 @@ fn object_journal_reseed_eligible_with_post_void_affecting_call_still_uncovered(
     scene.attest_function("C_CreateObject");
     scene.prepare_claims();
     assert!(
-        scene.adapter.consumed_through > fence,
+        scene.adapter.stream.consumed_through > fence,
         "precondition: the late call sits above the void watermark"
     );
     assert!(
@@ -388,7 +388,7 @@ fn object_journal_reseed_eligible_with_post_void_affecting_call_still_uncovered(
             y_proof.key,
             &live,
             (COOKIE, EXEC),
-            scene.adapter.consumed_through,
+            scene.adapter.stream.consumed_through,
         ),
         "the staged post-void history still blocks any seal at/above it"
     );
@@ -415,7 +415,7 @@ fn object_journal_seal_below_fence_counts_ending() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -489,7 +489,7 @@ fn object_journal_seal_at_fence_ignores_healthy_seal() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -553,7 +553,7 @@ fn object_journal_audit_void_counts_audit_not_breaks() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -719,8 +719,8 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
     }
     fn absorbed(scene: &Scene) -> (u64, u64) {
         (
-            scene.adapter.audit_fault_absorbed_chain,
-            scene.adapter.audit_fault_absorbed_reread,
+            scene.adapter.diagnosis.audit_fault_absorbed_chain,
+            scene.adapter.diagnosis.audit_fault_absorbed_reread,
         )
     }
     let mut scene = Scene::new(image_default());
@@ -733,7 +733,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
     scene
         .seal(&bootstrap)
         .expect("clean seal pins the baseline");
-    assert_eq!(scene.adapter.last_fault, Some(7));
+    assert_eq!(scene.adapter.audit.last_fault, Some(7));
     // Chain between collections: the audit opens where the last seal did
     // not close.
     let frontier = scene.adapter.consumed_frontier();
@@ -757,7 +757,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
     assert_eq!(split(&scene), (0, 0, 0), "the absorb voids nothing");
     // Audit-time re-read on the pinned baseline: the collection is clean
     // but the seal-time cell already moved.
-    assert_eq!(scene.adapter.last_fault, Some(8));
+    assert_eq!(scene.adapter.audit.last_fault, Some(8));
     let frontier = scene.adapter.consumed_frontier();
     let mut reaudit = scene.audit();
     reaudit.fault_before = 8;
@@ -809,7 +809,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
         "the fresh-baseline re-read absorbs as reread, not chain"
     );
     assert_eq!(split(&fresh), (0, 0, 0), "the absorb voids nothing");
-    assert_eq!(fresh.adapter.last_fault, Some(8));
+    assert_eq!(fresh.adapter.audit.last_fault, Some(8));
     // Denied moves still void and count the void split: an
     // in-bracket move voids as chain.
     let frontier = scene.adapter.consumed_frontier();
@@ -818,7 +818,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
         10,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -836,7 +836,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
         "the in-bracket move voids as chain"
     );
     assert_eq!(absorbed(&scene), (1, 1), "the void absorbs nothing");
-    assert_eq!(scene.adapter.last_fault, Some(10));
+    assert_eq!(scene.adapter.audit.last_fault, Some(10));
     // A regressed seal-time cell voids as reread without moving
     // the pin back.
     let frontier = scene.adapter.consumed_frontier();
@@ -845,7 +845,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
         10,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let regressed = ScriptedFaultCell::steady(9);
@@ -867,7 +867,7 @@ fn object_journal_audit_void_fault_changed_split_pins_chain_vs_reread() {
         "the regressed move voids as reread beside the chain void"
     );
     assert_eq!(absorbed(&scene), (1, 1), "the void absorbs nothing");
-    assert_eq!(scene.adapter.last_fault, Some(10));
+    assert_eq!(scene.adapter.audit.last_fault, Some(10));
     let after = scene.adapter.joint_void_diagnosis();
     assert_eq!(
         after.audit_fault_changed_chain

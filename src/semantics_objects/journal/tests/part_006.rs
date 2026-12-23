@@ -22,7 +22,7 @@ fn object_journal_retained_cursor_discard_audit() {
     assert_eq!(failure.gap, JournalGap::Malformed);
     // Resumption names the void fence: vacuous at the fence waits,
     // and new history above it seals under the fresh birth.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     assert_eq!(fence, 2);
     let resume = BootstrapReceipt::scripted(
         proof,
@@ -157,7 +157,7 @@ fn object_journal_pending_and_floor_capacity() {
     assert_eq!(success.prefix.birth_cut(), 0);
     assert_eq!(success.prefix.bootstrap_cut(), None);
     assert_eq!(success.prefix.open_keys().len(), 4_096);
-    assert!(scene.adapter.refused.is_empty());
+    assert!(scene.adapter.staged.refused.is_empty());
 
     // Small injected bounds refuse overflow exactly: two opens, two
     // refusals, then the third refusal overflows and taints.
@@ -306,8 +306,8 @@ fn object_journal_refused_overflow_taint_lifts_after_void() {
         "a budget trip evidences its window, never permanent"
     );
     // A void past the trip lifts the image; the lane resumes.
-    let frontier = scene.adapter.consumed_through;
-    *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+    let frontier = scene.adapter.stream.consumed_through;
+    *scene.adapter.stream.voided_through.edit() = frontier.saturating_add(1_000);
     assert!(
         scene.adapter.lift_fenced_image_taint(image),
         "the next void past the trip lifts the budget taint"
@@ -356,8 +356,8 @@ fn object_journal_floor_exhausted_taints_lift_after_void() {
         matches!(scene.adapter.taint_evidence_for_test(image), Some(Some(_))),
         "the thread-floor trip evidences its window"
     );
-    let frontier = scene.adapter.consumed_through;
-    *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+    let frontier = scene.adapter.stream.consumed_through;
+    *scene.adapter.stream.voided_through.edit() = frontier.saturating_add(1_000);
     assert!(
         scene.adapter.lift_fenced_image_taint(image),
         "the void past the trip lifts the taint"
@@ -379,8 +379,8 @@ fn object_journal_floor_exhausted_taints_lift_after_void() {
         matches!(scene.adapter.taint_evidence_for_test(image), Some(Some(_))),
         "the physical-floor trip evidences its window"
     );
-    let frontier = scene.adapter.consumed_through;
-    *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+    let frontier = scene.adapter.stream.consumed_through;
+    *scene.adapter.stream.voided_through.edit() = frontier.saturating_add(1_000);
     assert!(
         scene.adapter.lift_fenced_image_taint(image),
         "the void past the second trip lifts again"
@@ -445,7 +445,7 @@ fn object_journal_sequence_scope_frontier() {
     scene.ingest_ordinary(pad);
     scene.ingest_ordinary(pad);
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
-    assert_eq!(scene.adapter.consumed_through, 4);
+    assert_eq!(scene.adapter.stream.consumed_through, 4);
     let bootstrap = scene.bootstrap(proof, 0);
     let success = scene.seal(&bootstrap).expect("delayed seal passes");
     assert_eq!(success.prefix.settled()[0].begin_cut, 1);
@@ -624,7 +624,7 @@ fn object_journal_negative_only_invocation_invalidates() {
         scene.ingest(&invoked),
         JournalDisposition::NegativeOnlyInvalidated
     );
-    assert!(scene.adapter.open.is_empty());
+    assert!(scene.adapter.staged.open.is_empty());
     let readmitted = scene.fixture.admit();
     assert_eq!(
         scene.adapter.attest_key(&readmitted),
@@ -674,8 +674,8 @@ fn object_journal_irrelevant_begin_contradicts_table() {
         scene.ingest(&begin_bytes(1, 1, info, 0)),
         JournalDisposition::Contradiction(JournalContradiction::UnclosedEndpoint)
     );
-    assert!(scene.adapter.open.is_empty());
-    assert!(!scene.adapter.floors.contains_key(&1));
+    assert!(scene.adapter.staged.open.is_empty());
+    assert!(!scene.adapter.thread_order.floors.contains_key(&1));
     let readmitted = scene.fixture.admit();
     assert_eq!(
         scene.adapter.attest_key(&readmitted),
@@ -743,7 +743,7 @@ fn object_journal_neutral_operation_history() {
             begin[126] = 1;
         }
         scene.ingest(&begin);
-        begin_cuts.push(scene.adapter.consumed_through);
+        begin_cuts.push(scene.adapter.stream.consumed_through);
         let end = match action {
             Some(action) => end_bytes(&begin, action, 0, ENTRY_NS + 50),
             None => end_bytes_absent(&begin, 0, ENTRY_NS + 50),

@@ -31,7 +31,7 @@ fn void_with_corroborated_negative_read_abandonment_dooms_key() {
             8,
             None,
             0,
-            H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+            H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
             scene.closure_generation(),
         );
         let failure = scene
@@ -45,7 +45,7 @@ fn void_with_corroborated_negative_read_abandonment_dooms_key() {
         assert_eq!(failure.gap, JournalGap::FaultChanged);
         let refused = scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused
@@ -124,7 +124,7 @@ fn object_journal_empty_resumption_waits_for_history() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -135,7 +135,7 @@ fn object_journal_empty_resumption_waits_for_history() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let mut pad = ordinary_for(&begin, 0);
     pad.slot = 99;
     scene.ingest_ordinary(pad);
@@ -305,15 +305,15 @@ fn object_journal_c2_ambiguous_overlap_reversed_returns_keeps_claims() {
     scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     scene.ingest(&end_bytes(&first, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
     scene.prepare_claims();
-    let claims = scene.adapter.claims.clone();
-    let count = scene.adapter.claim_counts;
+    let claims = scene.adapter.claim_store.claims.clone();
+    let count = scene.adapter.claim_store.claim_counts;
     let bootstrap = scene.bootstrap(proof, 0);
     let outcome = scene.seal(&bootstrap);
     assert_eq!(
-        scene.adapter.claims, claims,
+        scene.adapter.claim_store.claims, claims,
         "ambiguous conversion must consume no invocation's claim"
     );
-    assert_eq!(scene.adapter.claim_counts, count);
+    assert_eq!(scene.adapter.claim_store.claim_counts, count);
     assert_eq!(
         outcome
             .expect_err("identical physical tuple needs explicit correlation refusal")
@@ -325,7 +325,7 @@ fn object_journal_c2_ambiguous_overlap_reversed_returns_keeps_claims() {
         .seal(&bootstrap)
         .expect_err("ambiguity remains unresolved");
     assert_eq!(retry.gap, JournalGap::ImageTainted);
-    assert_eq!(scene.adapter.claims, claims);
+    assert_eq!(scene.adapter.claim_store.claims, claims);
 }
 
 #[test]
@@ -365,8 +365,8 @@ fn object_journal_c2_consumed_identity_stays_stale_after_1025_calls() {
         scene.adapter.attest_key(&first),
         Err(AttestationRefusal::InvocationStale)
     );
-    assert_eq!(scene.adapter.claim_counts, 0);
-    assert_eq!(scene.adapter.physical_return_floors.len(), 1);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0);
+    assert_eq!(scene.adapter.thread_order.physical_return_floors.len(), 1);
     assert_eq!(
         delayed.prefix.settled()[0].key.admission(),
         first.h0_ordinal(),
@@ -384,7 +384,7 @@ fn object_journal_c2_new_native_ticket_cannot_recycle_old_physical_entry() {
         scene.ingest(&first);
         scene.ingest(&end_bytes_absent(&first, 0, ENTRY_NS + 50));
         scene.seal(&scene.bootstrap(proof, 0)).unwrap();
-        let floor = scene.adapter.physical_return_floors[&invocation_pid(1)];
+        let floor = scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)];
         scene.adapter.void_staged(); // Bounded direct-guard reset test.
         let mut replay = begin_bytes_image(
             if new_ticket { 2 } else { 1 },
@@ -400,11 +400,11 @@ fn object_journal_c2_new_native_ticket_cannot_recycle_old_physical_entry() {
             JournalDisposition::Contradiction(JournalContradiction::SequenceRegression)
         );
         assert_eq!(
-            scene.adapter.physical_return_floors[&invocation_pid(1)],
+            scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)],
             floor,
             "void/exec/native ticket never reset the physical fence"
         );
-        assert_eq!(scene.adapter.claim_counts, 0);
+        assert_eq!(scene.adapter.claim_store.claim_counts, 0);
     }
 }
 
@@ -431,7 +431,7 @@ fn object_journal_c2_namespace_capacity_spares_tracked_namespace() {
         JournalDisposition::Contradiction(JournalContradiction::FloorExhausted)
     );
     assert_eq!(
-        scene.adapter.claim_counts, 0,
+        scene.adapter.claim_store.claim_counts, 0,
         "capacity burns no unrelated claim"
     );
     scene.attest_function("C_SignUpdate");
@@ -439,7 +439,7 @@ fn object_journal_c2_namespace_capacity_spares_tracked_namespace() {
     scene.ingest(&healthy);
     scene.ingest(&end_bytes_absent(&healthy, 0, ENTRY_NS + 50));
     assert_eq!(scene.seal(&bootstrap).unwrap().prefix.settled().len(), 1);
-    assert_eq!(scene.adapter.physical_return_floors.len(), 1);
+    assert_eq!(scene.adapter.thread_order.physical_return_floors.len(), 1);
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn object_journal_c2_unique_unconsumed_start_exception_is_bounded_guard_only() {
     // outer STARTs, so this is not end-to-end ingress evidence.
     scene
         .adapter
-        .physical_return_floors
+        .thread_order.physical_return_floors
         .insert(native.pid_tgid(), native.entry_ns() + 10_000);
     let event = original_for_validated_begin(&native);
     let admitted = scene.fixture.admit_original_event("C_SignUpdate", event);
@@ -471,7 +471,7 @@ fn object_journal_c2_unique_unconsumed_start_exception_is_bounded_guard_only() {
         scene.adapter.attest_key(&wrong),
         Err(AttestationRefusal::InvocationStale)
     );
-    assert_eq!(scene.adapter.claim_counts, 1);
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1);
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn object_journal_c2_equal_next_entry_and_previous_return_is_healthy() {
     scene.ingest(&end_bytes_absent(&first, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).unwrap();
-    let previous_return = scene.adapter.physical_return_floors[&invocation_pid(1)];
+    let previous_return = scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)];
     scene.attest_function("C_SignUpdate");
     let mut next = begin_bytes(1, 2, function, 0);
     put_u64(&mut next, 48, previous_return);
@@ -492,7 +492,7 @@ fn object_journal_c2_equal_next_entry_and_previous_return_is_healthy() {
     scene.ingest(&end_bytes_absent(&next, 0, ENTRY_NS + 50));
     assert_eq!(scene.seal(&bootstrap).unwrap().prefix.settled().len(), 1);
     assert_eq!(
-        scene.adapter.physical_return_floors[&invocation_pid(1)],
+        scene.adapter.thread_order.physical_return_floors[&invocation_pid(1)],
         previous_return + 50
     );
 }
@@ -521,12 +521,12 @@ fn object_journal_c2_foreign_begin_identity_never_burns_original_claim() {
         }
         scene.ingest(&foreign);
         scene.ingest(&end_bytes_absent(&foreign, 0, ENTRY_NS + 50));
-        let claims = scene.adapter.claims.clone();
+        let claims = scene.adapter.claim_store.claims.clone();
         scene
             .seal(&scene.bootstrap(proof, 0))
             .expect_err("different physical identity is not the admitted original");
-        assert_eq!(scene.adapter.claims, claims);
-        assert_eq!(scene.adapter.claim_counts, 1);
+        assert_eq!(scene.adapter.claim_store.claims, claims);
+        assert_eq!(scene.adapter.claim_store.claim_counts, 1);
     }
 }
 
@@ -849,12 +849,12 @@ fn object_journal_return_enriched_claims_seal() {
         let (mut scene, proof) = enriched_claim_scene(name, rewrite, |_| {});
         let begin = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .next()
             .expect("staged BEGIN")
             .begin;
-        let returned = scene.adapter.open.values().next().unwrap().end.unwrap();
+        let returned = scene.adapter.staged.open.values().next().unwrap().end.unwrap();
         let returned = returned.end.payload_base().event;
         assert!(
             (

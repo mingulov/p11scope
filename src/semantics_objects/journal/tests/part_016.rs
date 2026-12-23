@@ -652,7 +652,7 @@ fn object_journal_void_preserves_unbounded_abandonment() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -666,7 +666,7 @@ fn object_journal_void_preserves_unbounded_abandonment() {
     assert_eq!(failure.gap, JournalGap::FaultChanged);
     // The void fence would otherwise permit an absence rebirth; the
     // preserved abandonment refuses the incarnation instead.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let readmitted = scene.fixture.admit();
     let reproof = scene.adapter.attest_key(&readmitted).expect("key rebinds");
     assert_eq!(reproof, proof);
@@ -756,7 +756,7 @@ fn object_journal_ingest_break_void_preserves_unbounded_abandonment() {
     scene.ingest(&outer);
     let abandon = abandon_bytes(1, 1, JOURNAL_REASON_ENTRY_COLLISION, (COOKIE, EXEC));
     assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
-    let consumed = scene.adapter.consumed_through;
+    let consumed = scene.adapter.stream.consumed_through;
     let failure = scene
         .adapter
         .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
@@ -771,7 +771,7 @@ fn object_journal_ingest_break_void_preserves_unbounded_abandonment() {
         "the unaccounted abandonment taints its image on the reshaped path"
     );
     assert!(
-        scene.adapter.invalidated,
+        scene.adapter.stream.invalidated,
         "the reshaped void still invalidates the stream"
     );
     // The taint survives the re-sync above the void fence, so the
@@ -810,7 +810,7 @@ fn object_journal_ingest_break_void_raises_voided_through_at_once() {
     let begin = begin_bytes(1, 1, create, 0);
     scene.ingest(&begin);
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
-    let consumed = scene.adapter.consumed_through;
+    let consumed = scene.adapter.stream.consumed_through;
     assert!(consumed > 0, "the void covers consumed history");
     assert_eq!(
         scene.adapter.voided_through_for_test(),

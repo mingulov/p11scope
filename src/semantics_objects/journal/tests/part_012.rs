@@ -253,7 +253,7 @@ fn scoped_wipe_destroy_end_disposes_without_taint() {
     // Direct fixture ingests mark the stream broken; the watchdog
     // scenario models a linked lane with its stream position
     // intact, so clear the flag before the scoped break.
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -389,7 +389,7 @@ fn void_wiped_destroy_end_then_handle_reuse_rebinds_new_object() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("H3 loss voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let end = end_bytes(&kill, OBJECT_ACTION_DESTROY, 0, ENTRY_NS + 60);
     assert_eq!(
         scene.ingest(&end),
@@ -634,7 +634,7 @@ fn review2_localized_raw_refusal_during_shed_grace_stays_refused() {
     );
     assert_eq!(failure.gap, JournalGap::ImageTainted);
     assert!(
-        !scene.adapter.invalidated,
+        !scene.adapter.stream.invalidated,
         "a localized refusal never voids globally"
     );
     scene.adapter.untaint_shed_image((COOKIE, EXEC));
@@ -777,7 +777,7 @@ fn object_journal_bounded_uppers_keep_max_only() {
         let bootstrap = scene.bootstrap(proof, 0);
         scene.seal(&bootstrap).expect("bounded loss seals");
     }
-    let state = scene.adapter.keys.get(&proof.key).expect("sealed key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("sealed key");
     // Return cuts 4 then 7: the retained max is 7, never a vector.
     assert_eq!(state.bounded_upper, Some(7));
 }

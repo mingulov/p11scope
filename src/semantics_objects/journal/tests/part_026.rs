@@ -28,7 +28,7 @@ fn object_journal_quarantine_end_permanent_taint_mints_on_post_fence_create() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -40,7 +40,7 @@ fn object_journal_quarantine_end_permanent_taint_mints_on_post_fence_create() {
         )
         .expect_err("fault audit voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // Genuine post-void contradiction: an END for a never-begun
     // invocation taints permanently (no void-release record).
     let ghost = begin_bytes(9, 9, create, 0);
@@ -67,7 +67,7 @@ fn object_journal_quarantine_end_permanent_taint_mints_on_post_fence_create() {
         Err(AttestationRefusal::ImageTainted),
         "a bare Sign never mints past a permanent taint"
     );
-    assert_eq!(scene.adapter.keys.len(), 1, "no mint without new proof");
+    assert_eq!(scene.adapter.domains.keys.len(), 1, "no mint without new proof");
     // A post-fence creation stages and mints.
     let second = begin_bytes(1, 2, create, 0);
     assert_eq!(
@@ -83,7 +83,7 @@ fn object_journal_quarantine_end_permanent_taint_mints_on_post_fence_create() {
     let (staged_cut, staged_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged entry");
@@ -180,7 +180,7 @@ fn object_journal_quarantine_end_capable_doom_mints_on_post_fence_create() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -195,20 +195,20 @@ fn object_journal_quarantine_end_capable_doom_mints_on_post_fence_create() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused,
         "the void dooms the key on negative evidence"
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let second = begin_bytes(1, 3, create, 0);
     scene.ingest(&second);
     scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 70));
     let (staged_cut, staged_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged entry");
@@ -265,7 +265,7 @@ fn quarantine_end_stream_order(use_first: bool) -> (CallAttribution, (u32, u32),
     let destroy = function_id("C_DestroyObject");
     let entry = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.begin_ordinal > fence && entry.function == destroy)
         .expect("post-void staged use");
@@ -309,7 +309,7 @@ fn quarantine_end_stream_scene(
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -320,7 +320,7 @@ fn quarantine_end_stream_scene(
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let destroy = function_id("C_DestroyObject");
     let mut gone = begin_bytes(1, 3, destroy, 0);
     put_u64(&mut gone, 88, 0x9090_9090_9090_9090);
@@ -333,7 +333,7 @@ fn quarantine_end_stream_scene(
     let staged_event = |scene: &Scene, function: u32| {
         scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence && entry.function == function)
             .and_then(|entry| entry.end)
@@ -406,7 +406,7 @@ fn object_journal_predecessor_retire_without_predecessor_fails_closed() {
     let create = function_id("C_CreateObject");
     let event = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.begin_ordinal > fence && entry.function == create)
         .and_then(|entry| entry.end)
@@ -440,7 +440,7 @@ fn object_journal_predecessor_retire_without_open_entry_reports_nothing_retained
     let create = function_id("C_CreateObject");
     let (native, event) = scene
         .adapter
-        .open
+        .staged.open
         .iter()
         .find(|(_, entry)| entry.begin_ordinal > fence && entry.function == create)
         .map(|(native, entry)| {
@@ -522,7 +522,7 @@ fn object_journal_quarantine_end_sign_never_mints_without_new_proof() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -542,7 +542,7 @@ fn object_journal_quarantine_end_sign_never_mints_without_new_proof() {
             "steady Signs rebind the dead key, never a mint"
         );
     }
-    assert_eq!(scene.adapter.keys.len(), 1, "no mint without new proof");
+    assert_eq!(scene.adapter.domains.keys.len(), 1, "no mint without new proof");
     assert_eq!(
         scene.adapter.joint_reentry_counts().quarantine_ends,
         0,
@@ -586,7 +586,7 @@ fn object_journal_quarantine_end_destroy_alone_never_mints() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -597,7 +597,7 @@ fn object_journal_quarantine_end_destroy_alone_never_mints() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let destroy = function_id("C_DestroyObject");
     let mut gone = begin_bytes(1, 3, destroy, 0);
     put_u64(&mut gone, 88, 0x9090_9090_9090_9090);
@@ -607,7 +607,7 @@ fn object_journal_quarantine_end_destroy_alone_never_mints() {
     let (_, destroy_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged destroy");
@@ -638,7 +638,7 @@ fn object_journal_quarantine_end_destroy_alone_never_mints() {
     let (staged_cut, staged_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence && entry.function == create)
             .expect("post-void staged creation");
@@ -695,7 +695,7 @@ fn object_journal_quarantine_end_requires_void_fence() {
         Err(AttestationRefusal::ImageTainted),
         "no void, no mint"
     );
-    assert_eq!(scene.adapter.keys.len(), 1);
+    assert_eq!(scene.adapter.domains.keys.len(), 1);
     let stale = scene
         .seal(&bootstrap)
         .expect_err("the tainted proof keeps refusing");
@@ -726,7 +726,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -737,7 +737,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // A sibling binds past the fenced key and seals: live,
     // registered, unfenced.
     let staged = begin_bytes(2, 1, create, 0);
@@ -747,7 +747,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
     let (sibling_cut, sibling_event) = {
         let staged = scene
             .adapter
-            .open
+            .staged.open
             .values()
             .find(|entry| entry.begin_ordinal > fence)
             .expect("post-void staged sibling entry");
@@ -811,7 +811,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
     scene.ingest(&end_bytes(&third, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 80));
     let newest = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.begin_ordinal > fence && entry.function == create)
         .map(|entry| {
@@ -831,7 +831,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
         "a live unfenced sibling blocks the quarantine mint"
     );
     assert!(
-        !scene.adapter.keys.keys().any(|key| {
+        !scene.adapter.domains.keys.keys().any(|key| {
             key.incarnation > 0 && key.caller == proof.key.caller && key.router == proof.key.router
         }),
         "no incarnation mints beside a live sibling"

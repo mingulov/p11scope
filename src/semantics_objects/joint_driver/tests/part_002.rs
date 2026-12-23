@@ -180,7 +180,7 @@
             drop(start);
             adapter.ledger.release_raw(&reservation);
             let before = adapter.ledger.roles_for_test();
-            let original = adapter.open[&(1, 1)].begin;
+            let original = adapter.staged.open[&(1, 1)].begin;
             assert_eq!(before[..4], [0, 1, 0, 0]);
             let terminal = if abandon {
                 let mut bytes = abandon_bytes(
@@ -207,7 +207,7 @@
             .unwrap();
             assert!(terminal.matches_producers(&retained));
             assert_eq!(adapter.ledger.roles_for_test(), before, "no new membership");
-            assert_eq!(adapter.open[&(1, 1)].begin.bytes(), original.bytes());
+            assert_eq!(adapter.staged.open[&(1, 1)].begin.bytes(), original.bytes());
             assert_eq!(
                 terminal.resource_refused, !abandon,
                 "only the genuine retained ABANDON continuation preserves resource custody"
@@ -224,7 +224,7 @@
                     adapter.ingest_any_from_raw(terminal.ordered[0], None, false),
                     super::super::JournalDisposition::AbandonStaged
                 );
-                assert_eq!(adapter.open[&(1, 1)].begin.bytes(), original.bytes());
+                assert_eq!(adapter.staged.open[&(1, 1)].begin.bytes(), original.bytes());
                 assert_eq!(adapter.ledger.roles_for_test(), before);
             } else {
                 assert!(terminal.invocations.is_empty());
@@ -236,7 +236,7 @@
                     )
                 );
                 assert!(
-                    adapter.open.is_empty(),
+                    adapter.staged.open.is_empty(),
                     "the existing contradiction taints/removes its invalid START"
                 );
                 assert_eq!(adapter.ledger.roles_for_test()[..4], [0, 0, 0, 0]);

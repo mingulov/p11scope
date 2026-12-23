@@ -17,8 +17,9 @@ impl JournalAdapter {
         frontier: u64,
     ) {
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         let earliest_open = self
+            .staged
             .open
             .values()
             .filter(|entry| {
@@ -85,6 +86,7 @@ impl JournalAdapter {
         // domain.
         let drain_domain = drain.domain_id();
         if !self
+            .session
             .drain_pins
             .values()
             .any(|pinned| *pinned == drain_domain)
@@ -164,7 +166,7 @@ impl JournalAdapter {
         // watermark is the test-only joint-quantum fiction: H0 minted
         // exactly the consumed records, in order.
         let h0_allocated_below = if h0_allocated_below == 0 {
-            self.consumed_through + 1
+            self.stream.consumed_through + 1
         } else {
             h0_allocated_below
         };
@@ -193,7 +195,7 @@ impl JournalAdapter {
     /// H3-exhausted audit defers, to completion (any earlier deferred
     /// rejection finishes first, in decision order).
     pub(crate) fn stop(&mut self, model: &mut ObjectSemantics) -> ObjectEffects {
-        self.stopped = true;
+        self.stream.stopped = true;
         let ticket = self.issue_rejection(RecoveryMode::Stop, false, None);
         let mut unlimited = usize::MAX;
         assert!(self.drive_rejections(model, &mut unlimited));

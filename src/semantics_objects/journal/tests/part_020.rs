@@ -53,7 +53,7 @@ fn object_journal_unbounded_abandonment_releases_model_calls() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -70,7 +70,7 @@ fn object_journal_unbounded_abandonment_releases_model_calls() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -132,7 +132,7 @@ fn object_journal_converted_neutral_abandonment_disposes_per_call() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -147,7 +147,7 @@ fn object_journal_converted_neutral_abandonment_disposes_per_call() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -181,7 +181,7 @@ fn object_journal_converted_mutating_abandonment_still_dooms() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -226,7 +226,7 @@ fn object_journal_converted_bounded_abandonment_waits_for_its_bound() {
             assert!(
                 !scene
                     .adapter
-                    .keys
+                    .domains.keys
                     .get(&proof.key)
                     .expect("sealed key")
                     .tainted
@@ -257,7 +257,7 @@ fn seal_exit_abandoned_sign_disposes_per_call_and_later_sign_binds() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -289,7 +289,7 @@ fn seal_exit_abandoned_sign_disposes_per_call_and_later_sign_binds() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -325,7 +325,7 @@ fn seal_converted_sign_abandonment_disposes_and_key_continues() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -368,7 +368,7 @@ fn seal_exit_abandoned_create_still_dooms_key() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key")
             .refused,
@@ -398,7 +398,7 @@ fn seal_time_doom_keeps_a_sibling_exact_history_on_a_wide_image() {
     let sibling = siblings[0].key;
     assert_ne!(sibling, proof.key, "precondition: a distinct sibling key");
     assert_eq!(
-        scene.adapter.image_keys[&(COOKIE, EXEC)].len(),
+        scene.adapter.domains.image_keys[&(COOKIE, EXEC)].len(),
         33,
         "precondition: one wide image"
     );
@@ -413,7 +413,7 @@ fn seal_time_doom_keeps_a_sibling_exact_history_on_a_wide_image() {
     let sibling_native = {
         let (native, entry) = scene
             .adapter
-            .open
+            .staged.open
             .iter()
             .find(|(_, entry)| entry.abandon.is_none())
             .expect("the sibling's staged call");
@@ -422,25 +422,25 @@ fn seal_time_doom_keeps_a_sibling_exact_history_on_a_wide_image() {
         let native = *native;
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity_of_begin(&staged))
             .or_default()
             .entry(sibling)
             .or_default()
             .push_back(claim);
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(sibling);
         native
     };
     let doomed_ordinal = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.abandon.is_some())
         .expect("the doomed original")
         .begin_ordinal;
-    let sibling_ordinal = scene.adapter.open[&sibling_native].begin_ordinal;
+    let sibling_ordinal = scene.adapter.staged.open[&sibling_native].begin_ordinal;
     assert!(
         scene
             .adapter
@@ -467,19 +467,19 @@ fn seal_time_doom_keeps_a_sibling_exact_history_on_a_wide_image() {
         assert!(polls < 1_000, "the doom completes");
     }
     assert!(
-        scene.adapter.keys[&proof.key].refused,
+        scene.adapter.domains.keys[&proof.key].refused,
         "the doomed key is refused"
     );
     assert!(
-        !scene.adapter.keys[&sibling].refused,
+        !scene.adapter.domains.keys[&sibling].refused,
         "the sibling keeps sealing"
     );
     assert!(
-        scene.adapter.open.contains_key(&sibling_native),
+        scene.adapter.staged.open.contains_key(&sibling_native),
         "the sibling's exact original stays staged"
     );
     assert_eq!(
-        scene.adapter.open.len(),
+        scene.adapter.staged.open.len(),
         1,
         "only the doomed key's own original drops"
     );
@@ -530,7 +530,7 @@ fn seal_time_doom_keeps_a_sibling_exact_refused_begin_on_a_wide_image() {
         fixtures.push(fixture);
     }
     let sibling = sibling.expect("a sibling key");
-    assert_eq!(scene.adapter.image_keys[&(COOKIE, EXEC)].len(), 33);
+    assert_eq!(scene.adapter.domains.image_keys[&(COOKIE, EXEC)].len(), 33);
     let create = function_id("C_CreateObject");
     scene.ingest(&begin_bytes(1, 1, create, 0));
     let abandon = abandon_bytes(1, 1, JOURNAL_REASON_EXEC_EXIT, (COOKIE, EXEC));
@@ -542,7 +542,7 @@ fn seal_time_doom_keeps_a_sibling_exact_refused_begin_on_a_wide_image() {
     {
         let refused = *scene
             .adapter
-            .refused
+            .staged.refused
             .first()
             .expect("the sibling's refused call");
         let claim = AdmittedJournalClaim {
@@ -568,14 +568,14 @@ fn seal_time_doom_keeps_a_sibling_exact_refused_begin_on_a_wide_image() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(refused.identity())
             .or_default()
             .entry(sibling)
             .or_default()
             .push_back(claim);
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(sibling);
     }
     let bootstrap = scene.bootstrap(proof, 0);
@@ -596,19 +596,19 @@ fn seal_time_doom_keeps_a_sibling_exact_refused_begin_on_a_wide_image() {
         assert!(polls < 1_000, "the doom completes");
     }
     assert!(
-        scene.adapter.keys[&proof.key].refused,
+        scene.adapter.domains.keys[&proof.key].refused,
         "the doomed key is refused"
     );
     assert!(
-        !scene.adapter.keys[&sibling].refused,
+        !scene.adapter.domains.keys[&sibling].refused,
         "the sibling keeps sealing"
     );
     assert_eq!(
-        scene.adapter.refused.len(),
+        scene.adapter.staged.refused.len(),
         1,
         "the sibling's exact refused begin stays staged"
     );
-    assert!(scene.adapter.open.is_empty(), "the doomed original drops");
+    assert!(scene.adapter.staged.open.is_empty(), "the doomed original drops");
 }
 
 #[test]
@@ -649,7 +649,7 @@ fn seal_mixed_neutral_and_mutating_abandonment_still_dooms() {
     assert!(
         scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof_sign.key)
             .expect("sealed key")
             .refused,
@@ -679,7 +679,7 @@ fn void_with_staged_sign_abandonment_preserves_key_and_rebirths() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -694,7 +694,7 @@ fn void_with_staged_sign_abandonment_preserves_key_and_rebirths() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused,
@@ -705,7 +705,7 @@ fn void_with_staged_sign_abandonment_preserves_key_and_rebirths() {
         "the void taints no image for a neutral abandonment"
     );
     // The key rebirths above the fence and a later sign binds.
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let reproof = scene.attest_function("C_Sign");
     assert_eq!(reproof, proof);
     scene.ingest(&begin_bytes(1, 2, sign, 0));
@@ -722,7 +722,7 @@ fn void_with_staged_sign_abandonment_preserves_key_and_rebirths() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("rebound key")
             .refused,
@@ -756,7 +756,7 @@ fn object_journal_void_fenced_sibling_binds_and_tracks() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     let failure = scene
@@ -771,13 +771,13 @@ fn object_journal_void_fenced_sibling_binds_and_tracks() {
     assert!(
         !scene
             .adapter
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("voided key")
             .refused,
         "a neutral void dooms nothing"
     );
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     let second = begin_bytes(1, 2, create, 0);
     scene.ingest(&second);
     scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
@@ -788,7 +788,7 @@ fn object_journal_void_fenced_sibling_binds_and_tracks() {
     let mut other = AttestationFixture::new(image_default());
     let staged = scene
         .adapter
-        .open
+        .staged.open
         .values()
         .find(|entry| entry.begin_ordinal > fence)
         .expect("post-void staged entry");

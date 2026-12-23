@@ -108,6 +108,7 @@ impl AuditedFailure<'_> {
         input: &AuditedDomainInput<'_>,
     ) -> Result<(), RawQuantumRefusal> {
         let producers = adapter
+            .session
             .resource_producers
             .as_ref()
             .ok_or(RawQuantumRefusal::ForeignCapture)?;
@@ -450,7 +451,7 @@ pub(super) fn vector_capacity(required: usize) -> Option<usize> {
 ///   per input-handle establishment and once per result-handle
 ///   promotion.
 ///
-/// Only staged begins (`adapter.open`) apply an action and mint records:
+/// Only staged begins (`adapter.staged.open`) apply an action and mint records:
 /// a refused begin applies none (`note_refused` only voids, a broad
 /// action). Each applied call touches at most its input, result and find
 /// handles, so it mints at most that many views; it mints at most one
@@ -487,7 +488,7 @@ impl SealEffectBound {
         adapter: &JournalAdapter,
         model: &ObjectSemantics,
     ) -> Option<Self> {
-        let calls = adapter.open.len();
+        let calls = adapter.staged.open.len();
         let (objects, sessions) = model.audit_loss_record_counts();
         let handles = MAX_INPUT_HANDLES
             .checked_add(MAX_RESULT_HANDLES)?
@@ -520,7 +521,7 @@ impl SealEffectBound {
             direct: calls.checked_mul(per_call)?.checked_add(SEAL_LEVEL_GAPS)?,
             loss: objects
                 .checked_add(sessions)?
-                .checked_add(adapter.keys.len().checked_mul(2)?)?,
+                .checked_add(adapter.domains.keys.len().checked_mul(2)?)?,
         })
     }
 
@@ -548,13 +549,13 @@ pub(in crate::semantics_objects::journal) fn result_storage_bound(
     model: &ObjectSemantics,
 ) -> Option<usize> {
     let effects = SealEffectBound::sample(adapter, model)?.total()?;
-    allocation_bytes::<ObjectDomain>(adapter.keys.len())?
+    allocation_bytes::<ObjectDomain>(adapter.domains.keys.len())?
         .checked_add(allocation_bytes::<ObjectEffect>(vector_capacity(effects)?)?)?
         .checked_add(allocation_bytes::<SealedCall>(vector_capacity(
-            adapter.open.len(),
+            adapter.staged.open.len(),
         )?)?)?
         .checked_add(allocation_bytes::<CallKey>(vector_capacity(
-            adapter.open.len(),
+            adapter.staged.open.len(),
         )?)?)
 }
 

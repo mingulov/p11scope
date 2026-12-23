@@ -14,12 +14,12 @@ impl JournalAdapter {
         scope: bool,
         retire: Option<super::super::state::DomainRetirement>,
     ) -> u64 {
-        self.rejection_seq += 1;
-        let ticket = self.rejection_seq;
-        self.rejection_queue.push_back(RejectionPlan {
+        self.rejections.rejection_seq += 1;
+        let ticket = self.rejections.rejection_seq;
+        self.rejections.rejection_queue.push_back(RejectionPlan {
             ticket,
             mode,
-            upper: self.consumed_through,
+            upper: self.stream.consumed_through,
             scope,
             retire,
             doom: None,
@@ -43,7 +43,8 @@ impl JournalAdapter {
         #[cfg(test)]
         self.note_seal_apply_visits(live.len());
         let live: BTreeSet<JournalDomainKey> = live.iter().copied().collect();
-        self.rejection_queue
+        self.rejections
+            .rejection_queue
             .back_mut()
             .expect("issued rejection")
             .doom = Some((key, live));
@@ -52,14 +53,14 @@ impl JournalAdapter {
 
     /// The rejection ticket counter, to tell whether a call issued one.
     pub(in crate::semantics_objects) fn rejection_mark(&self) -> u64 {
-        self.rejection_seq
+        self.rejections.rejection_seq
     }
 
     /// The ticket a call issued after `mark`, if any (each deciding
     /// call issues at most one).
     pub(in crate::semantics_objects) fn rejection_issued_since(&self, mark: u64) -> Option<u64> {
-        (self.rejection_seq > mark)
-            .then_some(self.rejection_seq)
+        (self.rejections.rejection_seq > mark)
+            .then_some(self.rejections.rejection_seq)
             .filter(|ticket| self.rejection_outstanding(*ticket))
     }
 
@@ -75,17 +76,21 @@ impl JournalAdapter {
         ticket: u64,
         failure: &mut SealFailure,
     ) -> bool {
-        let mut credit = self.inline_credit.min(SCOPED_RECOVERY_SLICE);
+        let mut credit = self.rejections.inline_credit.min(SCOPED_RECOVERY_SLICE);
         let allowance = credit;
         self.drive_rejections(model, &mut credit);
-        self.inline_spent = self.inline_spent.saturating_add(allowance - credit);
+        self.rejections.inline_spent = self
+            .rejections
+            .inline_spent
+            .saturating_add(allowance - credit);
         match self
+            .rejections
             .rejection_done
             .iter()
             .position(|done| done.ticket == ticket)
         {
             Some(at) => {
-                failure.fill_rejection(self.rejection_done.swap_remove(at));
+                failure.fill_rejection(self.rejections.rejection_done.swap_remove(at));
                 true
             }
             None => false,
@@ -96,8 +101,8 @@ impl JournalAdapter {
     /// budgeted caller's remaining service credit, and clear the spent
     /// count it will charge afterwards.
     pub(in crate::semantics_objects) fn bound_inline_credit(&mut self, remaining: usize) {
-        self.inline_credit = remaining.min(SCOPED_RECOVERY_SLICE);
-        self.inline_spent = 0;
+        self.rejections.inline_credit = remaining.min(SCOPED_RECOVERY_SLICE);
+        self.rejections.inline_spent = 0;
     }
 
     /// Tests-only: bound the next deciding call's inline settlement, so
@@ -110,18 +115,23 @@ impl JournalAdapter {
     /// Restore the default inline allowance and return what the bounded
     /// call spent inline.
     pub(in crate::semantics_objects) fn take_inline_spent(&mut self) -> usize {
-        self.inline_credit = SCOPED_RECOVERY_SLICE;
-        std::mem::take(&mut self.inline_spent)
+        self.rejections.inline_credit = SCOPED_RECOVERY_SLICE;
+        std::mem::take(&mut self.rejections.inline_spent)
     }
 
     /// Whether a ticket still has work or an unclaimed result.
     pub(in crate::semantics_objects) fn rejection_outstanding(&self, ticket: u64) -> bool {
-        self.rejection_done.iter().any(|done| done.ticket == ticket)
+        self.rejections
+            .rejection_done
+            .iter()
+            .any(|done| done.ticket == ticket)
             || self
+                .rejections
                 .rejection_active
                 .as_ref()
                 .is_some_and(|(active, _, _)| *active == ticket)
             || self
+                .rejections
                 .rejection_queue
                 .iter()
                 .any(|plan| plan.ticket == ticket)
@@ -129,18 +139,20 @@ impl JournalAdapter {
 
     /// Whether any deferred rejection still has work.
     pub(in crate::semantics_objects) fn rejection_pending(&self) -> bool {
-        self.rejection_active.is_some() || !self.rejection_queue.is_empty()
+        self.rejections.rejection_active.is_some() || !self.rejections.rejection_queue.is_empty()
     }
 
     /// Take the latest unlocalized raw disposal's ticket.
     pub(in crate::semantics_objects) fn take_raw_rejection(&mut self) -> Option<u64> {
-        self.raw_rejection.take()
+        self.rejections.raw_rejection.take()
     }
 
     /// Drop finished results nobody holds a ticket for any more (their
     /// frame finished or was abandoned), keeping `keep`.
     pub(in crate::semantics_objects) fn drop_unclaimed_rejections(&mut self, keep: Option<u64>) {
-        self.rejection_done.retain(|done| Some(done.ticket) == keep);
+        self.rejections
+            .rejection_done
+            .retain(|done| Some(done.ticket) == keep);
     }
 
     /// Take one finished rejection. A ticket that is neither queued,
@@ -151,17 +163,20 @@ impl JournalAdapter {
         ticket: u64,
     ) -> Option<CompletedRejection> {
         if let Some(at) = self
+            .rejections
             .rejection_done
             .iter()
             .position(|done| done.ticket == ticket)
         {
-            return Some(self.rejection_done.swap_remove(at));
+            return Some(self.rejections.rejection_done.swap_remove(at));
         }
         let queued = self
+            .rejections
             .rejection_active
             .as_ref()
             .is_some_and(|(active, _, _)| *active == ticket)
             || self
+                .rejections
                 .rejection_queue
                 .iter()
                 .any(|plan| plan.ticket == ticket);
@@ -183,7 +198,7 @@ impl JournalAdapter {
         );
         if stream {
             // The synchronous void rebuilt the wipe record at the void.
-            self.void_wiped.edit().clear();
+            self.voids.void_wiped.edit().clear();
         }
         let phase = match plan.mode {
             RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll | RecoveryMode::Break => {
@@ -202,7 +217,7 @@ impl JournalAdapter {
         // The scope is prepaid at exactly one domain per key, like the
         // synchronous snapshot: reserve it exactly at activation.
         let stream_scope = if plan.scope {
-            Vec::with_capacity(self.keys.len())
+            Vec::with_capacity(self.domains.keys.len())
         } else {
             Vec::new()
         };
@@ -249,18 +264,21 @@ impl JournalAdapter {
         budget: &mut usize,
     ) -> bool {
         loop {
-            if self.rejection_active.is_none() {
-                let Some(plan) = self.rejection_queue.pop_front() else {
+            if self.rejections.rejection_active.is_none() {
+                let Some(plan) = self.rejections.rejection_queue.pop_front() else {
                     return true;
                 };
                 let active = self.activate_rejection(plan);
-                self.rejection_active = Some(active);
+                self.rejections.rejection_active = Some(active);
             }
             if *budget == 0 {
                 return false;
             }
-            let (ticket, scoped, mut recovery) =
-                self.rejection_active.take().expect("active rejection");
+            let (ticket, scoped, mut recovery) = self
+                .rejections
+                .rejection_active
+                .take()
+                .expect("active rejection");
             if self.recover_scoped_slice(model, &mut recovery, budget) {
                 let gap =
                     (recovery.mode == RecoveryMode::S1Only).then_some(if recovery.image_fallback {
@@ -268,14 +286,14 @@ impl JournalAdapter {
                     } else {
                         JournalGap::DomainTainted
                     });
-                self.rejection_done.push(CompletedRejection {
+                self.rejections.rejection_done.push(CompletedRejection {
                     ticket,
                     effects: recovery.effects,
                     scope: scoped.then_some(recovery.stream_scope),
                     gap,
                 });
             } else {
-                self.rejection_active = Some((ticket, scoped, recovery));
+                self.rejections.rejection_active = Some((ticket, scoped, recovery));
             }
         }
     }

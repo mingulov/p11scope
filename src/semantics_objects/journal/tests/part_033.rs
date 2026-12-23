@@ -102,7 +102,7 @@ fn seal_stage_stopped_and_invalidated_count_through_seals() {
     let frontier = scene.adapter.consumed_frontier();
     let audit = scene.audit();
     let fresh = SessionBirthEvidence::scripted_for_receipt(&bootstrap);
-    scene.adapter.invalidated = true;
+    scene.adapter.stream.invalidated = true;
     let refused = scene
         .seal_explicit(&audit, &bootstrap, frontier, fresh)
         .expect_err("invalidated adapter refuses");
@@ -272,7 +272,7 @@ fn seal_stage_below_fence_counts_through_seal() {
     };
     let shed_begin = begin_bytes_image(9, 9, create, 0, (x_image.task_cookie, x_image.exec_id));
     scene.ingest_ordinary(ordinary_for(&shed_begin, 0));
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -355,7 +355,7 @@ fn seal_stage_closure_stale_counts_through_seal() {
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         advanced,
     );
     let refused = scene
@@ -677,8 +677,8 @@ fn metered_seal_poll(
     barrier: &mut SealBarrierState,
     budget: &mut usize,
 ) -> SealAttempt {
-    scene.adapter.seal_wait.set(SealWait::None);
-    scene.adapter.seal_awaits_terminal.set(false);
+    scene.adapter.sealing.seal_wait.set(SealWait::None);
+    scene.adapter.sealing.seal_awaits_terminal.set(false);
     let frontier = scene.adapter.consumed_frontier();
     let mut births =
         ScriptedBirthSource::once(SessionBirthEvidence::scripted_for_receipt(bootstrap));
@@ -742,7 +742,7 @@ fn metered_one_credit_conversion(refused_shelf: usize) {
             .populate_foreign_refused_rows_for_test(refused_shelf);
     }
     let image = (COOKIE, EXEC);
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     assert!(rows > SCOPED_RECOVERY_SLICE, "past one slice: {rows}");
     let bound = scene.adapter.seal_charge_bound_for_test(image);
     let mut barrier = SealBarrierState::default();
@@ -799,8 +799,8 @@ fn metered_one_credit_conversion(refused_shelf: usize) {
         "one unit per poll across the table"
     );
     assert_eq!(
-        scene.adapter.open.counts(),
-        scene.adapter.open.recount_for_test()
+        scene.adapter.staged.open.counts(),
+        scene.adapter.staged.open.recount_for_test()
     );
 }
 
@@ -811,7 +811,7 @@ fn metered_one_credit_conversion(refused_shelf: usize) {
 fn seal_metered_unbounded_poll_pays_the_same_units() {
     let (mut scene, bootstrap, audit) = metered_seal_scene(101);
     let mut barrier = SealBarrierState::default();
-    let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+    let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
     let units0 = scene.adapter.seal_scan_units_for_test();
     let mut budget = usize::MAX;
     let SealAttempt::Decided(outcome) =
@@ -841,44 +841,44 @@ fn seal_scan_drops_on_every_tracked_input_edit() {
     let edits: [(&str, Edit); 12] = [
         ("none", |_| {}),
         ("open", |a| {
-            let k = *a.open.keys().next().unwrap();
-            drop(a.open.get_mut(&k));
+            let k = *a.staged.open.keys().next().unwrap();
+            drop(a.staged.open.get_mut(&k));
         }),
         ("refused", |a| {
-            a.refused.edit();
+            a.staged.refused.edit();
         }),
         ("image_keys", |a| {
-            a.image_keys.edit();
+            a.domains.image_keys.edit();
         }),
         ("claims", |a| {
-            a.claims.edit();
+            a.claim_store.claims.edit();
         }),
         ("keys", |a| {
-            a.keys.edit();
+            a.domains.keys.edit();
         }),
         ("tainted_images", |a| {
-            a.tainted_images.edit();
+            a.taint.tainted_images.edit();
         }),
         ("taint_evidence", |a| {
-            a.taint_evidence.edit();
+            a.taint.taint_evidence.edit();
         }),
         ("taint_overflow", |a| {
-            a.taint_overflow.edit();
+            a.taint.taint_overflow.edit();
         }),
         ("sightings", |a| {
-            a.sightings.edit();
+            a.domains.sightings.edit();
         }),
         ("voided_through", |a| {
-            a.voided_through.edit();
+            a.stream.voided_through.edit();
         }),
         ("void_wiped", |a| {
-            a.void_wiped.edit();
+            a.voids.void_wiped.edit();
         }),
     ];
     for (name, edit) in edits {
         // Partial scan.
         let (mut scene, bootstrap, audit) = metered_seal_scene(101);
-        let rows = scene.adapter.open.len() + scene.adapter.refused.len();
+        let rows = scene.adapter.staged.open.len() + scene.adapter.staged.refused.len();
         let mut state = SealBarrierState::default();
         let (check, visits) = metered_scan(&scene, &audit, &bootstrap, &mut state, 3);
         assert_eq!((check, visits), (BarrierCheck::Yielded, 3), "{name}");

@@ -33,7 +33,7 @@ fn scoped_preserve_taints_unclaimed_shared_abandonment() {
             && harness.owner.adapter().key_is_live(second.key),
         "precondition: both keys are live before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = first.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -64,7 +64,7 @@ fn scoped_preserve_taints_unclaimed_shared_abandonment() {
         "taint precedence refuses neither key"
     );
     assert!(
-        harness.owner.adapter().open.is_empty(),
+        harness.owner.adapter().staged.open.is_empty(),
         "the drained image keeps no opens"
     );
 }
@@ -150,7 +150,7 @@ fn scoped_preserve_taint_takes_precedence_over_competing_doom() {
     let abandoned: Vec<StagedShape> = harness
         .owner
         .adapter()
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.abandon.is_some())
         .map(shape_of_entry)
@@ -178,7 +178,7 @@ fn scoped_preserve_taint_takes_precedence_over_competing_doom() {
         vec![vec![], vec![stuck_proof.key]],
         "precondition: one shape names only the stuck key, the other names nobody"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = stuck_proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -278,7 +278,7 @@ fn scoped_preserve_basis_builds_one_key_per_credit() {
         65,
         "precondition: one image holds 65 live keys"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proofs[0].key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -342,7 +342,7 @@ fn scoped_preserve_basis_builds_one_key_per_credit() {
         );
     }
     assert!(
-        harness.owner.adapter().open.is_empty(),
+        harness.owner.adapter().staged.open.is_empty(),
         "the drained image keeps no opens"
     );
 }
@@ -401,7 +401,7 @@ fn scoped_taint_overflow_marks_one_key_per_credit_with_immediate_refusal() {
         .adapter_mut()
         .taint_image_for_test((COOKIE + 11, EXEC));
     assert_eq!(
-        harness.owner.adapter().tainted_images.len(),
+        harness.owner.adapter().taint.tainted_images.len(),
         2,
         "precondition: the taint set is full before the void"
     );
@@ -409,7 +409,7 @@ fn scoped_taint_overflow_marks_one_key_per_credit_with_immediate_refusal() {
         !harness.owner.adapter().image_tainted_for_test(image),
         "precondition: the 65-key image is untainted before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proofs[0].key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -421,7 +421,7 @@ fn scoped_taint_overflow_marks_one_key_per_credit_with_immediate_refusal() {
         harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .iter()
             .filter(|(key, state)| (key.cookie, key.exec) == image && state.tainted)
             .count()
@@ -499,7 +499,7 @@ fn scoped_taint_overflow_marks_one_key_per_credit_with_immediate_refusal() {
         "the healthy image stays untainted"
     );
     assert!(
-        harness.owner.adapter().open.contains_key(&(2, 1)),
+        harness.owner.adapter().staged.open.contains_key(&(2, 1)),
         "the healthy image keeps its staged call"
     );
 }
@@ -550,7 +550,7 @@ fn stream_fence_retires_one_keys_model_rows_per_credit() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -599,7 +599,7 @@ fn stream_doom_retires_one_keys_model_rows_per_credit() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -659,7 +659,7 @@ fn localized_raw_refusal_permanentizes_a_fenced_taint() {
         Some(None),
         "disposed raw content is unknown effects: permanent"
     );
-    *adapter.voided_through.edit() = 1_000;
+    *adapter.stream.voided_through.edit() = 1_000;
     assert!(!adapter.taint_lifts_at_fence_for_test(image));
     assert!(!adapter.lift_fenced_image_taint(image));
     assert!(adapter.is_tainted(image));
@@ -678,7 +678,7 @@ fn unlocalized_raw_refusal_retires_rows_per_credit() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -750,7 +750,7 @@ fn stream_break_carries_aborted_scoped_void_effects() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")
@@ -826,7 +826,7 @@ fn stream_break_refused_reservation_keeps_partial_scoped_void_for_retry() {
     harness
         .owner
         .adapter_mut()
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("attested key")

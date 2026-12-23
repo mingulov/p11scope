@@ -51,7 +51,7 @@ impl JournalAdapter {
         budget: &mut usize,
     ) -> bool {
         let build = bases.entry(image).or_insert_with(|| {
-            let listed = self.image_keys.get(&image);
+            let listed = self.domains.image_keys.get(&image);
             PreservedBasis {
                 live: BTreeSet::new(),
                 keyed: listed.is_some(),
@@ -66,6 +66,7 @@ impl JournalAdapter {
         let extent = build.frozen_len;
         while build.next < extent && *left > 0 {
             let key = self
+                .domains
                 .image_keys
                 .get(&image)
                 .and_then(|listed| listed.get(build.next))
@@ -90,7 +91,8 @@ impl JournalAdapter {
         bootstrap: &BootstrapReceipt,
     ) -> Option<ObjectDomain> {
         let proof = bootstrap.proof();
-        self.keys
+        self.domains
+            .keys
             .get(&proof.key)
             .filter(|state| state.era == proof.era)
             .map(|state| {
@@ -107,8 +109,8 @@ impl JournalAdapter {
         // requested allocation is capacity * size_of::<ObjectDomain>();
         // the failure releases it on drop. H9's byte envelope remains a
         // separate enforcement carry; a None byte limit is not enforcement.
-        let mut domains = Vec::with_capacity(self.keys.len());
-        domains.extend(self.keys.iter().map(|(key, state)| {
+        let mut domains = Vec::with_capacity(self.domains.keys.len());
+        domains.extend(self.domains.keys.iter().map(|(key, state)| {
             JournalDomainProof {
                 key: *key,
                 era: state.era,
@@ -146,19 +148,19 @@ impl JournalAdapter {
 
     /// A seal wait, recording its cause for this attempt.
     pub(in crate::semantics_objects::journal) fn wait(&self, why: SealWait) -> SealFailure {
-        self.seal_wait.set(why);
+        self.sealing.seal_wait.set(why);
         self.failure(JournalGap::BoundNotReady)
     }
 
     /// The last seal attempt's wait cause (`None` when it did not wait).
     pub(crate) fn last_seal_wait(&self) -> SealWait {
-        self.seal_wait.get()
+        self.sealing.seal_wait.get()
     }
 
     /// Whether the last decided seal wait could only be grounded by a
     /// future terminal, decided on the same paid scan as the wait.
     pub(crate) fn last_seal_awaits_terminal(&self) -> bool {
-        self.seal_awaits_terminal.get()
+        self.sealing.seal_awaits_terminal.get()
     }
 
     /// Whether the last decided `UnboundStaging` wait may advance the
@@ -174,11 +176,14 @@ impl JournalAdapter {
     /// as before. Re-asking for the granted frontier is idempotent (a
     /// settle that yields for budget asks again).
     pub(crate) fn take_unbound_in_flight_grace(&self, frontier: u64) -> bool {
-        let granted = self.unbound_grace_through.get();
-        let grants =
-            unbound_in_flight_grace_applies(self.seal_unbound_in_flight.get(), granted, frontier);
+        let granted = self.sealing.unbound_grace_through.get();
+        let grants = unbound_in_flight_grace_applies(
+            self.sealing.seal_unbound_in_flight.get(),
+            granted,
+            frontier,
+        );
         if grants {
-            self.unbound_grace_through.set(frontier);
+            self.sealing.unbound_grace_through.set(frontier);
         }
         grants
     }
@@ -221,9 +226,14 @@ impl JournalAdapter {
             super::super::state::DomainRetirement::abandon(domain),
         );
         let lived = self.key_is_live(key);
-        self.keys.edit().get_mut(&key).expect("sealed key").refused = true;
+        self.domains
+            .keys
+            .edit()
+            .get_mut(&key)
+            .expect("sealed key")
+            .refused = true;
         self.note_refused_mark(key, capable);
-        self.claims_prune_dirty |= lived;
+        self.claim_store.claims_prune_dirty |= lived;
         let mut failure = SealFailure {
             take_failed: None,
             gap: JournalGap::DomainTainted,
@@ -287,9 +297,14 @@ impl JournalAdapter {
         key: JournalDomainKey,
     ) {
         let lived = self.key_is_live(key);
-        self.keys.edit().get_mut(&key).expect("sealed key").tainted = true;
+        self.domains
+            .keys
+            .edit()
+            .get_mut(&key)
+            .expect("sealed key")
+            .tainted = true;
         self.note_tainted_mark(key);
-        self.claims_prune_dirty |= lived;
+        self.claim_store.claims_prune_dirty |= lived;
     }
 
     /// Record one key's refusal grounding (capable frame or dead
@@ -299,7 +314,7 @@ impl JournalAdapter {
         key: JournalDomainKey,
         capable: bool,
     ) {
-        let marks = self.death_marks.entry(key).or_default();
+        let marks = self.domains.death_marks.entry(key).or_default();
         marks.refused_capable = Some(marks.refused_capable.map_or(capable, |was| was || capable));
     }
 
@@ -308,11 +323,11 @@ impl JournalAdapter {
         &mut self,
         key: JournalDomainKey,
     ) {
-        self.death_marks.entry(key).or_default().tainted = true;
+        self.domains.death_marks.entry(key).or_default().tainted = true;
     }
 
     /// Record one key's clean close for incarnation fencing.
     pub(in crate::semantics_objects::journal) fn note_ended_mark(&mut self, key: JournalDomainKey) {
-        self.death_marks.entry(key).or_default().ended = true;
+        self.domains.death_marks.entry(key).or_default().ended = true;
     }
 }

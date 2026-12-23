@@ -56,7 +56,7 @@ impl IngestedJointQuantum {
             if !finalizer.ready_for_audit(producers) {
                 return Err(RawQuantumRefusal::H3Undisposed);
             }
-            if attachment.generation() < owner.adapter().closure_generation {
+            if attachment.generation() < owner.adapter().audit.closure_generation {
                 return Err(RawQuantumRefusal::ClosureStale);
             }
             let bytes =
@@ -160,12 +160,12 @@ impl IngestedJointQuantum {
             if !finalizer.ready_for_negative_audit(producers) {
                 return Err(RawQuantumRefusal::H3Undisposed);
             }
-            if attachment.generation() < owner.adapter().closure_generation {
+            if attachment.generation() < owner.adapter().audit.closure_generation {
                 return Err(RawQuantumRefusal::ClosureStale);
             }
             // A raw refusal whose per-row work is still deferred fills
             // later: charge it at its full one-failure bound now.
-            let raw_bytes = if owner.adapter().raw_rejection.is_some() {
+            let raw_bytes = if owner.adapter().rejections.raw_rejection.is_some() {
                 one_failure_bound(owner.adapter(), owner.model())
             } else {
                 disposed.failure().map_or(Some(0), failure_storage)
@@ -373,7 +373,7 @@ impl IngestedJointQuantum {
             return false;
         }
         let proof = target.bootstrap().proof();
-        adapter.keys.get(&proof.key).is_some_and(|state| {
+        adapter.domains.keys.get(&proof.key).is_some_and(|state| {
             super::super::JournalDomainProof {
                 key: proof.key,
                 era: state.era,

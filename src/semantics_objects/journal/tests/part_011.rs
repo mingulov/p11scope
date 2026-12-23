@@ -109,7 +109,7 @@ fn object_journal_fork_child_birth_after_parent_h3_void_respects_fence() {
         scene.ingest_ordinary(fork_a),
         JournalDisposition::OrdinaryCounted
     );
-    assert_eq!(scene.adapter.consumed_through, 6);
+    assert_eq!(scene.adapter.stream.consumed_through, 6);
     // H3 loss voids at 6 with the parent key present.
     let void_bootstrap = scene.bootstrap(parent_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
@@ -393,7 +393,7 @@ fn object_journal_fork_exec_child_birth_after_parent_h3_void_respects_fence() {
         scene.ingest_ordinary(fork),
         JournalDisposition::OrdinaryCounted
     );
-    assert_eq!(scene.adapter.consumed_through, 3);
+    assert_eq!(scene.adapter.stream.consumed_through, 3);
     let y_bootstrap = scene.bootstrap(y_proof, 0);
     let frontier = scene.adapter.consumed_frontier();
     let loss = JournalAuditReceipt::scripted_h0(
@@ -607,7 +607,7 @@ fn object_journal_bootstrap_requires_birth_and_closure() {
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         1,
     );
     let refused = scene
@@ -642,9 +642,9 @@ fn object_journal_policy_capacity_bounds() {
             scene.seal(&bootstrap).expect("batch seal passes");
         }
     }
-    assert_eq!(scene.adapter.floors.len(), 16_448);
-    assert_eq!(scene.adapter.sightings.len(), 1);
-    assert!(scene.adapter.open.is_empty());
+    assert_eq!(scene.adapter.thread_order.floors.len(), 16_448);
+    assert_eq!(scene.adapter.domains.sightings.len(), 1);
+    assert!(scene.adapter.staged.open.is_empty());
     // The 16,449th thread arrives on another image so the exhaustion
     // taint does not touch the scene image under test.
     let overflow = begin_bytes_image(16_449, 1, sign, 0, (COOKIE + 21, EXEC));
@@ -659,13 +659,13 @@ fn object_journal_policy_capacity_bounds() {
         let begin = begin_bytes(1, sequence, create, 0);
         assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
     }
-    assert_eq!(scene.adapter.open.len(), 4_096);
+    assert_eq!(scene.adapter.staged.open.len(), 4_096);
     assert_eq!(
         scene.ingest(&begin_bytes(1, 4_098, create, 0)),
         JournalDisposition::BeginRefusedCapacity
     );
-    assert_eq!(scene.adapter.refused.len(), 1);
-    assert_eq!(scene.adapter.floors.len(), 16_448);
+    assert_eq!(scene.adapter.staged.refused.len(), 1);
+    assert_eq!(scene.adapter.thread_order.floors.len(), 16_448);
 }
 
 #[test]
@@ -698,13 +698,13 @@ fn object_journal_taint_set_is_bounded() {
         }
     }
     assert!(
-        scene.adapter.tainted_images.len() <= 4,
+        scene.adapter.taint.tainted_images.len() <= 4,
         "taint set capped, got {}",
-        scene.adapter.tainted_images.len()
+        scene.adapter.taint.tainted_images.len()
     );
     // The overflow latches; unrecorded newcomers still count as
     // tainted and refuse, while tracked images keep working.
-    assert!(*scene.adapter.taint_overflow);
+    assert!(*scene.adapter.taint.taint_overflow);
     assert!(scene.adapter.is_tainted((1050, EXEC)));
     assert!(!scene.adapter.is_tainted((COOKIE, EXEC)));
     assert!(!scene.adapter.is_tainted((1000, EXEC)));

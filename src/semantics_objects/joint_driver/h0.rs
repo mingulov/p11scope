@@ -43,6 +43,7 @@ impl RawJointQuantum {
             adapter.accepts_birth_cut(&cuts.birth)
                 && adapter.consumed_frontier() == cuts.birth.ordinal
                 && adapter
+                    .stream
                     .stream_boundary
                     .as_ref()
                     .is_some_and(|boundary| boundary.same_boundary(&cuts.start))
@@ -100,10 +101,10 @@ impl RawJointQuantum {
     }
 
     pub(super) fn disposal_gap(&self, adapter: &JournalAdapter, unlocalized: bool) -> JournalGap {
-        if adapter.stopped {
+        if adapter.stream.stopped {
             return JournalGap::Stopped;
         }
-        if adapter.invalidated {
+        if adapter.stream.invalidated {
             return JournalGap::AdapterInvalidated;
         }
         match self.audit.fault_error {
@@ -113,6 +114,7 @@ impl RawJointQuantum {
         }
         if self.audit.fault_before != self.audit.fault_after
             || adapter
+                .audit
                 .last_fault
                 .is_some_and(|last| last != self.audit.fault_before)
         {

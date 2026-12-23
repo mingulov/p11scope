@@ -18,7 +18,7 @@ impl JournalAdapter {
         ) else {
             return None;
         };
-        let entry = self.open.get(&resource.invocation())?;
+        let entry = self.staged.open.get(&resource.invocation())?;
         let end = entry.end?;
         (origin.position() == admitted.h0_ordinal()
             && entry.collected_origin == Some(origin)
@@ -38,6 +38,7 @@ impl JournalAdapter {
             && entry.abandon.is_none()
             && entry.corroborated_return.is_none()
             && self
+                .session
                 .resource_producers
                 .as_ref()
                 .is_some_and(|producers| resource.matches_producers(producers)))
@@ -63,7 +64,7 @@ impl JournalAdapter {
         ) else {
             return None;
         };
-        let entry = self.open.get(&resource.invocation())?;
+        let entry = self.staged.open.get(&resource.invocation())?;
         if entry.end.is_some() {
             return None;
         }
@@ -81,6 +82,7 @@ impl JournalAdapter {
             && !entry.end_converted
             && entry.abandon.is_none()
             && self
+                .session
                 .resource_producers
                 .as_ref()
                 .is_some_and(|producers| resource.matches_producers(producers)))
@@ -126,16 +128,17 @@ impl JournalAdapter {
         };
         if origin.position() != admitted.h0_ordinal()
             || !self
+                .session
                 .resource_producers
                 .as_ref()
                 .is_some_and(|producers| resource.matches_producers(producers))
         {
             return PlainS1Cause::Unclaimable;
         }
-        if self.open.contains_key(&resource.invocation()) {
+        if self.staged.open.contains_key(&resource.invocation()) {
             return PlainS1Cause::Unclaimable;
         }
-        if self.void_wiped.contains_key(&resource.invocation()) {
+        if self.voids.void_wiped.contains_key(&resource.invocation()) {
             PlainS1Cause::Voided
         } else {
             PlainS1Cause::Unretained
@@ -170,6 +173,7 @@ impl JournalAdapter {
             return false;
         };
         if !self
+            .session
             .resource_producers
             .as_ref()
             .is_some_and(|producers| resource.matches_producers(producers))
@@ -177,7 +181,7 @@ impl JournalAdapter {
             return false;
         }
         let native = resource.invocation();
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         if entry.function != fingerprint.function || !disposes_unclaimable_original(entry.function)
@@ -259,6 +263,7 @@ impl JournalAdapter {
         let origin = entry.collected_origin?;
         if entry.image != (key.cookie, key.exec)
             || self
+                .session
                 .resource_producers
                 .as_ref()?
                 .native_domain()
@@ -269,6 +274,7 @@ impl JournalAdapter {
         }
         let shape = shape_of_entry(entry);
         let mut originals = self
+            .claim_store
             .claims
             .get(&shape.identity)
             .into_iter()
@@ -341,11 +347,12 @@ impl JournalAdapter {
             .joint_resource_origin()
             .expect("checked original END");
         let mut entry = self
+            .staged
             .open
             .get_mut(&resource.invocation())
             .expect("checked physical original");
         entry.s1only_subject = Some(key);
-        self.s1only_open.insert(resource.invocation());
+        self.staged.s1only_open.insert(resource.invocation());
         Ok(())
     }
 
@@ -389,16 +396,17 @@ impl JournalAdapter {
         // Identity, not enrichment, decides "the same invocation" here:
         // any same-identity BEGIN, refused BEGIN or claim refuses.
         let identity = fingerprint.identity();
-        if self.open.contains_key(&resource.invocation())
-            || self.open.values().any(|entry| {
+        if self.staged.open.contains_key(&resource.invocation())
+            || self.staged.open.values().any(|entry| {
                 entry.collected_origin == Some(origin)
                     || identity_of_begin(&entry.begin) == identity
             })
             || self
+                .staged
                 .refused
                 .iter()
                 .any(|entry| entry.identity() == identity)
-            || self.claims.iter().any(|(claimed, claimants)| {
+            || self.claim_store.claims.iter().any(|(claimed, claimants)| {
                 claimants.iter().any(|(key, claims)| {
                     !claims.is_empty()
                         && (*claimed == identity

@@ -40,7 +40,7 @@ fn joint_void_break_dispose_counts_unlocalized_empty_dispose() {
     let raw = collect(&mut owner, &pool, &retained, &events, []);
     // The last audit pinned 8; this quantum opens at 7 (SteadyFault),
     // so the fault moved.
-    owner.adapter.last_fault = Some(8);
+    owner.adapter.audit.last_fault = Some(8);
     let _ = raw
         .dispose_without_ingest(&mut owner, &retained, RawDisposeReason::Empty)
         .unwrap_or_else(|(_, reason)| panic!("empty disposal: {reason:?}"));

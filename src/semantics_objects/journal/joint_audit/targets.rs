@@ -39,7 +39,7 @@ impl IngestedJointQuantum {
         {
             return None;
         }
-        let state = adapter.keys.get(&key)?;
+        let state = adapter.domains.keys.get(&key)?;
         let proof = super::super::JournalDomainProof {
             key,
             era: state.era,
@@ -105,13 +105,13 @@ impl IngestedJointQuantum {
             || !failure.effects.effects.is_empty()
             || *floor >= self.audit.h0_below
             || self.audit.resource_refused
-            || self.audit.closure_generation != adapter.closure_generation
+            || self.audit.closure_generation != adapter.audit.closure_generation
             || adapter
-                .last_fault
+                .audit.last_fault
                 .is_some_and(|previous| previous != self.audit.fault_after)
-            || !adapter.refused.is_empty()
-            || adapter.stopped
-            || adapter.invalidated
+            || !adapter.staged.refused.is_empty()
+            || adapter.stream.stopped
+            || adapter.stream.invalidated
             || self.active.is_some()
             || self.original_failures().any(|failure| {
                 failure.h3_voided.is_some()
@@ -178,7 +178,7 @@ impl IngestedJointQuantum {
                     else {
                         return false;
                     };
-                    let Some(entry) = adapter.open.get(&native) else {
+                    let Some(entry) = adapter.staged.open.get(&native) else {
                         return false;
                     };
                     if adapter
@@ -202,9 +202,9 @@ impl IngestedJointQuantum {
             let mut unclaimed = 0usize;
             let mut claimed = 0usize;
             let mut refused_claimed = 0usize;
-            for entry in adapter.open.values() {
+            for entry in adapter.staged.open.values() {
                 let shape = super::super::shape_of_entry(entry);
-                let claimants = adapter.claims.get(&shape.identity);
+                let claimants = adapter.claim_store.claims.get(&shape.identity);
                 let has_claim = adapter.identity_claimed(&shape.identity);
                 let Some(end) = entry.end else {
                     // A genuine unclaimed START remains in H8 unchanged.
@@ -271,7 +271,7 @@ impl IngestedJointQuantum {
             // A shared physical fingerprint cannot count one admission for
             // two opens. Refused/unrepresented or unmatched claims also stay
             // local; a numeric pending floor cannot forgive them.
-            if claimed != adapter.claim_counts || refused_claimed != verified_negative {
+            if claimed != adapter.claim_store.claim_counts || refused_claimed != verified_negative {
                 return false;
             }
             let mut covered = 0usize;
@@ -281,7 +281,7 @@ impl IngestedJointQuantum {
                 else {
                     return false;
                 };
-                let Some(entry) = adapter.open.get(&resource.invocation()) else {
+                let Some(entry) = adapter.staged.open.get(&resource.invocation()) else {
                     return false;
                 };
                 let Some(end) = entry.end else {
@@ -339,7 +339,7 @@ impl IngestedJointQuantum {
         // H3 remains pending. Preserve only the already-checked native fault
         // prefix so a first pending frame cannot forget a later epoch move.
         let (_, owner, _, _, _) = ports.split();
-        owner.adapter_mut().last_fault = Some(self.audit.fault_after);
+        owner.adapter_mut().audit.last_fault = Some(self.audit.fault_after);
         for consumer in &mut self.consumers {
             if consumer.state == ConsumerState::Pending {
                 consumer.state = ConsumerState::Future;

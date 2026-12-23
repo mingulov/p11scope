@@ -35,7 +35,7 @@ impl JournalAdapter {
         gap: JournalGap,
     ) -> SealFailure {
         if unlocalized {
-            self.invalidated = true;
+            self.stream.invalidated = true;
             let ticket = self.issue_rejection(RecoveryMode::RefuseAll, true, None);
             let mut failure = SealFailure {
                 take_failed: None,
@@ -46,7 +46,7 @@ impl JournalAdapter {
                 fence: None,
             };
             if !self.settle_inline(model, ticket, &mut failure) {
-                self.raw_rejection = Some(ticket);
+                self.rejections.raw_rejection = Some(ticket);
             }
             return failure;
         }
@@ -67,7 +67,7 @@ impl JournalAdapter {
             fence: None,
         };
         if !self.settle_inline(model, ticket, &mut failure) {
-            self.raw_rejection = Some(ticket);
+            self.rejections.raw_rejection = Some(ticket);
         }
         failure
     }
@@ -102,7 +102,7 @@ impl JournalAdapter {
             fence: None,
         };
         if !self.settle_inline(model, ticket, &mut failure) {
-            self.raw_rejection = Some(ticket);
+            self.rejections.raw_rejection = Some(ticket);
         }
         failure
     }
@@ -120,10 +120,15 @@ impl JournalAdapter {
         native: JournalNativeKey,
     ) -> (u64, u64) {
         let tag = self
+            .session
             .resource_producers
             .as_ref()
             .map_or(0, |producers| producers.native_domain().journal_tag());
-        let mut entry = self.open.get_mut(&native).expect("retained original");
+        let mut entry = self
+            .staged
+            .open
+            .get_mut(&native)
+            .expect("retained original");
         let key = JournalDomainKey {
             domain_tag: tag,
             caller: 0,
@@ -133,8 +138,11 @@ impl JournalAdapter {
             incarnation: 0,
         };
         entry.s1only_subject = Some(key);
-        self.s1only_open.insert(native);
-        assert!(!self.keys.contains_key(&key), "the subject key is unminted");
+        self.staged.s1only_open.insert(native);
+        assert!(
+            !self.domains.keys.contains_key(&key),
+            "the subject key is unminted"
+        );
         key.image()
     }
 
@@ -142,10 +150,10 @@ impl JournalAdapter {
     /// entry; Some(None): permanent).
     #[cfg(test)]
     pub(crate) fn taint_evidence_for_test(&self, image: (u64, u64)) -> Option<Option<u64>> {
-        self.taint_evidence.get(&image).copied()
+        self.taint.taint_evidence.get(&image).copied()
     }
 
     pub(crate) fn taint_lifts_at_fence_for_test(&self, image: (u64, u64)) -> bool {
-        !self.image_taint_blocks(image, *self.voided_through)
+        !self.image_taint_blocks(image, *self.stream.voided_through)
     }
 }

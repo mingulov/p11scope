@@ -9,7 +9,7 @@ impl JournalAdapter {
     /// so the disposal path's expected-absent branch can be exercised.
     #[cfg(test)]
     pub(crate) fn clear_open_end_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.end = None;
@@ -25,7 +25,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         frontier: u64,
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         let Some(end) = entry.end.as_mut() else {
@@ -47,7 +47,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         frontier: u64,
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.begin_ordinal = frontier.saturating_add(1);
@@ -67,7 +67,7 @@ impl JournalAdapter {
             JOURNAL_ABANDON_BYTES, JOURNAL_KIND_ABANDON, JOURNAL_REASON_STOP_CLEANUP,
             JOURNAL_VERSION,
         };
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let mut bytes = [0u8; JOURNAL_ABANDON_BYTES];
@@ -84,7 +84,7 @@ impl JournalAdapter {
         let Some(abandon) = p11scope_ebpf_common::object_journal::validate_abandon(&bytes) else {
             return false;
         };
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.abandon = Some(StagedAbandon { ordinal, abandon });
@@ -99,7 +99,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         value: u64,
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.corroborated_return = Some(value);
@@ -110,7 +110,7 @@ impl JournalAdapter {
     /// reservation, so the stop-loss twin isolates that predicate.
     #[cfg(test)]
     pub(crate) fn clear_open_raw_resource_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.raw_resource = None;
@@ -123,7 +123,7 @@ impl JournalAdapter {
     /// False unless the entry exists with a staged END to drop.
     #[cfg(test)]
     pub(crate) fn pose_drop_staged_end_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         if entry.end.is_none() {
@@ -138,7 +138,7 @@ impl JournalAdapter {
     /// orphan-release twin pins the fence advance.
     #[cfg(test)]
     pub(crate) fn physical_return_floors_for_test(&self) -> BTreeMap<u64, u64> {
-        self.physical_return_floors.clone()
+        self.thread_order.physical_return_floors.clone()
     }
 
     /// Tests-only image disagreement: change one open original's image
@@ -150,7 +150,7 @@ impl JournalAdapter {
         native: JournalNativeKey,
         image: (u64, u64),
     ) -> bool {
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.image = image;
@@ -162,12 +162,13 @@ impl JournalAdapter {
     /// stop-loss twin exercises the other-owner skip arm.
     #[cfg(test)]
     pub(crate) fn pose_open_s1only_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let identity = identity_of_begin(&entry.begin);
         let image = entry.image;
         let soles: Vec<JournalDomainKey> = self
+            .claim_store
             .claims
             .get(&identity)
             .map(|claimants| claimants.keys().copied().collect())
@@ -175,13 +176,18 @@ impl JournalAdapter {
         let key = if let [key] = soles.as_slice() {
             *key
         } else {
-            let bound = self.image_keys.get(&image).cloned().unwrap_or_default();
+            let bound = self
+                .domains
+                .image_keys
+                .get(&image)
+                .cloned()
+                .unwrap_or_default();
             let [key] = bound.as_slice() else {
                 return false;
             };
             *key
         };
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.s1only_subject = Some(key);
@@ -193,7 +199,7 @@ impl JournalAdapter {
     /// other predicate passes.
     #[cfg(test)]
     pub(crate) fn release_open_ledger_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         self.ledger.release_h8open(entry.begin_ordinal);
@@ -205,10 +211,12 @@ impl JournalAdapter {
     /// the floor invariant without consuming any claim.
     #[cfg(test)]
     pub(crate) fn drop_open_return_floor_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
-        self.physical_return_floors.remove(&entry.begin.pid_tgid());
+        self.thread_order
+            .physical_return_floors
+            .remove(&entry.begin.pid_tgid());
         true
     }
 
@@ -218,11 +226,12 @@ impl JournalAdapter {
     /// still pass. Refuses ambiguous shapes.
     #[cfg(test)]
     pub(crate) fn corrupt_claim_rv_for_test(&mut self, native: JournalNativeKey) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let identity = identity_of_begin(&entry.begin);
         let soles: Vec<JournalDomainKey> = self
+            .claim_store
             .claims
             .get(&identity)
             .map(|claimants| claimants.keys().copied().collect())
@@ -231,6 +240,7 @@ impl JournalAdapter {
             return false;
         };
         let Some(claim) = self
+            .claim_store
             .claims
             .edit()
             .get_mut(&identity)
@@ -255,11 +265,12 @@ impl JournalAdapter {
         native: JournalNativeKey,
         admission: u64,
     ) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let identity = identity_of_begin(&entry.begin);
         let soles: Vec<JournalDomainKey> = self
+            .claim_store
             .claims
             .get(&identity)
             .map(|claimants| claimants.keys().copied().collect())
@@ -280,11 +291,12 @@ impl JournalAdapter {
         key: JournalDomainKey,
         admission: u64,
     ) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let identity = identity_of_begin(&entry.begin);
         let Some(front) = self
+            .claim_store
             .claims
             .get(&identity)
             .and_then(|claimants| claimants.values().next())
@@ -293,6 +305,7 @@ impl JournalAdapter {
             return false;
         };
         let mine = self
+            .claim_store
             .claims
             .edit()
             .entry(identity)
@@ -309,7 +322,7 @@ impl JournalAdapter {
             "a posed claim files in pass order"
         );
         mine.push_back(AdmittedJournalClaim { admission, ..front });
-        self.claim_counts += 1;
+        self.claim_store.claim_counts += 1;
         self.index_claim(key);
         true
     }
@@ -323,20 +336,22 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn pose_capable_doom_for_test(&mut self, proof: JournalDomainProof) -> bool {
         let lived = self.key_is_live(proof.key);
-        if !self.keys.contains_key(&proof.key) {
+        if !self.domains.keys.contains_key(&proof.key) {
             return false;
         }
-        self.keys
+        self.domains
+            .keys
             .edit()
             .get_mut(&proof.key)
             .expect("posed key")
             .refused = true;
         self.note_refused_mark(proof.key, true);
-        self.claims_prune_dirty |= lived;
-        let fenced = (*self.voided_through).max(self.consumed_through);
-        *self.voided_through.edit() = fenced;
-        let key_fence = self.keys[&proof.key].void_fence.max(fenced);
-        self.keys
+        self.claim_store.claims_prune_dirty |= lived;
+        let fenced = (*self.stream.voided_through).max(self.stream.consumed_through);
+        *self.stream.voided_through.edit() = fenced;
+        let key_fence = self.domains.keys[&proof.key].void_fence.max(fenced);
+        self.domains
+            .keys
             .edit()
             .get_mut(&proof.key)
             .expect("posed key")
@@ -352,14 +367,14 @@ impl JournalAdapter {
     /// converting until the mint retires it.
     #[cfg(test)]
     pub(crate) fn pose_fenced_doom_for_test(&mut self, proof: &JournalDomainProof) -> bool {
-        if !self.keys.contains_key(&proof.key) {
+        if !self.domains.keys.contains_key(&proof.key) {
             return false;
         }
-        let fenced = (*self.voided_through).max(self.consumed_through);
+        let fenced = (*self.stream.voided_through).max(self.stream.consumed_through);
         if self.fence_destroyed_proof(proof, fenced).is_none() {
             return false;
         }
-        *self.voided_through.edit() = fenced;
+        *self.stream.voided_through.edit() = fenced;
         true
     }
 
@@ -391,7 +406,7 @@ impl JournalAdapter {
         &mut self,
         native: JournalNativeKey,
     ) -> Option<JournalDomainKey> {
-        let entry = self.open.get(&native)?;
+        let entry = self.staged.open.get(&native)?;
         let image = entry.image;
         let sibling = JournalDomainKey {
             domain_tag: u64::MAX,
@@ -401,13 +416,15 @@ impl JournalAdapter {
             router: u64::MAX,
             incarnation: u32::MAX,
         };
-        if self.keys.contains_key(&sibling) {
+        if self.domains.keys.contains_key(&sibling) {
             return None;
         }
-        self.keys
+        self.domains
+            .keys
             .edit()
             .insert(sibling, JournalDomainState::default());
-        self.image_keys
+        self.domains
+            .image_keys
             .edit()
             .entry(image)
             .or_default()
@@ -432,7 +449,7 @@ impl JournalAdapter {
             JOURNAL_COMMON_BYTES, JOURNAL_END_FULL_BYTES, decode_journal_record,
         };
         use p11scope_ebpf_common::object_wire::publish_object_descriptors;
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let Some(staged) = entry.end else {
@@ -454,7 +471,7 @@ impl JournalAdapter {
         else {
             return false;
         };
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.end = Some(StagedEnd {
@@ -475,7 +492,7 @@ impl JournalAdapter {
             JOURNAL_COMMON_BYTES, JOURNAL_END_FULL_BYTES, decode_journal_record,
         };
         use p11scope_ebpf_common::object_wire::publish_object_descriptors;
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let Some(staged) = entry.end else {
@@ -498,7 +515,7 @@ impl JournalAdapter {
         else {
             return false;
         };
-        let Some(mut entry) = self.open.get_mut(&native) else {
+        let Some(mut entry) = self.staged.open.get_mut(&native) else {
             return false;
         };
         entry.end = Some(StagedEnd {
@@ -515,7 +532,7 @@ impl JournalAdapter {
         &self,
         native: JournalNativeKey,
     ) -> Option<(u64, u64, u64)> {
-        let entry = self.open.get(&native)?;
+        let entry = self.staged.open.get(&native)?;
         let staged = entry.end?;
         let event = staged.end.payload_base().event;
         Some((staged.ordinal, event.ts_ns, event.duration_ns))
@@ -541,7 +558,10 @@ impl JournalAdapter {
     /// twin pins which call each counted loss consumed.
     #[cfg(test)]
     pub(crate) fn retained_start_slot_for_test(&self, native: JournalNativeKey) -> Option<u32> {
-        self.open.get(&native).map(|entry| entry.begin.slot())
+        self.staged
+            .open
+            .get(&native)
+            .map(|entry| entry.begin.slot())
     }
 
     /// Tests-only image read: one open original's linked image, so the
@@ -551,14 +571,14 @@ impl JournalAdapter {
         &self,
         native: JournalNativeKey,
     ) -> Option<(u64, u64)> {
-        self.open.get(&native).map(|entry| entry.image)
+        self.staged.open.get(&native).map(|entry| entry.image)
     }
 
     /// Tests-only census size: total retained members (N6 pin: every
     /// `take_open` pairs with its `retained_member_dec`).
     #[cfg(test)]
     pub(crate) fn retained_census_len_for_test(&self) -> usize {
-        self.retained_counts.values().map(Vec::len).sum()
+        self.staged.retained_counts.values().map(Vec::len).sum()
     }
 
     /// Tests-only stale claim: file one unstaged claim under the
@@ -573,26 +593,33 @@ impl JournalAdapter {
         native: JournalNativeKey,
         admission: u64,
     ) -> bool {
-        let Some(entry) = self.open.get(&native) else {
+        let Some(entry) = self.staged.open.get(&native) else {
             return false;
         };
         let identity = identity_of_begin(&entry.begin);
         let image = entry.image;
-        if self.claims.get(&identity).is_some() {
+        if self.claim_store.claims.get(&identity).is_some() {
             return false;
         }
-        let bound = self.image_keys.get(&image).cloned().unwrap_or_default();
+        let bound = self
+            .domains
+            .image_keys
+            .get(&image)
+            .cloned()
+            .unwrap_or_default();
         let [key] = bound.as_slice() else {
             return false;
         };
         let key = *key;
         let template = self
+            .claim_store
             .claims
             .get(&identity)
             .and_then(|claimants| claimants.values().next())
             .and_then(|mine| mine.front().copied())
             .or_else(|| {
-                self.claims
+                self.claim_store
+                    .claims
                     .values()
                     .flat_map(|claimants| claimants.values())
                     .flat_map(|mine| mine.front().copied())
@@ -601,7 +628,8 @@ impl JournalAdapter {
         let Some(template) = template else {
             return false;
         };
-        self.claims
+        self.claim_store
+            .claims
             .edit()
             .entry(identity)
             .or_default()
@@ -611,7 +639,7 @@ impl JournalAdapter {
                 admission,
                 ..template
             });
-        self.claim_counts += 1;
+        self.claim_store.claim_counts += 1;
         self.index_claim(key);
         true
     }
@@ -620,18 +648,20 @@ impl JournalAdapter {
     /// key accounts for: the input `has_unbound_staging` refuses on.
     #[cfg(test)]
     pub(crate) fn unbound_staging_images_for_test(&self) -> BTreeSet<(u64, u64)> {
-        self.open
+        self.staged
+            .open
             .values()
             .filter(|entry| entry.converted_ticket.is_none())
             .map(|entry| entry.image)
-            .chain(self.refused.iter().map(|refused| refused.image))
-            .filter(|image| !self.image_keys.contains_key(image))
+            .chain(self.staged.refused.iter().map(|refused| refused.image))
+            .filter(|image| !self.domains.image_keys.contains_key(image))
             .collect()
     }
 
     #[cfg(test)]
     pub(crate) fn retained_starts_for_test(&self) -> Vec<(u64, u64, u64)> {
-        self.open
+        self.staged
+            .open
             .iter()
             .map(|(native, entry)| (native.0, native.1, entry.begin_ordinal))
             .collect()
@@ -642,7 +672,10 @@ impl JournalAdapter {
         &self,
         native: (u64, u64),
     ) -> Option<[u8; p11scope_ebpf_common::object_journal::JOURNAL_BEGIN_BYTES]> {
-        self.open.get(&native).map(|entry| *entry.begin.bytes())
+        self.staged
+            .open
+            .get(&native)
+            .map(|entry| *entry.begin.bytes())
     }
 
     /// Read the canonical invocation store and its independent census.
@@ -650,17 +683,17 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn invocation_claims_for_test(&self) -> (usize, Vec<(u64, JournalDomainProof)>) {
         let mut originals = Vec::new();
-        for claimants in self.claims.values() {
+        for claimants in self.claim_store.claims.values() {
             for (key, claims) in claimants {
                 let proof = JournalDomainProof {
                     key: *key,
-                    era: self.keys[key].era,
+                    era: self.domains.keys[key].era,
                 };
                 originals.extend(claims.iter().map(|claim| (claim.admission, proof)));
             }
         }
         originals.sort_unstable_by_key(|(admission, _)| *admission);
-        (self.claim_counts, originals)
+        (self.claim_store.claim_counts, originals)
     }
 
     /// Test-only read of the per-claim cost counters: claim calls,
@@ -668,31 +701,31 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn test_claim_costs_for_test(&self) -> (u64, usize, u64) {
         (
-            self.test_claim_calls,
-            self.test_claim_scan_visits,
-            self.test_prune_runs,
+            self.claim_store.test_claim_calls,
+            self.claim_store.test_claim_scan_visits,
+            self.claim_store.test_prune_runs,
         )
     }
 
     /// Test-only reset of the per-claim cost counters.
     #[cfg(test)]
     pub(crate) fn reset_test_claim_costs_for_test(&mut self) {
-        self.test_claim_calls = 0;
-        self.test_claim_scan_visits = 0;
-        self.test_prune_runs = 0;
+        self.claim_store.test_claim_calls = 0;
+        self.claim_store.test_claim_scan_visits = 0;
+        self.claim_store.test_prune_runs = 0;
     }
 
     /// Test-only phase-trace switch: off by default; while on, every
     /// claim records one duration sample.
     #[cfg(test)]
     pub(crate) fn set_phase_trace_for_test(&mut self, on: bool) {
-        self.test_phase_trace = on.then(Vec::new);
+        self.claim_store.test_phase_trace = on.then(Vec::new);
     }
 
     /// Test-only drain of the recorded phase-trace samples.
     #[cfg(test)]
     pub(crate) fn take_phase_trace_for_test(&mut self) -> Vec<TestPhaseSample> {
-        self.test_phase_trace.take().unwrap_or_default()
+        self.claim_store.test_phase_trace.take().unwrap_or_default()
     }
 
     /// Test-only prune-skip oracle switch: off by default; while on,
@@ -700,7 +733,7 @@ impl JournalAdapter {
     /// drop nothing.
     #[cfg(test)]
     pub(crate) fn set_prune_oracle_for_test(&mut self, on: bool) {
-        self.test_prune_oracle = on;
+        self.claim_store.test_prune_oracle = on;
     }
 
     /// Test-only record of one claim sample; a no-op while tracing is off.
@@ -709,7 +742,7 @@ impl JournalAdapter {
         &mut self,
         start: std::time::Instant,
     ) {
-        if let Some(trace) = self.test_phase_trace.as_mut() {
+        if let Some(trace) = self.claim_store.test_phase_trace.as_mut() {
             trace.push(TestPhaseSample {
                 phase: TestCostPhase::Claim,
                 duration_ns: start.elapsed().as_nanos() as u64,
@@ -719,7 +752,7 @@ impl JournalAdapter {
 
     #[cfg(test)]
     pub(crate) fn fault_baseline_for_test(&self) -> Option<u64> {
-        self.last_fault
+        self.audit.last_fault
     }
 
     #[cfg(test)]
@@ -729,7 +762,8 @@ impl JournalAdapter {
 
     #[cfg(test)]
     pub(crate) fn retained_open_charges_for_test(&self) -> Vec<usize> {
-        self.open
+        self.staged
+            .open
             .values()
             .map(|entry| {
                 self.ledger

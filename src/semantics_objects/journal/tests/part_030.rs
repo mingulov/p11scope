@@ -27,7 +27,7 @@ fn object_journal_unknown_staged_entries_barrier_every_domain() {
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+        H3DispositionEvidence::scripted_clean(scene.adapter.stream.consumed_through),
         scene.closure_generation(),
     );
     scene
@@ -38,7 +38,7 @@ fn object_journal_unknown_staged_entries_barrier_every_domain() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("fault audit voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // The void cleared admission claims: re-attest for the new history.
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
@@ -150,8 +150,8 @@ fn fenced_sibling_allows_post_void_rebirth() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("H3 loss voids");
-    let fence = scene.adapter.consumed_through;
-    let state = scene.adapter.keys.get(&proof.key).expect("fenced key");
+    let fence = scene.adapter.stream.consumed_through;
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("fenced key");
     assert!(state.void_fence > 0);
     assert!(
         state.sealed_through <= state.void_fence,
@@ -191,14 +191,14 @@ fn ended_unfenced_sibling_does_not_block_a_fresh_binding() {
     // End the sibling without any void: dead, registered, fenceless.
     scene
         .adapter
-        .keys
+        .domains.keys
         .edit()
         .get_mut(&proof.key)
         .expect("sealed key")
         .era_ended = true;
     scene.adapter.note_ended_mark(proof.key);
     {
-        let state = scene.adapter.keys.get(&proof.key).expect("ended key");
+        let state = scene.adapter.domains.keys.get(&proof.key).expect("ended key");
         assert!(state.era_ended, "the sibling ended");
         assert_eq!(state.void_fence, 0, "no void ever fenced it");
         assert!(state.model_registered, "it converted before it ended");
@@ -255,7 +255,7 @@ fn reconverted_sibling_blocks_new_key() {
             SessionBirthEvidence::scripted_for_receipt(&bootstrap),
         )
         .expect_err("H3 loss voids");
-    let fence = scene.adapter.consumed_through;
+    let fence = scene.adapter.stream.consumed_through;
     // The void cleared admission claims: re-attest for the new history.
     scene.attest();
     let next = begin_bytes(1, 2, create, 0);
@@ -269,7 +269,7 @@ fn reconverted_sibling_blocks_new_key() {
     );
     let resume = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence absence attests");
     scene.seal_at(&resume, 7).expect("post-void history seals");
-    let state = scene.adapter.keys.get(&proof.key).expect("reconverted key");
+    let state = scene.adapter.domains.keys.get(&proof.key).expect("reconverted key");
     assert!(
         state.sealed_through > state.void_fence,
         "the sibling converts above its fence again"
@@ -321,7 +321,7 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
         let state = harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("sealed key");
         assert!(state.model_registered, "the sibling converted");
@@ -343,7 +343,7 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
     // Direct fixture ingests mark the stream broken; the watchdog
     // scenario models a linked lane with its stream position
     // intact, so clear the flag before the scoped break.
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -365,7 +365,7 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
         let state = harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("fenced key");
         assert!(state.void_fence > 0, "the scoped void fences the key");
@@ -439,7 +439,7 @@ fn object_journal_collection_binds_drain_session() {
         .collect_from_drain(&mut drain, &scene.descriptors, None, &fault, 0);
     assert_eq!((refused.ingested, refused.ordinary), (0, 0));
     assert_eq!(refused.drain_domain, 9);
-    assert_eq!(scene.adapter.consumed_through, 0);
+    assert_eq!(scene.adapter.stream.consumed_through, 0);
     // Its audit refuses the seal without voiding staged proof.
     let mut source = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(0));
     let audit = JournalAuditReceipt::collect(&refused, &mut source, scene.closure_generation());
@@ -478,7 +478,7 @@ fn object_journal_collection_binds_drain_session() {
         .adapter
         .collect_from_drain(&mut drain, &scene.descriptors, None, &fault, 0);
     assert_eq!((refused.ingested, refused.ordinary), (0, 0));
-    assert_eq!(scene.adapter.consumed_through, 2);
+    assert_eq!(scene.adapter.stream.consumed_through, 2);
     // Bind discipline: an unattested domain binds nothing, and a
     // bound domain never rebinds to a rotated EVENTS identity
     // (another Session incarnation's retained domain).

@@ -34,7 +34,8 @@ impl JournalAdapter {
                 scope: SealFailureScope::Unqualified,
             });
         }
-        self.keys
+        self.domains
+            .keys
             .edit()
             .get_mut(&key)
             .expect("sealed key")
@@ -45,8 +46,9 @@ impl JournalAdapter {
         // corroborated. Conversion consumes one claim count per
         // refused begin; a sibling's refusals stay staged.
         #[cfg(test)]
-        self.note_seal_apply_visits(self.refused.len());
+        self.note_seal_apply_visits(self.staged.refused.len());
         let mut refused_cuts: Vec<u64> = self
+            .staged
             .refused
             .iter()
             .filter(|refused| {
@@ -71,8 +73,9 @@ impl JournalAdapter {
         }
         if !refused_cuts.is_empty() {
             #[cfg(test)]
-            self.note_seal_apply_visits(self.refused.len().saturating_mul(2));
+            self.note_seal_apply_visits(self.staged.refused.len().saturating_mul(2));
             let upper = self
+                .staged
                 .refused
                 .iter()
                 .filter(|refused| {
@@ -97,7 +100,7 @@ impl JournalAdapter {
                     // The model fences this upper too; the adapter keeps
                     // the running maximum so the bootstrap rule stays
                     // sufficient on its own evidence.
-                    let retained = self.keys.edit().get_mut(&key).expect("sealed key");
+                    let retained = self.domains.keys.edit().get_mut(&key).expect("sealed key");
                     retained.bounded_upper =
                         Some(retained.bounded_upper.map_or(upper, |kept| kept.max(upper)));
                 }
@@ -114,15 +117,15 @@ impl JournalAdapter {
                 }
             }
             let mut consumed = Vec::new();
-            let mut kept = Vec::with_capacity(self.refused.len());
-            for refused in self.refused.iter() {
+            let mut kept = Vec::with_capacity(self.staged.refused.len());
+            for refused in self.staged.refused.iter() {
                 if refused.cut <= frontier && self.refused_converts_here(key, &live, refused) {
                     consumed.push(*refused);
                 } else {
                     kept.push(*refused);
                 }
             }
-            *self.refused.edit() = kept;
+            *self.staged.refused.edit() = kept;
             #[cfg(test)]
             self.note_seal_apply_visits(consumed.len());
             for refused in &consumed {
@@ -133,8 +136,9 @@ impl JournalAdapter {
         // This key's begins in cut order, then their terminals. A
         // sibling's begins stay staged for their own seal.
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         let mut begins: Vec<(JournalNativeKey, u64)> = self
+            .staged
             .open
             .iter()
             .filter(|(_, entry)| {
@@ -149,7 +153,7 @@ impl JournalAdapter {
         #[cfg(test)]
         self.note_seal_apply_visits(begins.len());
         for (native, _) in begins {
-            let entry = *self.open.get(&native).expect("staged begin");
+            let entry = *self.staged.open.get(&native).expect("staged begin");
             // The exact physical invocation has one qualified H0
             // claim. Whole-quantum validation preceded any refusal
             // burn/model mutation; no FIFO/rank inference assigns it.
@@ -197,7 +201,7 @@ impl JournalAdapter {
                     debug_assert_eq!(popped, Some(claim));
                     let (session, mechanism) = sealed_fingerprint(&entry.begin);
                     self.retained_member_dec(identity, RetainedMember::Open(native));
-                    let mut entry = self.open.get_mut(&native).expect("staged begin");
+                    let mut entry = self.staged.open.get_mut(&native).expect("staged begin");
                     // The claim leaves the store here: a negative return
                     // it carried stays with the original as disposal
                     // evidence (the flag only ever sets).
@@ -247,8 +251,9 @@ impl JournalAdapter {
         // older fresh terminals once. This avoids a scan per terminal.
         let converted_begins = settled.len();
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         for (native, entry) in self
+            .staged
             .open
             .iter()
             .filter(|(_, entry)| entry.converted_for == Some(key))
@@ -295,8 +300,9 @@ impl JournalAdapter {
         let settled_len = settled.len();
         if let Some(replay) = &mut replay {
             #[cfg(test)]
-            self.note_seal_apply_visits(self.open.len());
+            self.note_seal_apply_visits(self.staged.open.len());
             let retained = self
+                .staged
                 .open
                 .values()
                 .filter(|entry| entry.converted_for == Some(key))
@@ -334,9 +340,9 @@ impl JournalAdapter {
         // bounded abandonments dispose through the lost-outcome bound.
         // A sibling's converted terminals belong to its own seal.
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         let mut terminals: Vec<(JournalNativeKey, u64)> = Vec::new();
-        for (native, entry) in &self.open {
+        for (native, entry) in &self.staged.open {
             if entry.converted_for != Some(key) {
                 continue;
             }
@@ -355,7 +361,7 @@ impl JournalAdapter {
         #[cfg(test)]
         self.note_seal_apply_visits(terminals.len());
         for (native, _) in terminals {
-            let entry = *self.open.get(&native).expect("staged terminal");
+            let entry = *self.staged.open.get(&native).expect("staged terminal");
             let token = entry.converted_ticket.expect("converted begin");
             if let Some(staged) = entry.end
                 && staged.ordinal <= frontier
@@ -368,7 +374,8 @@ impl JournalAdapter {
                 if let Some(replay) = &mut replay {
                     replay.conversion(staged.ordinal, start..effects.effects.len());
                 }
-                self.open
+                self.staged
+                    .open
                     .get_mut(&native)
                     .expect("staged terminal")
                     .end_converted = true;
@@ -405,7 +412,7 @@ impl JournalAdapter {
                         start..effects.effects.len(),
                     );
                 }
-                let retained = self.keys.edit().get_mut(&key).expect("sealed key");
+                let retained = self.domains.keys.edit().get_mut(&key).expect("sealed key");
                 retained.bounded_upper =
                     Some(retained.bounded_upper.map_or(at, |kept| kept.max(at)));
             }
@@ -452,8 +459,9 @@ impl JournalAdapter {
         // calls held across seals and contradict the settlement; a
         // sibling's opens belong to its own prefix.
         #[cfg(test)]
-        self.note_seal_apply_visits(self.open.len());
+        self.note_seal_apply_visits(self.staged.open.len());
         let open: Vec<CallKey> = self
+            .staged
             .open
             .values()
             .filter(|entry| {
@@ -520,13 +528,14 @@ impl JournalAdapter {
         });
         if ended {
             let lived = self.key_is_live(key);
-            self.keys
+            self.domains
+                .keys
                 .edit()
                 .get_mut(&key)
                 .expect("sealed key")
                 .era_ended = true;
             self.note_ended_mark(key);
-            self.claims_prune_dirty |= lived;
+            self.claim_store.claims_prune_dirty |= lived;
             return Err(SealFailure {
                 take_failed: None,
                 gap: JournalGap::DomainEnded,
@@ -557,19 +566,22 @@ impl JournalAdapter {
             prefix.replay_index = Some(index);
         }
         debug_assert!(prefix.settled_len <= prefix.settled.len());
-        self.keys
+        self.domains
+            .keys
             .edit()
             .get_mut(&key)
             .expect("sealed key")
             .sealed_through = frontier;
         if model.domain_completed(domain) {
-            self.keys
+            self.domains
+                .keys
                 .edit()
                 .get_mut(&key)
                 .expect("sealed key")
                 .era_completed = true;
         }
-        self.keys
+        self.domains
+            .keys
             .edit()
             .get_mut(&key)
             .expect("sealed key")

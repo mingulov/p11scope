@@ -44,16 +44,19 @@ impl JournalAdapter {
         // Check before global audit mutation, independently of the requested
         // bootstrap; an actual owned audit can still void owned domains when
         // that requested bootstrap is missing or otherwise invalid.
-        if audit
-            .drain_domain
-            .is_some_and(|drained| !self.drain_pins.values().any(|pinned| *pinned == drained))
-        {
+        if audit.drain_domain.is_some_and(|drained| {
+            !self
+                .session
+                .drain_pins
+                .values()
+                .any(|pinned| *pinned == drained)
+        }) {
             return Err(self.failure(JournalGap::DrainMismatch));
         }
-        if self.stopped {
+        if self.stream.stopped {
             return Err(self.global_failure(JournalGap::Stopped));
         }
-        if self.invalidated {
+        if self.stream.invalidated {
             return Err(self.global_failure(JournalGap::AdapterInvalidated));
         }
         Ok(())
@@ -84,7 +87,7 @@ impl JournalAdapter {
             }
             return Err(failure);
         }
-        if frontier > self.consumed_through {
+        if frontier > self.stream.consumed_through {
             self.note_seal_stage(SealStageGate::FrontierRegression);
             return Err(self.failure(JournalGap::FrontierRegression));
         }
@@ -147,9 +150,9 @@ impl JournalAdapter {
         pools: &mut SealPools,
     ) -> SealAttempt {
         let (audit, bootstrap, frontier) = input.into_parts();
-        self.seal_wait.set(SealWait::None);
-        self.seal_awaits_terminal.set(false);
-        self.seal_unbound_in_flight.set(None);
+        self.sealing.seal_wait.set(SealWait::None);
+        self.sealing.seal_awaits_terminal.set(false);
+        self.sealing.seal_unbound_in_flight.set(None);
         let requested = self.retained_failure_domain(bootstrap);
         let attempt = (|| {
             if let Err(failure) = self.check_seal_entry(audit, frontier.0) {
@@ -166,7 +169,7 @@ impl JournalAdapter {
                 // cell never regresses), so refuse even though the reading
                 // equals the audited epoch. Without this the domain would
                 // convert on stale evidence.
-                Ok(epoch) if self.last_fault.is_some_and(|pinned| epoch != pinned) => {
+                Ok(epoch) if self.audit.last_fault.is_some_and(|pinned| epoch != pinned) => {
                     Some(JournalGap::FaultChanged)
                 }
                 Ok(_) => None,
@@ -222,7 +225,7 @@ impl JournalAdapter {
         // A quarantine evidencing only fenced history lifts here (counted,
         // idempotent); anything else still refuses below.
         self.lift_fenced_image_taint((key.cookie, key.exec));
-        let Some(state) = self.keys.get(&key) else {
+        let Some(state) = self.domains.keys.get(&key) else {
             // Diagnostic-only (bootstrap arms): count the refusing arm. The
             // refusal below is unchanged.
             self.note_bootstrap_arm(SealBootstrapArm::Other);
@@ -234,7 +237,7 @@ impl JournalAdapter {
         }
         if self.image_taint_blocks(
             (key.cookie, key.exec),
-            state.void_fence.max(*self.voided_through),
+            state.void_fence.max(*self.stream.voided_through),
         ) {
             self.note_seal_stage(SealStageGate::ImageTainted);
             return SealAttempt::Decided(Err(self.failure(JournalGap::ImageTainted)));
@@ -246,7 +249,7 @@ impl JournalAdapter {
         // presentation or a caller label. Scripted (test-only) audits
         // carry no drain and skip this binding.
         if let Some(drained) = audit.drain_domain
-            && self.drain_pins.get(&key.domain_tag) != Some(&drained)
+            && self.session.drain_pins.get(&key.domain_tag) != Some(&drained)
         {
             self.note_seal_stage(SealStageGate::DrainMismatch);
             return SealAttempt::Decided(Err(self.failure(JournalGap::DrainMismatch)));
@@ -267,7 +270,7 @@ impl JournalAdapter {
         }
         // The receipt's own generation must be live: a birth verified
         // under a replaced endpoint set proves nothing under this one.
-        if bootstrap.closure_generation() != self.closure_generation {
+        if bootstrap.closure_generation() != self.audit.closure_generation {
             self.note_seal_stage(SealStageGate::ClosureStale);
             return SealAttempt::Decided(Err(self.failure(JournalGap::ClosureStale)));
         }
@@ -318,7 +321,7 @@ impl JournalAdapter {
             bootstrap.birth_cut(),
             fenced_through,
             &fresh,
-            self.closure_generation,
+            self.audit.closure_generation,
         ) {
             // Diagnostic-only (bootstrap arms): count which refusal failed
             // re-verification. The refusal below is unchanged.
@@ -363,7 +366,7 @@ impl JournalAdapter {
         if bootstrap.birth_cut() < fenced_through {
             // Diagnostic-only (Task 0): count the below-fence ending.
             // The refusal below is unchanged.
-            self.seal_below_fence = self.seal_below_fence.saturating_add(1);
+            self.diagnosis.seal_below_fence = self.diagnosis.seal_below_fence.saturating_add(1);
             self.note_seal_stage(SealStageGate::BelowFence);
             return SealAttempt::Decided(Err(self.failure(JournalGap::BootstrapMismatch)));
         }
@@ -390,7 +393,7 @@ impl JournalAdapter {
         ) {
             BarrierCheck::Barrier => {
                 let facts = &barrier.scan.as_ref().expect("a decided seal scan").facts;
-                self.seal_unbound_in_flight.set(
+                self.sealing.seal_unbound_in_flight.set(
                     facts
                         .barrier_in_flight_min
                         .filter(|_| !facts.barrier_settled),
@@ -406,14 +409,16 @@ impl JournalAdapter {
                 // for this key's own close to count (once per key).
                 let facts = barrier.scan.as_ref().map(|scan| scan.facts);
                 if let Some(begin) = facts.and_then(|facts| facts.straddler_begin) {
-                    self.death_marks
+                    self.domains
+                        .death_marks
                         .entry(key)
                         .or_default()
                         .straddler
                         .get_or_insert(begin);
                 }
                 if facts.is_some_and(|facts| facts.straddlers_unscanned) {
-                    self.death_marks
+                    self.domains
+                        .death_marks
                         .entry(key)
                         .or_default()
                         .straddlers_unscanned = true;
@@ -443,7 +448,7 @@ impl JournalAdapter {
         // The scan spent from its own slice; re-bound the inline
         // allowance to what remains of the step pool so a later doom
         // or void never spends past the service budget.
-        self.inline_credit = (*pools.steps()).min(SCOPED_RECOVERY_SLICE);
+        self.rejections.inline_credit = (*pools.steps()).min(SCOPED_RECOVERY_SLICE);
         if *pools.steps() == 0 {
             // The last step spent the last credit: the finished scan
             // stays cached, but applying the decision and its Future
@@ -453,7 +458,9 @@ impl JournalAdapter {
             // settling at zero.
             return SealAttempt::Yielded;
         }
-        self.seal_awaits_terminal.set(facts.awaits_terminal());
+        self.sealing
+            .seal_awaits_terminal
+            .set(facts.awaits_terminal());
         let disposable = &barrier
             .scan
             .as_ref()
@@ -587,20 +594,23 @@ impl JournalAdapter {
         decision: &SealDecision,
         image: (u64, u64),
     ) -> usize {
-        let keys = self.image_keys.get(&image).map_or(0, Vec::len);
+        let keys = self.domains.image_keys.get(&image).map_or(0, Vec::len);
         match decision {
             SealDecision::Unmatched(_) | SealDecision::Ambiguous(_) => self
+                .staged
                 .open
                 .len()
-                .saturating_add(self.refused.len())
+                .saturating_add(self.staged.refused.len())
                 .saturating_mul(SEAL_TAINT_PASSES),
             SealDecision::Doom { .. } => keys.saturating_mul(SEAL_DOOM_KEY_PASSES),
             SealDecision::Convert { .. } => self
+                .staged
                 .open
                 .len()
                 .saturating_mul(SEAL_CONVERT_OPEN_PASSES)
                 .saturating_add(
-                    self.refused
+                    self.staged
+                        .refused
                         .len()
                         .saturating_mul(SEAL_CONVERT_REFUSED_PASSES),
                 )
@@ -696,7 +706,7 @@ impl JournalAdapter {
             prefix.replay_steps = steps;
             prefix.replay_index = Some(index);
         }
-        let state = self.keys.edit().get_mut(&key).expect("sealed key");
+        let state = self.domains.keys.edit().get_mut(&key).expect("sealed key");
         state.sealed_through = frontier;
         self.note_seal_stage(SealStageGate::Success);
         Ok(SealSuccess {

@@ -42,11 +42,11 @@ impl JournalAdapter {
         let triple = (image, router, caller);
         #[cfg(test)]
         debug_assert_eq!(
-            self.binding_domain_tags.get(&triple).copied(),
+            self.domains.binding_domain_tags.get(&triple).copied(),
             self.resolve_binding_tag_by_scan(image, router, caller),
             "the tag index matches the image key list"
         );
-        let domain_tag = match self.binding_domain_tags.get(&triple).copied() {
+        let domain_tag = match self.domains.binding_domain_tags.get(&triple).copied() {
             None => return Err(UsesQuorumRefusal::NoBinding),
             Some(DomainTagResolution::Ambiguous) => {
                 return Err(UsesQuorumRefusal::AmbiguousBinding);
@@ -67,13 +67,13 @@ impl JournalAdapter {
         // Budget (fix2 F2): the same domain-keys ceiling as
         // attestation — the mint fails closed instead of exhausting
         // the population the normal path protects.
-        if self.keys.len() >= self.limits.domain_keys {
+        if self.domains.keys.len() >= self.limits.domain_keys {
             return Err(UsesQuorumRefusal::KeysExhausted);
         }
-        if self.image_taint_blocks(image, *self.voided_through) {
+        if self.image_taint_blocks(image, *self.stream.voided_through) {
             return Err(UsesQuorumRefusal::TaintedImage);
         }
-        if *self.voided_through == 0 {
+        if *self.stream.voided_through == 0 {
             return Err(UsesQuorumRefusal::Voidless);
         }
         // Proof (fix2 F1): a capacity retry is not proof the key is
@@ -84,6 +84,7 @@ impl JournalAdapter {
         let live_latest = self.key_is_live(latest);
         let fenced_doomed = live_latest
             && self
+                .domains
                 .death_marks
                 .get(&latest)
                 .is_some_and(|marks| marks.fallback.is_some());
@@ -96,10 +97,11 @@ impl JournalAdapter {
         // new void era) re-arms.
         if live_latest
             && self
+                .domains
                 .quorum_mints
                 .get(&base)
                 .is_some_and(|(incarnation, era)| {
-                    *incarnation == latest.incarnation && *era == *self.voided_through
+                    *incarnation == latest.incarnation && *era == *self.stream.voided_through
                 })
         {
             return Err(UsesQuorumRefusal::AlreadyMinted);
@@ -110,7 +112,7 @@ impl JournalAdapter {
         };
         // E3/QE races stay safe: the keys.contains guard lets exactly
         // one mint win.
-        if self.keys.contains_key(&key) {
+        if self.domains.keys.contains_key(&key) {
             return Err(UsesQuorumRefusal::KeyExists);
         }
         // Counted retirement (fix2 F1): era-end every live key of
@@ -133,35 +135,49 @@ impl JournalAdapter {
             // on every test mint.
             #[cfg(test)]
             debug_assert_eq!(
-                self.claims_by_key.get(&old).copied().unwrap_or(0),
+                self.claim_store
+                    .claims_by_key
+                    .get(&old)
+                    .copied()
+                    .unwrap_or(0),
                 self.orphaned_claims_by_scan(&old),
                 "the per-key claim index matches the claim store"
             );
-            orphaned_claims =
-                orphaned_claims.saturating_add(self.claims_by_key.get(&old).copied().unwrap_or(0));
-            if let Some(state) = self.keys.edit().get_mut(&old) {
+            orphaned_claims = orphaned_claims.saturating_add(
+                self.claim_store
+                    .claims_by_key
+                    .get(&old)
+                    .copied()
+                    .unwrap_or(0),
+            );
+            if let Some(state) = self.domains.keys.edit().get_mut(&old) {
                 state.era_ended = true;
             }
             self.note_ended_mark(old);
             retired += 1;
         }
         if retired > 0 {
-            self.claims_prune_dirty = true;
+            self.claim_store.claims_prune_dirty = true;
         }
-        self.keys.edit().insert(key, JournalDomainState::default());
-        self.image_keys
+        self.domains
+            .keys
+            .edit()
+            .insert(key, JournalDomainState::default());
+        self.domains
+            .image_keys
             .edit()
             .entry((key.cookie, key.exec))
             .or_default()
             .push(key);
-        let slot = self.binding_latest.entry(base).or_insert(key);
+        let slot = self.domains.binding_latest.entry(base).or_insert(key);
         if key.incarnation >= slot.incarnation {
             *slot = key;
         }
         self.note_binding_domain_tag(key);
-        self.quorum_mints
-            .insert(base, (key.incarnation, *self.voided_through));
-        self.reentry_uses_quorums = self.reentry_uses_quorums.saturating_add(1);
+        self.domains
+            .quorum_mints
+            .insert(base, (key.incarnation, *self.stream.voided_through));
+        self.diagnosis.reentry_uses_quorums = self.diagnosis.reentry_uses_quorums.saturating_add(1);
         Ok(UsesQuorumMint {
             key,
             retired,
@@ -187,36 +203,41 @@ impl JournalAdapter {
     pub(crate) fn sweep_expired_taints(&mut self, budget: &mut usize) -> Vec<ExpiredImageTaint> {
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
         let mut out = Vec::new();
-        let fallback = self.fallback_pass;
+        let fallback = self.domains.fallback_pass;
         // Discovery: due expiry rows join the pending set (one unit
         // per popped row; a pass with nothing due spends nothing).
         // Runs only while nothing pends: the drain owns the slice
         // once an expiry is found. A popped row whose image lifted
         // or never expires (shed-only) drops; a carried image
         // rejoins with its earlier drops.
-        if self.sweep_pending.is_empty() {
-            while let Some(&(due, image)) = self.taint_expiry.first() {
+        if self.taint.sweep_pending.is_empty() {
+            while let Some(&(due, image)) = self.taint.taint_expiry.first() {
                 if due > fallback {
                     break;
                 }
                 let Some(_unit) = credit.pay() else {
                     return out;
                 };
-                self.taint_expiry.pop_first();
-                if !self.tainted_images.contains(&image) {
-                    self.sweep_carried.remove(&image);
+                self.taint.taint_expiry.pop_first();
+                if !self.taint.tainted_images.contains(&image) {
+                    self.taint.sweep_carried.remove(&image);
                     continue;
                 }
                 if !self.taint_expired(image) {
                     continue;
                 }
-                let quarantined_at = self.taint_passes.get(&image).copied().unwrap_or(fallback);
-                self.sweep_pending.insert(
+                let quarantined_at = self
+                    .taint
+                    .taint_passes
+                    .get(&image)
+                    .copied()
+                    .unwrap_or(fallback);
+                self.taint.sweep_pending.insert(
                     image,
                     SweepPendingTaint {
-                        cause: self.taint_causes.get(&image).copied(),
+                        cause: self.taint.taint_causes.get(&image).copied(),
                         quarantined_at,
-                        pruned: self.sweep_carried.remove(&image).unwrap_or(0),
+                        pruned: self.taint.sweep_carried.remove(&image).unwrap_or(0),
                     },
                 );
             }
@@ -225,12 +246,12 @@ impl JournalAdapter {
         // (one unit per identity, key and claim examined). Fresh
         // claims (filed at/after their image's expiry) survive;
         // tainted-era claims drop, counted per image.
-        if !self.sweep_pending.is_empty() && !self.sweep_prune_done {
+        if !self.taint.sweep_pending.is_empty() && !self.taint.sweep_prune_done {
             let done = self.sweep_prune_pending_slice(&mut credit);
             if !done {
                 return out;
             }
-            self.sweep_prune_done = true;
+            self.taint.sweep_prune_done = true;
         }
         // Finalize: each pruned image unblocks and records with
         // its exact pruned count, once one finalization unit paid
@@ -244,31 +265,36 @@ impl JournalAdapter {
         // are a subset of new-stamp drops, so no drop ever loses
         // its row. The carry branch below is the defensive twin
         // of that stamp-time move.
-        while self.sweep_prune_done && !self.sweep_pending.is_empty() {
-            let (&image, _) = self.sweep_pending.first_key_value().expect("pending image");
+        while self.taint.sweep_prune_done && !self.taint.sweep_pending.is_empty() {
+            let (&image, _) = self
+                .taint
+                .sweep_pending
+                .first_key_value()
+                .expect("pending image");
             debug_assert!(
-                self.tainted_images.contains(&image),
+                self.taint.tainted_images.contains(&image),
                 "pending images leave the tainted set only here"
             );
-            if !self.tainted_images.contains(&image) {
+            if !self.taint.tainted_images.contains(&image) {
                 // Lifted mid-drain: the quarantine the prune
                 // served is gone, so no row is owed — drop the
                 // stale entry (one paid unit) and serve next.
                 let Some(_unit) = credit.pay() else {
                     return out;
                 };
-                self.sweep_pending.remove(&image);
-                if self.sweep_pending.is_empty() {
+                self.taint.sweep_pending.remove(&image);
+                if self.taint.sweep_pending.is_empty() {
                     self.reset_sweep_cursors();
                 }
                 continue;
             }
             let quarantined_at = self
+                .taint
                 .sweep_pending
                 .get(&image)
                 .expect("pending image")
                 .quarantined_at;
-            if self.taint_passes.get(&image).copied() != Some(quarantined_at)
+            if self.taint.taint_passes.get(&image).copied() != Some(quarantined_at)
                 || !self.taint_expired(image)
             {
                 // A live quarantine never holds the drain: carry
@@ -277,15 +303,20 @@ impl JournalAdapter {
                 let Some(_unit) = credit.pay() else {
                     return out;
                 };
-                let pending = self.sweep_pending.remove(&image).expect("pending image");
-                *self.sweep_carried.entry(image).or_insert(0) += pending.pruned;
+                let pending = self
+                    .taint
+                    .sweep_pending
+                    .remove(&image)
+                    .expect("pending image");
+                *self.taint.sweep_carried.entry(image).or_insert(0) += pending.pruned;
                 if self
+                    .taint
                     .sweep_purge_after
                     .is_some_and(|(purging, _)| purging == image)
                 {
-                    self.sweep_purge_after = None;
+                    self.taint.sweep_purge_after = None;
                 }
-                if self.sweep_pending.is_empty() {
+                if self.taint.sweep_pending.is_empty() {
                     self.reset_sweep_cursors();
                 }
                 continue;
@@ -293,7 +324,7 @@ impl JournalAdapter {
             // One unit per finalized image, paid when its purge
             // starts fresh (a yielded purge resumes free, so each
             // image pays exactly once per drain).
-            if self.sweep_purge_after.is_none() {
+            if self.taint.sweep_purge_after.is_none() {
                 let Some(_unit) = credit.pay() else {
                     return out;
                 };
@@ -303,22 +334,27 @@ impl JournalAdapter {
             }
             // This image purged: the next image starts its range
             // fresh (a stale floor would skip its low natives).
-            self.sweep_purge_after = None;
-            let pending = self.sweep_pending.remove(&image).expect("pending image");
-            self.tainted_images.edit().remove(&image);
-            self.taint_evidence.edit().remove(&image);
-            self.taint_causes.remove(&image);
-            self.taint_passes.remove(&image);
-            self.shed_only_taints.remove(&image);
-            self.reentry_taint_lifts = self.reentry_taint_lifts.saturating_add(1);
-            self.claims_prune_dirty = true;
+            self.taint.sweep_purge_after = None;
+            let pending = self
+                .taint
+                .sweep_pending
+                .remove(&image)
+                .expect("pending image");
+            self.taint.tainted_images.edit().remove(&image);
+            self.taint.taint_evidence.edit().remove(&image);
+            self.taint.taint_causes.remove(&image);
+            self.taint.taint_passes.remove(&image);
+            self.taint.shed_only_taints.remove(&image);
+            self.diagnosis.reentry_taint_lifts =
+                self.diagnosis.reentry_taint_lifts.saturating_add(1);
+            self.claim_store.claims_prune_dirty = true;
             out.push(ExpiredImageTaint {
                 image,
                 cause: pending.cause,
                 pruned_claims: pending.pruned,
-                pass: self.fallback_pass,
+                pass: self.domains.fallback_pass,
             });
-            if self.sweep_pending.is_empty() {
+            if self.taint.sweep_pending.is_empty() {
                 self.reset_sweep_cursors();
             }
         }
@@ -328,17 +364,18 @@ impl JournalAdapter {
     /// Restart the drain's prune and purge cursors once nothing
     /// pends (the next pending set starts a fresh cycle).
     pub(super) fn reset_sweep_cursors(&mut self) {
-        self.sweep_claims_after = None;
-        self.sweep_claim_key_after = None;
-        self.sweep_prune_done = false;
-        self.sweep_purge_after = None;
+        self.taint.sweep_claims_after = None;
+        self.taint.sweep_claim_key_after = None;
+        self.taint.sweep_prune_done = false;
+        self.taint.sweep_purge_after = None;
     }
 
     /// Whether the expiry sweep owes this image a record: it pends
     /// in the drain or a restamp carried it out to wait. Reads keep
     /// such an image blocked and lifts refuse it.
     pub(in crate::semantics_objects::journal) fn sweep_owns(&self, image: (u64, u64)) -> bool {
-        self.sweep_pending.contains_key(&image) || self.sweep_carried.contains_key(&image)
+        self.taint.sweep_pending.contains_key(&image)
+            || self.taint.sweep_carried.contains_key(&image)
     }
 
     /// Test-only coherence of the expiry index: exactly one row per
@@ -348,37 +385,41 @@ impl JournalAdapter {
     /// also pending.
     #[cfg(test)]
     pub(crate) fn check_taint_expiry_index(&self) {
-        for (image, stamp) in &self.taint_passes {
+        for (image, stamp) in &self.taint.taint_passes {
             let row = (stamp.saturating_add(TAINT_TTL_PASSES), *image);
             let rows = self
+                .taint
                 .taint_expiry
                 .iter()
                 .filter(|(_, indexed)| indexed == image)
                 .count();
             assert!(
-                rows <= 1 && (rows == 0 || self.taint_expiry.contains(&row)),
+                rows <= 1 && (rows == 0 || self.taint.taint_expiry.contains(&row)),
                 "image {image:?}: at most one expiry row, at its stamp"
             );
-            if self.tainted_images.contains(image) && !self.sweep_pending.contains_key(image) {
+            if self.taint.tainted_images.contains(image)
+                && !self.taint.sweep_pending.contains_key(image)
+            {
                 assert!(
-                    rows == 1 || stamp.saturating_add(TAINT_TTL_PASSES) <= self.fallback_pass,
+                    rows == 1
+                        || stamp.saturating_add(TAINT_TTL_PASSES) <= self.domains.fallback_pass,
                     "image {image:?}: a live quarantine keeps its row"
                 );
             }
         }
-        for (_, image) in &self.taint_expiry {
+        for (_, image) in &self.taint.taint_expiry {
             assert!(
-                self.taint_passes.contains_key(image),
+                self.taint.taint_passes.contains_key(image),
                 "row {image:?} has a stamp"
             );
         }
-        for image in self.sweep_carried.keys() {
+        for image in self.taint.sweep_carried.keys() {
             assert!(
-                self.tainted_images.contains(image),
+                self.taint.tainted_images.contains(image),
                 "carried {image:?} is tainted"
             );
             assert!(
-                !self.sweep_pending.contains_key(image),
+                !self.taint.sweep_pending.contains_key(image),
                 "carried {image:?} is not also pending"
             );
         }
@@ -394,29 +435,32 @@ impl JournalAdapter {
     /// materialized. Returns whether the cycle completed.
     pub(super) fn sweep_prune_pending_slice(&mut self, credit: &mut Credit) -> bool {
         loop {
-            let Some((identity, _)) = next_after(&self.claims, self.sweep_claims_after) else {
-                self.sweep_claims_after = None;
-                self.sweep_claim_key_after = None;
+            let Some((identity, _)) =
+                next_after(&self.claim_store.claims, self.taint.sweep_claims_after)
+            else {
+                self.taint.sweep_claims_after = None;
+                self.taint.sweep_claim_key_after = None;
                 return true;
             };
             // One key at a time past the key cursor (D3): a resumed
             // identity continues after its last completed key; a
             // stale cursor (its key vacated) still orders past it.
-            let after_key = self.sweep_claim_key_after;
-            let key = self
-                .claims
-                .get(&identity)
-                .and_then(|claimants| match after_key {
-                    None => claimants.keys().next().copied(),
-                    Some(after) => claimants
-                        .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
-                        .next()
-                        .map(|(key, _)| *key),
-                });
+            let after_key = self.taint.sweep_claim_key_after;
+            let key =
+                self.claim_store
+                    .claims
+                    .get(&identity)
+                    .and_then(|claimants| match after_key {
+                        None => claimants.keys().next().copied(),
+                        Some(after) => claimants
+                            .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+                            .next()
+                            .map(|(key, _)| *key),
+                    });
             let Some(key) = key else {
                 // No more keys under this identity: advance past it.
-                self.sweep_claims_after = Some(identity);
-                self.sweep_claim_key_after = None;
+                self.taint.sweep_claims_after = Some(identity);
+                self.taint.sweep_claim_key_after = None;
                 continue;
             };
             // The identity unit rides with its first examined
@@ -432,12 +476,13 @@ impl JournalAdapter {
                 return false;
             };
             let Some(quarantined_at) = self
+                .taint
                 .sweep_pending
                 .get(&identity.image)
                 .map(|pending| pending.quarantined_at)
             else {
                 // Another image's claims: examined, kept.
-                self.sweep_claim_key_after = Some(key);
+                self.taint.sweep_claim_key_after = Some(key);
                 continue;
             };
             let mut dropped = 0usize;
@@ -446,33 +491,41 @@ impl JournalAdapter {
             // Apply this deque's drops before any yield: counts
             // never lag the store.
             for _ in 0..dropped {
-                self.claim_counts -= 1;
+                self.claim_store.claim_counts -= 1;
                 self.unindex_claim(key);
             }
-            if let Some(pending) = self.sweep_pending.get_mut(&identity.image) {
+            if let Some(pending) = self.taint.sweep_pending.get_mut(&identity.image) {
                 pending.pruned += dropped;
             }
             if exhausted {
                 return false;
             }
-            self.sweep_claim_key_after = Some(key);
+            self.taint.sweep_claim_key_after = Some(key);
             // Vacated deques/identities leave the store (the
             // retain's emptiness rules, one step at a time). A
             // vacated identity advances the cursors at once: the
             // next step must not read a stale key cursor under the
             // following identity.
             let vacated_key = self
+                .claim_store
                 .claims
                 .get(&identity)
                 .and_then(|claimants| claimants.get(&key))
                 .is_some_and(VecDeque::is_empty);
-            if vacated_key && let Some(claimants) = self.claims.edit().get_mut(&identity) {
+            if vacated_key
+                && let Some(claimants) = self.claim_store.claims.edit().get_mut(&identity)
+            {
                 claimants.remove(&key);
             }
-            if self.claims.get(&identity).is_some_and(BTreeMap::is_empty) {
-                self.claims.edit().remove(&identity);
-                self.sweep_claims_after = Some(identity);
-                self.sweep_claim_key_after = None;
+            if self
+                .claim_store
+                .claims
+                .get(&identity)
+                .is_some_and(BTreeMap::is_empty)
+            {
+                self.claim_store.claims.edit().remove(&identity);
+                self.taint.sweep_claims_after = Some(identity);
+                self.taint.sweep_claim_key_after = None;
             }
         }
     }
@@ -497,6 +550,7 @@ impl JournalAdapter {
     ) -> bool {
         loop {
             let Some(mine) = self
+                .claim_store
                 .claims
                 .edit()
                 .get_mut(identity)
@@ -540,8 +594,9 @@ impl JournalAdapter {
             // A fresh range starts INCLUDED at the minimum native:
             // the default-floor form would exclude a native key of
             // exactly (0, 0) unpaid (caught by the exact-unit twin).
-            let next = match self.sweep_purge_after {
+            let next = match self.taint.sweep_purge_after {
                 None => self
+                    .taint
                     .derived_absent
                     .range((
                         std::ops::Bound::Included((image, (0u64, 0u64))),
@@ -550,6 +605,7 @@ impl JournalAdapter {
                     .next()
                     .map(|(key, _)| *key),
                 Some((_, floor)) => self
+                    .taint
                     .derived_absent
                     .range((
                         std::ops::Bound::Excluded((image, floor)),
@@ -568,13 +624,14 @@ impl JournalAdapter {
                 return false;
             };
             let removes = self
+                .taint
                 .derived_absent
                 .get(&(image, native))
                 .is_some_and(|function| !disposes_unclaimable_original(*function));
             if removes {
-                self.derived_absent.remove(&(image, native));
+                self.taint.derived_absent.remove(&(image, native));
             }
-            self.sweep_purge_after = Some((image, native));
+            self.taint.sweep_purge_after = Some((image, native));
         }
     }
 
@@ -587,7 +644,7 @@ impl JournalAdapter {
     /// throughout the drain. Returns true when nothing is owed.
     pub(crate) fn drain_taint_overflow_slice(&mut self, budget: &mut usize) -> bool {
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);
-        while !self.taint_overflow_pending.is_empty() {
+        while !self.taint.taint_overflow_pending.is_empty() {
             let Some(paid) = credit.pay() else {
                 #[cfg(test)]
                 self.harvest_recovery_units(&credit);
@@ -595,7 +652,7 @@ impl JournalAdapter {
             };
             self.taint_overflow_step(paid);
         }
-        self.taint_overflow_after = None;
+        self.taint.taint_overflow_after = None;
         #[cfg(test)]
         self.harvest_recovery_units(&credit);
         true

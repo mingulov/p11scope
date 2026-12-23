@@ -10,7 +10,7 @@ fn object_journal_shed_only_taint_never_expires() {
     scene
         .adapter
         .taint_image((COOKIE, EXEC), TaintCause::OtherCallerRefused);
-    assert!(scene.adapter.shed_only_taints.contains(&(COOKIE, EXEC)));
+    assert!(scene.adapter.taint.shed_only_taints.contains(&(COOKIE, EXEC)));
     for _ in 0..TAINT_TTL_PASSES + 4 {
         scene.adapter.tick_fallback_backoff();
     }
@@ -79,7 +79,7 @@ fn object_journal_sweep_slice_bounds_discovery_and_resumes() {
         scene.adapter.taint_image_for_test((10_000 + n, 10_000 + n));
     }
     assert_eq!(
-        scene.adapter.tainted_images.len(),
+        scene.adapter.taint.tainted_images.len(),
         200,
         "200 tracked taints"
     );
@@ -114,7 +114,7 @@ fn object_journal_sweep_slice_bounds_discovery_and_resumes() {
         "due rows pop in 64-unit slices, each batch finalizing on the next"
     );
     assert!(
-        scene.adapter.tainted_images.is_empty(),
+        scene.adapter.taint.tainted_images.is_empty(),
         "every expiry recorded"
     );
 }
@@ -135,14 +135,14 @@ fn object_journal_sweep_slice_prunes_across_passes_with_exact_units() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(100 + n, 0, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     for n in 0..10u64 {
@@ -152,14 +152,14 @@ fn object_journal_sweep_slice_prunes_across_passes_with_exact_units() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(10_000 + n, 20, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     scene.adapter.check_claims_by_key();
@@ -221,9 +221,9 @@ fn object_journal_sweep_slice_prunes_across_passes_with_exact_units() {
         Err(UsesQuorumRefusal::Voidless),
         "past the drain the mint passes the taint gate"
     );
-    assert_eq!(scene.adapter.claim_counts, 10, "fresh claims survive");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 10, "fresh claims survive");
     assert_eq!(
-        scene.adapter.claims_by_key.get(&key_a).copied(),
+        scene.adapter.claim_store.claims_by_key.get(&key_a).copied(),
         Some(10),
         "the index counts the survivors"
     );
@@ -255,14 +255,14 @@ fn object_journal_sweep_long_deque_ends_at_its_first_survivor() {
         let file = |scene: &mut Scene, admission: u64, filed_pass: u64| {
             scene
                 .adapter
-                .claims
+                .claim_store.claims
                 .edit()
                 .entry(identity)
                 .or_default()
                 .entry(key_a)
                 .or_default()
                 .push_back(scripted_sweep_claim(admission, filed_pass, (COOKIE, EXEC)));
-            scene.adapter.claim_counts += 1;
+            scene.adapter.claim_store.claim_counts += 1;
             scene.adapter.index_claim(key_a);
         };
         for n in 0..drops {
@@ -274,7 +274,7 @@ fn object_journal_sweep_long_deque_ends_at_its_first_survivor() {
         for _ in 0..TAINT_TTL_PASSES {
             scene.adapter.tick_fallback_backoff();
         }
-        let fresh = scene.adapter.fallback_pass;
+        let fresh = scene.adapter.domains.fallback_pass;
         for n in 0..survivors {
             file(&mut scene, 10_000 + n, fresh);
         }
@@ -289,7 +289,7 @@ fn object_journal_sweep_long_deque_ends_at_its_first_survivor() {
                 break;
             }
             if appended {
-                let now = scene.adapter.fallback_pass;
+                let now = scene.adapter.domains.fallback_pass;
                 file(&mut scene, 20_000 + added, now);
                 added += 1;
             }
@@ -310,7 +310,7 @@ fn object_journal_sweep_long_deque_ends_at_its_first_survivor() {
             "drops {drops}: exact units {spent:?}"
         );
         assert_eq!(
-            scene.adapter.claim_counts,
+            scene.adapter.claim_store.claim_counts,
             (survivors + added) as usize,
             "every survivor stays"
         );
@@ -334,14 +334,14 @@ fn object_journal_sweep_restamp_mid_drain_adopts_and_records_all() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(200 + n, 0, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     scene
@@ -379,7 +379,7 @@ fn object_journal_sweep_restamp_mid_drain_adopts_and_records_all() {
         "the record carries the adopted cause"
     );
     assert!(idled, "waiting slices idle at zero units");
-    assert_eq!(scene.adapter.claim_counts, 0, "nothing left");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "nothing left");
     assert!(
         !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
         "the adopted quarantine served unblocks"
@@ -400,14 +400,14 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(300 + n, 0, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     scene
@@ -427,7 +427,7 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
     };
     scene
         .adapter
-        .claims
+        .claim_store.claims
         .edit()
         .entry(fresh)
         .or_default()
@@ -435,10 +435,10 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
         .or_default()
         .push_back(scripted_sweep_claim(
             777,
-            scene.adapter.fallback_pass,
+            scene.adapter.domains.fallback_pass,
             (COOKIE, EXEC),
         ));
-    scene.adapter.claim_counts += 1;
+    scene.adapter.claim_store.claim_counts += 1;
     scene.adapter.index_claim(key_a);
     let mut records = Vec::new();
     for _ in 0..4 {
@@ -450,11 +450,11 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
     }
     assert_eq!(records.len(), 1, "one expiry record");
     assert_eq!(records[0].pruned_claims, 10, "only tainted-era prunes");
-    assert_eq!(scene.adapter.claim_counts, 1, "the fresh claim survives");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 1, "the fresh claim survives");
     assert!(
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .values()
             .flat_map(|claimants| claimants.values())
             .flat_map(|mine| mine.iter())
@@ -493,7 +493,7 @@ fn object_journal_sweep_finalize_purges_absences_bounded() {
             .adapter
             .note_derived_absence((COOKIE, EXEC), (n, n), function_id("C_Sign"));
     }
-    assert_eq!(scene.adapter.derived_absent.len(), 75, "75 absences posed");
+    assert_eq!(scene.adapter.taint.derived_absent.len(), 75, "75 absences posed");
     scene
         .adapter
         .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
@@ -512,14 +512,14 @@ fn object_journal_sweep_finalize_purges_absences_bounded() {
     assert_eq!(records.len(), 1, "one expiry record");
     assert_eq!(second, 64 - 13, "the short slice spends exactly 13");
     assert_eq!(
-        scene.adapter.derived_absent.len(),
+        scene.adapter.taint.derived_absent.len(),
         5,
         "state-changing purged, neutral kept"
     );
     assert!(
         scene
             .adapter
-            .derived_absent
+            .taint.derived_absent
             .values()
             .all(|function| *function == function_id("C_Sign")),
         "only neutral absences survive"
@@ -544,14 +544,14 @@ fn object_journal_sweep_one_cycle_serves_every_pending_image() {
             };
             scene
                 .adapter
-                .claims
+                .claim_store.claims
                 .edit()
                 .entry(identity)
                 .or_default()
                 .entry(key_a)
                 .or_default()
                 .push_back(scripted_sweep_claim(400 + base + n, 0, image));
-            scene.adapter.claim_counts += 1;
+            scene.adapter.claim_store.claim_counts += 1;
             scene.adapter.index_claim(key_a);
         }
         scene
@@ -577,7 +577,7 @@ fn object_journal_sweep_one_cycle_serves_every_pending_image() {
         [(COOKIE, 3), (COOKIE + 1, 2)],
         "per-image pruned counts"
     );
-    assert_eq!(scene.adapter.claim_counts, 0, "nothing left");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "nothing left");
     assert!(
         !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0)
             && !scene.adapter.image_taint_blocks((COOKIE + 1, EXEC), 0),
@@ -608,7 +608,7 @@ fn object_journal_sweep_finalize_paces_coexpired_images() {
             .adapter
             .taint_image((20_000 + n, 20_000 + n), TaintCause::SightingFailure);
     }
-    assert_eq!(scene.adapter.tainted_images.len(), 70, "70 taints posed");
+    assert_eq!(scene.adapter.taint.tainted_images.len(), 70, "70 taints posed");
     for _ in 0..TAINT_TTL_PASSES {
         scene.adapter.tick_fallback_backoff();
     }
@@ -617,7 +617,7 @@ fn object_journal_sweep_finalize_paces_coexpired_images() {
     let mut first = SCOPED_RECOVERY_SLICE;
     assert!(scene.adapter.sweep_expired_taints(&mut first).is_empty());
     assert_eq!(first, 0, "discovery spends all 64");
-    assert_eq!(scene.adapter.sweep_pending.len(), 64, "64 images pending");
+    assert_eq!(scene.adapter.taint.sweep_pending.len(), 64, "64 images pending");
     // Slice two: prune (empty store, free) then 64
     // finalizations — the slice records exactly 64.
     let mut second = SCOPED_RECOVERY_SLICE;
@@ -625,7 +625,7 @@ fn object_journal_sweep_finalize_paces_coexpired_images() {
     assert_eq!(batch.len(), 64, "one record per finalized image");
     assert_eq!(second, 0, "64 finalizations spend all 64");
     assert!(
-        scene.adapter.sweep_pending.is_empty(),
+        scene.adapter.taint.sweep_pending.is_empty(),
         "the first batch drains fully"
     );
     // Slice three: discovery resumes the last 6, which
@@ -635,7 +635,7 @@ fn object_journal_sweep_finalize_paces_coexpired_images() {
     assert_eq!(rest.len(), 6, "the tail finalizes");
     assert_eq!(third, 64 - 12, "exact units: {third}");
     assert!(
-        scene.adapter.sweep_pending.is_empty() && scene.adapter.tainted_images.is_empty(),
+        scene.adapter.taint.sweep_pending.is_empty() && scene.adapter.taint.tainted_images.is_empty(),
         "nothing pends and no taint remains"
     );
     assert!(
@@ -675,7 +675,7 @@ fn object_journal_sweep_expired_undiscovered_stays_blocked() {
     let mut first = SCOPED_RECOVERY_SLICE;
     assert!(scene.adapter.sweep_expired_taints(&mut first).is_empty());
     assert_eq!(first, 0, "discovery spends all 64");
-    assert_eq!(scene.adapter.sweep_pending.len(), 64, "64 images pending");
+    assert_eq!(scene.adapter.taint.sweep_pending.len(), 64, "64 images pending");
     // The undiscovered tail: expired, unpending, blocked.
     for n in 64..70u64 {
         let image = (20_000 + n, 20_000 + n);
@@ -684,7 +684,7 @@ fn object_journal_sweep_expired_undiscovered_stays_blocked() {
             "tail image {n} is expired"
         );
         assert!(
-            !scene.adapter.sweep_pending.contains_key(&image),
+            !scene.adapter.taint.sweep_pending.contains_key(&image),
             "tail image {n} is undiscovered"
         );
         assert!(
@@ -727,14 +727,14 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(500 + n, 0, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     scene
@@ -751,14 +751,14 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key_a)
             .or_default()
             .push_back(scripted_sweep_claim(600 + n, 10, (COOKIE + 1, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key_a);
     }
     scene
@@ -772,7 +772,7 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
     let mut first = SCOPED_RECOVERY_SLICE;
     assert!(scene.adapter.sweep_expired_taints(&mut first).is_empty());
     assert_eq!(first, 0, "slice one spends all 64");
-    assert_eq!(scene.adapter.sweep_pending.len(), 1, "only A discovered");
+    assert_eq!(scene.adapter.taint.sweep_pending.len(), 1, "only A discovered");
     // B expires mid-A-drain — and stays blocked.
     for _ in 0..10 {
         scene.adapter.tick_fallback_backoff();
@@ -799,7 +799,7 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
     assert_eq!(records[0].image, (COOKIE, EXEC), "A's record");
     assert_eq!(records[0].pruned_claims, 30, "only A's claims");
     assert_eq!(
-        scene.adapter.claim_counts, 5,
+        scene.adapter.claim_store.claim_counts, 5,
         "B's claims survive A's drain"
     );
     assert!(
@@ -821,7 +821,7 @@ fn object_journal_sweep_mid_drain_expiry_waits_for_own_record() {
         !scene.adapter.image_taint_blocks((COOKIE + 1, EXEC), 0),
         "B unblocks after its record"
     );
-    assert_eq!(scene.adapter.claim_counts, 0, "nothing left");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "nothing left");
     scene.adapter.check_claims_by_key();
 }
 
@@ -849,14 +849,14 @@ fn object_journal_sweep_prune_reads_one_key_per_step() {
         };
         scene
             .adapter
-            .claims
+            .claim_store.claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key)
             .or_default()
             .push_back(scripted_sweep_claim(700 + n as u64, 0, (COOKIE, EXEC)));
-        scene.adapter.claim_counts += 1;
+        scene.adapter.claim_store.claim_counts += 1;
         scene.adapter.index_claim(key);
     }
     scene.adapter.check_claims_by_key();
@@ -879,9 +879,9 @@ fn object_journal_sweep_prune_reads_one_key_per_step() {
     assert_eq!(records.len(), 1, "one expiry record");
     assert_eq!(records[0].pruned_claims, 40, "every key's claim prunes");
     assert_eq!(second, 64 - 19, "exact units: {second}");
-    assert_eq!(scene.adapter.claim_counts, 0, "nothing left");
+    assert_eq!(scene.adapter.claim_store.claim_counts, 0, "nothing left");
     assert!(
-        scene.adapter.claims.is_empty(),
+        scene.adapter.claim_store.claims.is_empty(),
         "the vacated identity leaves the store"
     );
     assert!(

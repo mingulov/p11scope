@@ -29,7 +29,7 @@ fn object_journal_ingest_break_void_fences_every_domain() {
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("first seal registers");
-    let consumed = scene.adapter.consumed_through;
+    let consumed = scene.adapter.stream.consumed_through;
     let failure = scene
         .adapter
         .void_ingest_break_inner(&mut scene.model, JournalGap::IngestBreakLoss);
@@ -39,12 +39,12 @@ fn object_journal_ingest_break_void_fences_every_domain() {
         ("registered", proof.key),
         ("unregistered", unregistered.key),
     ] {
-        let state = scene.adapter.keys.get(&key).expect("fenced key");
+        let state = scene.adapter.domains.keys.get(&key).expect("fenced key");
         assert_eq!(state.void_fence, consumed, "{who} key fenced");
         assert!(!state.refused, "{who} key not refused");
     }
     assert!(
-        scene.adapter.keys[&proof.key].bootstraps.is_empty(),
+        scene.adapter.domains.keys[&proof.key].bootstraps.is_empty(),
         "the void clears pinned bootstraps"
     );
     let producers = scene.producers();
@@ -60,7 +60,7 @@ fn object_journal_ingest_break_void_fences_every_domain() {
         .resolve_birth_cut(&cut, &producers)
         .expect("the linked lane re-syncs");
     assert_eq!(
-        scene.adapter.keys[&proof.key].void_fence, consumed,
+        scene.adapter.domains.keys[&proof.key].void_fence, consumed,
         "the fence survives the re-sync"
     );
     let frontier = scene.adapter.consumed_frontier();
@@ -145,7 +145,7 @@ impl OwnerHarness {
         let mut inputs: Vec<(u64, u32, Event)> = self
             .owner
             .adapter()
-            .open
+            .staged.open
             .values()
             .filter(|entry| entry.image == image && entry.converted_ticket.is_none())
             .map(|entry| {
@@ -159,7 +159,7 @@ impl OwnerHarness {
         inputs.extend(
             self.owner
                 .adapter()
-                .refused
+                .staged.refused
                 .iter()
                 .filter(|entry| entry.image == image)
                 .map(|entry| {
@@ -326,7 +326,7 @@ fn scoped_void_keeps_disjoint_attach_birth_authority() {
     let fence_before = harness
         .owner
         .adapter()
-        .keys
+        .domains.keys
         .get(&proof.key)
         .expect("healthy key")
         .void_fence;
@@ -346,7 +346,7 @@ fn scoped_void_keeps_disjoint_attach_birth_authority() {
     // Direct fixture ingests mark the stream broken; the watchdog
     // scenario models a linked lane with its stream position
     // intact, so clear the flag before the scoped break.
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = stuck_proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -368,7 +368,7 @@ fn scoped_void_keeps_disjoint_attach_birth_authority() {
         harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("healthy key")
             .void_fence,
@@ -451,7 +451,7 @@ fn scoped_void_keeps_disjoint_absence_birth_authority() {
     let fence_before = harness
         .owner
         .adapter()
-        .keys
+        .domains.keys
         .get(&proof.key)
         .expect("healthy key")
         .void_fence;
@@ -466,7 +466,7 @@ fn scoped_void_keeps_disjoint_absence_birth_authority() {
     // Direct fixture ingests mark the stream broken; the watchdog
     // scenario models a linked lane with its stream position
     // intact, so clear the flag before the scoped break.
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = stuck_proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -488,7 +488,7 @@ fn scoped_void_keeps_disjoint_absence_birth_authority() {
         harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("healthy key")
             .void_fence,
@@ -528,7 +528,7 @@ fn scoped_break_is_retried_after_temporary_pool_refusal() {
         harness.owner.adapter().has_seal_barrier(),
         "the unbound BEGIN bars seals before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -557,7 +557,7 @@ fn scoped_break_is_retried_after_temporary_pool_refusal() {
         harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("stuck key")
             .void_fence,
@@ -583,7 +583,7 @@ fn scoped_break_is_retried_after_temporary_pool_refusal() {
         harness
             .owner
             .adapter()
-            .keys
+            .domains.keys
             .get(&proof.key)
             .expect("stuck key")
             .void_fence
@@ -626,7 +626,7 @@ fn scoped_barrier_shed_preserves_unbounded_abandonment() {
         harness.owner.adapter().has_seal_barrier(),
         "the unbound open bars seals before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     // No stuck rows survive to name (their history went with the
     // rows); the void still sheds the seal-barring unbound staging.
     harness.owner.break_scoped_after_running_abandon(&[]);
@@ -716,7 +716,7 @@ fn scoped_preserve_keeps_unclaimed_sibling_on_shared_image() {
     let abandoned: Vec<StagedShape> = harness
         .owner
         .adapter()
-        .open
+        .staged.open
         .values()
         .filter(|entry| entry.abandon.is_some())
         .map(shape_of_entry)
@@ -740,7 +740,7 @@ fn scoped_preserve_keeps_unclaimed_sibling_on_shared_image() {
             "precondition: the abandoned shape names only the stuck key"
         );
     }
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = stuck_proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,
@@ -799,7 +799,7 @@ fn scoped_preserve_dooms_sole_live_key() {
         harness.owner.adapter().key_is_live(proof.key),
         "precondition: the key is live before the void"
     );
-    harness.owner.adapter_mut().stream_broken = false;
+    harness.owner.adapter_mut().stream.stream_broken = false;
     let key = proof.key;
     harness.owner.break_scoped_after_running_abandon(&[(
         key.caller,

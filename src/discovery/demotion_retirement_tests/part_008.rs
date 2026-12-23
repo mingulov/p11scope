@@ -845,6 +845,12 @@ struct LiveOrder {
     offsets: Vec<u64>,
     generation: crate::inspect_system::MemberGeneration,
     caller: Option<CallerId>,
+    /// The process has loaded the provider.
+    loaded: bool,
+    /// The list of hooks changes all the time, as on a busy machine, so no
+    /// look at the process is worked off to the end. Holds the revision the
+    /// list had before the first hook.
+    hooks_change: Option<crate::discovery::inventory_attach_set::AttachRevision>,
     /// After each pass: the edge count and the owner-unproven and
     /// demoted-placement gaps recorded so far.
     observed: Vec<(u64, Vec<String>)>,

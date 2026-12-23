@@ -27,12 +27,15 @@ impl LiveOrder {
             offsets: fx::offsets(68),
             generation,
             caller: None,
+            loaded: true,
+            hooks_change: None,
             observed: Vec::new(),
         }
     }
 
     fn catalog(&self, started: u64, finished: u64) -> crate::inspect_system::Catalog {
-        let mut catalog = capture_catalog(&self.pins, &[&self.a], 7, Some(self.generation.clone()));
+        let loaded: &[&std::path::Path] = if self.loaded { &[&self.a] } else { &[] };
+        let mut catalog = capture_catalog(&self.pins, loaded, 7, Some(self.generation.clone()));
         catalog.processes[0].complete_scan =
             Some(crate::inspect_system::CompleteMemberScan::scripted(
                 self.generation.clone(),
@@ -59,17 +62,27 @@ impl LiveOrder {
         catalog
     }
 
+    fn change_hooks(&mut self) {
+        if let Some(earlier) = self.hooks_change {
+            let pairs = &mut self.native.scene.coordinator.pairs;
+            pairs.count_ownership.invalidate_memberships(earlier);
+        }
+    }
+
     fn drain(&mut self) {
+        self.change_hooks();
         QUERY_CLOCK.with(|clock| clock.set(self.native.stamps.tick()));
         self.native.drain();
     }
 
     fn read(&mut self, rows: Vec<WitnessRow>, counts: Vec<(u64, u64, usize, u64)>) {
+        self.change_hooks();
         QUERY_CLOCK.with(|clock| clock.set(self.native.stamps.tick()));
         self.native.counts_read(rows, counts);
     }
 
     fn commit(&mut self) {
+        self.change_hooks();
         self.native.scene.coordinator.commit_batch(false).unwrap();
     }
 
@@ -90,6 +103,7 @@ impl LiveOrder {
             now,
         );
         self.caller = self.native.scene.coordinator.adapter.live_id(7);
+        self.change_hooks();
         self.native.stage(held);
         self.drain();
         let rows = if row {

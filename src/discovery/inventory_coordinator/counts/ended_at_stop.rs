@@ -15,7 +15,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// needs no such rule.
     pub(super) fn last_calls_are_its_own(&self, key: PairKey, recovery: &PairRecovery) -> bool {
         if !self.stop.is_stopped()
-            || recovery.ordinary_checkpoint == 0
             || recovery.blocked
             || Self::retirement_armed(recovery)
             || !matches!(

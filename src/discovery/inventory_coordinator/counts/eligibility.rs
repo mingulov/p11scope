@@ -129,7 +129,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let last_calls_own = self.last_calls_are_its_own(key, &recovery);
             let classification_pending = live.is_none()
                 && (!self.stop.is_stopped() || last_calls_own)
-                && recovery.ordinary_checkpoint != 0
                 && !recovery.blocked
                 && !Self::retirement_armed(&recovery)
                 && self.adapter.record(recovery.caller).is_some_and(|record| {

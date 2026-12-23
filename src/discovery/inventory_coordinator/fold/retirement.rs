@@ -53,8 +53,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // a carrier disagreement still cancels below, and the terminal
         // read still needs the ordinary confirmed-arm proof (admitted ==
         // edged == cached) to place.
-        if recovery.ordinary_checkpoint == 0 || recovery.blocked || Self::retirement_armed(recovery)
-        {
+        // A second complete look at the process is not needed either: a pair
+        // that is Bound was tied to one caller and one provider by the first,
+        // and its key names the process, its exec number and the file.
+        if recovery.blocked || Self::retirement_armed(recovery) {
             return false;
         }
         let ownership = self

@@ -885,3 +885,26 @@ fn unseeded_unknown_exit_still_gaps() {
         "unproved exit must still gap (fail-closed)"
     );
 }
+
+/// A view id freed by an exited process and given to a later one is a new
+/// admission, though the closed one is still on record.
+#[test]
+fn a_reused_view_id_counts_the_new_admission() {
+    let first = ProcessView::open(ProcessViewId(31), std::process::id()).unwrap();
+    let pid = first.pid();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::Cgroup {
+        id: 1,
+        path: PathBuf::from("/sys/fs/cgroup/test"),
+        dir: Arc::new(File::open("/dev/null").unwrap()),
+    };
+    engine.view_table.views.push(first);
+    engine.seed_initial_cgroup_views();
+    engine.close_cgroup_admission(ProcessViewId(31), 100);
+    engine.view_table.views.clear();
+    let later = ProcessView::open(ProcessViewId(31), pid).unwrap();
+    engine.view_table.views.push(later);
+    engine.record_cgroup_view_admissions([ProcessViewId(31)]);
+    assert_eq!(engine.pid_descendant_gaps(), 1);
+    assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
+}

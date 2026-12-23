@@ -243,7 +243,13 @@ impl Engine {
                 continue;
             };
             let pid = view_data.pid;
-            if self.insert_cgroup_admission(view, view_data).is_none() {
+            let admitted_ns = view_data.admitted_ns;
+            // A view id is reused after its process is gone: only the same
+            // process recorded again is not a new admission.
+            let recorded_again = self
+                .insert_cgroup_admission(view, view_data)
+                .is_some_and(|old| old.pid == pid && old.admitted_ns == admitted_ns);
+            if !recorded_again {
                 self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
                 self.cgroup.pid_descendant_gaps_admitted =
                     self.cgroup.pid_descendant_gaps_admitted.saturating_add(1);

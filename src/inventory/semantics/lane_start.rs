@@ -10,7 +10,7 @@ impl AttestedSemanticLane {
         inspect: impl FnOnce(PendingH3Continuation<'_>) -> R,
     ) -> Option<R> {
         #[cfg(test)]
-        if let Some(io) = &self.test_io {
+        if let Some(io) = &self.sub.test_io {
             let mut inspect = Some(inspect);
             let mut result = None;
             io.inspect_pending_h3(&mut |capture, stash, producers| {
@@ -24,7 +24,7 @@ impl AttestedSemanticLane {
             return result;
         }
         let live = self.live.as_ref()?;
-        if live.finished {
+        if live.gate.finished() {
             return None;
         }
         let producers = live.session.drain_producers()?;
@@ -50,111 +50,19 @@ impl AttestedSemanticLane {
             domain,
             live: None,
             startup_failed: false,
-            collected_finish_requested: false,
-            joint_finish_failure: None,
-            stop_state: StopState::Running,
-            finish_window_loss: false,
-            final_drain: false,
-            exit_retained: false,
-            wound_down_complete: false,
-            coverage_named: false,
-            coverage_cell: None,
-            staged_at: None,
-            disclosed_calls_shed: 0,
-            events_ring_loss_seen: 0,
-            events_ring_loss: 0,
-            events_loss_unknown: false,
-            events_loss_unknown_reported: false,
-            length_stash_seen: (0, 0),
-            length_stash_loss: (0, 0),
-            pending_stash_insert_delta: None,
-            length_loss_unknown: false,
-            length_loss_unknown_reported: false,
-            last_collection_saturated: false,
-            oversized_drop_shed: BTreeMap::new(),
+            stop: StopRecord::new(),
+            wind_down: WindDown::default(),
+            coverage: CoverageLatch::default(),
+            cadence: CommitCadence::default(),
+            shed: CallShed::default(),
+            ring_loss: RingLoss::default(),
+            length_loss: LengthLoss::default(),
             #[cfg(test)]
-            test_io: None,
+            sub: Substitute::default(),
             #[cfg(test)]
-            test_gated: false,
+            script: JointScript::default(),
             #[cfg(test)]
-            inject_pre_machine: false,
-            #[cfg(test)]
-            drop_spy: None,
-            #[cfg(test)]
-            test_finished: false,
-            #[cfg(test)]
-            test_joint_frame: false,
-            #[cfg(test)]
-            test_joint_machine: false,
-            #[cfg(test)]
-            test_joint_linked: false,
-            #[cfg(test)]
-            scripted_pump_drained: None,
-            #[cfg(test)]
-            scripted_pump_fault: false,
-            #[cfg(test)]
-            pump_work_seen: Vec::new(),
-            #[cfg(test)]
-            service_budget_seen: Vec::new(),
-            #[cfg(test)]
-            hook_order: Vec::new(),
-            #[cfg(test)]
-            scripted_service_spend: None,
-            #[cfg(test)]
-            scripted_service_outcome: None,
-            #[cfg(test)]
-            scripted_joint_init: None,
-            #[cfg(test)]
-            joint_init_calls: 0,
-            #[cfg(test)]
-            scripted_joint_begin: None,
-            #[cfg(test)]
-            scripted_joint_rearm: None,
-            #[cfg(test)]
-            scripted_latched_phase: None,
-            #[cfg(test)]
-            scripted_running_rearms: None,
-            #[cfg(test)]
-            scripted_rearm_refusal: None,
-            #[cfg(test)]
-            scripted_decoder_malformed: None,
-            #[cfg(test)]
-            joint_commit_begin_calls: 0,
-            #[cfg(test)]
-            joint_service_calls: 0,
-            #[cfg(test)]
-            scripted_commit_poll: None,
-            #[cfg(test)]
-            scripted_commit_poll_queue: std::collections::VecDeque::new(),
-            #[cfg(test)]
-            scripted_finish_begin: None,
-            #[cfg(test)]
-            scripted_finish_poll: None,
-            #[cfg(test)]
-            scripted_finish_poll_queue: std::collections::VecDeque::new(),
-            #[cfg(test)]
-            finish_poll_calls: 0,
-            #[cfg(test)]
-            scripted_stop_counts: None,
-            #[cfg(test)]
-            scripted_retry_unarmed: 0,
-            #[cfg(test)]
-            test_admission_refusals: AdmissionRefusalLedger::default(),
-            #[cfg(test)]
-            test_scan_refusals: 0,
-            #[cfg(test)]
-            test_refusal_counts: [0; 12],
-            wound_down_error: None,
-            #[cfg(test)]
-            recorded_gaps: Vec::new(),
-            #[cfg(test)]
-            scripted_barrier: None,
-            #[cfg(test)]
-            fail_next_cut: false,
-            #[cfg(test)]
-            last_conversion_barrier: None,
-            #[cfg(test)]
-            reseed_rearm_calls: Vec::new(),
+            posed: ScriptedCounts::default(),
         })
     }
 
@@ -164,7 +72,7 @@ impl AttestedSemanticLane {
     /// retained (including every pre-attach image, which sheds at once).
     pub(crate) fn retained_registration_ns(&self, image: ImageIdentity) -> Option<u64> {
         #[cfg(test)]
-        if let Some(io) = &self.test_io {
+        if let Some(io) = &self.sub.test_io {
             return io.retained_registration_ns(image);
         }
         self.live
@@ -233,127 +141,27 @@ impl AttestedSemanticLane {
                 session,
                 capture,
                 attached,
-                gated: false,
-                finished: false,
-                ticks: 0,
-                scan_refusals: 0,
-                collected_calls: 0,
-                refusal_counts: [0; 12],
-                admission_refusals: AdmissionRefusalLedger::default(),
-                continuity_cuts: 0,
-                unrouted_returns: 0,
-                drained_batches: 0,
-                semantic_loss: false,
-                oversized_birth_shed: 0,
+                gate: LiveGate::default(),
+                tally: LiveTally::default(),
+                scans: ScanLedger::default(),
+                drain: DrainAccount::default(),
                 stashed_refresh: RefreshReceiptStash::new(),
                 joint_machine: None,
             })),
             startup_failed: false,
-            collected_finish_requested: false,
-            joint_finish_failure: None,
-            stop_state: StopState::Running,
-            finish_window_loss: false,
-            final_drain: false,
-            exit_retained: false,
-            wound_down_complete: false,
-            coverage_named: false,
-            coverage_cell: None,
-            staged_at: None,
-            disclosed_calls_shed: 0,
-            events_ring_loss_seen: 0,
-            events_ring_loss: 0,
-            events_loss_unknown: false,
-            events_loss_unknown_reported: false,
-            length_stash_seen: (0, 0),
-            length_stash_loss: (0, 0),
-            pending_stash_insert_delta: None,
-            length_loss_unknown: false,
-            length_loss_unknown_reported: false,
-            last_collection_saturated: false,
-            oversized_drop_shed: BTreeMap::new(),
+            stop: StopRecord::new(),
+            wind_down: WindDown::default(),
+            coverage: CoverageLatch::default(),
+            cadence: CommitCadence::default(),
+            shed: CallShed::default(),
+            ring_loss: RingLoss::default(),
+            length_loss: LengthLoss::default(),
             #[cfg(test)]
-            test_io: None,
+            sub: Substitute::default(),
             #[cfg(test)]
-            test_gated: false,
+            script: JointScript::default(),
             #[cfg(test)]
-            inject_pre_machine: false,
-            #[cfg(test)]
-            drop_spy: None,
-            #[cfg(test)]
-            test_finished: false,
-            #[cfg(test)]
-            test_joint_frame: false,
-            #[cfg(test)]
-            test_joint_machine: false,
-            #[cfg(test)]
-            test_joint_linked: false,
-            #[cfg(test)]
-            scripted_pump_drained: None,
-            #[cfg(test)]
-            scripted_pump_fault: false,
-            #[cfg(test)]
-            pump_work_seen: Vec::new(),
-            #[cfg(test)]
-            service_budget_seen: Vec::new(),
-            #[cfg(test)]
-            hook_order: Vec::new(),
-            #[cfg(test)]
-            scripted_service_spend: None,
-            #[cfg(test)]
-            scripted_service_outcome: None,
-            #[cfg(test)]
-            scripted_joint_init: None,
-            #[cfg(test)]
-            joint_init_calls: 0,
-            #[cfg(test)]
-            scripted_joint_begin: None,
-            #[cfg(test)]
-            scripted_joint_rearm: None,
-            #[cfg(test)]
-            scripted_latched_phase: None,
-            #[cfg(test)]
-            scripted_running_rearms: None,
-            #[cfg(test)]
-            scripted_rearm_refusal: None,
-            #[cfg(test)]
-            scripted_decoder_malformed: None,
-            #[cfg(test)]
-            joint_commit_begin_calls: 0,
-            #[cfg(test)]
-            joint_service_calls: 0,
-            #[cfg(test)]
-            scripted_commit_poll: None,
-            #[cfg(test)]
-            scripted_commit_poll_queue: std::collections::VecDeque::new(),
-            #[cfg(test)]
-            scripted_finish_begin: None,
-            #[cfg(test)]
-            scripted_finish_poll: None,
-            #[cfg(test)]
-            scripted_finish_poll_queue: std::collections::VecDeque::new(),
-            #[cfg(test)]
-            finish_poll_calls: 0,
-            #[cfg(test)]
-            scripted_stop_counts: None,
-            #[cfg(test)]
-            scripted_retry_unarmed: 0,
-            #[cfg(test)]
-            test_admission_refusals: AdmissionRefusalLedger::default(),
-            #[cfg(test)]
-            test_scan_refusals: 0,
-            #[cfg(test)]
-            test_refusal_counts: [0; 12],
-            wound_down_error: None,
-            #[cfg(test)]
-            recorded_gaps: Vec::new(),
-            #[cfg(test)]
-            scripted_barrier: None,
-            #[cfg(test)]
-            fail_next_cut: false,
-            #[cfg(test)]
-            last_conversion_barrier: None,
-            #[cfg(test)]
-            reseed_rearm_calls: Vec::new(),
+            posed: ScriptedCounts::default(),
         })
     }
 
@@ -381,15 +189,15 @@ impl AttestedSemanticLane {
     /// Stamp the lane's latest batch staged: the driver calls this
     /// when it stages a tick batch for commit.
     pub(crate) fn note_semantic_staged(&mut self) {
-        self.staged_at = Some(Instant::now());
+        self.cadence.note_staged();
     }
 
     /// Clear the staged stamp: the driver calls this when a commit
     /// publishes the staged quantum.
     pub(crate) fn note_semantic_published(&mut self) {
-        self.staged_at = None;
+        self.cadence.note_published();
         #[cfg(test)]
-        if let Some(io) = self.test_io.as_mut() {
+        if let Some(io) = self.sub.test_io.as_mut() {
             io.semantic_published();
         }
     }
@@ -397,14 +205,14 @@ impl AttestedSemanticLane {
     /// How long the staged quantum has awaited publication, if one is
     /// staged: the driver commits stale staged evidence on tick.
     pub(crate) fn staged_semantic_age(&self) -> Option<Duration> {
-        self.staged_at.map(|at| at.elapsed())
+        self.cadence.staged_age()
     }
 
     /// Backdate the staged stamp (tests age a staged batch without
     /// sleeping through the staleness deadline).
     #[cfg(test)]
     pub(crate) fn age_staged_for_test(&mut self, at: Instant) {
-        self.staged_at = Some(at);
+        self.cadence.pose_staged_at_for_test(at);
     }
 
     /// Install tests-only substituted H0 I/O (see [`LaneTestIo`]):
@@ -413,6 +221,6 @@ impl AttestedSemanticLane {
     /// Production never installs it.
     #[cfg(test)]
     pub(crate) fn install_test_io(&mut self, io: Box<dyn LaneTestIo>) {
-        self.test_io = Some(io);
+        self.sub.test_io = Some(io);
     }
 }

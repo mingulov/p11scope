@@ -27,9 +27,9 @@ impl AttestedSemanticLane {
             .and_then(joint::LiveJointMachine::staging_detail_for_test);
         (
             true,
-            live.gated,
-            live.finished,
-            live.ticks,
+            live.gate.gated(),
+            live.gate.finished(),
+            live.tally.ticks(),
             phase,
             demand,
             work,
@@ -122,7 +122,7 @@ impl AttestedSemanticLane {
     #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn has_joint_machine(&self) -> bool {
         #[cfg(test)]
-        if self.test_joint_machine {
+        if self.sub.test_joint_machine {
             return true;
         }
         self.live
@@ -139,7 +139,7 @@ impl AttestedSemanticLane {
     #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn has_joint_frame(&self) -> bool {
         #[cfg(test)]
-        if self.test_joint_frame {
+        if self.sub.test_joint_frame {
             return true;
         }
         self.has_joint_machine() && !self.is_finished()
@@ -160,27 +160,27 @@ impl AttestedSemanticLane {
     /// Force the retained-frame answer for the retire-gate tests.
     #[cfg(test)]
     pub(crate) fn set_test_joint_frame(&mut self, on: bool) {
-        self.test_joint_frame = on;
+        self.sub.test_joint_frame = on;
     }
 
     /// Watch this shell's drop for the lane-kept cells.
     #[cfg(test)]
     pub(crate) fn set_drop_spy_for_test(&mut self, spy: Rc<Cell<usize>>) {
-        self.drop_spy = Some(spy);
+        self.sub.drop_spy = Some(spy);
     }
 
     /// Mark the lane Joint through the machine seam (independent of
     /// the frame): substituted lanes carry no live machine.
     #[cfg(test)]
     pub(crate) fn set_test_joint_machine(&mut self, on: bool) {
-        self.test_joint_machine = on;
+        self.sub.test_joint_machine = on;
     }
 
     /// Mark the lane linked through the test seam: substituted lanes
     /// carry no live Session to derive linkage from (§6.06).
     #[cfg(test)]
     pub(crate) fn set_test_joint_linked(&mut self, on: bool) {
-        self.test_joint_linked = on;
+        self.sub.test_joint_linked = on;
     }
 
     /// Script the substituted pump drain (or clear it with `None`):
@@ -188,14 +188,14 @@ impl AttestedSemanticLane {
     /// observable without a live Session.
     #[cfg(test)]
     pub(crate) fn set_scripted_pump_drained_for_test(&mut self, drained: Option<usize>) {
-        self.scripted_pump_drained = drained;
+        self.script.scripted_pump_drained = drained;
     }
 
     /// Script a substituted pump fault: the pump touches the owner
     /// seam then refuses `Unavailable`, mirroring a live fault.
     #[cfg(test)]
     pub(crate) fn set_scripted_pump_fault_for_test(&mut self, on: bool) {
-        self.scripted_pump_fault = on;
+        self.script.scripted_pump_fault = on;
     }
 
     /// Script the driver-hook machine spend (or clear it with `None`):
@@ -203,7 +203,7 @@ impl AttestedSemanticLane {
     /// instead of running a live machine.
     #[cfg(test)]
     pub(crate) fn set_scripted_service_spend_for_test(&mut self, spend: Option<usize>) {
-        self.scripted_service_spend = spend;
+        self.script.scripted_service_spend = spend;
     }
 
     /// Script the driver-hook machine outcome (or clear it with
@@ -214,26 +214,26 @@ impl AttestedSemanticLane {
         &mut self,
         outcome: Option<Result<JointServiceProgress, SemanticRefusal>>,
     ) {
-        self.scripted_service_outcome = outcome;
+        self.script.scripted_service_outcome = outcome;
     }
 
     /// Pump work observed by this lane, in call order.
     #[cfg(test)]
     pub(crate) fn pump_work_seen_for_test(&self) -> &[usize] {
-        &self.pump_work_seen
+        &self.script.pump_work_seen
     }
 
     /// Shared-budget remaining observed at each driver-hook machine
     /// service, in call order.
     #[cfg(test)]
     pub(crate) fn service_budget_seen_for_test(&self) -> &[usize] {
-        &self.service_budget_seen
+        &self.script.service_budget_seen
     }
 
     /// Hook order observed by this lane (`"pump"`/`"machine"`).
     #[cfg(test)]
     pub(crate) fn hook_order_for_test(&self) -> &[&'static str] {
-        &self.hook_order
+        &self.script.hook_order
     }
 
     /// Fault the live pump through the test seam, so the live
@@ -268,13 +268,13 @@ impl AttestedSemanticLane {
         &mut self,
         outcome: Option<Result<(), SemanticRefusal>>,
     ) {
-        self.scripted_joint_init = outcome;
+        self.script.scripted_joint_init = outcome;
     }
 
     /// How many `initialize_joint` calls this lane served.
     #[cfg(test)]
     pub(crate) fn joint_init_calls_for_test(&self) -> usize {
-        self.joint_init_calls
+        self.script.joint_init_calls
     }
 
     /// Script the Joint-commit begin outcome (or clear it with
@@ -285,13 +285,13 @@ impl AttestedSemanticLane {
         &mut self,
         outcome: Option<Result<(), JointCommitRefusal>>,
     ) {
-        self.scripted_joint_begin = outcome;
+        self.script.scripted_joint_begin = outcome;
     }
 
     /// Script the next running re-arm answer (taken once).
     #[cfg(test)]
     pub(crate) fn set_scripted_joint_rearm_for_test(&mut self, outcome: Option<bool>) {
-        self.scripted_joint_rearm = Some(outcome);
+        self.script.scripted_joint_rearm = Some(outcome);
     }
 
     /// Pose the latched phase the stop gap names (tests only).
@@ -300,13 +300,13 @@ impl AttestedSemanticLane {
         &mut self,
         phase: Option<&'static str>,
     ) {
-        self.scripted_latched_phase = Some(phase);
+        self.script.scripted_latched_phase = Some(phase);
     }
 
     /// Pose the re-arm count the stop gap names (tests only).
     #[cfg(test)]
     pub(crate) fn set_scripted_joint_rearms_for_test(&mut self, rearms: u32) {
-        self.scripted_running_rearms = Some(rearms);
+        self.script.scripted_running_rearms = Some(rearms);
     }
 
     /// Pose the re-arm refusal the stop gap names (tests only).
@@ -315,7 +315,7 @@ impl AttestedSemanticLane {
         &mut self,
         refusal: Option<RunningRearmRefusal>,
     ) {
-        self.scripted_rearm_refusal = Some(refusal);
+        self.script.scripted_rearm_refusal = Some(refusal);
     }
 
     /// Pose the retained-decoder total the release snapshot and
@@ -323,19 +323,19 @@ impl AttestedSemanticLane {
     /// live drain's terminal total, `None` for a lane without one.
     #[cfg(test)]
     pub(crate) fn set_scripted_decoder_malformed_for_test(&mut self, total: Option<u64>) {
-        self.scripted_decoder_malformed = Some(total);
+        self.posed.scripted_decoder_malformed = Some(total);
     }
 
     /// How many `begin_joint_commit` calls this lane served.
     #[cfg(test)]
     pub(crate) fn joint_commit_begin_calls_for_test(&self) -> usize {
-        self.joint_commit_begin_calls
+        self.script.joint_commit_begin_calls
     }
 
     /// How many `service_joint` calls this lane served.
     #[cfg(test)]
     pub(crate) fn joint_service_calls_for_test(&self) -> usize {
-        self.joint_service_calls
+        self.script.joint_service_calls
     }
 
     /// Script the Joint-commit poll outcome (or clear it with
@@ -350,7 +350,7 @@ impl AttestedSemanticLane {
             >,
         >,
     ) {
-        self.scripted_commit_poll = outcome;
+        self.script.scripted_commit_poll = outcome;
     }
 
     /// Script a Joint-commit poll sequence: each poll pops its head
@@ -365,7 +365,7 @@ impl AttestedSemanticLane {
             >,
         >,
     ) {
-        self.scripted_commit_poll_queue = outcomes.into();
+        self.script.scripted_commit_poll_queue = outcomes.into();
     }
 
     /// Script the Finish begin outcome (or clear it with `None`):
@@ -376,7 +376,7 @@ impl AttestedSemanticLane {
         &mut self,
         outcome: Option<Result<(), SemanticRefusal>>,
     ) {
-        self.scripted_finish_begin = outcome;
+        self.script.scripted_finish_begin = outcome;
     }
 
     /// Script the Finish poll outcome (or clear it with `None`):
@@ -391,7 +391,7 @@ impl AttestedSemanticLane {
             >,
         >,
     ) {
-        self.scripted_finish_poll = outcome;
+        self.script.scripted_finish_poll = outcome;
     }
 
     /// Script a Finish poll sequence: each poll pops its head without
@@ -406,13 +406,13 @@ impl AttestedSemanticLane {
             >,
         >,
     ) {
-        self.scripted_finish_poll_queue = outcomes.into();
+        self.script.scripted_finish_poll_queue = outcomes.into();
     }
 
     /// How many `poll_joint_finish` calls this lane served.
     #[cfg(test)]
     pub(crate) fn finish_poll_calls_for_test(&self) -> usize {
-        self.finish_poll_calls
+        self.script.finish_poll_calls
     }
 
     /// The substituted lane's admission-deferral (total, per-reason)
@@ -421,7 +421,7 @@ impl AttestedSemanticLane {
     /// count into these through the shared counting entry.
     #[cfg(test)]
     pub(crate) fn admission_scan_refusals_for_test(&self) -> (u64, [u64; 12]) {
-        (self.test_scan_refusals, self.test_refusal_counts)
+        (self.posed.scan.refusals(), self.posed.scan.counts())
     }
 
     /// Script the live-derived stop counts (or clear them with
@@ -430,6 +430,6 @@ impl AttestedSemanticLane {
     /// with nonzero counts. Shed stays real (`note_shed_calls`).
     #[cfg(test)]
     pub(crate) fn set_scripted_stop_counts_for_test(&mut self, counts: Option<ScriptedStopCounts>) {
-        self.scripted_stop_counts = counts;
+        self.posed.scripted_stop_counts = counts;
     }
 }

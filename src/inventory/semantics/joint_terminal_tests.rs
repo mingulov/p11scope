@@ -205,7 +205,7 @@ fn joint_lane_test_frame_seam_reports_first() {
     lane.set_test_joint_frame(true);
     assert!(lane.has_joint_frame());
     // The seam wins even over a finished lane: it is checked first.
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert!(lane.has_joint_frame());
     lane.set_test_joint_frame(false);
     assert!(!lane.has_joint_frame());
@@ -331,15 +331,15 @@ fn linked_pump_skips_terminal_and_gated_lanes() {
     // answer Ok(0) without touching the seam.
     let (work, deadline) = pump_budget_for_test();
     let (mut lane, calls) = linked_pump_lane_for_test();
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert_eq!(lane.service_linked_live_discovery(work, deadline), Ok(0));
     assert_eq!(calls.get(), 0);
     let (mut lane, calls) = linked_pump_lane_for_test();
-    lane.exit_retained = true;
+    lane.wind_down.retain_for_exit();
     assert_eq!(lane.service_linked_live_discovery(work, deadline), Ok(0));
     assert_eq!(calls.get(), 0);
     let (mut lane, calls) = linked_pump_lane_for_test();
-    lane.test_gated = true;
+    lane.sub.test_gated = true;
     assert_eq!(lane.service_linked_live_discovery(work, deadline), Ok(0));
     assert_eq!(calls.get(), 0);
 }
@@ -438,7 +438,7 @@ fn wound_down_before_finished_refuses() {
     assert_eq!(shared.borrow().detach_polls, 0);
     // An exit-retained lane refuses before any other gate, still
     // without touching the detach — even unfinished.
-    lane.exit_retained = true;
+    lane.wind_down.retain_for_exit();
     assert_eq!(
         lane.poll_wound_down(&mut coordinator, &mut std::io::sink()),
         Err(SemanticRefusal::Unavailable)
@@ -450,7 +450,7 @@ fn wound_down_before_finished_refuses() {
 fn wound_down_pending_detach_returns_false() {
     let mut coordinator = coordinator_for_test();
     let (mut lane, shared, _) = io_lane_for_test(DetachScript::Pending);
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert_eq!(
         lane.poll_wound_down(&mut coordinator, &mut std::io::sink()),
         Ok(false)
@@ -467,7 +467,7 @@ fn wound_down_pending_detach_returns_false() {
 fn wound_down_complete_detach_reports_drained_true() {
     let mut coordinator = coordinator_for_test();
     let (mut lane, shared, _) = io_lane_for_test(DetachScript::Complete);
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert_eq!(
         lane.poll_wound_down(&mut coordinator, &mut std::io::sink()),
         Ok(true)
@@ -480,7 +480,7 @@ fn wound_down_complete_detach_reports_drained_true() {
     // A finished shell lane has nothing to detach; the shared
     // retired-file chain is already empty.
     let mut lane = shell_lane_for_test();
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert_eq!(
         lane.poll_wound_down(&mut coordinator, &mut std::io::sink()),
         Ok(true)
@@ -491,7 +491,7 @@ fn wound_down_complete_detach_reports_drained_true() {
 fn wound_down_unproved_detach_errors_and_keeps_first_failure() {
     let mut coordinator = coordinator_for_test();
     let (mut lane, shared, _) = io_lane_for_test(DetachScript::Unproved);
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     shared.borrow_mut().failures = vec![
         "joined producer cleanup did not prove complete settlement".into(),
         "a later poll failure".into(),
@@ -521,7 +521,7 @@ fn take_before_wound_down_refuses() {
     assert!(lane.take_joined_session().unwrap().is_none());
     // A finished frameless lane without a recorded wound-down
     // refuses: the poll-before-take order is enforced in-API.
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert!(matches!(
         lane.take_joined_session(),
         Err(SemanticRefusal::Unavailable)
@@ -533,7 +533,7 @@ fn take_before_wound_down_refuses() {
     // Substituted lanes never ran a native session, but the
     // recorded wound-down is still required first.
     let (mut lane, _, _) = io_lane_for_test(DetachScript::Complete);
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     assert!(matches!(
         lane.take_joined_session(),
         Err(SemanticRefusal::Unavailable)
@@ -548,7 +548,7 @@ fn take_after_recorded_wound_down_hands_off_finished_and_frame() {
     // ran, but finished and the frame go with it.
     let mut coordinator = coordinator_for_test();
     let (mut lane, _, _) = io_lane_for_test(DetachScript::Complete);
-    lane.test_finished = true;
+    lane.sub.test_finished = true;
     lane.set_test_joint_frame(true);
     lane.set_test_joint_machine(true);
     assert_eq!(
@@ -600,7 +600,7 @@ fn abandon_when_not_admitted_refuses() {
         Err(SemanticRefusal::Unavailable)
     ));
     assert!(!lane.is_finished());
-    assert!(!lane.exit_retained);
+    assert!(!lane.wind_down.exit_retained());
     assert!(coordinator.registry().gaps().is_empty());
     // A refused abandon drops nothing: the substituted I/O stays
     // installed and answers afterwards.
@@ -625,7 +625,7 @@ fn abandon_on_disposition_builds_terminal_batch_and_retains() {
         .abandon_finish_for_exit(&mut coordinator, "native ownership uncertain")
         .expect("disposition-required admits abandon");
     assert!(lane.is_finished());
-    assert!(lane.exit_retained);
+    assert!(lane.wind_down.exit_retained());
     assert_eq!(shared.borrow().finish_calls, 1);
     assert_eq!(batch.domain(), domain);
     assert!(batch.is_empty());
@@ -695,7 +695,10 @@ fn abandon_on_joint_shell_lane_runs_once_and_records() {
         .abandon_finish_for_exit(&mut coordinator, "native ownership uncertain")
         .expect("disposition-required admits abandon on the Joint path");
     assert!(lane.is_finished(), "the abandon finishes the lane");
-    assert!(lane.exit_retained, "the lane stays exit-retained");
+    assert!(
+        lane.wind_down.exit_retained(),
+        "the lane stays exit-retained"
+    );
     assert_eq!(batch.domain(), domain, "the batch names the lane");
     assert!(batch.is_empty(), "an empty finish abandons empty");
     // Scope gaps stage until publication; commit, then read back.

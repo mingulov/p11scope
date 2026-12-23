@@ -46,13 +46,13 @@ impl LiveJointMachine {
     ) -> Result<JointServiceProgress, SemanticRefusal> {
         self.validate_owner(lane, coordinator, io)?;
         if self.finish.begun()
-            || lane.exit_retained
-            || lane.live.as_ref().is_some_and(|live| live.gated)
+            || lane.wind_down.exit_retained()
+            || lane.live.as_ref().is_some_and(|live| live.gate.gated())
         {
             return Err(SemanticRefusal::Unavailable);
         }
         #[cfg(test)]
-        if lane.test_gated {
+        if lane.sub.test_gated {
             return Err(SemanticRefusal::Unavailable);
         }
         if let Some(reason) = self.latch.reason() {

@@ -557,10 +557,10 @@ impl AttestedSemanticLane {
             capture,
             attached,
             stashed_refresh,
-            finished,
+            gate,
             ..
         } = &mut **live;
-        if *finished {
+        if gate.finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         let producers = session

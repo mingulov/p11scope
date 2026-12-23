@@ -25,7 +25,7 @@ impl SessionMachineIo {
             .live
             .as_deref_mut()
             .ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished
+        if live.gate.finished()
             || !live
                 .session
                 .drain_producers()
@@ -42,7 +42,7 @@ impl SessionMachineIo {
         lane: &'a mut AttestedSemanticLane,
     ) -> Result<&'a mut crate::inventory_semantics::LiveLane, SemanticRefusal> {
         let live = self.live_owner(lane)?;
-        if live.gated {
+        if live.gate.gated() {
             return Err(SemanticRefusal::Unavailable);
         }
         Ok(live)
@@ -219,7 +219,7 @@ impl JointMachineIo for SessionMachineIo {
             .session
             .collected_finish_discovery_domain(q)
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        if live.finished || !q.matches_owner(&self.producers, discovery) {
+        if live.gate.finished() || !q.matches_owner(&self.producers, discovery) {
             return Err(SemanticRefusal::Unavailable);
         }
         live.capture
@@ -324,7 +324,7 @@ impl JointMachineIo for SessionMachineIo {
         discovery: &DiscoveryDomain,
     ) -> Result<Option<usize>, SemanticRefusal> {
         let live = lane.live.as_deref().ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished
+        if live.gate.finished()
             || !live
                 .session
                 .collected_finish_discovery_domain(q)
@@ -528,8 +528,8 @@ impl JointMachineIo for SessionMachineIo {
         target_copy: usize,
     ) -> Option<usize> {
         let live = lane.live.as_deref()?;
-        if live.gated
-            || live.finished
+        if live.gate.gated()
+            || live.gate.finished()
             || !self
                 .producers
                 .same_producers(&live.session.drain_producers()?)

@@ -85,7 +85,7 @@ impl AttestedSemanticLane {
         reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
     ) -> Result<PreparedSemanticAdmission, AdmissionPreparationError> {
         #[cfg(test)]
-        let receipt = if let Some(test) = self.test_io.as_mut() {
+        let receipt = if let Some(test) = self.sub.test_io.as_mut() {
             test.take_refresh_receipt(&effective, slot)
         } else {
             self.live
@@ -132,7 +132,7 @@ impl AttestedSemanticLane {
         module: &'a ModuleKey,
     ) -> Result<CurrentProviderSubject<'a>, SemanticRefusal> {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             test.validate_attachment(&self.subset)?;
         } else {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
@@ -244,13 +244,13 @@ impl AttestedSemanticLane {
         outcomes: Vec<TickOutcome>,
     ) {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             test.stash_admission_evidence(receipts, outcomes);
             return;
         }
         if let Some(live) = self.live.as_mut() {
             let shed = live.stashed_refresh.push_all(receipts, outcomes);
-            live.scan_refusals = live.scan_refusals.saturating_add(shed);
+            live.scans.note_shed(shed);
         }
     }
 
@@ -259,11 +259,11 @@ impl AttestedSemanticLane {
         raw: &RawJointQuantum,
     ) -> Result<(), SemanticRefusal> {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_ref() {
+        if let Some(test) = self.sub.test_io.as_ref() {
             return test.validate_collected_preparation(raw);
         }
         let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished {
+        if live.gate.finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         live.capture
@@ -296,7 +296,7 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         let gaps = {
             let mut gaps = gaps;
-            if let Some(test) = self.test_io.as_mut() {
+            if let Some(test) = self.sub.test_io.as_mut() {
                 return test
                     .physical_gaps_collected(self.domain, &mut gaps, raw)
                     .unwrap_or(Err(SemanticRefusal::Unavailable));
@@ -304,14 +304,15 @@ impl AttestedSemanticLane {
             gaps
         };
         let live = self.live.as_mut().ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished {
+        if live.gate.finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         let report = live
             .capture
             .apply_physical_gaps_collected(&mut live.session, gaps, raw)
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        live.continuity_cuts = live.capture.continuity_cuts();
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
         let negatives = report
             .outcomes()
             .iter()
@@ -350,7 +351,7 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         let gaps = {
             let mut gaps = gaps;
-            if let Some(test) = self.test_io.as_mut()
+            if let Some(test) = self.sub.test_io.as_mut()
                 && let Some(batch) = test.physical_gaps(self.domain, &mut gaps)
             {
                 return batch;
@@ -359,14 +360,15 @@ impl AttestedSemanticLane {
         };
         if let Some(live) = self.live.as_mut() {
             let domain = self.domain;
-            if live.finished {
+            if live.gate.finished() {
                 return Err(SemanticRefusal::Unavailable);
             }
             let report = live
                 .capture
                 .apply_physical_gaps(&mut live.session, gaps)
                 .map_err(|_| SemanticRefusal::Unavailable)?;
-            live.continuity_cuts = live.capture.continuity_cuts();
+            live.drain
+                .note_continuity_cuts(live.capture.continuity_cuts());
             // The cut's barrier is H0-timeline evidence: the maximum
             // fault-era position this publication allocated, after all
             // issued records. The finalizer carries it into the queued
@@ -405,14 +407,14 @@ impl AttestedSemanticLane {
         }
         #[cfg(test)]
         {
-            if self.fail_next_cut {
-                self.fail_next_cut = false;
-                self.recorded_gaps.extend(gaps);
+            if self.sub.fail_next_cut {
+                self.sub.fail_next_cut = false;
+                self.sub.recorded_gaps.extend(gaps);
                 return Err(SemanticRefusal::Unavailable);
             }
-            self.recorded_gaps.extend(gaps);
+            self.sub.recorded_gaps.extend(gaps);
             let mut negatives = Vec::new();
-            if let Some(ordinal) = self.scripted_barrier.take() {
+            if let Some(ordinal) = self.sub.scripted_barrier.take() {
                 negatives.push(LaneNegative::CutBarrier { ordinal });
             }
             Ok(SemanticBatch::scripted(self.domain, negatives, 0))
@@ -444,7 +446,7 @@ impl AttestedSemanticLane {
         report: &mut TickReport,
     ) -> Result<LaneCoverage, CurrentReceiptRefusal> {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             test.validate_current(receipt, report)?;
             return Ok(LaneCoverage::from_validated_receipt(receipt));
         }
@@ -460,37 +462,37 @@ impl AttestedSemanticLane {
     /// reached the lane; the gaps stay opaque.
     #[cfg(test)]
     pub(crate) fn recorded_gaps(&self) -> &[PhysicalSemanticGap] {
-        &self.recorded_gaps
+        &self.sub.recorded_gaps
     }
 
     /// Script the next cut's barrier ordinal (test H0-timeline evidence).
     #[cfg(test)]
     pub(crate) fn script_cut_barrier(&mut self, ordinal: u64) {
-        self.scripted_barrier = Some(ordinal);
+        self.sub.scripted_barrier = Some(ordinal);
     }
 
     /// Fail the next cut (test cut-failure handling).
     #[cfg(test)]
     pub(crate) fn fail_cut_once(&mut self) {
-        self.fail_next_cut = true;
+        self.sub.fail_next_cut = true;
     }
 
     /// Drain recorded gaps (test isolation between publications).
     #[cfg(test)]
     pub(crate) fn take_recorded_gaps(&mut self) -> Vec<PhysicalSemanticGap> {
-        std::mem::take(&mut self.recorded_gaps)
+        std::mem::take(&mut self.sub.recorded_gaps)
     }
 
     /// Record the conversion barrier the finalizer carried into this
     /// batch's queued calls (finalizer side only).
     #[cfg(test)]
     pub(crate) fn note_conversion_barrier(&mut self, barrier: Option<u64>) {
-        self.last_conversion_barrier = barrier;
+        self.sub.last_conversion_barrier = barrier;
     }
 
     /// Drain the last conversion barrier (test isolation).
     #[cfg(test)]
     pub(crate) fn take_last_conversion_barrier(&mut self) -> Option<u64> {
-        self.last_conversion_barrier.take()
+        self.sub.last_conversion_barrier.take()
     }
 }

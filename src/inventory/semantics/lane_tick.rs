@@ -8,19 +8,19 @@ impl AttestedSemanticLane {
     /// Service only the classic lane's own DISCOVERY reader while an original
     /// batch is retained. No EVENTS read, batch or Inventory authority results.
     pub(crate) fn service_live_discovery(&mut self) {
-        if self.exit_retained || self.is_finished() || self.has_joint_machine() {
+        if self.wind_down.exit_retained() || self.is_finished() || self.has_joint_machine() {
             return;
         }
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
-            if !self.test_gated {
+        if let Some(test) = self.sub.test_io.as_mut() {
+            if !self.sub.test_gated {
                 test.service_live_discovery();
             }
             return;
         }
         if let Some(live) = self.live.as_mut()
-            && !live.gated
-            && !live.finished
+            && !live.gate.gated()
+            && !live.gate.finished()
             && live.joint_machine.is_none()
         {
             live.capture.service_live_discovery(&mut live.session);
@@ -42,7 +42,7 @@ impl AttestedSemanticLane {
         work: usize,
         deadline: Instant,
     ) -> Result<usize, SemanticRefusal> {
-        if self.exit_retained || self.is_finished() || !self.has_joint_machine() {
+        if self.wind_down.exit_retained() || self.is_finished() || !self.has_joint_machine() {
             return Ok(0);
         }
         // Linkedness: substituted lanes read the test seam (no live
@@ -50,8 +50,8 @@ impl AttestedSemanticLane {
         // retained sealed fact, the same source `initialize_joint`
         // builds the machine from.
         #[cfg(test)]
-        let linked = if self.test_io.is_some() {
-            self.test_joint_linked
+        let linked = if self.sub.test_io.is_some() {
+            self.sub.test_joint_linked
         } else {
             self.live_linked()
         };
@@ -62,28 +62,28 @@ impl AttestedSemanticLane {
         }
         #[cfg(test)]
         {
-            self.pump_work_seen.push(work);
-            self.hook_order.push("pump");
+            self.script.pump_work_seen.push(work);
+            self.script.hook_order.push("pump");
         }
         if work == 0 || Instant::now() >= deadline {
             return Ok(0);
         }
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
-            if !self.test_gated {
+        if let Some(test) = self.sub.test_io.as_mut() {
+            if !self.sub.test_gated {
                 test.service_live_discovery();
             }
-            if self.scripted_pump_fault {
+            if self.script.scripted_pump_fault {
                 return Err(SemanticRefusal::Unavailable);
             }
-            if let Some(drained) = self.scripted_pump_drained {
+            if let Some(drained) = self.script.scripted_pump_drained {
                 return Ok(drained);
             }
             return Ok(0);
         }
         if let Some(live) = self.live.as_mut()
-            && !live.gated
-            && !live.finished
+            && !live.gate.gated()
+            && !live.gate.finished()
         {
             // A fault refuses without latching the machine, but sets
             // the sticky discovery status: the next audit fails the
@@ -111,13 +111,18 @@ impl AttestedSemanticLane {
     ) -> Result<JointServiceProgress, SemanticRefusal> {
         #[cfg(test)]
         {
-            self.service_budget_seen.push(budget.remaining_actions);
-            self.hook_order.push("machine");
-            if self.scripted_service_spend.is_some() || self.scripted_service_outcome.is_some() {
-                self.joint_service_calls += 1;
-                let spend = self.scripted_service_spend.unwrap_or(0);
+            self.script
+                .service_budget_seen
+                .push(budget.remaining_actions);
+            self.script.hook_order.push("machine");
+            if self.script.scripted_service_spend.is_some()
+                || self.script.scripted_service_outcome.is_some()
+            {
+                self.script.joint_service_calls += 1;
+                let spend = self.script.scripted_service_spend.unwrap_or(0);
                 budget.remaining_actions = budget.remaining_actions.saturating_sub(spend);
                 return self
+                    .script
                     .scripted_service_outcome
                     .unwrap_or(Ok(JointServiceProgress::Pending));
             }
@@ -130,8 +135,8 @@ impl AttestedSemanticLane {
     /// lane a refused journal start falls back to.
     pub(crate) fn key_tracking_linked(&self) -> bool {
         #[cfg(test)]
-        if self.test_io.is_some() {
-            return self.test_joint_linked;
+        if self.sub.test_io.is_some() {
+            return self.sub.test_joint_linked;
         }
         self.live_linked()
     }
@@ -166,8 +171,8 @@ impl AttestedSemanticLane {
     ) -> Result<SemanticBatch, SemanticRefusal> {
         let domain = self.domain;
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
-            if self.test_gated || self.test_finished {
+        if let Some(test) = self.sub.test_io.as_mut() {
+            if self.sub.test_gated || self.sub.test_finished {
                 return Err(SemanticRefusal::Unavailable);
             }
             // Targets resolve through the substituted I/O; the H0 tick,
@@ -181,14 +186,14 @@ impl AttestedSemanticLane {
             );
             let batch = test.tick(domain);
             if batch.is_ok() {
-                self.last_collection_saturated = test.collection_saturated();
+                self.cadence.note_collection(test.collection_saturated());
             }
             return batch;
         }
         let Some(live) = self.live.as_mut() else {
             return Err(SemanticRefusal::Unavailable);
         };
-        if live.gated || live.finished || live.joint_machine.is_some() {
+        if live.gate.gated() || live.gate.finished() || live.joint_machine.is_some() {
             return Err(SemanticRefusal::Unavailable);
         }
         let pins: Vec<Arc<PidPin>> = bindings
@@ -201,23 +206,19 @@ impl AttestedSemanticLane {
             .tick(&mut live.session, &pins)
             .map_err(|_| SemanticRefusal::Unavailable)?;
         let saturated = report.collection_saturated;
-        live.ticks += 1;
-        live.scan_refusals = live
-            .scan_refusals
-            .saturating_add(report.scan_refusals.len() as u64);
-        count_scan_refusals(&mut live.refusal_counts, &report.scan_refusals);
-        forget_retired_admission_refusals(&mut live.admission_refusals, bindings, &report);
-        live.collected_calls = live
-            .collected_calls
-            .saturating_add(report.collected_calls as u64);
-        live.continuity_cuts = live.capture.continuity_cuts();
+        live.tally.note_tick();
+        live.scans.note_refusals(&report.scan_refusals);
+        live.scans.forget_retired(bindings, &report);
+        live.tally.note_collected(report.collected_calls as u64);
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
         // Quiet no-call registrations stashed since the last tick join
         // this batch behind its own fresh evidence.
         let shed = merge_stash_into_report(&mut live.stashed_refresh, &mut report);
-        live.scan_refusals = live.scan_refusals.saturating_add(shed);
+        live.scans.note_shed(shed);
         let counted = unjoined_shed_counts(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
-        self.last_collection_saturated = saturated;
+        self.cadence.note_collection(saturated);
         match SemanticBatch::from_tick_report(domain, report, Vec::new(), now_ns()) {
             Ok(batch) => Ok(batch),
             Err(_) => {
@@ -241,13 +242,9 @@ impl AttestedSemanticLane {
         counted: BTreeMap<&'static str, u64>,
         births: u64,
     ) {
-        for (label, count) in counted {
-            let slot = self.oversized_drop_shed.entry(label).or_default();
-            *slot = slot.saturating_add(count);
-            self.disclosed_calls_shed = self.disclosed_calls_shed.saturating_add(count);
-        }
+        self.shed.stash_oversized(counted);
         if let Some(live) = self.live.as_deref_mut() {
-            live.oversized_birth_shed = live.oversized_birth_shed.saturating_add(births);
+            live.tally.note_oversized_births(births);
         }
     }
 
@@ -304,14 +301,14 @@ impl AttestedSemanticLane {
         q: Option<&crate::attach::CollectedFinishQ>,
     ) -> Result<SemanticBatch, SemanticRefusal> {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             return test.tick_collected(self.domain, raw);
         }
         let live = self
             .live
             .as_deref_mut()
             .ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished || (live.gated && q.is_none()) {
+        if live.gate.finished() || (live.gate.gated() && q.is_none()) {
             return Err(SemanticRefusal::Unavailable);
         }
         if let Some(q) = q {
@@ -330,17 +327,13 @@ impl AttestedSemanticLane {
             |capture| capture.tick_collected(&mut live.session, &pins, raw),
         )
         .map_err(|_| SemanticRefusal::Unavailable)?;
-        live.ticks = live.ticks.saturating_add(1);
-        live.scan_refusals = live
-            .scan_refusals
-            .saturating_add(report.scan_refusals.len() as u64);
-        count_scan_refusals(&mut live.refusal_counts, &report.scan_refusals);
-        forget_retired_admission_refusals(&mut live.admission_refusals, bindings, &report);
-        live.collected_calls = live
-            .collected_calls
-            .saturating_add(report.collected_calls as u64);
-        live.continuity_cuts = live.capture.continuity_cuts();
-        live.scan_refusals = live.scan_refusals.saturating_add(shed);
+        live.tally.note_tick();
+        live.scans.note_refusals(&report.scan_refusals);
+        live.scans.forget_retired(bindings, &report);
+        live.tally.note_collected(report.collected_calls as u64);
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
+        live.scans.note_shed(shed);
         let counted = unjoined_shed_counts(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
         match SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns()) {
@@ -366,7 +359,7 @@ impl AttestedSemanticLane {
         record: crate::events::DecodedEventRecord,
     ) -> Option<u64> {
         let live = self.live.as_deref_mut()?;
-        if live.finished {
+        if live.gate.finished() {
             return None;
         }
         Some(live.capture.pose_guard_stall_for_test(record))
@@ -380,14 +373,15 @@ impl AttestedSemanticLane {
             .live
             .as_deref_mut()
             .ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished {
+        if live.gate.finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         let mut report = TickReport::default();
         live.capture
             .expire_collected_remaining_for_guard(raw, &mut report)
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        live.continuity_cuts = live.capture.continuity_cuts();
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
         let counted = unjoined_shed_counts(report.outcomes());
         let oversized_births = crate::semantic_capture::count_birth_receipts(report.current());
         match SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns()) {
@@ -464,8 +458,8 @@ impl AttestedSemanticLane {
     ) -> Result<(Vec<ImageIdentity>, Arc<PidPin>), AdmissionPreparationError> {
         use AdmissionUnavailableSite as Site;
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
-            if self.test_finished || (self.test_gated && terminal.is_none()) {
+        if let Some(test) = self.sub.test_io.as_mut() {
+            if self.sub.test_finished || (self.sub.test_gated && terminal.is_none()) {
                 return Err(AdmissionPreparationError::unavailable(
                     Site::RefreshTestSeam,
                 ));
@@ -488,15 +482,13 @@ impl AttestedSemanticLane {
             if result.is_ok()
                 && let Some((refusals, minted)) = test.take_refresh_counts()
             {
-                self.test_admission_refusals.count_parts(
+                self.posed.scan.count_parts_for_test(
                     &pin,
                     slot,
                     &refusals,
                     minted
                         .iter()
                         .map(|(minted_pin, minted_slot)| (minted_pin.as_ref(), *minted_slot)),
-                    &mut self.test_scan_refusals,
-                    &mut self.test_refusal_counts,
                 );
             }
             return result;
@@ -504,7 +496,7 @@ impl AttestedSemanticLane {
         let Some(live) = self.live.as_mut() else {
             return Err(AdmissionPreparationError::unavailable(Site::RefreshNoLive));
         };
-        if live.finished || (live.gated && terminal.is_none()) {
+        if live.gate.finished() || (live.gate.gated() && terminal.is_none()) {
             return Err(AdmissionPreparationError::unavailable(
                 Site::RefreshFinishedOrGated,
             ));
@@ -526,18 +518,12 @@ impl AttestedSemanticLane {
             None => live.capture.refresh(&mut live.session, pin.clone(), slot),
         }
         .map_err(|_| AdmissionPreparationError::unavailable(Site::RefreshFailed))?;
-        live.admission_refusals.count_refresh(
-            &pin,
-            slot,
-            &report,
-            &mut live.scan_refusals,
-            &mut live.refusal_counts,
-        );
+        live.scans.count_refresh(&pin, slot, &report);
         // The minted receipt carries the Arc H0 actually retained
         // (adopted across a failed-bind retry, else the passed pin).
         let effective = effective_refresh_custody(&report, pin);
         let (images, shed) = stash_refresh_report(&mut live.stashed_refresh, &mut report);
-        live.scan_refusals = live.scan_refusals.saturating_add(shed);
+        live.scans.note_shed(shed);
         Ok((images, effective))
     }
 }

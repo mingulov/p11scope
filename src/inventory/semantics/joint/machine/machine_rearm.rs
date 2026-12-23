@@ -114,7 +114,7 @@ impl LiveJointMachine {
         }
         if !lane.is_live()
             || lane.is_finished()
-            || lane.exit_retained
+            || lane.wind_down.exit_retained()
             || lane.domain() != self.producers.native_domain()
         {
             self.rearm.refuse(RunningRearmRefusal::LaneNotLive);

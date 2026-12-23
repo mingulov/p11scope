@@ -11,16 +11,16 @@ impl AttestedSemanticLane {
     /// other: Inventory's own terminal path is independent.
     pub(crate) fn request_semantic_stop(&mut self) {
         #[cfg(test)]
-        if self.test_io.is_some() {
-            self.test_gated = true;
+        if self.sub.test_io.is_some() {
+            self.sub.test_gated = true;
             return;
         }
         let Some(live) = self.live.as_mut() else {
             return;
         };
         live.session.stop_gate().request_stop();
-        live.gated = true;
-        self.stop_state = StopState::StopRequested;
+        live.gate.close();
+        self.stop.stop_requested();
     }
 
     /// Tests-only composed terminal sequence over the live lane: drain
@@ -40,7 +40,7 @@ impl AttestedSemanticLane {
         if let Some(finish) = self.finish_semantic_stop() {
             on_batch(finish);
             if let Some(live) = self.live.as_ref() {
-                summary.continuity_cuts = live.continuity_cuts;
+                summary.continuity_cuts = live.drain.continuity_cuts();
             }
         }
         summary
@@ -78,7 +78,7 @@ impl AttestedSemanticLane {
             };
         };
         live.session.stop_gate().request_stop();
-        live.gated = true;
+        live.gate.close();
         let domain = self.domain;
         let live = &mut **live;
         let mut io = LiveStopIo {
@@ -88,9 +88,9 @@ impl AttestedSemanticLane {
             domain,
             stash: Some(LiveStashDrain {
                 stash: &mut live.stashed_refresh,
-                shed: &mut live.scan_refusals,
+                scans: &mut live.scans,
             }),
-            collected: &mut live.collected_calls,
+            tally: &mut live.tally,
         };
         let summary = run_semantic_drain(
             &mut io,
@@ -100,22 +100,14 @@ impl AttestedSemanticLane {
             now,
             on_batch,
         );
-        live.unrouted_returns = live
-            .unrouted_returns
-            .saturating_add(summary.unrouted_returns);
-        live.drained_batches = live
-            .drained_batches
-            .saturating_add(summary.drain_batches as u64);
-        live.semantic_loss = summary.semantic_loss;
-        live.continuity_cuts = summary.continuity_cuts;
-        self.stop_state = if summary.quiesced {
-            StopState::Quiesced { at: Instant::now() }
-        } else {
-            StopState::QuiescenceUnproven {
-                waited: summary.waited,
-            }
-        };
-        self.final_drain = summary.final_drain;
+        live.drain.note_drain(
+            summary.unrouted_returns,
+            summary.drain_batches as u64,
+            summary.semantic_loss,
+        );
+        live.drain.note_continuity_cuts(summary.continuity_cuts);
+        self.stop
+            .note_drain(summary.quiesced, summary.waited, summary.final_drain);
         if summary.post_q_events {
             eprintln!(
                 "p11scope: terminal semantic EVENTS drain: post-quiescence record past the Q \
@@ -144,7 +136,7 @@ impl AttestedSemanticLane {
         now: impl FnMut() -> Instant,
     ) -> SemanticStopSummary {
         #[cfg(test)]
-        if self.test_io.is_some() {
+        if self.sub.test_io.is_some() {
             let mut backend = TestCommittingDrain {
                 lane: &mut *self,
                 coordinator,
@@ -185,30 +177,23 @@ impl AttestedSemanticLane {
             now,
         );
         let drained = if let Some(live) = self.live.as_mut() {
-            live.unrouted_returns = live
-                .unrouted_returns
-                .saturating_add(summary.unrouted_returns);
-            live.drained_batches = live
-                .drained_batches
-                .saturating_add(summary.drain_batches as u64);
-            live.semantic_loss = summary.semantic_loss;
+            live.drain.note_drain(
+                summary.unrouted_returns,
+                summary.drain_batches as u64,
+                summary.semantic_loss,
+            );
             // Commits during the drain advance cuts through the lane,
             // so the end value reads the capture fresh.
-            live.continuity_cuts = live.capture.continuity_cuts();
-            summary.continuity_cuts = live.continuity_cuts;
+            live.drain
+                .note_continuity_cuts(live.capture.continuity_cuts());
+            summary.continuity_cuts = live.drain.continuity_cuts();
             true
         } else {
             false
         };
         if drained {
-            self.stop_state = if summary.quiesced {
-                StopState::Quiesced { at: Instant::now() }
-            } else {
-                StopState::QuiescenceUnproven {
-                    waited: summary.waited,
-                }
-            };
-            self.final_drain = summary.final_drain;
+            self.stop
+                .note_drain(summary.quiesced, summary.waited, summary.final_drain);
         }
         summary
     }
@@ -238,9 +223,10 @@ impl AttestedSemanticLane {
         pins: &[Arc<PidPin>],
     ) -> Result<bool, SemanticRefusal> {
         #[cfg(test)]
-        if self.test_io.is_some() {
+        if self.sub.test_io.is_some() {
             let domain = self.domain;
             let batch = self
+                .sub
                 .test_io
                 .as_mut()
                 .expect("substituted H0 I/O checked above")
@@ -292,14 +278,14 @@ impl AttestedSemanticLane {
     /// (failed startup) has nothing to finish: `None`. In tests with
     /// substituted H0 I/O, the same H0 stop runs through it.
     pub(crate) fn finish_semantic_stop(&mut self) -> Option<SemanticBatch> {
-        if self.collected_finish_requested {
+        if self.stop.collected_finish_requested() {
             return None; // Its real Stop report/publication belongs to the retained machine.
         }
         let domain = self.domain;
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             let batch = test.finish(domain);
-            self.test_finished = true;
+            self.sub.test_finished = true;
             return Some(batch);
         }
         let live = self.live.as_mut()?;
@@ -313,11 +299,12 @@ impl AttestedSemanticLane {
             pins: Vec::new(),
             domain,
             stash: None,
-            collected: &mut live.collected_calls,
+            tally: &mut live.tally,
         };
         let batch = io.finish_h0();
-        live.finished = true;
-        live.continuity_cuts = live.capture.continuity_cuts();
+        live.gate.finish();
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
         Some(batch)
     }
 
@@ -330,7 +317,7 @@ impl AttestedSemanticLane {
             .values()
             .map(|slots| slots.len() as u64)
             .sum();
-        let stop_quiescence = match self.stop_state {
+        let stop_quiescence = match self.stop.state() {
             StopState::Quiesced { .. } => SemanticStopQuiescence::Quiesced,
             StopState::QuiescenceUnproven { .. } => SemanticStopQuiescence::Unproven,
             StopState::Running | StopState::StopRequested => SemanticStopQuiescence::NotRequested,
@@ -346,33 +333,33 @@ impl AttestedSemanticLane {
                 refused_endpoints: 0,
                 continuity_cuts: 0,
                 unrouted_returns: 0,
-                events_lost: self.events_ring_loss,
+                events_lost: self.ring_loss.disclosed(),
                 length_insert_failures: self.length_stash_loss_disclosed().0,
                 length_stash_mismatches: self.length_stash_loss_disclosed().1,
                 hook_misses: 0,
                 continued_across_misses: 0,
                 stop_quiescence,
-                final_drain: self.is_finished().then_some(self.final_drain),
+                final_drain: self.is_finished().then_some(self.stop.final_drain()),
             };
         };
         SemanticCaptureSummary {
             status: live_capture_status(
-                live.finished,
-                live.scan_refusals,
-                live.semantic_loss,
-                self.events_ring_loss,
+                live.gate.finished(),
+                live.scans.refusals(),
+                live.drain.semantic_loss(),
+                self.ring_loss.disclosed(),
             ),
             admitted_endpoints,
-            refused_endpoints: live.scan_refusals,
-            continuity_cuts: live.continuity_cuts,
-            unrouted_returns: live.unrouted_returns,
-            events_lost: self.events_ring_loss,
+            refused_endpoints: live.scans.refusals(),
+            continuity_cuts: live.drain.continuity_cuts(),
+            unrouted_returns: live.drain.unrouted_returns(),
+            events_lost: self.ring_loss.disclosed(),
             length_insert_failures: self.length_stash_loss_disclosed().0,
             length_stash_mismatches: self.length_stash_loss_disclosed().1,
             hook_misses: live.capture.hook_misses(),
             continued_across_misses: live.capture.router().counters().continued_across_miss_era,
             stop_quiescence,
-            final_drain: live.finished.then_some(self.final_drain),
+            final_drain: live.gate.finished().then_some(self.stop.final_drain()),
         }
     }
 }

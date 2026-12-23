@@ -6,7 +6,7 @@ use super::*;
 
 impl AttestedSemanticLane {
     pub(crate) fn mark_collected_finish_requested(&mut self) {
-        self.collected_finish_requested = true;
+        self.stop.request_collected_finish();
     }
 
     /// The authorization is constructor-private to the actual coordinator
@@ -16,11 +16,11 @@ impl AttestedSemanticLane {
         completed: &crate::discovery::engine::inventory_coordinator::semantics::CompletedJointFinish,
         q: &crate::attach::CollectedFinishQ,
     ) -> Result<(), SemanticRefusal> {
-        if !self.collected_finish_requested || self.is_finished() {
+        if !self.stop.collected_finish_requested() || self.is_finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         #[cfg(test)]
-        if let Some(io) = self.test_io.as_ref() {
+        if let Some(io) = self.sub.test_io.as_ref() {
             let mut matches = false;
             io.inspect_pending_h3(&mut |capture, _, producers| {
                 matches = completed.matches_capture(capture, producers);
@@ -28,7 +28,7 @@ impl AttestedSemanticLane {
             if !matches {
                 return Err(SemanticRefusal::Unavailable);
             }
-            self.test_finished = true;
+            self.sub.test_finished = true;
             self.certify_joint_stop();
             return Ok(());
         }
@@ -46,8 +46,9 @@ impl AttestedSemanticLane {
         if !completed.matches_capture(&live.capture, &producers) {
             return Err(SemanticRefusal::Unavailable);
         }
-        live.finished = true;
-        live.continuity_cuts = live.capture.continuity_cuts();
+        live.gate.finish();
+        live.drain
+            .note_continuity_cuts(live.capture.continuity_cuts());
         self.certify_joint_stop();
         Ok(())
     }
@@ -59,8 +60,7 @@ impl AttestedSemanticLane {
     /// anywhere above leaves the drain unproven. Quiescence remains proven
     /// after a declared finish-window loss, but its drain is not lossless.
     pub(super) fn certify_joint_stop(&mut self) {
-        self.stop_state = StopState::Quiesced { at: Instant::now() };
-        self.final_drain = !self.finish_window_loss;
+        self.stop.certify_joint();
     }
 
     /// Begin native closes only after the driver's H0 Finish publication.
@@ -71,7 +71,7 @@ impl AttestedSemanticLane {
         }
         anyhow::ensure!(self.is_finished(), "Detailed cleanup preceded H0 Finish");
         #[cfg(test)]
-        if let Some(io) = self.test_io.as_mut() {
+        if let Some(io) = self.sub.test_io.as_mut() {
             return io.begin_terminal_cleanup();
         }
         self.live
@@ -92,8 +92,8 @@ impl AttestedSemanticLane {
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<()> {
         #[cfg(test)]
-        if let Some(mut io) = self.test_io.take() {
-            let result = if self.test_finished {
+        if let Some(mut io) = self.sub.test_io.take() {
+            let result = if self.sub.test_finished {
                 io.finish_terminal_cleanup(second_signal, out)
             } else {
                 Err(anyhow::anyhow!("Detailed cleanup preceded H0 Finish"))
@@ -103,7 +103,7 @@ impl AttestedSemanticLane {
         let Some(mut live) = self.live.take() else {
             return Ok(());
         };
-        let result = if live.finished {
+        let result = if live.gate.finished() {
             // A failed Finish publication withheld early start; after the
             // output boundary, negative cleanup can still retire ownership.
             live.session.begin_owned_producer_detach().and_then(|()| {
@@ -134,10 +134,10 @@ impl AttestedSemanticLane {
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<Option<Session>> {
         #[cfg(test)]
-        if let Some(mut io) = self.test_io.take() {
+        if let Some(mut io) = self.sub.test_io.take() {
             // Mirror the terminal cleanup's substituted verdict, then
             // yield no native session: substituted lanes never ran one.
-            let result = if self.test_finished {
+            let result = if self.sub.test_finished {
                 io.finish_terminal_cleanup(second_signal, out)
             } else {
                 Err(anyhow::anyhow!("Detailed cleanup preceded H0 Finish"))
@@ -148,7 +148,7 @@ impl AttestedSemanticLane {
         let Some(mut live) = self.live.take() else {
             return Ok(None);
         };
-        let result = if live.finished {
+        let result = if live.gate.finished() {
             // A failed Finish publication withheld early start; the
             // wind-down still drives the owned detach before handing
             // the Session to the minter.
@@ -168,7 +168,7 @@ impl AttestedSemanticLane {
     /// Take the last wound-down poll's detach error text, if it
     /// failed: the legacy cleanup gap carries it.
     pub(crate) fn take_wound_down_error_text(&mut self) -> Option<String> {
-        self.wound_down_error.take()
+        self.wind_down.take_error()
     }
 
     /// Non-consuming wound-down poll for the Joint driver (§8.3):
@@ -186,23 +186,23 @@ impl AttestedSemanticLane {
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         out: &mut dyn std::io::Write,
     ) -> Result<bool, SemanticRefusal> {
-        self.wound_down_error = None;
-        if self.exit_retained {
+        self.wind_down.clear_error();
+        if self.wind_down.exit_retained() {
             return Err(SemanticRefusal::Unavailable);
         }
         if !self.is_finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         if let Err(error) = self.begin_owned_terminal_cleanup() {
-            self.wound_down_error = Some(format!("{error:#}"));
+            self.wind_down.note_error(format!("{error:#}"));
             return Err(SemanticRefusal::Unavailable);
         }
         #[cfg(test)]
-        if let Some(io) = self.test_io.as_mut() {
+        if let Some(io) = self.sub.test_io.as_mut() {
             let progress = match io.poll_terminal_detach(out) {
                 Ok(progress) => progress,
                 Err(error) => {
-                    self.wound_down_error = Some(format!("{error:#}"));
+                    self.wind_down.note_error(format!("{error:#}"));
                     return Err(SemanticRefusal::Unavailable);
                 }
             };
@@ -210,10 +210,7 @@ impl AttestedSemanticLane {
                 ProducerDetachProgress::Pending => Ok(false),
                 ProducerDetachProgress::Complete => {
                     let drained = coordinator.close_retired_graph_files(256);
-                    if drained {
-                        self.wound_down_complete = true;
-                    }
-                    Ok(drained)
+                    Ok(self.wind_down.note_drained(drained))
                 }
             };
         }
@@ -221,22 +218,16 @@ impl AttestedSemanticLane {
             // No native session: nothing to detach; still drain the
             // shared retired-file chain the Engine may hold.
             let drained = coordinator.close_retired_graph_files(256);
-            if drained {
-                self.wound_down_complete = true;
-            }
-            return Ok(drained);
+            return Ok(self.wind_down.note_drained(drained));
         };
         match live.session.poll_owned_producer_detach(out) {
             Ok(ProducerDetachProgress::Pending) => Ok(false),
             Ok(ProducerDetachProgress::Complete) => {
                 let drained = coordinator.close_retired_graph_files(256);
-                if drained {
-                    self.wound_down_complete = true;
-                }
-                Ok(drained)
+                Ok(self.wind_down.note_drained(drained))
             }
             Err(error) => {
-                self.wound_down_error = Some(format!("{error:#}"));
+                self.wind_down.note_error(format!("{error:#}"));
                 Err(SemanticRefusal::Unavailable)
             }
         }
@@ -251,17 +242,17 @@ impl AttestedSemanticLane {
     /// poll-before-take order in-API. An exit-retained lane refuses.
     #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn take_joined_session(&mut self) -> Result<Option<Session>, SemanticRefusal> {
-        if self.exit_retained {
+        if self.wind_down.exit_retained() {
             return Err(SemanticRefusal::Unavailable);
         }
         if !self.is_finished() || self.has_joint_frame() {
             return Ok(None);
         }
-        if !self.wound_down_complete {
+        if !self.wind_down.complete() {
             return Err(SemanticRefusal::Unavailable);
         }
         #[cfg(test)]
-        if self.test_io.is_some() {
+        if self.sub.test_io.is_some() {
             // Substituted lanes never ran a native session, but the
             // handoff still happened: production takes the live
             // Session here, so finished, the retained frame and the
@@ -273,11 +264,11 @@ impl AttestedSemanticLane {
             // well: production drops the live capture holding the
             // latch here, so a post-take cause read must not find
             // posed io the live lane no longer has.
-            self.test_finished = false;
-            self.test_joint_frame = false;
-            self.test_joint_machine = false;
-            self.scripted_decoder_malformed = None;
-            self.test_io = None;
+            self.sub.test_finished = false;
+            self.sub.test_joint_frame = false;
+            self.sub.test_joint_machine = false;
+            self.posed.scripted_decoder_malformed = None;
+            self.sub.test_io = None;
             return Ok(None);
         }
         let Some(live) = self.live.as_mut() else {
@@ -326,7 +317,7 @@ impl AttestedSemanticLane {
         subject: &str,
         reason: &'static str,
     ) -> Result<SemanticBatch, SemanticRefusal> {
-        if self.exit_retained {
+        if self.wind_down.exit_retained() {
             return Err(SemanticRefusal::Unavailable);
         }
         if !self.joint_finish_disposition_required() {
@@ -334,7 +325,7 @@ impl AttestedSemanticLane {
         }
         let domain = self.domain;
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             let batch = test.finish(domain);
             self.finish_for_exit();
             coordinator.note_scope_gap(subject.into(), reason.into());
@@ -349,7 +340,7 @@ impl AttestedSemanticLane {
                     pins: Vec::new(),
                     domain,
                     stash: None,
-                    collected: &mut live.collected_calls,
+                    tally: &mut live.tally,
                 };
                 io.finish_h0()
             }
@@ -382,15 +373,15 @@ impl AttestedSemanticLane {
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         cause: &str,
     ) -> Option<SemanticBatch> {
-        if self.exit_retained || self.is_finished() {
+        if self.wind_down.exit_retained() || self.is_finished() {
             return None;
         }
-        if !self.collected_finish_requested {
+        if !self.stop.collected_finish_requested() {
             return None;
         }
         let domain = self.domain;
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_mut() {
+        if let Some(test) = self.sub.test_io.as_mut() {
             let batch = test.finish(domain);
             self.finish_for_exit();
             coordinator.note_scope_gap(
@@ -408,7 +399,7 @@ impl AttestedSemanticLane {
                     pins: Vec::new(),
                     domain,
                     stash: None,
-                    collected: &mut live.collected_calls,
+                    tally: &mut live.tally,
                 };
                 io.finish_h0()
             }
@@ -431,12 +422,12 @@ impl AttestedSemanticLane {
     #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(super) fn finish_for_exit(&mut self) {
         if let Some(live) = self.live.as_mut() {
-            live.finished = true;
+            live.gate.finish();
         }
         #[cfg(test)]
         {
-            self.test_finished = true;
+            self.sub.test_finished = true;
         }
-        self.exit_retained = true;
+        self.wind_down.retain_for_exit();
     }
 }

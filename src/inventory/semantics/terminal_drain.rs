@@ -302,7 +302,7 @@ pub(crate) fn run_semantic_stop(
 /// rides the report's carried counter to the ledger instead.
 pub(super) struct LiveStashDrain<'a> {
     pub(super) stash: &'a mut RefreshReceiptStash,
-    pub(super) shed: &'a mut u64,
+    pub(super) scans: &'a mut ScanLedger,
 }
 
 /// The live [`SemanticStopIo`]: the lane's own Session and H0 driver.
@@ -314,7 +314,7 @@ pub(super) struct LiveStopIo<'a> {
     pub(super) pins: Vec<Arc<PidPin>>,
     pub(super) domain: NativeDomainId,
     pub(super) stash: Option<LiveStashDrain<'a>>,
-    pub(super) collected: &'a mut u64,
+    pub(super) tally: &'a mut LiveTally,
 }
 
 impl SemanticStopIo for LiveStopIo<'_> {
@@ -333,14 +333,14 @@ impl SemanticStopIo for LiveStopIo<'_> {
             .capture
             .tick(&mut *self.session, &self.pins)
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        *self.collected = self.collected.saturating_add(report.collected_calls as u64);
+        self.tally.note_collected(report.collected_calls as u64);
         // Quiet evidence stashed since the last tick joins this
         // terminal quantum behind its own: a stop before the next tick
         // still registers it. The merge runs before the emptiness
         // check, so stashed-only evidence still produces a batch.
         if let Some(drain) = self.stash.as_mut() {
             let shed = merge_stash_into_report(drain.stash, &mut report);
-            *drain.shed = drain.shed.saturating_add(shed);
+            drain.scans.note_shed(shed);
         }
         if report.is_quiet() {
             return Ok(None);
@@ -417,7 +417,7 @@ impl SemanticStopIo for LiveStopIo<'_> {
 
     fn finish_h0(&mut self) -> SemanticBatch {
         let report = self.capture.stop();
-        *self.collected = self.collected.saturating_add(report.collected_calls as u64);
+        self.tally.note_collected(report.collected_calls as u64);
         SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns())
             .expect("H0 stop batches respect lane bounds")
     }
@@ -442,9 +442,9 @@ pub(super) fn terminal_io_for<'a>(
         domain,
         stash: Some(LiveStashDrain {
             stash: &mut live.stashed_refresh,
-            shed: &mut live.scan_refusals,
+            scans: &mut live.scans,
         }),
-        collected: &mut live.collected_calls,
+        tally: &mut live.tally,
     }
 }
 
@@ -636,7 +636,7 @@ impl CommittingDrainBackend for LiveCommittingDrain<'_> {
         let pins = self.pins;
         let live = expect_live_drain_lane(self.lane);
         terminal_io_for(&mut *live, domain, pins).request_stop();
-        live.gated = true;
+        live.gate.close();
     }
 
     fn quiescent(&mut self) -> bool {
@@ -691,6 +691,7 @@ pub(super) struct TestCommittingDrain<'a> {
 impl TestCommittingDrain<'_> {
     pub(super) fn test_io(&mut self) -> &mut dyn LaneTestIo {
         self.lane
+            .sub
             .test_io
             .as_mut()
             .expect("test drain needs substituted H0 I/O")

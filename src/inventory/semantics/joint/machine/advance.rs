@@ -626,7 +626,7 @@ impl LiveJointMachine {
                             if matches!(loss.scope(), InvalidationScope::CoverageFailed))
                     })
                 {
-                    lane.finish_window_loss = true;
+                    lane.stop.note_window_loss();
                 }
                 budget.spend(1);
                 let before = original.h0_accumulated();

@@ -35,14 +35,14 @@ impl AttestedSemanticLane {
     ) -> Result<(), SemanticRefusal> {
         #[cfg(test)]
         {
-            self.joint_init_calls += 1;
+            self.script.joint_init_calls += 1;
         }
         #[cfg(test)]
-        if let Some(scripted) = self.scripted_joint_init {
+        if let Some(scripted) = self.script.scripted_joint_init {
             if scripted.is_ok() {
                 // A scripted success marks the lane Joint: substituted
                 // lanes carry no live machine to install.
-                self.test_joint_machine = true;
+                self.sub.test_joint_machine = true;
             }
             return scripted;
         }
@@ -50,11 +50,11 @@ impl AttestedSemanticLane {
             .live
             .as_deref_mut()
             .ok_or(SemanticRefusal::Unavailable)?;
-        if live.gated || live.finished {
+        if live.gate.gated() || live.gate.finished() {
             return Err(SemanticRefusal::Unavailable);
         }
         if live.joint_machine.is_none() {
-            if live.ticks != 0 || !live.stashed_refresh.is_empty() {
+            if live.tally.ticks() != 0 || !live.stashed_refresh.is_empty() {
                 return Err(SemanticRefusal::Unavailable);
             }
             let producers = live
@@ -101,17 +101,17 @@ impl AttestedSemanticLane {
         ) -> Result<R, SemanticRefusal>,
     ) -> Result<R, SemanticRefusal> {
         #[cfg(test)]
-        if self.inject_pre_machine {
+        if self.sub.inject_pre_machine {
             return Err(SemanticRefusal::Unavailable);
         }
-        if self.live.as_deref().is_some_and(|live| !live.gated) {
+        if self.live.as_deref().is_some_and(|live| !live.gate.gated()) {
             self.initialize_joint(coordinator)?;
         }
         let live = self
             .live
             .as_deref_mut()
             .ok_or(SemanticRefusal::Unavailable)?;
-        if live.finished || (live.gated && !terminal) {
+        if live.gate.finished() || (live.gate.gated() && !terminal) {
             return Err(SemanticRefusal::Unavailable);
         }
         let producers = live
@@ -144,7 +144,7 @@ impl AttestedSemanticLane {
     /// Whether this lane's Finish latched a disposition refusal, on the
     /// lane flag or in the machine.
     pub(crate) fn joint_finish_disposition_required(&self) -> bool {
-        self.joint_finish_failure.is_some()
+        self.stop.finish_failure().is_some()
             || self.live.as_deref().is_some_and(|live| {
                 live.joint_machine
                     .as_ref()
@@ -282,13 +282,13 @@ impl AttestedSemanticLane {
 
     /// Latch a terminal Finish refusal noted by the driver. Keeps the first.
     pub(crate) fn note_joint_finish_failure(&mut self, reason: SemanticRefusal) {
-        self.joint_finish_failure.get_or_insert(reason);
+        self.stop.note_finish_failure(reason);
     }
 
     /// Arm the pre-machine Finish refusal seam (lane-flag test).
     #[cfg(test)]
     pub(crate) fn set_inject_pre_machine_for_test(&mut self, on: bool) {
-        self.inject_pre_machine = on;
+        self.sub.inject_pre_machine = on;
     }
 
     /// Request admission STOP, retaining this lane's original machine/Session.
@@ -297,13 +297,13 @@ impl AttestedSemanticLane {
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
     ) -> Result<(), SemanticRefusal> {
         #[cfg(test)]
-        if let Some(scripted) = self.scripted_finish_begin {
+        if let Some(scripted) = self.script.scripted_finish_begin {
             // A scripted error latches like a pre-machine refusal on
             // unfinished lanes; Ok runs the begun arm latch-free.
             if let Err(reason) = &scripted
                 && !self.is_finished()
             {
-                self.joint_finish_failure.get_or_insert(*reason);
+                self.stop.note_finish_failure(*reason);
             }
             return scripted;
         }
@@ -317,7 +317,7 @@ impl AttestedSemanticLane {
             && !ran
             && !self.is_finished()
         {
-            self.joint_finish_failure.get_or_insert(*reason);
+            self.stop.note_finish_failure(*reason);
         }
         result
     }
@@ -330,13 +330,14 @@ impl AttestedSemanticLane {
     ) -> Result<JointCommitProgress, SemanticRefusal> {
         #[cfg(test)]
         {
-            self.finish_poll_calls += 1;
+            self.script.finish_poll_calls += 1;
         }
         #[cfg(test)]
         if let Some(scripted) = self
+            .script
             .scripted_finish_poll_queue
             .pop_front()
-            .or(self.scripted_finish_poll)
+            .or(self.script.scripted_finish_poll)
         {
             // A publishing scripted poll completes a posed publication
             // when the test asks, as a real finish completes its own.
@@ -350,7 +351,7 @@ impl AttestedSemanticLane {
             if let Err(reason) = &scripted
                 && !self.is_finished()
             {
-                self.joint_finish_failure.get_or_insert(*reason);
+                self.stop.note_finish_failure(*reason);
             }
             return scripted;
         }
@@ -364,7 +365,7 @@ impl AttestedSemanticLane {
             && !ran
             && !self.is_finished()
         {
-            self.joint_finish_failure.get_or_insert(*reason);
+            self.stop.note_finish_failure(*reason);
         }
         result
     }
@@ -387,7 +388,7 @@ impl AttestedSemanticLane {
     ) -> Result<JointServiceProgress, SemanticRefusal> {
         #[cfg(test)]
         {
-            self.joint_service_calls += 1;
+            self.script.joint_service_calls += 1;
         }
         self.with_machine(coordinator, move |machine, lane, coordinator, io| {
             machine.service_with_io_and_acquisition(
@@ -407,10 +408,10 @@ impl AttestedSemanticLane {
     ) -> Result<(), JointCommitRefusal> {
         #[cfg(test)]
         {
-            self.joint_commit_begin_calls += 1;
+            self.script.joint_commit_begin_calls += 1;
         }
         #[cfg(test)]
-        if let Some(scripted) = self.scripted_joint_begin {
+        if let Some(scripted) = self.script.scripted_joint_begin {
             return scripted;
         }
         let machine = self
@@ -424,7 +425,7 @@ impl AttestedSemanticLane {
     /// The phase this lane's latched machine holds, for the stop gap.
     pub(crate) fn joint_latched_phase(&self) -> Option<&'static str> {
         #[cfg(test)]
-        if let Some(posed) = self.scripted_latched_phase {
+        if let Some(posed) = self.script.scripted_latched_phase {
             return posed;
         }
         self.live
@@ -436,7 +437,7 @@ impl AttestedSemanticLane {
     /// Running quanta this lane's machine abandoned and re-armed past.
     pub(crate) fn joint_running_rearms(&self) -> u32 {
         #[cfg(test)]
-        if let Some(posed) = self.scripted_running_rearms {
+        if let Some(posed) = self.script.scripted_running_rearms {
             return posed;
         }
         self.live
@@ -450,7 +451,7 @@ impl AttestedSemanticLane {
     /// succeeded). The stop gap names the cause.
     pub(crate) fn joint_rearm_refusal(&self) -> Option<RunningRearmRefusal> {
         #[cfg(test)]
-        if let Some(posed) = self.scripted_rearm_refusal {
+        if let Some(posed) = self.script.scripted_rearm_refusal {
             return posed;
         }
         self.live
@@ -489,7 +490,7 @@ impl AttestedSemanticLane {
         reason: &str,
     ) -> Option<bool> {
         #[cfg(test)]
-        if let Some(scripted) = self.scripted_joint_rearm.take() {
+        if let Some(scripted) = self.script.scripted_joint_rearm.take() {
             return scripted;
         }
         let mut machine = self.live.as_deref_mut()?.joint_machine.take()?;
@@ -517,9 +518,10 @@ impl AttestedSemanticLane {
     ) -> Result<JointCommitProgress, SemanticRefusal> {
         #[cfg(test)]
         if let Some(scripted) = self
+            .script
             .scripted_commit_poll_queue
             .pop_front()
-            .or(self.scripted_commit_poll)
+            .or(self.script.scripted_commit_poll)
         {
             // A scripted error never latches: the driver's
             // conversion owns the verdict for commit refusals.

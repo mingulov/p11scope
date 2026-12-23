@@ -316,8 +316,6 @@ struct ContinuationHost {
     stopped: bool,
     owed: VecDeque<bool>,
     owed_always: bool,
-    /// Last calls wait for the records behind the last reading.
-    last_calls: bool,
     finishes: usize,
     refresh_losses: Vec<String>,
     scope_gaps: Vec<String>,
@@ -332,7 +330,6 @@ impl ContinuationHost {
             stopped: false,
             owed: owed.into(),
             owed_always: false,
-            last_calls: false,
             finishes: 0,
             refresh_losses: Vec::new(),
             scope_gaps: Vec::new(),
@@ -381,18 +378,7 @@ impl LaneHost<Pin> for ContinuationHost {
             ..NativeReceipt::default()
         }
     }
-    fn last_calls_wait(&self) -> bool {
-        self.last_calls
-            && self
-                .log
-                .borrow()
-                .iter()
-                .rev()
-                .find(|entry| entry.starts_with("stage:"))
-                .is_some_and(|entry| entry == "stage:witness")
-    }
     fn end_capture_coverage(&mut self, _at_ns: u64) {
-        self.note("end-coverage");
         self.stopped = true;
     }
     fn note_native_lane(&mut self) {}

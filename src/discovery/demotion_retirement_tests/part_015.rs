@@ -1,15 +1,12 @@
 
-/// What the kernel's records say after the last reading of a capture.
+/// What happened to the process before the last reading of a capture.
 #[derive(Clone, Copy, PartialEq)]
 enum LastRecords {
-    NoExec,
-    /// An exec of the process between the last added and the last reading.
+    Ended,
+    /// It ran another program first.
     Exec,
-    /// An exec of another process in that time.
-    ExecOfAnother,
+    /// Records of the kernel were lost after its row was tied to it.
     Lost,
-    /// The time was up before they were read.
-    NotRead,
 }
 
 fn exec_of(pid: u32, at_ns: u64) -> p11scope_ebpf_common::DiscoveryRecord {
@@ -33,27 +30,18 @@ fn ended_before_the_last_reading(
     let exec_at = scene.native.stamps.tick();
     scene.native.scene.source.kill(7);
     scene.native.scene.coordinator.stop();
-    scene.drain();
-    QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
-    pid_tail_read(&mut scene, 2002, custody);
-    assert!(
-        scene.native.scene.coordinator.last_calls_wait(),
-        "the calls wait for the records behind the reading"
-    );
     let execs = match records {
         LastRecords::Exec => vec![exec_of(7, exec_at)],
-        LastRecords::ExecOfAnother => vec![exec_of(8, exec_at)],
         _ => Vec::new(),
     };
-    if records != LastRecords::NotRead {
-        let mut batch =
-            DiscoveryBatch::scripted(scene.native.domain, execs, scene.native.stamps.tick());
-        if records == LastRecords::Lost {
-            batch.failure = Some("a record was lost".into());
-        }
-        scene.native.stage(NativeBatch::Lifecycle(batch));
-        assert!(!scene.native.scene.coordinator.last_calls_wait());
+    let mut batch =
+        DiscoveryBatch::scripted(scene.native.domain, execs, scene.native.stamps.tick());
+    if records == LastRecords::Lost {
+        batch.failure = Some("a record was lost".into());
     }
+    scene.native.stage(NativeBatch::Lifecycle(batch));
+    QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
+    pid_tail_read(&mut scene, 2002, custody);
     let at = scene.native.stamps.tick();
     scene.native.scene.coordinator.end_capture_coverage(at);
     scene.drain();
@@ -69,7 +57,7 @@ fn assert_the_last_calls_are_counted(scene: &Cnt1Steady) {
 
 #[test]
 fn the_last_calls_of_a_process_that_ended_just_before_the_end_are_counted() {
-    for records in [LastRecords::NoExec, LastRecords::ExecOfAnother] {
+    for records in [LastRecords::Ended, LastRecords::Exec, LastRecords::Lost] {
         assert_the_last_calls_are_counted(&ended_before_the_last_reading(
             capture_tail_scene(CaptureScopeCoverage::System),
             ScopeCustody::System,
@@ -85,28 +73,159 @@ fn the_last_calls_of_the_one_watched_process_are_counted_when_it_ended_just_befo
     assert_the_last_calls_are_counted(&ended_before_the_last_reading(
         scene,
         custody,
-        LastRecords::NoExec,
+        LastRecords::Ended,
     ));
 }
 
+/// The record that was lost.
+#[derive(Clone, Copy, Debug)]
+enum LostRecord {
+    Exec,
+    Fork,
+    /// An exit; a new process then got the number.
+    ExitAndReuse,
+}
+
+/// The key of a count is made in the hook, from the process's own ticket and
+/// exec number, so no lost record can move a call to another program: the
+/// steady caller gets its last calls, and the calls of the program nobody
+/// announced are named by their number and not placed in its row.
 #[test]
-fn the_last_calls_are_withheld_with_their_number_and_reason_when_the_records_do_not_prove_them() {
-    for (records, why) in [
-        (LastRecords::Exec, "ran another program"),
-        (LastRecords::Lost, "records of the kernel were lost"),
-        (LastRecords::NotRead, "when the counting had ended"),
-    ] {
-        let scene = ended_before_the_last_reading(
-            capture_tail_scene(CaptureScopeCoverage::System),
-            ScopeCustody::System,
-            records,
+fn a_lost_record_gives_no_program_the_calls_of_another() {
+    for lost in [LostRecord::Exec, LostRecord::Fork, LostRecord::ExitAndReuse] {
+        let mut scene = capture_tail_scene(CaptureScopeCoverage::System);
+        let source = &scene.native.scene.source;
+        let (ticket, exec, pid) = match lost {
+            LostRecord::Exec => {
+                source.exec(7, 500, "/bin/new-image");
+                (41, 2, 7)
+            }
+            LostRecord::Fork => {
+                source.spawn(8, 600);
+                source.kill(7);
+                (42, 1, 8)
+            }
+            LostRecord::ExitAndReuse => {
+                source.kill(7);
+                source.spawn(7, 900);
+                (42, 1, 7)
+            }
+        };
+        let at = scene.native.stamps.tick();
+        let mut unannounced = scene.native.row(ticket, exec, pid, at, 0);
+        unannounced.entry_count = 50;
+        scene.native.scene.coordinator.stop();
+        let mut batch = DiscoveryBatch::scripted(
+            scene.native.domain,
+            Vec::new(),
+            scene.native.stamps.tick(),
         );
-        assert_eq!(scene.edge_count(), 1894, "{why}");
-        let gaps = scene.owner_unproven_gaps();
-        assert_eq!(gaps.len(), 1, "{gaps:?}");
-        assert!(
-            gaps[0].contains("(1894, 2002] (108 unattributed calls)") && gaps[0].contains(why),
-            "{gaps:?}"
+        batch.failure = Some("a record was lost".into());
+        scene.native.stage(NativeBatch::Lifecycle(batch));
+        QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
+        tail_read(&mut scene, vec![unannounced], 2002, ScopeCustody::System);
+        let at = scene.native.stamps.tick();
+        scene.native.scene.coordinator.end_capture_coverage(at);
+        scene.drain();
+        pid_tail_read(&mut scene, 2002, ScopeCustody::System);
+        let domain = scene.native.domain;
+        scene.native.stage(NativeBatch::Finish { domain });
+        scene.commit();
+        let registry = scene.native.scene.coordinator.registry();
+        assert_eq!(scene.edge_count(), 2002, "{lost:?}: {:?}", registry.gaps());
+        let in_rows: u64 = registry.edges().map(|edge| edge.entry_count).sum();
+        let named: u64 = registry
+            .modules()
+            .filter_map(|module| module.unbound_use.as_ref())
+            .map(|unbound| unbound.entries)
+            .sum();
+        assert_eq!((in_rows, named), (2002, 50), "{lost:?}: {:?}", registry.gaps());
+        assert!(scene.owner_unproven_gaps().is_empty(), "{lost:?}");
+    }
+}
+
+/// Once the watch of the one process is lost, calls read later are named, not
+/// placed. Also gives an instant after the last added reading.
+fn withheld_at_the_last_reading() -> (Cnt1Steady, u64) {
+    let scene = pid_tail_scene();
+    let added_before = scene.native.stamps.tick();
+    let lost = ScopeCustody::PidLost {
+        at_ns: 230,
+        reason: "owned pidfd poll failed".into(),
+    };
+    (
+        ended_before_the_last_reading(scene, lost, LastRecords::Ended),
+        added_before,
+    )
+}
+
+#[test]
+fn the_last_calls_are_withheld_with_their_number_and_reason_when_the_watch_is_unproven() {
+    let (scene, _) = withheld_at_the_last_reading();
+    assert_eq!(scene.edge_count(), 1894);
+    let gaps = scene.owner_unproven_gaps();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(
+        gaps[0].contains("(1894, 2002] (108 unattributed calls)")
+            && gaps[0].contains("the watch was not proven"),
+        "{gaps:?}"
+    );
+}
+
+/// A process runs another program after a counted reading, and the next
+/// reading brings calls of both: each is counted for its own program.
+#[test]
+fn calls_on_both_sides_of_an_exec_are_counted_each_for_its_own_program() {
+    use crate::discovery::caller_registry::ProcessSource;
+    for before_the_stop in [false, true] {
+        let mut scene = LiveOrder::new();
+        scene.pass(false, None);
+        scene.pass(true, None);
+        scene.pass(false, Some(2_100));
+        let old = scene.caller.unwrap();
+        scene.native.scene.source.exec(7, 500, "/bin/new-image");
+        let exec_at = scene.native.stamps.tick();
+        let batch = DiscoveryBatch::scripted(
+            scene.native.domain,
+            vec![exec_of(7, exec_at)],
+            scene.native.stamps.tick(),
+        );
+        scene.native.stage(NativeBatch::Lifecycle(batch));
+        scene.generation.exe = scene.native.scene.source.exe_identity(7);
+        scene.pass(false, None);
+        let new = scene.caller.unwrap();
+        assert_ne!(old, new);
+        if before_the_stop {
+            scene.native.scene.coordinator.stop();
+        }
+        let at = scene.native.stamps.tick();
+        let mut row = scene.native.row(41, 2, 7, at, 0);
+        row.entry_count = 50;
+        scene.read(vec![row], vec![(41, 1, 0, 2_150)]);
+        if before_the_stop {
+            let at = scene.native.stamps.tick();
+            scene.native.scene.coordinator.end_capture_coverage(at);
+            scene.drain();
+            scene.read(Vec::new(), Vec::new());
+            let domain = scene.native.domain;
+            scene.native.stage(NativeBatch::Finish { domain });
+        }
+        scene.commit();
+        if !before_the_stop {
+            scene.pass(false, None);
+        }
+        let count = |caller| {
+            let registry = scene.native.scene.coordinator.registry();
+            registry
+                .edges_of(caller)
+                .map(|edge| edge.entry_count)
+                .sum::<u64>()
+        };
+        assert_eq!(
+            (count(old), count(new)),
+            (2_150, 50),
+            "stop first: {before_the_stop}, {:?}",
+            scene.native.scene.coordinator.registry().gaps()
         );
     }
 }
@@ -144,10 +263,7 @@ fn a_counted_row_says_through_when_its_calls_were_counted() {
             "{last_count}: {before} < {until} < {ended}"
         );
     }
-    let scene = capture_tail_scene(CaptureScopeCoverage::System);
-    let added_before = scene.native.stamps.tick();
-    let scene =
-        ended_before_the_last_reading(scene, ScopeCustody::System, LastRecords::Exec);
+    let (scene, added_before) = withheld_at_the_last_reading();
     assert_eq!(scene.edge_count(), 1894);
     let (until, _) = until(&scene);
     assert!(until <= added_before, "{until} is after {added_before}");

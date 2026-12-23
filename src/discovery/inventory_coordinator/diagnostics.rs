@@ -66,7 +66,7 @@ pub(super) fn withheld_why(reason: DiagnosticReason) -> &'static str {
             "; they were read when the counting had ended or before their owner was proven again"
         }
         DiagnosticReason::CaptureLoss => {
-            "; records of the kernel were lost or the watch was not proven, so an exec in between cannot be ruled out"
+            "; records of the kernel were lost or the watch was not proven, so it is not proven whose they are"
         }
         DiagnosticReason::IdentityChanged => {
             "; the process ended or ran another program since the last counted reading"

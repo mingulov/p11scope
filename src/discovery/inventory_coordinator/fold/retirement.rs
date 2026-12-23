@@ -33,9 +33,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// A retired-with-proven-exit caller whose pair was never disowned is
     /// not a retirement boundary: its terminal growth is pre-exit history
     /// on a sole-continuous owner, and the pair stays Bound so the
-    /// ordinary confirmed arm can stage it. Anything else (armed
+    /// ordinary confirmed arm can stage it. The same holds when it ran another
+    /// program: the key of the count holds the exec number, so growth under
+    /// the old number is the old program's. Anything else (armed
     /// retirement, a blocked recovery, a disagreeing carrier, an unproven
-    /// origin, an exec transition, reuse or loss) keeps the conservative
+    /// origin, reuse or loss) keeps the conservative
     /// cancel path. Sticky lifetime deferral is not consulted: in the
     /// scan lane the candidate is always Unknown, so every lifetime
     /// advance defers.
@@ -67,8 +69,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         !changed
             && self.adapter.record(recovery.caller).is_some_and(|record| {
                 record.retired
-                    && record.lifecycle
-                        == crate::discovery::caller_registry::CallerLifecycle::Exited
+                    && matches!(
+                        record.lifecycle,
+                        CallerLifecycle::Exited | CallerLifecycle::ExecRetired
+                    )
             })
     }
 

@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/inventory_coordinator/counts.rs
 
-use super::ended_at_stop::LastCalls;
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
@@ -126,11 +125,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // scheduling race as an ownership change. This stages no count
             // and grants no current-image proof. Every independent
             // refusal below still cancel, even before another catalog pass.
-            // After the stop no pass follows: the kernel's records decide.
-            let last_calls = self.last_calls(key, &recovery);
+            // After the stop no pass follows: the count's own key decides.
+            let last_calls_own = self.last_calls_are_its_own(key, &recovery);
             let classification_pending = live.is_none()
-                && (!self.stop.is_stopped()
-                    || matches!(last_calls, Some(LastCalls::Wait | LastCalls::Own)))
+                && (!self.stop.is_stopped() || last_calls_own)
                 && recovery.ordinary_checkpoint != 0
                 && !recovery.blocked
                 && !Self::retirement_armed(&recovery)
@@ -170,8 +168,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .is_some_and(|capture| capture.unproven.is_some())
                 {
                     DiagnosticReason::CaptureLoss
-                } else if let Some(LastCalls::Withheld(reason)) = last_calls {
-                    reason
                 } else {
                     DiagnosticReason::IdentityChanged
                 };
@@ -180,7 +176,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             if classification_pending
-                && last_calls == Some(LastCalls::Own)
+                && last_calls_own
                 && let Some(module) = self.sole_bound_module(key)
             {
                 self.resume_deferred_count(key, &mut recovery, &module, held);

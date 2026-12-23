@@ -20,9 +20,6 @@ pub(super) enum NativeStopPhase {
     Stage,
     PreDrain,
     PreWitness,
-    /// The records behind the last reading: they decide whose the last
-    /// calls of a process are that has just ended.
-    LastRecords,
     EndCoverage,
     BeginRetirement,
     RetirementPoll,
@@ -44,9 +41,6 @@ pub(super) enum NativeAfterStage {
     },
     PreWitness {
         complete: bool,
-    },
-    LastRecords {
-        done: bool,
     },
     RetirementDrain {
         drained: bool,
@@ -357,19 +351,12 @@ impl<L> NativeStop<L> {
                     NativeAfterStage::PreWitness { complete } => {
                         self.enter(
                             if complete || now >= self.pre_witness_deadline.unwrap() {
-                                NativeStopPhase::LastRecords
+                                NativeStopPhase::EndCoverage
                             } else {
                                 NativeStopPhase::PreWitness
                             },
                             now,
                         );
-                    }
-                    NativeAfterStage::LastRecords { done } => {
-                        self.phase = if done || now >= self.pre_witness_deadline.unwrap() {
-                            NativeStopPhase::EndCoverage
-                        } else {
-                            NativeStopPhase::LastRecords
-                        };
                     }
                     NativeAfterStage::RetirementDrain { drained, failed } => {
                         let expired = now >= self.retirement_deadline.unwrap();
@@ -450,7 +437,7 @@ impl<L> NativeStop<L> {
             NativeStopPhase::PreWitness => {
                 let end = self.pre_witness_deadline.unwrap();
                 if self.witness_attempted && now >= end {
-                    self.phase = NativeStopPhase::LastRecords;
+                    self.phase = NativeStopPhase::EndCoverage;
                 } else {
                     let batch = self
                         .lane
@@ -463,20 +450,6 @@ impl<L> NativeStop<L> {
                     };
                     self.pending = Some(NativeBatch::Witness(Box::new(batch)));
                     self.phase = NativeStopPhase::Stage;
-                }
-            }
-            NativeStopPhase::LastRecords => {
-                if host.last_calls_wait() {
-                    let batch = self
-                        .lane
-                        .drain_within(self.discovery_window(now, slice_end, slice_end));
-                    self.after_stage = NativeAfterStage::LastRecords {
-                        done: batch.drained() || batch.failure.is_some(),
-                    };
-                    self.pending = Some(NativeBatch::Lifecycle(batch));
-                    self.phase = NativeStopPhase::Stage;
-                } else {
-                    self.phase = NativeStopPhase::EndCoverage;
                 }
             }
             NativeStopPhase::EndCoverage => {

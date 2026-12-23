@@ -76,6 +76,11 @@ versioned separately and are opaque, exact dispatch keys.
 - Calls made before a process exits are kept, also when the capture
   stops, and keep their key details when the process ends while they are
   being processed.
+- The last calls of a process that ended shortly before the end of an
+  inventory capture are counted for it, and so are the calls a process made
+  between the last look at it and its start of another program. They were
+  left out with a gap. When records were lost and it is not proven whose the
+  calls are, they are still left out, with their number.
 - On a machine that keeps starting and ending processes, one that ends
   while p11scope adds hooks no longer discards the whole update, which
   could leave every new program without hooks.

@@ -141,12 +141,6 @@ pub(crate) trait LaneHost<Pin> {
         identity: &mut dyn NativeIdentity<Pin>,
         now_ns: u64,
     ) -> NativeReceipt;
-    /// Whether the last calls of an ended process wait for the kernel's
-    /// records, so that the stop reads those once more before the counting
-    /// ends. Default: nothing waits.
-    fn last_calls_wait(&self) -> bool {
-        false
-    }
     fn end_capture_coverage(&mut self, at_ns: u64);
     /// The native lane runs: an edge no coverage note reached reads
     /// `not_attached`, never `scan_only`.
@@ -235,10 +229,6 @@ impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
         now_ns: u64,
     ) -> NativeReceipt {
         InventoryCoordinator::stage_native(self, batch, identity, now_ns)
-    }
-
-    fn last_calls_wait(&self) -> bool {
-        InventoryCoordinator::last_calls_wait(self)
     }
 
     fn end_capture_coverage(&mut self, at_ns: u64) {

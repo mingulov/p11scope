@@ -154,19 +154,6 @@ impl<L> NativeLane<L> {
                 break;
             }
         }
-        // The records behind the last reading decide whose the last calls of
-        // a process are that has just ended.
-        while host.last_calls_wait() {
-            let batch = self.drain_one();
-            let done = batch.drained() || batch.failure.is_some();
-            events.extend(
-                host.stage_native(NativeBatch::Lifecycle(batch), &mut self.capture, now_ns())
-                    .events,
-            );
-            if done || Instant::now() >= sweep_deadline {
-                break;
-            }
-        }
         host.end_capture_coverage(now_ns());
         let counting_ended = Instant::now();
         self.capture.begin_stop();

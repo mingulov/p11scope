@@ -184,13 +184,6 @@ impl Programs {
             })
     }
 
-    /// Whether the pid ran exec after `from_ns` and up to `to_ns`, and `None`
-    /// while the records are not read through that instant. The caller answers
-    /// for the start of the records, for lost ones and for comparable clocks.
-    pub(super) fn exec_between(&self, pid: u32, from_ns: u64, to_ns: u64) -> Option<bool> {
-        (self.read_through_ns >= to_ns).then(|| !self.no_exec_between(pid, from_ns, to_ns))
-    }
-
     /// The exec record of the program `pid` ran at that instant. The caller
     /// answers for lost records and for comparable clocks.
     fn at(&self, pid: u32, at_ns: u64) -> Option<StashedExec> {

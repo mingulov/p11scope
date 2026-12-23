@@ -470,7 +470,12 @@ fn cnt1_dead_pin_tick_and_publication_abandon_retain_terminal_count() {
 }
 
 fn pid_tail_read(scene: &mut Cnt1Steady, count: u64, custody: ScopeCustody) {
-    let NativeBatch::Witness(mut batch) = scene.native.stamps.read(scene.native.domain, Vec::new())
+    tail_read(scene, Vec::new(), count, custody);
+}
+
+/// One reading: new rows, and the absolute count of the steady caller.
+fn tail_read(scene: &mut Cnt1Steady, rows: Vec<WitnessRow>, count: u64, custody: ScopeCustody) {
+    let NativeBatch::Witness(mut batch) = scene.native.stamps.read(scene.native.domain, rows)
     else {
         unreachable!()
     };
@@ -754,15 +759,14 @@ fn cnt1_pid_exit_custody_requires_the_original_scope_and_domain() {
 }
 
 #[test]
-fn cnt1_exec_transition_does_not_authorize_late_old_image_count() {
+fn cnt1_late_count_of_the_old_program_is_its_own_after_an_exec() {
     let mut scene = Cnt1Steady::new();
     scene.pass(100);
     scene.pass(200);
     scene.pass_row(220);
     scene.pass_count(230, 161950);
-    // An executable change retires the old image, rather than proving a
-    // continuous sole-owner exit. Its late count cannot borrow the new
-    // image's still-live process custody.
+    // The exec retires the old caller. The kernel counts per exec number, so
+    // a count under the old number is the old program's, read late or not.
     scene.native.scene.source.exec(7, 600, "/bin/new-image");
     scene.drain();
     QUERY_CLOCK.with(|clock| clock.set(scene.native.stamps.tick()));
@@ -788,9 +792,8 @@ fn cnt1_exec_transition_does_not_authorize_late_old_image_count() {
         .native
         .counts_read(Vec::new(), vec![(41, 1, 0, 162003)]);
     scene.commit();
-    assert_eq!(scene.edge_count(), 161950);
-    assert_eq!(scene.owner_unproven_gaps().len(), 1);
-    assert!(scene.owner_unproven_gaps()[0].contains("(161950, 162003]"));
+    assert_eq!(scene.edge_count(), 162003);
+    assert!(scene.owner_unproven_gaps().is_empty());
 }
 
 #[test]

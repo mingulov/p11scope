@@ -464,8 +464,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // owner-unproven. A genuine block still skips.
                 let held = match self.recovery.recoveries.get(&key) {
                     Some(recovery) if recovery.blocked => true,
-                    // The kernel's records decide, in the reconciliation.
-                    Some(recovery) if self.last_calls(key, recovery).is_some() => true,
+                    // The reconciliation adds them.
+                    Some(recovery) if self.last_calls_are_its_own(key, recovery) => true,
                     Some(recovery) if !recovery.deferred_count => false,
                     Some(recovery) if self.retirement_exit_clean(key, recovery) => {
                         // A clean exit freezes the pair's history: its

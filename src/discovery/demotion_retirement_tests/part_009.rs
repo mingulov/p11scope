@@ -132,12 +132,10 @@ impl LiveOrder {
     ) {
         self.native.scene.coordinator.stop();
         self.drain();
+        let at = self.native.stamps.tick();
+        let batch = DiscoveryBatch::scripted(self.native.domain, records, at);
+        self.native.stage(NativeBatch::Lifecycle(batch));
         self.read(Vec::new(), vec![(41, 1, 0, terminal)]);
-        if self.native.scene.coordinator.last_calls_wait() {
-            let at = self.native.stamps.tick();
-            let batch = DiscoveryBatch::scripted(self.native.domain, records, at);
-            self.native.stage(NativeBatch::Lifecycle(batch));
-        }
         let at = self.native.stamps.tick();
         self.native.scene.coordinator.end_capture_coverage(at);
         self.drain();
@@ -208,40 +206,21 @@ fn steady_caller_first_projected_with_its_provider_attributes_every_count() {
 }
 
 /// The same caller exits after its last counted pass and the capture stops
-/// before any pass records that exit. The kernel's records decide the tail:
-/// without an exec since the last counted reading it is the caller's own.
+/// before any pass records that exit. The key of the count holds the process
+/// and its exec number, so the tail is the caller's own, also when it ran
+/// another program before it ended.
 #[test]
 fn steady_caller_exit_before_any_pass_classifies_it_counts_the_tail() {
-    let mut scene = live_steady_passes();
-    scene.stop_after_exit(1_027_812, false);
-    let expected: Vec<(u64, Vec<String>)> = [0, 0, 0, 427_579, 608_121, 815_289, 1_027_812]
-        .into_iter()
-        .map(|edge| (edge, Vec::new()))
-        .collect();
-    assert_eq!(scene.observed, expected);
-}
-
-/// With an exec since the last counted reading the tail is disclosed exactly
-/// and never placed.
-#[test]
-fn steady_caller_exec_then_exit_at_the_stop_discloses_only_the_tail() {
-    let mut scene = live_steady_passes();
-    scene.stop_after_exit(1_027_812, true);
-    let (last, rest) = scene.observed.split_last().expect("stop observed");
-    let expected: Vec<(u64, Vec<String>)> = [0, 0, 0, 427_579, 608_121, 815_289]
-        .into_iter()
-        .map(|edge| (edge, Vec::new()))
-        .collect();
-    assert_eq!(rest, expected.as_slice(), "every pass before the stop");
-    assert_eq!(last.0, 815_289, "nothing past the last proven read lands");
-    assert_eq!(last.1.len(), 1, "one disclosed tail: {:?}", last.1);
-    assert!(
-        last.1[0].contains("physical owner is not proven")
-            && last.1[0].contains("(815289, 1027812]")
-            && last.1[0].contains("ran another program"),
-        "the tail is disclosed exactly: {:?}",
-        last.1
-    );
+    for ran_another_program in [false, true] {
+        let mut scene = live_steady_passes();
+        scene.stop_after_exit(1_027_812, ran_another_program);
+        let expected: Vec<(u64, Vec<String>)> =
+            [0, 0, 0, 427_579, 608_121, 815_289, 1_027_812]
+                .into_iter()
+                .map(|edge| (edge, Vec::new()))
+                .collect();
+        assert_eq!(scene.observed, expected, "exec: {ran_another_program}");
+    }
 }
 
 /// The wait that keeps commit lag from failing count authority waits

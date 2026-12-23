@@ -352,8 +352,8 @@ int main(void) {
             "the cut ends old use"
         );
         assert_eq!(old_edge.entry_count, 1);
-        // A late return for the old image stages nowhere: neither
-        // the retired edge nor the successor moves.
+        // A late count of the old program is its own: the key holds the
+        // exec number. The successor does not move.
         native.counts_read(Vec::new(), vec![(41, 1, 0, 9)]);
         native.scene.coordinator.commit_batch(false).unwrap();
         let old_edge = native
@@ -363,7 +363,7 @@ int main(void) {
             .edges()
             .find(|edge| edge.caller == caller)
             .expect("the old edge stays retained");
-        assert_eq!(old_edge.entry_count, 1, "retired operations stay frozen");
+        assert_eq!(old_edge.entry_count, 9);
         assert!(
             native
                 .scene
@@ -371,7 +371,7 @@ int main(void) {
                 .registry
                 .edges()
                 .all(|edge| edge.caller != successor),
-            "old returns invent no successor edge"
+            "the old program's calls invent no successor edge"
         );
         // The new instance recovers: project its modules, then it
         // binds, then counts growth.

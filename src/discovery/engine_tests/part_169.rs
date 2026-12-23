@@ -80,6 +80,74 @@ fn a_look_that_was_cut_stays_owed_until_it_is_applied() {
     assert_eq!(unfinished_look_rows(&engine), 0);
 }
 
+/// Memory that was made executable without a file, as JIT runtimes do, keeps
+/// every look at that process incomplete. What the look found is shown, and
+/// the row says that it is not all.
+#[test]
+fn an_incomplete_look_shows_the_provider_it_found() {
+    use std::io::{Read as _, Write as _};
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let mut ack = [0];
+    fixture.child.stdin.as_mut().unwrap().write_all(b"m").unwrap();
+    fixture.child.stdout.as_mut().unwrap().read_exact(&mut ack).unwrap();
+    assert_eq!(ack, *b"M");
+    let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+    let _pipes = map();
+    // A named file would keep the scan from looking at other memory.
+    engine.inputs.module_hints.clear();
+    service_arm_catchup_only(&mut engine, &mut session, true, false);
+    assert!(shows_provider(&engine, key.view, &library));
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert_eq!(unfinished_look_rows(&engine), 1);
+}
+
+/// Wherever the allowance of a pass ends, in the proofs around the scan, in
+/// the scan or in what follows, the look is applied or still owed.
+#[test]
+fn a_look_is_applied_or_still_owed_wherever_the_allowance_ends() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+    let _pipes = map();
+    let mut cut = 0;
+    for units in (1..).step_by(5) {
+        engine.budget = CaptureWorkBudget::with_work_ceiling(units);
+        service_arm_catchup_only(&mut engine, &mut session, true, false);
+        if !engine.budget.waits_for_next_pass() {
+            break;
+        }
+        cut += 1;
+        // The tick that was asked for would take the look over.
+        engine.refresh_queue.clear_for_test();
+        engine.tick.forget_cut_scans_except(&BTreeSet::new());
+        assert!(
+            engine.loader.pending_loader_arm_scans.contains(&key),
+            "{units} units: {:?}",
+            engine.publish.counters.object_skips
+        );
+        assert!(units < 1 << 20, "no allowance was enough");
+    }
+    assert!(cut > 1);
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    assert!(shows_provider(&engine, key.view, &library));
+}
+
+/// A look that no allowance is large enough for ends with a row. It is not
+/// owed for ever.
+#[test]
+fn a_look_that_was_cut_too_often_is_named_and_dropped() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let pid = engine.view_table.views[0].pid();
+    while engine.tick.retry_cut_scan(pid) {}
+    let before = engine.budget.work_units_count();
+    let _ = engine.loader_arm_scan_authority(0, key);
+    let proof = engine.budget.work_units_count() - before;
+    engine.budget = CaptureWorkBudget::with_work_ceiling(proof + 1);
+    service_arm_catchup_only(&mut engine, &mut session, true, false);
+    assert!(engine.budget.waits_for_next_pass(), "the scan was cut");
+    assert!(!engine.loader.pending_loader_arm_scans.contains(&key));
+    assert!(unfinished_look_rows(&engine) >= 1);
+}
+
 /// The start scans every process first and hooks them one by one after that,
 /// which takes long on a busy host. A provider mapped in between is found by
 /// the look that follows, not only by the process's next load.

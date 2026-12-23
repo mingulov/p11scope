@@ -152,6 +152,12 @@ impl Engine {
                         self.loader.pending_loader_arm_scans.remove(&key);
                         continue;
                     }
+                    // The allowance ended inside the proof, which says
+                    // nothing about the process: the look stays owed.
+                    if self.budget.waits_for_next_pass() {
+                        complete = false;
+                        break;
+                    }
                     self.mark_partial(
                         "post-arm provider discovery",
                         &format!(
@@ -195,6 +201,19 @@ impl Engine {
                 .is_some_and(|(ends, now)| now >= ends)
             {
                 self.loader.look_turn = LookTurn::Spent;
+            }
+            // The allowance ended in this look, whatever it says of itself:
+            // the next pass looks again, unless that happened too often.
+            let cut = matches!(looked, Ok(DiscoveryRecordOutcome::LoaderScanCut));
+            if !cut
+                && !matches!(looked, Err(LoaderStepError::Fatal(_)))
+                && self.budget.waits_for_next_pass()
+                && !self.exit_proven(key.view)
+                && self.retry_cut_scan(pid)
+            {
+                complete = false;
+                changed |= looked.is_ok_and(|outcome| outcome.changed());
+                break;
             }
             let outcome = match looked {
                 Ok(outcome) => outcome,

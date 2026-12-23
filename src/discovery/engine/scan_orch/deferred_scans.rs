@@ -58,15 +58,17 @@ impl Engine {
 
     /// Work on this retained view was cut short by a used-up pass allowance.
     /// The next tick scans the view again, and its row stands until then.
-    pub(in crate::discovery::engine) fn owe_cut_scan(&mut self, position: usize) {
+    /// `false` when it was cut too often and is not scanned again.
+    pub(in crate::discovery::engine) fn owe_cut_scan(&mut self, position: usize) -> bool {
         let view = &self.view_table.views()[position];
         let (id, pid) = (view.id(), view.pid());
         if !self.retry_cut_scan(pid) {
-            return;
+            return false;
         }
         let record = self.defer_rescans(&[id], &mut BTreeSet::new());
         self.note_object_skips(vec![record]);
         self.request_refresh(pid, crate::attach::monotonic_ns());
+        true
     }
 
     /// Capture end: once every scan and arming that a used-up pass allowance

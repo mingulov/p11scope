@@ -38,7 +38,9 @@ int C_GetInterface(const char *name, void *version, void **out, unsigned long fl
 "#;
 
 const TABLED_RUNNER_C: &str = r#"
+#define _GNU_SOURCE
 #include <dlfcn.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +78,13 @@ int main(int argc, char **argv) {
             additional = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
             if (additional == NULL) return 11;
             if (write(1, "A", 1) != 1) return 12;
+            continue;
+        }
+        if (command == 'm') {
+            int code = memfd_create("jit", 0);
+            if (code < 0 || ftruncate(code, 4096) != 0) return 15;
+            if (mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED, code, 0) == MAP_FAILED) return 16;
+            if (write(1, "M", 1) != 1) return 17;
             continue;
         }
         if (command == 't') {

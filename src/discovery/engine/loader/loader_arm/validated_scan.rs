@@ -4,7 +4,28 @@
 
 use super::*;
 
+const LOOK_SUBJECT: &str = "post-arm provider discovery";
+const LOOK_INCOMPLETE: &str = "the one-shot loader-arm catch-up scan did not complete";
+
 impl Engine {
+    /// A look that was stopped before it was applied. The scan ran, so its
+    /// counters settle; the look stays owed, or ends with a row when it was
+    /// cut too often.
+    fn cut_look(
+        &mut self,
+        scan_counters: DiscoveryCounters,
+        given_up: bool,
+    ) -> DiscoveryRecordOutcome {
+        for skip in self.absorb_scan_counters(scan_counters) {
+            self.mark_partial(&skip.subject, &skip.reason);
+        }
+        if !given_up {
+            return DiscoveryRecordOutcome::LoaderScanCut;
+        }
+        self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
+        DiscoveryRecordOutcome::applied(false, false)
+    }
+
     /// Loader transaction choke (fix2): every fallible step routes through
     /// [`classify_loader_step_error`]. Per-process failures return
     /// `Err(LoaderStepError::PerProcess)` for the caller to file as that
@@ -82,9 +103,8 @@ impl Engine {
         self.turnover.note_deep_scan();
         // Cut short by the pass allowance: what it found counts, and the next
         // tick scans the whole view again.
-        if self.budget.waits_for_next_pass() {
-            self.owe_cut_scan(position);
-        }
+        // Cut too often: no later pass takes this scan up again.
+        let given_up = self.budget.waits_for_next_pass() && !self.owe_cut_scan(position);
         #[cfg(test)]
         if catchup_authority.is_some()
             && let Some(after_scan) = self.loader.loader_arm_scan_after_scan.take()
@@ -136,24 +156,11 @@ impl Engine {
             // A spent frame does not count: it takes on no new look, but a
             // finished scan is applied, or a look that needs more than one
             // frame would never end.
-            let cut = self.budget.stopped_now().is_some()
+            if self.budget.stopped_now().is_some()
                 || self.cancellation_requested()
-                || session.mutation_stopped();
-            if cut || scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete) {
-                // The scan ran, so its counters settle first (kept
-                // evidence); the gap covers only the unfinished rest.
-                let skipped = self.absorb_scan_counters(scan_counters);
-                for skip in skipped {
-                    self.mark_partial(&skip.subject, &skip.reason);
-                }
-                if cut {
-                    return Ok(DiscoveryRecordOutcome::LoaderScanCut);
-                }
-                self.mark_partial(
-                    "post-arm provider discovery",
-                    "the one-shot loader-arm catch-up scan did not complete",
-                );
-                return Ok(DiscoveryRecordOutcome::applied(false, false));
+                || session.mutation_stopped()
+            {
+                return Ok(self.cut_look(scan_counters, given_up));
             }
             let key = PendingLoaderScanKey {
                 view: self.view_table.views()[position].id(),
@@ -176,6 +183,13 @@ impl Engine {
                         self.mark_partial(&skip.subject, &skip.reason);
                     }
                     return Err(LoaderStepError::Fatal(fatal));
+                }
+                // The allowance ended inside the proof: no failure of it.
+                AuthorityOutcome::Failed(LoaderStepError::PerProcess(_))
+                    if self.budget.waits_for_next_pass() =>
+                {
+                    let given_up = !self.owe_cut_scan(position);
+                    return Ok(self.cut_look(scan_counters, given_up));
                 }
                 AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
                     // Post-scan re-proof failed for one process: the scan
@@ -226,13 +240,10 @@ impl Engine {
                         return Ok(DiscoveryRecordOutcome::applied(false, true));
                     }
                     if self.budget.stopped_now().is_some() {
-                        // Same absorb-first rule: the scan ran, so its
-                        // counters settle before it is put off.
-                        let skipped = self.absorb_scan_counters(scan_counters);
-                        for skip in skipped {
-                            self.mark_partial(&skip.subject, &skip.reason);
-                        }
-                        return Ok(DiscoveryRecordOutcome::LoaderScanCut);
+                        // The re-proof took the rest of the allowance.
+                        let given_up =
+                            self.budget.waits_for_next_pass() && !self.owe_cut_scan(position);
+                        return Ok(self.cut_look(scan_counters, given_up));
                     }
                 }
             }
@@ -244,8 +255,11 @@ impl Engine {
             }
         };
         let mut skipped = self.absorb_scan_counters(scan_counters);
+        if !record_path && !found_complete {
+            self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
+        }
         // Test-only: a one-shot incomplete verdict on the record path
-        // (the catch-up path already fails closed above), so the
+        // (a catch-up scan has its own verdict), so the
         // dispatch twin pins the live `found_complete` plumbing.
         #[cfg(test)]
         let found_complete = if record_path_scan

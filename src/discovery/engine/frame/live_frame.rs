@@ -52,6 +52,7 @@ impl Engine {
             self.note_getter_unreturned(view);
         }
         self.name_unpaid_skip_debt_at_capture_end();
+        self.file_owed_table_gaps();
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
         self.name_owed_arm_scans();

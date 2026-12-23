@@ -227,25 +227,26 @@ impl Engine {
         skipped.iter().any(|skip| skip.reason == reason)
     }
 
-    /// Withdraw this scan's verified-absence rows for modules the retry
-    /// will revisit: the rescan re-proves the absence (filing its own row)
-    /// or decodes tables, so keeping this scan's row would strand a stale
-    /// gap on a healed decode. Exact on subject and marker, and only for
-    /// modules the predicate triggers on; every other row rides. Called
-    /// only when the retry is actually owed — an unowed scan keeps its
-    /// rows, and exhausted retries fall back to the render backstop.
+    /// Takes this scan's rows about unread tables out of `skipped`, for the
+    /// modules the retry will revisit: the rescan re-proves the absence
+    /// (filing its own row) or decodes tables, so filing this scan's row now
+    /// would strand a stale gap on a healed decode. Exact on subject and
+    /// marker, and only for modules the predicate triggers on; every other row
+    /// rides. Called only when the retry is actually owed.
     pub(in crate::discovery::engine) fn retract_owed_table_gap_rows(
         skipped: &mut Vec<Skipped>,
         modules: &[ScannedModule],
-    ) {
-        skipped.retain(|skip| {
-            let unfinished = skip.reason == unfinished_tables_reason();
-            !skip.reason.contains(NO_TABLE_FOUND_MARKER)
-                || !modules.iter().any(|module| {
-                    (module.tables.is_empty() || unfinished)
-                        && !module.exports.is_empty()
-                        && skip.subject == module.path
-                })
-        });
+    ) -> Vec<Skipped> {
+        let unfinished = unfinished_tables_reason();
+        skipped
+            .extract_if(.., |skip| {
+                skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                    && modules.iter().any(|module| {
+                        (module.tables.is_empty() || skip.reason == unfinished)
+                            && !module.exports.is_empty()
+                            && skip.subject == module.path
+                    })
+            })
+            .collect()
     }
 }

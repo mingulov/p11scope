@@ -119,6 +119,64 @@ fn table_gap_owes_a_bounded_rescan() {
     );
 }
 
+/// A row about an unread table waits for the owed rescan. Only a complete
+/// rescan makes it untrue: a process that ends first leaves the row, and so
+/// does the end of the capture.
+#[test]
+fn a_waiting_table_gap_is_named_unless_a_complete_rescan_came() {
+    let gap = Skipped {
+        subject: "/opt/p.so".into(),
+        reason: unfinished_tables_reason(),
+    };
+    let mut module = half_loaded_children::module_without_tables("/opt/p.so");
+    let filed = |engine: &Engine| {
+        (engine.publish.counters.object_skips.iter())
+            .filter(|row| row.reason == gap.reason)
+            .count()
+    };
+    for (ending, rows) in [("exit", 1), ("capture end", 1), ("incomplete", 1), ("another module", 2), ("rescan", 0)] {
+        let (_dir, mut engine) = owned_run_incomplete_scan_engine(false);
+        engine.inputs.scope = Scope::System;
+        let view = ProcessViewId(9);
+        let mut own = vec![gap.clone()];
+        let modules = std::slice::from_ref(&module);
+        assert!(engine.owe_table_rescan(view, modules, false, &mut own, 0));
+        assert!(own.is_empty() && filed(&engine) == 0, "it waits");
+        match ending {
+            "exit" => {}
+            "capture end" => engine.file_owed_table_gaps(),
+            "incomplete" => {
+                engine.owe_table_rescan(view, &[], false, &mut own, 0);
+            }
+            "another module" => {
+                let other = half_loaded_children::module_without_tables("/opt/q.so");
+                own.push(Skipped {
+                    subject: "/opt/q.so".into(),
+                    reason: unfinished_tables_reason(),
+                });
+                engine.owe_table_rescan(view, &[other], false, &mut own, 0);
+            }
+            _ => {
+                engine.owe_table_rescan(view, &[], true, &mut own, 0);
+            }
+        }
+        engine.release_view_id(view);
+        assert_eq!(filed(&engine) + own.len(), rows, "{ending}");
+    }
+    // Past the last rescan the scan's own row stays, once.
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    module.view = ProcessViewId(9);
+    let mut own = Vec::new();
+    for tick in 0..=u64::from(UNFINISHED_TABLES_RETRIES) {
+        engine.tick.inventory_tick_serial = tick;
+        own = vec![gap.clone()];
+        engine.owe_table_rescan(ProcessViewId(9), &[module.clone()], false, &mut own, 0);
+    }
+    assert_eq!(own, [gap.clone()]);
+    engine.release_view_id(ProcessViewId(9));
+    assert_eq!(filed(&engine), 0);
+}
+
 /// The program loader ends its work in every scope alike, so a table it has
 /// not finished is read again also where the capture owns no process, for a
 /// bounded number of ticks.

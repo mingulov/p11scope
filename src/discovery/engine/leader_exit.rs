@@ -409,6 +409,7 @@ impl Engine {
         // Every terminal outcome names what is still owed, also a drain that
         // stopped at capacity and never settled frame deferrals.
         self.name_unpaid_skip_debt_at_capture_end();
+        self.file_owed_table_gaps();
         self.file_undecided_reuse();
         self.note_graph_inputs_mutated();
         self.name_owed_arm_scans();

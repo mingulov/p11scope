@@ -316,7 +316,9 @@ impl Engine {
         // The tick prunes retry counts only at its start: a view released
         // mid-tick must not pass its spent budget to a newcomer admitted
         // under the reused ID in the same tick.
-        self.owned_watch.forget_view(id);
+        for row in self.owned_watch.forget_view(id) {
+            self.mark_partial(&row.subject, &row.reason);
+        }
         self.release_trace_seed(id);
         if let Some(inventory) = &mut self.inventory {
             inventory.release_reservation(id);

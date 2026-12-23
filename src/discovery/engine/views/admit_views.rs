@@ -462,21 +462,14 @@ impl Engine {
                     // module keeps it on the same ground: a first decode
                     // proves no absence (frozen or racing), so the rescan
                     // re-proves it. This scan's absence rows for the owed
-                    // modules withdraw (the tail only); the rescan files
-                    // its own, or the render backstop names the gap if no
-                    // rescan lands.
-                    let unfinished =
-                        !modules.is_empty() && Self::tables_unfinished(&skipped[skips_before..]);
-                    if self.owe_incomplete_owned_rescan(
+                    // modules wait (the tail only).
+                    if self.owe_table_rescan(
                         view.id(),
+                        &modules,
                         complete,
-                        !modules.is_empty(),
-                        unfinished || Self::table_gap_rescan_owed(&modules),
-                        unfinished,
+                        &mut skipped,
+                        skips_before,
                     ) {
-                        let mut owed_tail: Vec<Skipped> = skipped.drain(skips_before..).collect();
-                        Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);
-                        skipped.extend(owed_tail);
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         failed_refresh_pids.insert(pid);
                     }

@@ -30,6 +30,10 @@ owned_state! {
         /// budget above: gap retries must never spend it, and incomplete
         /// retries must never spend this one.
         owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
+        /// The rows of a view's last scan about tables it could not read,
+        /// while a rescan is owed. A complete rescan drops them; the view's
+        /// release or the capture's end files them.
+        owed_table_gap_rows: BTreeMap<ProcessViewId, Vec<Skipped>>,
         /// First-seen mono-ns per noticed owned-tree pid, for the rescan
         /// horizon. Pruned by liveness every run (an exit forgets, so a
         /// later pid reuse notices fresh); entries outlive rotation
@@ -63,10 +67,14 @@ owned_state! {
 
 impl OwnedWatchState {
     /// The view was released: a reused number starts with a full retry
-    /// budget.
-    pub(in crate::discovery::engine) fn forget_view(&mut self, view: ProcessViewId) {
+    /// budget. Returns the rows whose rescan never came.
+    pub(in crate::discovery::engine) fn forget_view(
+        &mut self,
+        view: ProcessViewId,
+    ) -> Vec<Skipped> {
         self.owned_incomplete_scans.remove(&view);
         self.owned_table_gap_scans.remove(&view);
+        self.owed_table_gap_rows.remove(&view).unwrap_or_default()
     }
 
     /// A tick began: retry counts stay only for retained views.
@@ -106,6 +114,7 @@ impl OwnedWatchState {
             owned_watch_unproven: BTreeMap::new(),
             owned_incomplete_scans: BTreeMap::new(),
             owned_table_gap_scans: BTreeMap::new(),
+            owed_table_gap_rows: BTreeMap::new(),
             owned_watch_seen: BTreeMap::new(),
             owned_watch_last_ns: None,
             owned_watch_cursor: None,

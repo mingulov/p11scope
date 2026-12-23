@@ -214,6 +214,55 @@ impl Engine {
         }
     }
 
+    /// Settles what a scan of `view` says about its tables: the rows from
+    /// `skips_before` on are the scan's own. When a rescan is owed (the
+    /// result), the rows about unread tables wait for it. They come back when
+    /// the process ends first; only a complete rescan makes them untrue.
+    pub(in crate::discovery::engine) fn owe_table_rescan(
+        &mut self,
+        view: ProcessViewId,
+        modules: &[ScannedModule],
+        complete: bool,
+        skipped: &mut Vec<Skipped>,
+        skips_before: usize,
+    ) -> bool {
+        let mut own = skipped.split_off(skips_before);
+        let unfinished = !modules.is_empty() && Self::tables_unfinished(&own);
+        let owed = self.owe_incomplete_owned_rescan(
+            view,
+            complete,
+            !modules.is_empty(),
+            unfinished || Self::table_gap_rescan_owed(modules),
+            unfinished,
+        );
+        let waiting = if owed {
+            Self::retract_owed_table_gap_rows(&mut own, modules)
+        } else {
+            Vec::new()
+        };
+        // An incomplete scan says nothing about a module it did not reach.
+        let rows = self
+            .owned_watch
+            .owed_table_gap_rows
+            .entry(view)
+            .or_default();
+        rows.retain(|row| !complete && modules.iter().all(|module| module.path != row.subject));
+        rows.extend(waiting);
+        if rows.is_empty() {
+            self.owned_watch.owed_table_gap_rows.remove(&view);
+        }
+        skipped.append(&mut own);
+        owed
+    }
+
+    /// Capture end: rows whose rescan never came are filed now.
+    pub(in crate::discovery::engine) fn file_owed_table_gaps(&mut self) {
+        let owed = std::mem::take(&mut self.owned_watch.owed_table_gap_rows);
+        for row in owed.into_values().flatten() {
+            self.mark_partial(&row.subject, &row.reason);
+        }
+    }
+
     /// Whether an owned run member's view owes a prompt rescan after this
     /// scan (hostfill-31). A newcomer scanned while it maps its provider
     /// comes back incomplete with nothing proven, and nothing rescans a

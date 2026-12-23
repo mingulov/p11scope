@@ -72,3 +72,32 @@ fn a_finished_list_is_learned_at_once_and_the_open_one_later() {
     child.fill_half();
     assert_eq!(scan(child.pid()), (false, 2));
 }
+
+/// A provider of which a scan has read no table.
+pub(super) fn module_without_tables(path: &str) -> ScannedModule {
+    ScannedModule {
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        view: ProcessViewId(9),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        path: path.into(),
+        tables_scan_finished: true,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec!["C_GetFunctionList".into()],
+        tables: vec![],
+        interfaces: vec![],
+    }
+}

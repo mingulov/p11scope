@@ -34,6 +34,48 @@ pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
     }
 }
 
+/// Whether a SIGSTOP sent to the whole process `pid`, as the hook sends it,
+/// waits to be delivered or has stopped a task. The task that takes the signal
+/// becomes stopped in the same locked step, so the pending set is read first
+/// and a stop cannot slip between the two reads. A task that exits meanwhile
+/// is not a stopped one.
+pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .map_err(|error| format!("cannot read the signals of pid {pid}: {error}"))?;
+    if parse_stop_pending(&status).ok_or_else(|| format!("cannot parse signals of pid {pid}"))? {
+        return Ok(true);
+    }
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))
+        .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
+    for task in tasks {
+        let task = task.map_err(|error| format!("cannot enumerate task for pid {pid}: {error}"))?;
+        let stat = match std::fs::read(task.path().join("stat")) {
+            Ok(stat) => stat,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ESRCH) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(format!("cannot read a task state of pid {pid}: {error}")),
+        };
+        match parse_task_state(&stat) {
+            Some(b'T' | b't') => return Ok(true),
+            Some(_) => {}
+            None => return Err(format!("cannot parse a task state of pid {pid}")),
+        }
+    }
+    Ok(false)
+}
+
+fn parse_stop_pending(status: &str) -> Option<bool> {
+    let set = status
+        .lines()
+        .find_map(|line| line.strip_prefix("ShdPnd:"))?;
+    let set = u64::from_str_radix(set.trim(), 16).ok()?;
+    Some(set & (1 << (libc::SIGSTOP - 1)) != 0)
+}
+
 /// Every task of `pid` with its state letter and kernel start time, from one
 /// read of each `/proc/<pid>/task/<tid>/stat` (fields 3 and 22), so a
 /// thread's state and identity come from the same read. As in

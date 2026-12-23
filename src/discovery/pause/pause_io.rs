@@ -44,6 +44,9 @@ pub(crate) trait PauseIo {
     /// Waits until every hook running now has finished. False when that
     /// cannot be proven.
     fn wait_hooks_out(&mut self) -> bool;
+    /// Whether a stop signal sent to the process is pending or has stopped
+    /// one of its tasks.
+    fn stop_landed(&mut self, pid: u32) -> Result<bool, String>;
     fn apply_batch(
         &mut self,
         records: Vec<DiscoveryRecord>,

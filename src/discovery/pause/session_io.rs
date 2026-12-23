@@ -135,6 +135,10 @@ impl PauseIo for SessionPauseIo<'_> {
         attach::member_stop::rcu_grace_period()
     }
 
+    fn stop_landed(&mut self, pid: u32) -> Result<bool, String> {
+        read_stop_landed(pid)
+    }
+
     fn apply_batch(
         &mut self,
         records: Vec<DiscoveryRecord>,

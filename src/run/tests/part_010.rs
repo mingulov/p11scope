@@ -301,6 +301,10 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         true
     }
 
+    fn stop_landed(&mut self, _: u32) -> Result<bool, String> {
+        Ok(true)
+    }
+
     fn apply_batch(
         &mut self,
         records: Vec<p11scope_ebpf_common::DiscoveryRecord>,

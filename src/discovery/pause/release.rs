@@ -62,6 +62,13 @@ impl PauseCoordinator {
                 .is_ok_and(|tasks| !tasks.is_empty() && tasks.values().all(|state| *state == b'T'))
     }
 
+    /// Asked after the key is gone: whether no hook used it. A hook that won
+    /// sends its stop before it finishes, so once every hook that could have
+    /// read the key is done, its stop shows on the child.
+    fn no_stop_was_sent(&self, io: &mut impl PauseIo) -> bool {
+        io.wait_hooks_out() && matches!(io.stop_landed(self.pid), Ok(false))
+    }
+
     /// Removes the key and reads what it was. A failed removal is owed until
     /// a later one succeeds.
     pub(super) fn remove_key(&mut self, io: &mut impl PauseIo) -> Result<Authorization, String> {
@@ -75,7 +82,11 @@ impl PauseCoordinator {
                 self.epoch.authorization_consumed |=
                     removed.state == Authorization::WonByHook && !self.epoch.rejected;
                 if removed.may_hide_win && !self.still_held(io) {
-                    if counted {
+                    if self.no_stop_was_sent(io) {
+                        self.void_hold();
+                        // The resume costs nothing and stays as a safeguard.
+                        self.release_owed |= !self.epoch.rejected;
+                    } else if counted {
                         self.epoch.stop_doubt = true;
                     } else {
                         self.doubt_stop(io);

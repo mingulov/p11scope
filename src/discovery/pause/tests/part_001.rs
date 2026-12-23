@@ -322,6 +322,10 @@
             true
         }
 
+        fn stop_landed(&mut self, _: u32) -> Result<bool, String> {
+            Ok(self.child_stopped)
+        }
+
         fn apply_batch(
             &mut self,
             records: Vec<DiscoveryRecord>,

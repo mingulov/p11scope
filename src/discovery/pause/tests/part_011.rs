@@ -281,7 +281,9 @@
             // The first two questions come before the successor is armed.
             io.cancelled_after = Some(2);
             if !still_stopped {
-                // Something else continued the child behind the last sample.
+                // Something else continued the child behind the last sample,
+                // and one task is still stopped.
+                io.child_stopped = true;
                 let running = || Ok([(41, b'R'), (42, b'T')].into_iter().collect());
                 io.states = VecDeque::from([
                     Ok(stopped()),
@@ -310,6 +312,7 @@
         let mut io = FakeIo {
             authorization: Some(PAUSE_ARMED),
             queue: VecDeque::from([Ok(Some(DiscoveryItem::Record(record(10, 1, false))))]),
+            removal_hides_win: true,
             cancelled: true,
             ..FakeIo::default()
         };
@@ -526,18 +529,55 @@
         assert_eq!(coordinator.counters(), PauseCounters::default());
     }
 
-    /// Without that proof the same cleanup cannot be sure, and says so.
+    /// While hooks still run, the same cleanup waits them out and looks at the
+    /// child: no stop on it means that no hook used the key. A stop, or hooks
+    /// that cannot be waited for, leave the doubt.
     #[test]
-    fn a_cleanup_with_running_hooks_counts_its_doubt() {
-        let mut io = FakeIo::default();
-        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+    fn a_cleanup_with_running_hooks_doubts_only_what_the_child_cannot_settle() {
+        for (hides_win, unproven, doubts) in [(false, false, 0), (true, false, 1), (false, true, 1)]
+        {
+            let case = format!("hidden win {hides_win}, hooks unproven {unproven}");
+            let mut io = FakeIo {
+                removal_hides_win: hides_win,
+                hooks_unproven: unproven,
+                ..FakeIo::default()
+            };
+            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+            assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
 
-        coordinator.cleanup(&mut io).unwrap();
+            coordinator.cleanup(&mut io).unwrap();
 
-        assert_eq!(resumes(&io), 1);
-        assert_eq!(io.stop_doubt_notes, 1);
-        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+            assert!(!io.child_stopped, "{case}");
+            assert_eq!(resumes(&io), 1, "{case}");
+            assert_eq!(io.stop_doubt_notes, doubts, "{case}");
+            assert_eq!(coordinator.counters().partial, doubts, "{case}");
+        }
+    }
+
+    /// The child's own state answers the question: running, stopped, and
+    /// running again.
+    #[test]
+    fn a_landed_stop_shows_on_the_process() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("sleep starts");
+        let pid = child.id();
+        let send = |signal| {
+            // SAFETY: the unreaped child keeps its pid.
+            assert_eq!(unsafe { libc::kill(pid as i32, signal) }, 0);
+        };
+        assert_eq!(read_stop_landed(pid), Ok(false));
+        send(libc::SIGSTOP);
+        // Pending or stopped: no wait is needed between the two.
+        for _ in 0..1000 {
+            assert_eq!(read_stop_landed(pid), Ok(true));
+        }
+        send(libc::SIGCONT);
+        assert_eq!(read_stop_landed(pid), Ok(false));
+        child.kill().expect("the child is ours");
+        child.wait().expect("the child is reaped");
+        assert!(read_stop_landed(pid).is_err());
     }
 
     /// A child that is gone cannot be stopped: nothing to doubt.

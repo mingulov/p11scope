@@ -755,7 +755,8 @@ fn live_birth_word_of(
     let mut rows = crate::attach::LiveBirthRows::over(&maps, binding);
     match rows.read_marker_row() {
         Ok(record) => Ok(Some(record.journal_bootstrap)),
-        Err(BirthRowError::Unreadable) => Ok(None),
+        Err(BirthRowError::Absent) => Ok(None),
+        Err(BirthRowError::Unreadable) => Err(anyhow!("a live birth row lookup failed")),
         Err(BirthRowError::Short) => Err(anyhow!("a live birth row is never short")),
     }
 }

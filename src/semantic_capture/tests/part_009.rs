@@ -866,3 +866,56 @@ fn joint_birth_absence_gate_busy_refuses_current_partition() {
         "busyness contends; an ended capture refuses finally even when busy"
     );
 }
+
+/// An attach observation reads a missing marker row as the unmarked word.
+/// A lookup that failed says nothing about the row, so it refuses.
+#[test]
+fn attach_observed_birth_takes_a_missing_marker_row_and_refuses_an_unreadable_one() {
+    use crate::semantics_objects::journal::tests::NativePublisher;
+    struct NoMarkerRow {
+        error: crate::attach::BirthRowError,
+        control: p11scope_ebpf_common::JournalAdmissionControl,
+    }
+    impl crate::attach::BirthRowReader for NoMarkerRow {
+        fn read_marker_row(
+            &mut self,
+        ) -> Result<p11scope_ebpf_common::InstanceRecord, crate::attach::BirthRowError> {
+            Err(self.error)
+        }
+        fn read_admission_control(
+            &mut self,
+        ) -> Result<p11scope_ebpf_common::JournalAdmissionControl, crate::attach::BirthRowError>
+        {
+            Ok(self.control)
+        }
+    }
+    let mut harness = JointBirthHarness::new();
+    harness.push_ordinary(ImageIdentity::default());
+    let mut quiet = harness.collect();
+    let (_report, admitted) = harness.route(&mut quiet);
+    quiet.classify_ordinary(&admitted).unwrap();
+    let (_, _proof) = harness.ingest(quiet, &admitted);
+    let publisher = NativePublisher::build();
+    let binding = crate::attach::BirthAdmissionBinding::from_admitted(&admitted);
+    let sealed = harness.fixture.attachment().generation();
+    let (_, control, _) = publisher.publish_stamped(&["0", "0"], sealed);
+    let observe = |error| {
+        crate::attach::observe_retained_birth(
+            &mut NoMarkerRow { error, control },
+            harness.fixture.binding(),
+            harness.fixture.attachment(),
+            &binding,
+            BirthKind::AttachObserved,
+        )
+        .map(|_| ())
+    };
+    assert!(observe(crate::attach::BirthRowError::Absent).is_ok());
+    assert_eq!(
+        observe(crate::attach::BirthRowError::Unreadable).unwrap_err(),
+        crate::attach::BirthObservationRefusal::RowUnreadable
+    );
+    assert_eq!(
+        observe(crate::attach::BirthRowError::Short).unwrap_err(),
+        crate::attach::BirthObservationRefusal::RowUnreadable
+    );
+}

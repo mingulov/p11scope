@@ -16,9 +16,11 @@ pub(crate) struct SessionGrantToken(pub(super) ());
 /// both to [`BirthObservationRefusal::RowUnreadable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BirthRowError {
-    /// The native row lookup failed (map error, detached object) or
-    /// the row is absent (missing storage refuses; it is not zero).
+    /// The native row lookup failed (map error, detached object).
     Unreadable,
+    /// The lookup worked and there is no row. Only an attach observation
+    /// accepts this; for every other read it refuses like `Unreadable`.
+    Absent,
     /// The row bytes are shorter than the native row (fixture
     /// corruption; native rows are always complete).
     Short,
@@ -249,7 +251,11 @@ pub(crate) fn observe_retained_birth(
     // row still refuse closed. Every other kind keeps the
     // readable-row-first refusal order.
     let record = if birth == BirthKind::AttachObserved {
-        record.ok()
+        match record {
+            Ok(record) => Some(record),
+            Err(BirthRowError::Absent) => None,
+            Err(_) => return Err(BirthObservationRefusal::RowUnreadable),
+        }
     } else {
         Some(record.map_err(|_| BirthObservationRefusal::RowUnreadable)?)
     };
@@ -548,7 +554,7 @@ impl<'m> LiveBirthRows<'m> {
 pub(super) fn marker_row_or_refuse(
     row: Option<InstanceRecord>,
 ) -> std::result::Result<InstanceRecord, BirthRowError> {
-    row.ok_or(BirthRowError::Unreadable)
+    row.ok_or(BirthRowError::Absent)
 }
 
 /// Detailed-only birth marker control (`JOURNAL_MARKER_CTL[0]`):

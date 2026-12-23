@@ -349,7 +349,7 @@ impl crate::attach::BirthRowReader for EndedRows {
     fn read_marker_row(
         &mut self,
     ) -> Result<p11scope_ebpf_common::InstanceRecord, crate::attach::BirthRowError> {
-        Err(crate::attach::BirthRowError::Unreadable)
+        Err(crate::attach::BirthRowError::Absent)
     }
     fn read_admission_control(
         &mut self,

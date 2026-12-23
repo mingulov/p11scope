@@ -6,7 +6,7 @@ fn missing_marker_storage_refuses_instead_of_defaulting() {
     // production reader refuses it; a present row passes through.
     assert!(matches!(
         super::marker_row_or_refuse(None),
-        Err(super::BirthRowError::Unreadable)
+        Err(super::BirthRowError::Absent)
     ));
     let row = p11scope_ebpf_common::InstanceRecord {
         slot_plus1: [1, 0, 0, 0, 0, 0, 0, 0],

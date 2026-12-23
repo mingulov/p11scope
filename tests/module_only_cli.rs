@@ -20,7 +20,6 @@
 mod harness;
 
 use harness::*;
-use std::collections::BTreeMap;
 
 #[test]
 #[ignore = "privileged: module-only profile --pid positive cell"]
@@ -338,6 +337,7 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
     let workload = build_workload(dir.path());
     let go = dir.path().join("go");
     let ledger_path = dir.path().join("ledger.txt");
+    let listed_ledger_path = dir.path().join("listed-ledger.txt");
     let out = dir.path().join("out.json");
     let args = vec![
         "profile".to_string(),
@@ -352,17 +352,23 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
     let mut capture = spawn_capture(&args, None);
     let saw_mode = wait_ready(&mut capture);
     assert!(saw_mode, "startup stderr names the module-only mode");
-    // The workload process is born after p11scope is capturing.
+    // Both workload processes are born after p11scope is capturing: one
+    // calls the unlisted copy, its control calls the listed one.
+    let (mut listed_workload, _pid) =
+        spawn_workload(&workload, &listed, &go, &listed_ledger_path, &conf, false);
     let (mut workload, _pid) =
         spawn_workload(&workload, &unlisted, &go, &ledger_path, &conf, false);
-    std::fs::write(&go, b"go\n").expect("release the workload");
+    std::fs::write(&go, b"go\n").expect("release the workloads");
     let ledger = read_expected_ledger(&ledger_path);
     assert!(
         ledger.values().sum::<u64>() > 0,
         "the workload really called the unlisted copy"
     );
+    let listed_ledger = read_expected_ledger(&listed_ledger_path);
     let status = workload.wait_expect("workload");
     assert!(status.success(), "workload exits clean");
+    let status = listed_workload.wait_expect("listed workload");
+    assert!(status.success(), "listed workload exits clean");
     let status = capture.wait_expect("capture");
     assert!(status.success(), "capture exits clean");
     let profile: serde_json::Value =
@@ -398,10 +404,9 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
         "pinned-only record: {}",
         serde_json::to_string_pretty(listed_record).unwrap_or_default()
     );
-    assert_eq!(
-        function_calls(&profile, record_sha256(listed_record)),
-        BTreeMap::new(),
-        "the listed copy was never called"
+    assert_exact_counts(
+        &function_calls(&profile, record_sha256(listed_record)),
+        &listed_ledger,
     );
 }
 

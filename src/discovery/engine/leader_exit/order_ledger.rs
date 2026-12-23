@@ -70,6 +70,9 @@ owned_state! {
         received: u64,
         #[cfg(test)]
         ring_proofs: Vec<ExitOrderRingProof>,
+        /// Exits offered to [`Self::record`] that it did not already hold.
+        #[cfg(test)]
+        recorded: u64,
     }
 }
 
@@ -83,12 +86,18 @@ impl ExitOrderLedger {
             received: 0,
             #[cfg(test)]
             ring_proofs: Vec::new(),
+            #[cfg(test)]
+            recorded: 0,
         }
     }
 
     /// Records one exit; a repeated one is the same entry. Past the bound it
     /// is dropped.
     pub(super) fn record(&mut self, pid: u32, hook_ts_ns: u64) {
+        #[cfg(test)]
+        {
+            self.recorded += u64::from(!self.exits.contains(&(pid, hook_ts_ns)));
+        }
         if self.exits.len() < MAX_SCAN_PIDS {
             self.exits.insert((pid, hook_ts_ns));
         } else if !self.exits.contains(&(pid, hook_ts_ns)) {

@@ -130,9 +130,20 @@ fn learn_live_stop_under_open_churn_drains_without_loss() {
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(700));
         let lost = learner.shutdown_and_join();
+        assert!(
+            churn.try_wait().unwrap().is_none(),
+            "round {round}: the churn must still be running when the stop lands"
+        );
         churn.kill().unwrap();
         let _ = churn.wait();
         while rx.try_recv().is_ok() {}
+        // Each churn file is checked once: fewer checks mean the drain
+        // never saw the churn, and a stop with no events proves nothing.
+        let checked = learner.state.final_stats.lock().unwrap().checked;
+        assert!(
+            checked >= 2000,
+            "round {round}: the drain checked {checked} files of the 2000 the churn opens"
+        );
         assert!(
             !lost,
             "round {round}: a stop under ordinary open churn must drain the queued events, not report learned loss"

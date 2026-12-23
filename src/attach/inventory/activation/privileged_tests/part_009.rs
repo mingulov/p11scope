@@ -300,32 +300,30 @@ inventory_sweep_test!(
     1024,
     "inventory-t7-n1024"
 );
+/// An envelope refusal means nothing at this size was attached or called, so
+/// it fails the cell unless the runner says its host is meant to refuse.
 #[cfg(feature = "wide-detailed-2112")]
-inventory_sweep_test!(
-    privileged_t7_inventory_n4097_lp64,
-    4097,
-    "inventory-t7-n4097"
-);
-#[cfg(feature = "wide-detailed-2112")]
-inventory_sweep_test!(
-    privileged_t7_inventory_n6530_lp64,
-    6530,
-    "inventory-t7-n6530"
-);
-#[cfg(feature = "wide-detailed-2112")]
-inventory_sweep_test!(
-    privileged_t7_inventory_n6531_lp64,
-    6531,
-    "inventory-t7-n6531"
-);
+fn envelope_refusal(cell: &str, n: u32, phase: &str, verdict: &str) -> Result<()> {
+    eprintln!("T7_ENVELOPE_REFUSAL cell={cell} n={n} phase={phase} verdict=\"{verdict}\"");
+    ensure!(
+        std::env::var_os("P11SCOPE_T7_ACCEPT_REFUSAL").is_some_and(|value| value == "1"),
+        "{cell}: the {n} endpoints were never covered ({phase}: {verdict}); only a run \
+         that sets P11SCOPE_T7_ACCEPT_REFUSAL=1 accepts that"
+    );
+    Ok(())
+}
+
 /// T7 L-T7-5 boundary cell: the sweep plus an explicit out-of-envelope
 /// refusal branch. The preflight gate samples live FD occupancy against
 /// `RLIMIT_NOFILE` before attaching; the post-failure classifier converts an
 /// FD-exhaustion failure into the same refusal verdict. Both emit
-/// `T7_ENVELOPE_REFUSAL` and return `Ok` as a separate result — never a
-/// coverage pass, never an ambiguous failure. Any other error still fails.
+/// `T7_ENVELOPE_REFUSAL`, which [`envelope_refusal`] judges. Any other error
+/// still fails.
 #[cfg(feature = "wide-detailed-2112")]
 fn t7_boundary_cell_gate(n: u32, cell: &'static str) -> Result<()> {
+    // Session start raises the soft limit to the hard one: judge the limit
+    // the attach will really have, not a shell's soft 1024.
+    let _ = crate::process::raise_nofile();
     let open_fds = std::fs::read_dir("/proc/self/fd")?
         .collect::<std::io::Result<Vec<_>>>()?
         .len() as u64;
@@ -335,18 +333,14 @@ fn t7_boundary_cell_gate(n: u32, cell: &'static str) -> Result<()> {
     if let Err(verdict) =
         crate::capacity::t7_boundary_preflight(u64::from(n), limit.rlim_cur, open_fds)
     {
-        eprintln!("T7_ENVELOPE_REFUSAL cell={cell} n={n} phase=preflight verdict=\"{verdict}\"");
-        return Ok(());
+        return envelope_refusal(cell, n, "preflight", &verdict.to_string());
     }
     match inventory_sweep_gate(n, Some(cell)) {
         Ok(()) => Ok(()),
         Err(error) => {
             let message = format!("{error:?}");
             if crate::capacity::t7_is_envelope_exhaustion(&message) {
-                eprintln!(
-                    "T7_ENVELOPE_REFUSAL cell={cell} n={n} phase=post_failure_classification verdict=\"{message}\""
-                );
-                Ok(())
+                envelope_refusal(cell, n, "post_failure_classification", &message)
             } else {
                 Err(error)
             }

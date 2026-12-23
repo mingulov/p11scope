@@ -278,10 +278,17 @@ fn busy_host_exits_past_the_ledger_bound_leave_no_gap() {
         exited += burst.len();
         live_tick(&mut engine, &mut session, WHAT);
     }
+    let recorded = engine.leader_exit.order.recorded;
     println!(
-        "{WHAT}: {exited} own exits in {:?}; ledger holds {}",
+        "{WHAT}: {exited} own exits in {:?}; ledger took {recorded}, holds {}",
         started.elapsed(),
         engine.leader_exit.order.exits.len()
+    );
+    // The ledger forgets settled exits, so what it holds says nothing: what
+    // it took must pass its bound, or nothing below is about a full ledger.
+    assert!(
+        recorded > MAX_SCAN_PIDS as u64,
+        "{WHAT}: {recorded} exits reached the ledger, its bound is {MAX_SCAN_PIDS}"
     );
     let overflow: Vec<_> = engine
         .publish

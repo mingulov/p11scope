@@ -400,6 +400,39 @@ fn sudo_pair_from_environment() -> Option<(u32, u32)> {
     Some((uid, gid))
 }
 
+/// Runs the ownership cell again in a child that carries the `SUDO_UID` and
+/// `SUDO_GID` sudo would have set for `nobody`.
+fn rerun_privileged_sudo_cell_as_nobody() {
+    const CHILD: &str = "P11SCOPE_SUDO_CELL_CHILD";
+    assert!(
+        std::env::var_os(CHILD).is_none(),
+        "the child run carries no valid SUDO_UID/SUDO_GID pair"
+    );
+    // SAFETY: a single-shot lookup of a static name; the record is read at once.
+    let nobody = unsafe { libc::getpwnam(c"nobody".as_ptr()) };
+    assert!(!nobody.is_null(), "the host has a nobody account");
+    // SAFETY: non-null, checked above.
+    let (uid, gid) = unsafe { ((*nobody).pw_uid, (*nobody).pw_gid) };
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "output::tests::privileged_sudo_output_reports_are_owned_by_the_invoker",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("SUDO_UID", uid.to_string())
+        .env("SUDO_GID", gid.to_string())
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "the cell under SUDO_UID={uid} SUDO_GID={gid}: {stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 #[ignore = "privileged: sudo -o ownership cell (root via sudo; invoker-owned reports in an invoker-owned dir, root-owned elsewhere)"]
 fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
@@ -410,12 +443,11 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
         euid, 0,
         "this cell must run as root (the privileged campaign runs it via sudo -n)"
     );
-    let invoker = sudo_pair_from_environment();
-    if invoker.is_none() {
-        let _ = crate::sink::try_stderr_line(
-            "no valid SUDO_UID/SUDO_GID pair: asserting root-owned outputs only",
-        );
-    }
+    let Some((uid, gid)) = sudo_pair_from_environment() else {
+        // Root without sudo (a guest, a root shell) has no invoker to check.
+        rerun_privileged_sudo_cell_as_nobody();
+        return;
+    };
 
     let dir = private_tempdir();
     // Negative twin, always: a root-owned parent never hands files over.
@@ -435,9 +467,6 @@ fn privileged_sudo_output_reports_are_owned_by_the_invoker() {
         "a root-owned report stays private"
     );
 
-    let Some((uid, gid)) = invoker else {
-        return;
-    };
     // Positive: an invoker-owned parent hands every new sink file over.
     let user_dir = dir.path().join("user");
     std::fs::create_dir(&user_dir).unwrap();

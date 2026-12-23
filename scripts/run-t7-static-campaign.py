@@ -254,6 +254,8 @@ def run_campaign(pins_path, output):
                 command = ["/usr/bin/time", "-v", "sudo", "-n", "timeout", "--signal=TERM",
                            "--kill-after=10s", "1800s", "env", "TMPDIR=/var/tmp/p11scope-ws-tmp",
                            f"P11SCOPE_TASK4_EVIDENCE_DIR={evidence}", f"P11SCOPE_TASK4_CASE_INDEX={index}",
+                           # The 8192 cell is run under a soft limit that must refuse it.
+                           *(["P11SCOPE_T7_ACCEPT_REFUSAL=1"] if n == 8192 else []),
                            "bash", "-c", 'set -e\nulimit -n 8192\nexec "$@"', "t7-owned-cell",
                            binary, "--exact", selector, "--ignored", "--test-threads=1", "--nocapture"]
                 cell.update({"selector": selector, "command": command, "outcome": "NOT_RUN",

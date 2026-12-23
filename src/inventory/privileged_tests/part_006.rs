@@ -16,8 +16,13 @@ fn churn_outcome(
     let ring_loss = count("ring_loss")?;
     let loss = ring_loss + count("malformed")? + count("failed_quanta")?;
     let records = count("records")?;
-    let execs = summary.get("execs").copied().unwrap_or(0.0);
+    let execs = summary.get("execs").copied().context("churn execs")?;
     let achieved = summary.get("achieved_rate").copied().unwrap_or(0.0);
+    // A counted loss may explain missing records, never all of them.
+    ensure!(
+        execs > 0.0 && records > 0,
+        "no churn was seen: {records} lifecycle records for {execs} execs: {lifecycle}"
+    );
     // Every churn exec is an exec record plus a leader-exit record.
     ensure!(
         loss > 0 || records as f64 >= 2.0 * execs * 0.95,

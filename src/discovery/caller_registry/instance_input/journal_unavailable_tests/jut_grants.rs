@@ -45,6 +45,23 @@ pub(super) fn a_loss_before_the_first_call_does_not_bar_the_next_birth() {
         "{:?}",
         scene.registry.gaps()
     );
+    // Each call counts exactly once and the lane keeps progressing.
+    for calls in 1..3 {
+        let call = s1_call("C_Sign", RV_OK, MECHANISM);
+        scene
+            .registry
+            .observe_instance_semantic(AdmittedInstanceCall::scripted(
+                key.clone(),
+                scene.caller,
+                41 + calls,
+                call,
+            ));
+        scene.registry.publish();
+        let mut edges = scene.registry.instance_semantic_edges();
+        let record = edges.find(|record| record.id == id).expect("edge retained");
+        assert_eq!(record.api_returns, Some(calls));
+        assert!(!record.feed.watchdog_tripped());
+    }
 }
 
 /// The first original of an untouched S1Only registration that

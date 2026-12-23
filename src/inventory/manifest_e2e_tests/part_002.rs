@@ -92,6 +92,7 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         std::thread::sleep(Duration::from_millis(100));
     };
     target.ensure_alive("at observer stop")?;
+    let ledger_pid = u64::from(target.child.id());
     target.kill();
     let rc = status.code().unwrap_or(-1);
     println!("MAN1_E2E observer rc={rc}");
@@ -144,10 +145,20 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         println!("MAN1_E2E edge[{index}]={edge}");
     }
     // Stub edges (no calls observed for their instance) are honest
-    // disclosure; the R-51 verdict below accepts populated edges or
-    // a named route-loss gap, never a silent drop.
+    // disclosure; they are not the workload's calls.
+    let ledger_caller = report
+        .get("callers")
+        .and_then(serde_json::Value::as_array)
+        .context("callers array")?
+        .iter()
+        .find(|caller| caller.get("pid").and_then(serde_json::Value::as_u64) == Some(ledger_pid))
+        .and_then(|caller| caller.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .context("the workload has a caller row")?;
     let mut populated = 0usize;
-    for edge in edges {
+    for edge in edges.iter().filter(|edge| {
+        edge.get("caller").and_then(serde_json::Value::as_str) == Some(ledger_caller)
+    }) {
         let Some(mechanisms) = edge.get("mechanisms").and_then(serde_json::Value::as_array) else {
             continue;
         };
@@ -185,26 +196,13 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         populated += 1;
     }
     println!("MAN1_E2E populated_edges={populated}");
-    // R-51 acceptance: populated edges, or a named route-loss gap
-    // disclosing why the calls stayed unrouted. A run with neither
-    // is a silent drop and fails.
-    let route_loss = gaps.iter().any(|gap| {
-        matches!(
-            gap.get("subject").and_then(serde_json::Value::as_str),
-            Some("semantic calls unrouted" | "semantic admission refused")
-        )
-    });
+    // The workload loads its provider only after the capture is attached
+    // and keeps calling to the end: its calls must be there, and a named
+    // route-loss gap does not stand in for them.
     ensure!(
-        populated > 0 || route_loss,
-        "edges are populated or route loss is disclosed"
-    );
-    println!(
-        "MAN1_E2E verdict={}",
-        if populated > 0 {
-            "edges"
-        } else {
-            "route-loss-gaps"
-        }
+        populated > 0,
+        "the workload (pid {ledger_pid}, caller {ledger_caller}) has no populated S1 edge: {}",
+        observer_evidence(&observer_out, &out, "stopped")
     );
     let observations = report
         .get("object_observations")

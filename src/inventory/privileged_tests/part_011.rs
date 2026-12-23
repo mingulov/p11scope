@@ -498,35 +498,22 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             ),
         ],
     )?;
-    // Op-level asserts hold per fully attributed owner; a shed owner
-    // skips them loudly (the equation above already proved its calls
-    // disclosed — op granularity cannot verify against call shed).
-    if api_a == a_semantic {
-        ensure!(
-            edge_a.started == Some(1) && edge_a.completed == Some(1),
-            "A's sign operation completes exactly: {:?}/{:?}",
-            edge_a.started,
-            edge_a.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16-q2 A ops skipped: api {api_a} < sem {a_semantic} (shed, disclosed)"
-        );
-    }
+    // Both owners are fully attributed (the equation above), so their
+    // operations are exact.
+    ensure!(
+        edge_a.started == Some(1) && edge_a.completed == Some(1),
+        "A's sign operation completes exactly: {:?}/{:?}",
+        edge_a.started,
+        edge_a.completed
+    );
     // B's script starts 2 digests + 1 sign + 1 direct keygen (unit-pinned
     // 1/1 each); session/query calls start nothing.
-    if api_b == b_semantic {
-        ensure!(
-            edge_b.started == Some(4) && edge_b.completed == Some(4),
-            "B's completions are exact: {:?}/{:?}",
-            edge_b.started,
-            edge_b.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16-q2 B ops skipped: api {api_b} < sem {b_semantic} (shed, disclosed)"
-        );
-    }
+    ensure!(
+        edge_b.started == Some(4) && edge_b.completed == Some(4),
+        "B's completions are exact: {:?}/{:?}",
+        edge_b.started,
+        edge_b.completed
+    );
     let receipts = coordinator.registry().pending_joint_receipts_for_test();
     let aggregates = coordinator.registry().keyuse_for_test().aggregates();
     let revision = coordinator.registry().published_revision();
@@ -591,17 +578,11 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
                 !edge_a.joint && !edge_b.joint,
                 "both feeds stay S1-only without a journal producer"
             );
-            if api_a == a_semantic {
-                ensure!(
-                    edge_a.mechanisms == vec![(A_SIGN_MECHANISM, a_semantic, 0)],
-                    "A's S1 edge carries its mechanism: {:?} vs [(0x251, {a_semantic}, 0)]",
-                    edge_a.mechanisms
-                );
-            } else {
-                eprintln!(
-                    "JOINT_R16 r16-q2 A mechanisms skipped: api {api_a} < sem {a_semantic} (shed, disclosed)"
-                );
-            }
+            ensure!(
+                edge_a.mechanisms == vec![(A_SIGN_MECHANISM, a_semantic, 0)],
+                "A's S1 edge carries its mechanism: {:?} vs [(0x251, {a_semantic}, 0)]",
+                edge_a.mechanisms
+            );
             assert_s1_joint_absence(&coordinator, "r16-q2", &observations)?;
         }
         JointBranch::Unattributed => {

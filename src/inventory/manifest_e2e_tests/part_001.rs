@@ -797,7 +797,7 @@ const _: () = assert!(
 /// stages one) or a `p11scope` sibling of this test binary. Prints
 /// MAN1_E2E lines. Root BPF lane, serial, about a minute.
 #[test]
-#[ignore = "privileged: inventory --system --manifest end to end with a SoftHSM workload exits 0 with populated S1 edges or named route-loss gaps"]
+#[ignore = "privileged: inventory --system --manifest end to end with a SoftHSM workload exits 0 with a populated S1 edge for that workload"]
 fn privileged_inventory_system_manifest_e2e_softhsm_edges_lp64() -> Result<()> {
     let module = softhsm_path()?;
     let observer = observer_binary()?;

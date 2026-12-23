@@ -446,16 +446,15 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
             }
         }
     };
+    // E-post, C and H all call with the hooks in, so the reconciliation
+    // below requires every one of their semantic calls; the diagnosis
+    // prints first for whichever owner is short.
     diagnose(
         edge_e.api_returns == Some(e_semantic),
         process_e.pid(),
         "soft-copy.so",
         &e_by_fn,
     );
-    // E-post (exec-ordering race): attributed, or its miss is disclosed
-    // as a named gap — never dropped silently. The strict Joint shape
-    // stays for the 0.6.0 linked world.
-    let e_attributed = edge_e.api_returns == Some(e_semantic);
     if joint_world {
         diagnose(
             edge_e.reduced == e_semantic,
@@ -464,22 +463,10 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
             &e_by_fn,
         );
         ensure!(
-            e_attributed && edge_e.reduced == e_semantic,
-            "E-post is exact: {:?}/{} vs semantic {e_semantic} \
+            edge_e.reduced == e_semantic,
+            "E-post reduces exactly: {} vs semantic {e_semantic} \
              (entered {e_total}, count-only {e_count_only})",
-            edge_e.api_returns,
             edge_e.reduced
-        );
-    } else if !e_attributed {
-        let named = count_named_route_gaps(&coordinator, caller_e);
-        eprintln!(
-            "JOINT_R16 r16b-q2 e_miss api={:?} expected={e_semantic} named_gaps={named}",
-            edge_e.api_returns
-        );
-        ensure!(
-            named > 0,
-            "E-post calls missed with no named gap (silent drop): {:?} vs semantic {e_semantic}",
-            edge_e.api_returns
         );
     }
     diagnose(
@@ -511,10 +498,11 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         "JOINT_R16 r16b-q2-gen0 probes={gen0_probes} unledgered_shed={}",
         3 * gen0_probes
     );
-    // Uniform reconciliation (release-path §4.3): every entered call of
-    // E-post, C and H is attributed, slot-refused or disclosed-shed (S
-    // contributes nothing: it fired no post-attach event). Subsumes strict
-    // per-owner exactness when nothing sheds.
+    // Uniform reconciliation (release-path §4.3): every semantic call of
+    // E-post, C and H is attributed and every other entered call is
+    // slot-refused or disclosed-shed (S contributes nothing: it is shed
+    // on purpose and fired no post-attach event; gen 0's probe is the
+    // cell's own retired image).
     let api_e = edge_e.api_returns.unwrap_or(0);
     let api_c = edge_c.api_returns.unwrap_or(0);
     let api_h = edge_h.api_returns.unwrap_or(0);
@@ -585,43 +573,24 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
             edge_h.reduced
         );
     }
-    // E-post completions are exact when its calls attributed (or on the
-    // strict linked branch); a disclosed S1 miss skips them.
-    if joint_world || e_attributed {
-        ensure!(
-            edge_e.started == Some(3) && edge_e.completed == Some(3),
-            "E-post completions are exact: {:?}/{:?}",
-            edge_e.started,
-            edge_e.completed
-        );
-    }
-    // Op-level asserts hold per fully attributed owner; a shed owner
-    // skips them loudly (the equation above already proved its calls
-    // disclosed).
-    if api_c == c_semantic {
-        ensure!(
-            edge_c.started == Some(0) && edge_c.completed == Some(0),
-            "C starts no operation: {:?}/{:?}",
-            edge_c.started,
-            edge_c.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16b-q2 C ops skipped: api {api_c} < sem {c_semantic} (shed, disclosed)"
-        );
-    }
-    if api_h == h_semantic {
-        ensure!(
-            edge_h.started == Some(1) && edge_h.completed == Some(1),
-            "H's sign operation completes exactly: {:?}/{:?}",
-            edge_h.started,
-            edge_h.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16b-q2 H ops skipped: api {api_h} < sem {h_semantic} (shed, disclosed)"
-        );
-    }
+    ensure!(
+        edge_e.started == Some(3) && edge_e.completed == Some(3),
+        "E-post completions are exact: {:?}/{:?}",
+        edge_e.started,
+        edge_e.completed
+    );
+    ensure!(
+        edge_c.started == Some(0) && edge_c.completed == Some(0),
+        "C starts no operation: {:?}/{:?}",
+        edge_c.started,
+        edge_c.completed
+    );
+    ensure!(
+        edge_h.started == Some(1) && edge_h.completed == Some(1),
+        "H's sign operation completes exactly: {:?}/{:?}",
+        edge_h.started,
+        edge_h.completed
+    );
     ensure!(
         coordinator
             .registry()
@@ -857,10 +826,8 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // Slot floors drop to zero: count-only calls shed unrouted when
     // their owner binds late (unobserved calls convert nothing) while
     // the ledger max still pins no-over-refusal; the q2 equation pins
-    // the totals. Timing admission/receipt refusals are tolerated;
-    // E-post's named miss gaps, printed at q2, stay exempt so the miss
-    // path passes disclosed.
-    let mut base = vec![
+    // the totals. Timing admission/receipt refusals are tolerated.
+    let base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -946,27 +913,6 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
             max: None,
         },
     ];
-    let mut e_miss_gaps: Vec<(String, String)> = Vec::new();
-    if !e_attributed {
-        for gap in coordinator.registry().gaps() {
-            if gap.caller != Some(caller_e) || gap.subject == "semantic input refused" {
-                continue;
-            }
-            let key = (gap.subject.clone(), gap.reason.clone());
-            if !e_miss_gaps.contains(&key) {
-                e_miss_gaps.push(key);
-            }
-        }
-    }
-    for (subject, reason) in &e_miss_gaps {
-        base.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: Some(caller_e),
-            min: 1,
-            max: None,
-        });
-    }
     // The q3 reads scan retained rows for shed disclosures, so
     // pending aggregates settle first: pending sheds would otherwise
     // hide from the exemption scan and the fault-era gate below

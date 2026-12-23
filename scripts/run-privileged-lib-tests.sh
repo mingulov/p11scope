@@ -728,8 +728,8 @@ inventory::privileged_tests::privileged_key_operations_linked_fault_fails_covera
 inventory::privileged_tests::privileged_key_operations_linked_healthy_routes_without_coverage_failed
 # v0.5.0 headline end to end: inventory --system --manifest over a live
 # SoftHSM2 ledger workload (gates its dlopen on the observer's pass 0
-# publish, strictly post-attach) exits 0 with populated S1 edges
-# (mechanisms and API results) or named route-loss gaps, plus the
+# publish, strictly post-attach) exits 0 with a populated S1 edge
+# (mechanisms and API results) for that workload, plus the
 # journal_unavailable S1 marker. Spawns a real observer binary:
 # P11SCOPE_E2E_OBSERVER, else the p11scope sibling of the test
 # binary. Prints MAN1_E2E lines (about a minute).

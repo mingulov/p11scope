@@ -292,20 +292,19 @@ fn joint_branch(coordinator: &InventoryCoordinator<OsProcessSource>) -> JointBra
     }
 }
 
-/// Uniform semantic reconciliation (release-path §4.3): every entered
-/// fixture call is attributed on its edge (`api`), refused at input
-/// as count-only (`slot`), refused before application for an unproven
-/// or unbound instance (`inst`, counted per call), or shed in the
-/// named caller-less route-loss gap whose total the lane counts
-/// (`shed`). Only fixtures call into the providers, so the lane shed
-/// total is all fixture calls. Per-owner api/slot never exceed their
-/// ledger splits (no over-attribution, no over-refusal); the global
-/// entered equation then subsumes strict per-owner exactness when
-/// nothing sheds, and accepts exactly the disclosed outcome
-/// otherwise. A silent drop breaks the equation. Capacity shed has
-/// no counter, so any capacity gap fails; shed without a printed
-/// named gap or a pending settle disclosure (or with suppressed
-/// disclosure) fails too.
+/// Uniform semantic reconciliation (release-path §4.3). Every owner here
+/// makes its counted calls after the hooks are in, so each semantic call
+/// is attributed on its edge (`api == sem`, and there is at least one):
+/// a named gap never stands in for them. The count-only rest is refused
+/// at input (`slot`), refused before application for an unproven or
+/// unbound instance (`inst`, counted per call), or shed in the named
+/// caller-less route-loss gap whose total the lane counts (`shed`). Only
+/// fixtures call into the providers, so the lane shed total is all
+/// fixture calls. Per-owner slot never exceeds its ledger split; the
+/// global entered equation then accounts for every entered call, so a
+/// silent drop breaks it. Capacity shed has no counter, so any capacity
+/// gap fails; shed without a printed named gap or a pending settle
+/// disclosure (or with suppressed disclosure) fails too.
 ///
 /// Owners are (name, sem, count_only, entered, api, slot, inst).
 fn assert_semantic_reconciled(
@@ -317,10 +316,6 @@ fn assert_semantic_reconciled(
     let mut parts = Vec::new();
     let (mut entered_sum, mut api_sum, mut slot_sum, mut inst_sum) = (0u64, 0u64, 0u64, 0u64);
     for (name, sem, count_only, entered, api, slot, inst) in owners {
-        ensure!(
-            api <= sem,
-            "{tag}: {name} never over-attributes: api {api} <= sem {sem}"
-        );
         ensure!(
             slot <= count_only,
             "{tag}: {name} never over-refuses: slot {slot} <= count-only {count_only}"
@@ -360,6 +355,14 @@ fn assert_semantic_reconciled(
          suppressed={suppressed}",
         parts.join(" ")
     );
+    for (name, sem, _, _, api, _, _) in owners {
+        ensure!(
+            *sem > 0 && api == sem,
+            "{tag}: {name} made its calls after the hooks were in, so every semantic call \
+             is attributed: api {api} vs sem {sem} (shed {lane_shed}, unrouted entries \
+             {unrouted_entries})"
+        );
+    }
     ensure!(
         capacity_entries == 0,
         "{tag}: no capacity shed without a counter: {capacity_entries} entries"

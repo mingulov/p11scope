@@ -74,7 +74,6 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         .as_ref()
         .and_then(|edge| edge.api_returns)
         .unwrap_or(0);
-    let a_complete = edge_a_row.is_some() && api_a == a_semantic;
     let diagnose = |ok: bool, pid: u32, module: &str, by_fn: &BTreeMap<String, u64>| {
         if !ok {
             for line in exactness_diagnosis(&coordinator, pid, module, by_fn) {
@@ -110,20 +109,13 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             inst_a,
         )],
     )?;
-    if a_complete {
-        let edge = edge_a_row.as_ref().expect("complete implies a row");
-        ensure!(
-            edge.started == Some(3) && edge.completed == Some(3),
-            "A completions are exact: {:?}/{:?}",
-            edge.started,
-            edge.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16c-qa A ops skipped: row={} api {api_a} < sem {a_semantic} (shed, disclosed)",
-            u8::from(edge_a_row.is_some())
-        );
-    }
+    let edge = edge_a_row.as_ref().context("A's edge row")?;
+    ensure!(
+        edge.started == Some(3) && edge.completed == Some(3),
+        "A completions are exact: {:?}/{:?}",
+        edge.started,
+        edge.completed
+    );
     // v0.5.0 seals every production attachment without a journal
     // producer (OD33/R-50): the S1 branch below runs, and the Joint
     // asserts stay for the 0.6.0 linked world. The branch selector is
@@ -395,7 +387,6 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         .as_ref()
         .and_then(|edge| edge.api_returns)
         .unwrap_or(0);
-    let b_complete = edge_b_row.is_some() && api_b == b_semantic;
     let diagnose = |ok: bool, pid: u32, module: &str, by_fn: &BTreeMap<String, u64>| {
         if !ok {
             for line in exactness_diagnosis(coordinator, pid, module, by_fn) {
@@ -430,20 +421,13 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             inst_b,
         )],
     )?;
-    if b_complete {
-        let edge = edge_b_row.as_ref().expect("complete implies a row");
-        ensure!(
-            edge.started == Some(3) && edge.completed == Some(3),
-            "B completions are exact: {:?}/{:?}",
-            edge.started,
-            edge.completed
-        );
-    } else {
-        eprintln!(
-            "JOINT_R16 r16c-qb B ops skipped: row={} api {api_b} < sem {b_semantic} (shed, disclosed)",
-            u8::from(edge_b_row.is_some())
-        );
-    }
+    let edge = edge_b_row.as_ref().context("B's edge row")?;
+    ensure!(
+        edge.started == Some(3) && edge.completed == Some(3),
+        "B completions are exact: {:?}/{:?}",
+        edge.started,
+        edge.completed
+    );
     let revision = coordinator.registry().published_revision();
     let observations = coordinator.registry().joint_observations(revision);
     // v0.5.0 seals every production attachment without a journal

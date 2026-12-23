@@ -40,6 +40,11 @@ These limits are known in 0.8.1. The fixes in this release are listed
 under 0.8.1 in the [changelog](../CHANGELOG.md); the older sections
 below still apply wherever an entry is not marked fixed.
 
+Not yet released: `inventory` tells one program image from another by the
+executable's device, inode and modification time, so a process that execs
+another hard link of the same file is seen as the same program unless
+native capture reports the exec.
+
 <a id="ki-50"></a>
 ### KI-50: `run` on a heavily overloaded machine reaches a fast-growing process tree too slowly
 

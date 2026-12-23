@@ -94,20 +94,37 @@ impl Newcomers {
     }
 
     /// The scan pass is being applied: it covers the starts that had
-    /// drained when its collection ended. Later ones stay owed. `None` is a
-    /// catalog assembled here and now, which covers all.
-    pub(crate) fn pass_covers_starts(&mut self, collected: Option<u64>) {
-        match collected {
-            Some(last) => self
-                .post_pass_exec_newcomers
-                .retain(|_, number| *number > last),
-            None => self.post_pass_exec_newcomers.clear(),
+    /// drained when its collection ended, and every process it examined,
+    /// also one whose hook drained later. Other later ones stay owed. A
+    /// catalog without a count was assembled here and now, and covers all.
+    pub(crate) fn pass_covers_starts(&mut self, catalog: &crate::inspect_system::Catalog) {
+        let Some(last) = catalog.arrivals_seen else {
+            self.post_pass_exec_newcomers.clear();
+            return;
+        };
+        self.post_pass_exec_newcomers
+            .retain(|_, number| *number > last);
+        if !self.post_pass_exec_newcomers.is_empty() {
+            let examined = examined_pids(catalog);
+            self.post_pass_exec_newcomers
+                .retain(|(pid, _), _| !examined.contains(pid));
         }
     }
 
     pub(crate) fn pass_completed(&mut self) {
         self.completed_scan_pass = true;
     }
+}
+
+/// The members a pass examined: every listed one but those that had
+/// exited before their scan.
+fn examined_pids(catalog: &crate::inspect_system::Catalog) -> BTreeSet<u32> {
+    catalog
+        .processes
+        .iter()
+        .filter(|process| !matches!(process.status, crate::inspect_system::MemberStatus::Exited))
+        .map(|process| process.pid)
+        .collect()
 }
 
 /// Bound on distinct never-admitted EXEC pids awaiting reconcile against
@@ -193,7 +210,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// (the zero-pass diagnostic owns that run). Cgroup scope stays
     /// unjudged (transaction coverage, not scan passes). Drains the exec
     /// set and latches the diff (loss mark included), so a repeated
-    /// terminal call stays silent. `stop_lost` counts stop-time
+    /// terminal call stays silent. A start a pass already missed once and
+    /// that is neither alive nor named here joins the short-lived count,
+    /// which `note_short_lived_never_scanned` then discloses: no further
+    /// pass will miss it a second time. `stop_lost` counts stop-time
     /// enumeration members that could not be listed at all: late
     /// starters among them are invisible, so a nonzero count marks the
     /// diff incomplete. True when anything staged, so a tail that
@@ -224,6 +244,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
             staged = true;
         }
+        self.count_once_missed_newcomers(live_at_stop, &pending);
         if !self.newcomers.completed_scan_pass
             || matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
             || self.newcomers.stop_diff_done
@@ -255,6 +276,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         true
     }
 
+    /// At the stop: drain the pending starts, counting as short-lived
+    /// those a pass missed that are gone and that the post-pass gap
+    /// (`named`) does not already carry.
+    fn count_once_missed_newcomers(
+        &mut self,
+        live_at_stop: &[u32],
+        named: &BTreeSet<(u32, Option<u64>)>,
+    ) {
+        if self.newcomers.pending_exec_newcomers.is_empty() {
+            return;
+        }
+        let live: BTreeSet<u32> = live_at_stop.iter().copied().collect();
+        let named: BTreeSet<u32> = named.iter().map(|(pid, _)| *pid).collect();
+        let pending = std::mem::take(&mut self.newcomers.pending_exec_newcomers);
+        let counted = pending
+            .into_iter()
+            .filter(|(pid, misses)| {
+                *misses > 0
+                    && !live.contains(pid)
+                    && !named.contains(pid)
+                    && self.adapter.live_id(*pid).is_none()
+            })
+            .count() as u64;
+        self.newcomers.short_lived_never_scanned = self
+            .newcomers
+            .short_lived_never_scanned
+            .saturating_add(counted);
+    }
+
     /// Track one EXEC hook for a never-admitted pid: pending until a
     /// scan examination covers it or two consecutive examinations miss
     /// it. Bounded: repeat hooks for a tracked pid change nothing, and
@@ -284,14 +334,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.newcomers.pending_exec_newcomers.is_empty() {
             return;
         }
-        let examined: BTreeSet<u32> = catalog
-            .processes
-            .iter()
-            .filter(|process| {
-                !matches!(process.status, crate::inspect_system::MemberStatus::Exited)
-            })
-            .map(|process| process.pid)
-            .collect();
+        let examined = examined_pids(catalog);
         let adapter = &self.adapter;
         let mut counted = 0u64;
         self.newcomers.pending_exec_newcomers.retain(|pid, misses| {

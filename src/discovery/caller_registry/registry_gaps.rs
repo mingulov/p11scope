@@ -29,6 +29,9 @@ owned_state! {
         /// Randomly keyed, so a target cannot steer fingerprint collisions.
         suppressed_hasher: std::hash::RandomState,
         gaps_suppressed: u64,
+        /// Run-wide EVENTS loss, or an unreadable loss counter, was
+        /// recorded. Kept apart from `gaps`, which may refuse its row.
+        events_lossy: bool,
         /// Settled-aggregate accumulators (shed disclosures by
         /// (subject, note-kind), unrouted sheds by (subject, bindings),
         /// the lane-wide exhaustion condition, demoted placements by
@@ -100,11 +103,16 @@ impl GapLog {
             info_lane_pending: None,
             terminal_phase: false,
             uncovered_reason: UnknownReason::ScanOnly,
+            events_lossy: false,
         }
     }
 
     pub(crate) fn rows(&self) -> &[RegistryGap] {
         &self.gaps
+    }
+
+    pub(crate) fn events_lossy(&self) -> bool {
+        self.events_lossy
     }
 
     pub(crate) fn holds(&self, gap: &RegistryGap) -> bool {
@@ -841,6 +849,9 @@ impl CallerRegistry {
         aggregate: bool,
         class: GapClass,
     ) {
+        // Before the row can be refused: the fact outlives it.
+        self.gap_log.events_lossy |= gap.subject == module_init::NATIVE_EVENTS_LOST
+            || gap.subject == module_init::NATIVE_EVENTS_LOSS_UNKNOWN;
         if let Some(&index) = self.gap_log.gap_index.get(&gap) {
             self.gap_log.gap_repeats[index] = self.gap_log.gap_repeats[index].saturating_add(1);
             let held = self.gap_log.gap_classes[index];

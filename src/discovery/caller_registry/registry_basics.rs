@@ -292,12 +292,7 @@ impl CallerRegistry {
     /// may have hidden init evidence: init verdicts without observed
     /// proof read unknown then.
     pub(crate) fn semantic_events_lossy(&self) -> bool {
-        #[cfg(test)]
-        self.note_registry_visits(self.gap_log.rows().len());
-        self.gap_log.rows().iter().any(|gap| {
-            gap.subject == module_init::NATIVE_EVENTS_LOST
-                || gap.subject == module_init::NATIVE_EVENTS_LOSS_UNKNOWN
-        })
+        self.gap_log.events_lossy()
     }
 
     /// Enable or disable the diagnostic settlement-latency

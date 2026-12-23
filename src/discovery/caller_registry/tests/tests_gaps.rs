@@ -755,3 +755,36 @@ fn unproven_seed_pending_count_between_exclusion_and_witness_shares_their_edges(
     let id_b = registry.module_id_for(&kb).unwrap();
     assert_eq!(rows[0].module, Some(id_b), "{:?}", rows[0]);
 }
+
+/// The loss of run-wide events decides what a quiet module's init verdict
+/// reads, so a full gap list must not lose the fact with the row.
+#[test]
+fn a_full_gap_list_still_reads_the_event_loss() {
+    use crate::discovery::caller_registry::module_init::{
+        NATIVE_EVENTS_LOSS_UNKNOWN, NATIVE_EVENTS_LOST,
+    };
+    for subject in [NATIVE_EVENTS_LOST, NATIVE_EVENTS_LOSS_UNKNOWN] {
+        let mut registry = CallerRegistry::new(RegistryLimits {
+            max_gaps: 1,
+            ..RegistryLimits::default_limits()
+        });
+        for subject in ["something else", subject] {
+            registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: subject.into(),
+                reason: "test".into(),
+                budget: None,
+                units: None,
+            });
+        }
+        registry.publish();
+        assert_eq!(
+            registry.gaps_suppressed(),
+            1,
+            "{subject}: the row is refused"
+        );
+        assert!(registry.semantic_events_lossy(), "{subject}");
+    }
+}

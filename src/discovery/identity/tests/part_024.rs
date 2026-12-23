@@ -618,7 +618,7 @@
         let id = strict(&pins, key, v).unwrap();
         pins.drop_view_claims(v);
         let mut replaced = pins.clone();
-        replaced.replace_view_pins_without_claims(v, PinnedObjects::empty(), &[id]);
+        replaced.replace_view_pins_with_claims_for(v, PinnedObjects::empty(), &[id], &[]);
         assert_eq!(
             custody_of(&replaced, v),
             Some((

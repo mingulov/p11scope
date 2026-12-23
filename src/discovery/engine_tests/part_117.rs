@@ -13,6 +13,8 @@ fn isolation_baseline_uses_the_full_rebuild() {
     engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let mut dropped = false;
     for _round in 0..12 {
+        // A new program of the known process takes the plan off the fast path.
+        engine.request_refresh_consumed(kept_pid, Some(1));
         apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
         assert_eq!(
             engine.held_back_count_for_test(),

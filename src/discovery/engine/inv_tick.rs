@@ -84,6 +84,9 @@ owned_state! {
         /// post-push apply follows.
         #[cfg(test)]
         skip_tick_arm_for_test: bool,
+        /// An exec of this process arrives before the next removal of hooks.
+        #[cfg(test)]
+        exec_before_removal_for_test: Option<u32>,
     }
 }
 
@@ -296,6 +299,8 @@ impl TickState {
             unread: UnreadProcesses::default(),
             #[cfg(test)]
             skip_tick_arm_for_test: false,
+            #[cfg(test)]
+            exec_before_removal_for_test: None,
         }
     }
 }

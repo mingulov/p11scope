@@ -199,6 +199,28 @@ impl Engine {
         self.view_table.held()
     }
 
+    /// Puts the pins of a new scan in the place of the old ones of a view, in
+    /// a candidate. Loader hooks that stay keep the pin and the claim of their
+    /// loader: a scan for providers does not bring them.
+    fn replace_scanned_pins(
+        &self,
+        candidate: &mut PinnedObjects,
+        view: ProcessViewId,
+        scanned: PinnedObjects,
+        preserve: &[PinnedObjectId],
+    ) -> Vec<Skipped> {
+        let hooks = match self.hooks_outlive_the_scan(view) {
+            true => self.loader_registry.ids_for_view(view),
+            false => Vec::new(),
+        };
+        let contexts = hooks
+            .into_iter()
+            .filter_map(|id| self.loader_registry.context(id));
+        let loaders: Vec<_> = contexts.map(|context| context.spec.loader).collect();
+        let preserve = [preserve, &loaders].concat();
+        candidate.replace_view_pins_with_claims_for(view, scanned, &preserve, &loaders)
+    }
+
     pub(in crate::discovery::engine) fn inventory_candidate(
         &mut self,
         removed: &BTreeSet<ProcessViewId>,
@@ -329,7 +351,8 @@ impl Engine {
             }
             let mut pin_skipped = Vec::new();
             for (view, _, pins) in refreshed {
-                pin_skipped.extend(candidate_pins.replace_view_pins_without_claims(
+                pin_skipped.extend(self.replace_scanned_pins(
+                    &mut candidate_pins,
                     *view,
                     pins.clone(),
                     &preserve_refreshed,
@@ -390,7 +413,8 @@ impl Engine {
             .map(|module| module.scanned.clone())
             .collect();
         for (view, modules, pins) in refreshed {
-            skipped.extend(candidate_pins.replace_view_pins_without_claims(
+            skipped.extend(self.replace_scanned_pins(
+                &mut candidate_pins,
                 *view,
                 pins.clone(),
                 &preserve_refreshed,

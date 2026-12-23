@@ -196,23 +196,11 @@ impl PinnedObjects {
         self.replace_view_pins_inner(view, incoming, preserve, preserve)
     }
 
-    /// [`replace_view_pins`](Self::replace_view_pins), except preserved ids
-    /// stay resolvable without restoring the view's ownership claims (like
-    /// `remove_view_except`). The generational carry uses this: carried
-    /// coverage must not re-own the rescanned view.
-    pub(crate) fn replace_view_pins_without_claims(
-        &mut self,
-        view: ProcessViewId,
-        incoming: PinnedObjects,
-        preserve: &[PinnedObjectId],
-    ) -> Vec<Skipped> {
-        self.replace_view_pins_inner(view, incoming, preserve, &[])
-    }
-
     /// [`replace_view_pins`](Self::replace_view_pins) with split sets:
     /// `preserve` ids stay resolvable, but only `claims_for` restore
-    /// ownership claims. Loader assembly uses this: the loader id keeps
-    /// its claims while committed provider ids stay merely resolvable.
+    /// ownership claims. The loader id of a view keeps its claims while
+    /// committed provider ids stay merely resolvable: carried coverage must
+    /// not re-own the rescanned view.
     pub(crate) fn replace_view_pins_with_claims_for(
         &mut self,
         view: ProcessViewId,

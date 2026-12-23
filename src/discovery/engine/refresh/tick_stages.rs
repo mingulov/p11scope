@@ -228,6 +228,11 @@ impl Engine {
         let mut done = TickRetirements::default();
         let mut no_terminal_selection_handoffs = TerminalSelectionHandoffs::new();
         for view in views {
+            if self.hooks_outlive_the_scan(*view) {
+                // The scan can find getters that are not hooked yet.
+                self.getter.unsettle_sites(*view);
+                continue;
+            }
             // H5 pressure: a view the parked records name is never retired
             // by the direct path either; its request is retained for retry
             // after the parked prefix is dispatched.

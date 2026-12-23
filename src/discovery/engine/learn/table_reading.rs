@@ -304,7 +304,7 @@ impl Engine {
             });
             if let Some(pid) = next {
                 scans -= 1;
-                self.request_refresh(pid, Some(now));
+                self.request_look(pid, Some(now));
             }
         }
     }

@@ -240,15 +240,40 @@ fn opening_a_learned_provider_again_and_again_asks_for_no_more_scans() {
 }
 
 /// No scan can read a table on the heap. The process that has it is scanned at
-/// its own growing pause, however many short programs open the file.
+/// its own growing pause, however many short programs open the file. Nothing
+/// happened to it, so the hooks that follow its loader stay all the time. An
+/// event takes them off and sets new ones.
 #[test]
 fn a_table_that_no_scan_can_read_is_looked_for_ever_more_rarely() {
+    look_for_a_table_on_the_heap(false);
+}
+
+/// Under `run` a scan without a table is repeated up to three times. That is
+/// still no event.
+#[test]
+fn a_repeated_look_of_a_run_leaves_the_loader_hooks_alone() {
+    look_for_a_table_on_the_heap(true);
+}
+
+fn look_for_a_table_on_the_heap(run: bool) {
     let mut load = LearnedLoad::with_table(None);
     load.load();
     let pid = load.loader.pid();
+    let members = tempfile::tempdir().unwrap();
+    if run {
+        std::fs::write(members.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+        load.engine.inputs.scope = Scope::Cgroup {
+            id: 1,
+            path: members.path().into(),
+            dir: std::sync::Arc::new(std::fs::File::open(members.path()).unwrap()),
+        };
+        load.engine.owned_run.begin(pid);
+    }
     load.learned(pid);
     let start = crate::attach::monotonic_ns().unwrap() + 1_000_000_000_000;
     let mut scans = 0;
+    let view = ProcessViewId(0);
+    let mut hooks = Vec::new();
     for second in 0..14 {
         load.opened_by(1_000_000_000 + second);
         let now = start + u64::from(second) * 1_000_000_000;
@@ -257,11 +282,53 @@ fn a_table_that_no_scan_can_read_is_looked_for_ever_more_rarely() {
         ticks_until(&mut load.engine, &mut load.session, |engine| {
             engine.refresh_queue.is_empty()
         });
-        assert!(load.engine.refresh_queue.is_empty());
+        assert!(load.engine.refresh_queue.is_empty(), "second {second}");
+        hooks.push(load.engine.loader_registry.ids_for_view(view));
     }
     // After 0, 1, 3 and 7 seconds.
     assert_eq!(scans, 4);
+    assert_eq!(hooks[0].len(), 1);
+    assert!(hooks.iter().all(|now| *now == hooks[0]), "{hooks:?}");
+    assert!(load.engine.request_refresh(pid, Some(start)));
+    load.engine.request_look(pid, Some(start));
+    wait_until(&mut load.engine, &mut load.session, |engine| engine.refresh_queue.is_empty());
+    let after = load.engine.loader_registry.ids_for_view(view);
+    assert!(after.len() == 1 && after != hooks[0], "{after:?}");
     assert!(!LearnedLoad::table_was_read(&load.engine));
+}
+
+/// An exec that arrives during a look, after the first candidate was built with
+/// the hooks in it: they go, and so does the claim of their loader.
+#[test]
+fn an_exec_during_a_look_takes_the_loader_hooks_off() {
+    for exec in [false, true] {
+        let mut load = LearnedLoad::with_table(None);
+        load.load();
+        let pid = load.loader.pid();
+        load.learned(pid);
+        let quiet = |engine: &Engine| engine.refresh_queue.is_empty();
+        ticks_until(&mut load.engine, &mut load.session, quiet);
+        let view = ProcessViewId(0);
+        let hooks = load.engine.loader_registry.ids_for_view(view);
+        assert_eq!(hooks.len(), 1);
+        let loader = load.engine.loader_registry.context(hooks[0]).unwrap().spec.loader;
+        let claimed = |engine: &Engine| {
+            let claims = engine.publish.pinned().view_claims(view);
+            claims.is_some_and(|claims| claims.pins.contains(&loader))
+        };
+        assert!(claimed(&load.engine));
+
+        load.engine.request_look(pid, Some(1));
+        load.engine.tick.exec_before_removal_for_test = exec.then_some(pid);
+        load.engine.tick.skip_tick_arm_for_test = true;
+        apply_ordinary_batch(&mut load.engine, &mut load.session, Vec::new()).unwrap();
+        assert!(load.engine.tick.exec_before_removal_for_test.is_none());
+        let left = load.engine.loader_registry.ids_for_view(view);
+        assert_eq!(left, if exec { vec![] } else { hooks });
+        assert_eq!(claimed(&load.engine), !exec);
+        // The exec has a turn of its own.
+        assert_eq!(load.engine.refresh_queue.contains_key(&pid), exec);
+    }
 }
 
 /// Many programs with many learned files: each tick asks for a few scans, each

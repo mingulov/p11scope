@@ -181,6 +181,10 @@ impl Engine {
         departed: &BTreeSet<ProcessViewId>,
         pending_views: &mut PendingViewRetirements,
     ) {
+        #[cfg(test)]
+        if let Some(pid) = self.tick.exec_before_removal_for_test.take() {
+            self.request_refresh_consumed(pid, Some(1));
+        }
         // One final-exit read budget for the whole batch.
         let mut work = crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
             self.frame.deadline(),
@@ -191,6 +195,8 @@ impl Engine {
             } else if departed.contains(view) {
                 self.retire.ready_expected_removals.insert(*view);
                 RetirementCause::ExpectedRemoval
+            } else if self.hooks_outlive_the_scan(*view) {
+                continue;
             } else {
                 RetirementCause::ExecRefresh
             };

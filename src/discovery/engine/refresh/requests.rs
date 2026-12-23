@@ -53,6 +53,49 @@ impl Engine {
         accepted
     }
 
+    /// Asks for a scan of a process to which nothing happened. Its loader hooks
+    /// stay, unless an event asks for one too.
+    pub(in crate::discovery::engine) fn request_look(&mut self, pid: u32, now_ns: Option<u64>) {
+        let waits = self.refresh_queue.get(&pid);
+        let asked_by = waits.map_or(AskedBy::Look, |request| request.asked_by);
+        if self.request_refresh(pid, now_ns) && asked_by != AskedBy::Event {
+            self.refresh_queue.set_asked_by(pid, AskedBy::Look);
+        }
+    }
+
+    /// Asks once more for a scan that was not finished. Why it was wanted stays.
+    pub(in crate::discovery::engine) fn request_again(&mut self, pid: u32) {
+        let waits = self.refresh_queue.get(&pid);
+        let asked_by = waits.map_or(AskedBy::Event, |request| request.asked_by);
+        self.request_refresh(pid, crate::attach::monotonic_ns());
+        self.refresh_queue.set_asked_by(pid, asked_by);
+    }
+
+    /// Why this view waits for a scan, if it does.
+    pub(in crate::discovery::engine) fn scan_asked_by(&self, id: ProcessViewId) -> Option<AskedBy> {
+        let mut views = self.view_table.views().iter();
+        let view = views.find(|view| view.id() == id)?;
+        Some(self.refresh_queue.get(&view.pid())?.asked_by)
+    }
+
+    /// Whether the loader hooks of this view stay in place while it is scanned
+    /// again. They belong to its present memory, which only an exec replaces.
+    pub(in crate::discovery::engine) fn hooks_outlive_the_scan(&self, id: ProcessViewId) -> bool {
+        matches!(self.scan_asked_by(id), Some(AskedBy::Look | AskedBy::Poll))
+            && !self.retire.intents().contains_key(&id)
+            && !self.view_table.exec_rearm_views().contains_key(&id)
+    }
+
+    /// The views that are scanned again with their loader hooks in place.
+    pub(in crate::discovery::engine) fn views_whose_hooks_stay(&self) -> Vec<ProcessViewId> {
+        let views = self.view_table.views().iter();
+        let waiting = views.filter(|view| self.refresh_queue.contains_key(&view.pid()));
+        waiting
+            .map(ProcessView::id)
+            .filter(|view| self.hooks_outlive_the_scan(*view))
+            .collect()
+    }
+
     /// Each consumed record renews pending intent while keeping its first
     /// arrival mark. A refusal at a full queue defers only when a later pass
     /// services the member; otherwise it files explicit loss evidence

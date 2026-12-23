@@ -43,7 +43,7 @@ use crate::discovery::loader_outcome::{
 };
 use crate::discovery::noise::DiscoveryNoiseAggregator;
 use crate::discovery::refresh_queue::{
-    RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
+    AskedBy, RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
 };
 use crate::discovery::scan::{
     CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, NO_TABLE_FOUND_MARKER, ObjectExports,

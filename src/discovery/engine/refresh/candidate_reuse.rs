@@ -15,6 +15,8 @@ pub(super) struct FirstInputs {
     new_views: Vec<ProcessViewId>,
     pins: (u64, u64),
     changed: (bool, Vec<(PinnedObjectId, bool)>),
+    /// The views whose loader hooks stay: their loaders keep their claims.
+    hooked: Vec<ProcessViewId>,
 }
 
 impl FirstInputs {
@@ -29,6 +31,7 @@ impl FirstInputs {
             new_views: Self::ids(new_views),
             pins: (pins.revision(), pins.copy_version()),
             changed: pins.changed_flags_snapshot(),
+            hooked: engine.views_whose_hooks_stay(),
         }
     }
 

@@ -294,7 +294,7 @@ fn summary_matches_the_linear_pinned_find_for_every_id() {
     );
 }
 
-/// `replace_view_pins_without_claims` preserve means preserve: a preserved
+/// `replace_view_pins_with_claims_for` preserve means preserve: a preserved
 /// id stays resolvable even when the view recorded ownership claims
 /// without raw mappings (like `remove_view_except`, the generational
 /// carry's other half), while the view's own claims still drop.
@@ -313,7 +313,7 @@ fn replace_view_pins_preserve_survives_without_raw_ownership() {
     }
     assert!(pins.summary(kept).is_some(), "fixture pins resolve");
     assert!(pins.summary(dropped).is_some(), "fixture pins resolve");
-    pins.replace_view_pins_without_claims(ProcessViewId(1), PinnedObjects::empty(), &[kept]);
+    pins.replace_view_pins_with_claims_for(ProcessViewId(1), PinnedObjects::empty(), &[kept], &[]);
     assert!(
         pins.summary(kept).is_some(),
         "the preserved id stays resolvable without raw ownership"

@@ -54,6 +54,18 @@ pub(crate) fn classify_retirement(
     }
 }
 
+/// Why a process is scanned again. A request that does not say it counts as an
+/// event, and that outweighs the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// Something happened to the process, or its last turn was not finished.
+    Event,
+    /// Nothing happened to it, but a scan may show more than the last one.
+    Look,
+    /// Its turn among the quiet processes came.
+    Poll,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RefreshRequest {
     pub(crate) first_seen_ns: Option<u64>,
@@ -91,8 +103,7 @@ pub(crate) struct RefreshRequest {
     // typed fact plus an empty loader registry — never on mere queue
     // presence, which also covers ordinary rescans.
     pub(crate) deferred_rearm: Option<ProcessViewId>,
-    /// Only a poll asked for it. Any other request ends that.
-    pub(crate) optional: bool,
+    pub(crate) asked_by: AskedBy,
 }
 
 /// What one queue intake decided. Filing (marks, counters, age notes,
@@ -292,10 +303,10 @@ impl RefreshQueue {
         self.relief_allowance = RELIEF_SCAN_PER_PASS;
     }
 
-    /// Marks the request of `pid` as made by a poll, or not.
-    pub(crate) fn set_optional(&mut self, pid: u32, optional: bool) {
+    /// Says why `pid` waits for a scan.
+    pub(crate) fn set_asked_by(&mut self, pid: u32, asked_by: AskedBy) {
         if let Some(request) = self.queue.get_mut(&pid) {
-            request.optional = optional;
+            request.asked_by = asked_by;
         }
     }
 
@@ -326,9 +337,20 @@ impl RefreshQueue {
         #[cfg(test)]
         let occupancy = self.queue.len();
         if existing.is_some() && !consumed {
-            self.set_optional(pid, false);
+            let mut serial = existing.as_ref().map_or(0, |request| request.serial);
+            if existing
+                .as_ref()
+                .is_some_and(|it| it.asked_by != AskedBy::Event)
+            {
+                // A tick that serves the look now does not serve the event.
+                self.last_serial = self.last_serial.saturating_add(1);
+                serial = self.last_serial;
+                if let Some(request) = self.queue.get_mut(&pid) {
+                    (request.serial, request.asked_by) = (serial, AskedBy::Event);
+                }
+            }
             return RefreshIntake::Accepted {
-                serial: existing.as_ref().map_or(0, |request| request.serial),
+                serial,
                 owner: existing.as_ref().and_then(|request| request.owner),
                 inserted: false,
             };
@@ -379,7 +401,7 @@ impl RefreshQueue {
                 // If the re-arm never landed, the next pass finds no mark
                 // and files the gap instead of retrying forever.
                 deferred_rearm: None,
-                optional: false,
+                asked_by: AskedBy::Event,
             },
         );
         #[cfg(test)]

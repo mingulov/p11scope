@@ -118,7 +118,7 @@ impl Engine {
                     if waited_for_handles {
                         drop(pins);
                         let pid = self.view_table.views()[position].pid();
-                        self.request_refresh(pid, crate::attach::monotonic_ns());
+                        self.request_again(pid);
                         self.file_handles_wait_gap();
                         // Deliberately `continue`, where the loader
                         // services `break`: this loop serves a
@@ -150,7 +150,7 @@ impl Engine {
                         Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);
                         skipped.extend(owed_tail);
                         let pid = self.view_table.views()[position].pid();
-                        self.request_refresh(pid, crate::attach::monotonic_ns());
+                        self.request_again(pid);
                         deferred_pids.insert(pid);
                     }
                     self.note_scan_observed(
@@ -360,7 +360,7 @@ impl Engine {
                 break;
             }
             if self.request_refresh(pid, crate::attach::monotonic_ns()) {
-                self.refresh_queue.set_optional(pid, true);
+                self.refresh_queue.set_asked_by(pid, AskedBy::Poll);
                 polling += 1;
                 last_queued = Some(pid);
                 self.turnover.note_polled(pid);

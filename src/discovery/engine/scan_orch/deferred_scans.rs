@@ -68,7 +68,7 @@ impl Engine {
         }
         let record = self.defer_rescans(&[id], &mut BTreeSet::new());
         self.note_object_skips(vec![record]);
-        self.request_refresh(pid, crate::attach::monotonic_ns());
+        self.request_again(pid);
         true
     }
 
@@ -165,11 +165,7 @@ impl Engine {
 
     /// Whether a poll alone asked for the scan of this view.
     pub(super) fn is_only_polled(&self, id: ProcessViewId) -> bool {
-        let mut views = self.view_table.views().iter();
-        views
-            .find(|view| view.id() == id)
-            .and_then(|view| self.refresh_queue.get(&view.pid()))
-            .is_some_and(|request| request.optional)
+        self.scan_asked_by(id) == Some(AskedBy::Poll)
     }
 
     /// The order in which `views` are scanned again.

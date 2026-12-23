@@ -86,16 +86,6 @@ impl Engine {
             && !self.view_table.exec_rearm_views().contains_key(&id)
     }
 
-    /// The views that are scanned again with their loader hooks in place.
-    pub(in crate::discovery::engine) fn views_whose_hooks_stay(&self) -> Vec<ProcessViewId> {
-        let views = self.view_table.views().iter();
-        let waiting = views.filter(|view| self.refresh_queue.contains_key(&view.pid()));
-        waiting
-            .map(ProcessView::id)
-            .filter(|view| self.hooks_outlive_the_scan(*view))
-            .collect()
-    }
-
     /// Each consumed record renews pending intent while keeping its first
     /// arrival mark. A refusal at a full queue defers only when a later pass
     /// services the member; otherwise it files explicit loss evidence

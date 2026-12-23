@@ -83,6 +83,8 @@ pub(crate) struct NativeStop<L> {
     pub(super) witness_attempted: bool,
     pub(super) refresh_attempted: bool,
     pub(super) not_before: Option<Instant>,
+    /// When the counting ended.
+    pub(super) counting_ended: Option<Instant>,
     pub(super) retired: bool,
     pub(super) poll_error: Option<String>,
     pub(super) retirement_budget: Duration,
@@ -231,6 +233,7 @@ impl<L> NativeStop<L> {
             witness_attempted: false,
             refresh_attempted: false,
             not_before: None,
+            counting_ended: None,
             retired: false,
             poll_error: None,
             retirement_budget: Duration::ZERO,
@@ -485,6 +488,7 @@ impl<L> NativeStop<L> {
                 } else {
                     self.phase = NativeStopPhase::BeginRetirement;
                     host.end_capture_coverage(now_ns());
+                    self.counting_ended = Some(clock.now());
                 }
             }
             NativeStopPhase::BeginRetirement => {
@@ -658,6 +662,9 @@ impl<L> NativeStop<L> {
                         failed: self.lane.failed,
                         lifecycle: self.lane.tally,
                         lifecycle_high_water_bytes: self.lane.lifecycle_high_water_bytes,
+                        removal: self
+                            .counting_ended
+                            .map_or(Duration::ZERO, |ended| clock.now().duration_since(ended)),
                     },
                     capture: self.lane.capture,
                 });

@@ -283,6 +283,9 @@ pub(in crate::inventory) fn run_dashboard(
     let failure = display.take_failure();
     if let Some(stopped) = &stopped {
         display.notice(&stop_line(&stopped.summary));
+        if let Some(line) = counting_end_line(&stopped.summary) {
+            display.notice(&line);
+        }
     }
     if let Some(zero) = &zero_pass {
         display.notice(&zero.stderr_line());

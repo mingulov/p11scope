@@ -125,6 +125,8 @@ pub(crate) struct LaneSummary {
     /// reported, including the terminal sweep. Timings telemetry only
     /// (the stop line), never schema.
     pub lifecycle_high_water_bytes: Option<u64>,
+    /// From the end of the counting until the probes were removed.
+    pub removal: Duration,
 }
 
 /// The lifecycle feed's own account (C5.7): what the lane drained, what the

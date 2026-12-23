@@ -168,6 +168,7 @@ impl<L> NativeLane<L> {
             }
         }
         host.end_capture_coverage(now_ns());
+        let counting_ended = Instant::now();
         self.capture.begin_stop();
         let budget = self.windows.retirement_budget(self.retirement_load());
         let deadline = Instant::now() + budget;
@@ -317,6 +318,7 @@ impl<L> NativeLane<L> {
                 failed: self.failed,
                 lifecycle: self.tally,
                 lifecycle_high_water_bytes: self.lifecycle_high_water_bytes,
+                removal: counting_ended.elapsed(),
             },
             capture: self.capture,
         }

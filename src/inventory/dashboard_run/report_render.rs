@@ -114,6 +114,11 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         document["excluded_modules"] =
             serde_json::to_value(&presentation.excluded_modules).unwrap_or_default();
     }
+    // Additive: when the counting ended. Removing the probes comes after it,
+    // so `ended_ns` can be seconds later. Omitted without a native capture.
+    if let Some(at_ns) = presentation.counting_ended_ns {
+        document["observation"]["counting_ended_ns"] = at_ns.into();
+    }
     if !presentation.unmatched_excludes.is_empty() {
         document["unmatched_excludes"] =
             serde_json::to_value(&presentation.unmatched_excludes).unwrap_or_default();

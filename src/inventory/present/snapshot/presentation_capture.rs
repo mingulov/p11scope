@@ -243,6 +243,9 @@ impl Presentation {
                     op_active,
                     &coverage,
                 ),
+                counted_until_ns: registry
+                    .counted_until_ns(edge)
+                    .filter(|_| counted && coordinator.counting_ended_ns().is_some()),
                 coverage,
                 semantics,
             });
@@ -381,6 +384,7 @@ impl Presentation {
             scope_label: scope_label.to_string(),
             started_ns,
             ended_ns,
+            counting_ended_ns: coordinator.counting_ended_ns(),
             passes,
             usage_feed: registry.usage_feed(),
             native_witnesses: registry.witness_census().clone(),

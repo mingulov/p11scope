@@ -812,6 +812,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if batch.sweep_completed {
             capture.sweep_began_ns = None;
         }
+        let counters_began_ns = *capture
+            .counters_began_ns
+            .get_or_insert(batch.counts_read_ns);
+        if counters_began_ns == 0 {
+            // This read never came to the counters.
+            capture.counters_began_ns = None;
+        } else if batch.refresh_sweep_completed {
+            capture.counters_began_ns = None;
+            if !batch.refresh_sweep_gaps {
+                capture.counters_read_ns = Some(counters_began_ns);
+            }
+        }
         if batch.sweep_completed
             && !batch.sweep_gaps
             && batch.health_unproven.is_none()

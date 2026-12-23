@@ -110,3 +110,45 @@ fn the_last_calls_are_withheld_with_their_number_and_reason_when_the_records_do_
         );
     }
 }
+
+/// Every counted row says through when its count is complete: the start of the
+/// last reading for a row whose calls were all added, also for one that was
+/// quiet, and the last added reading for one with calls that were withheld.
+#[test]
+fn a_counted_row_says_through_when_its_calls_were_counted() {
+    let until = |scene: &Cnt1Steady| {
+        let coordinator = &scene.native.scene.coordinator;
+        let ended = coordinator.counting_ended_ns().expect("the counting ended");
+        let edge = coordinator
+            .registry()
+            .edges_of(scene.caller)
+            .next()
+            .unwrap();
+        (coordinator.registry().counted_until_ns(edge).unwrap(), ended)
+    };
+    let end = |scene: &mut Cnt1Steady| {
+        let at = scene.native.stamps.tick();
+        scene.native.scene.coordinator.end_capture_coverage(at);
+        scene.drain();
+        scene.commit();
+    };
+    for last_count in [2002, 1894] {
+        let mut scene = capture_tail_scene(CaptureScopeCoverage::System);
+        let before = scene.native.stamps.tick();
+        pid_tail_read(&mut scene, last_count, ScopeCustody::System);
+        end(&mut scene);
+        assert_eq!(scene.edge_count(), last_count);
+        let (until, ended) = until(&scene);
+        assert!(
+            before < until && until < ended,
+            "{last_count}: {before} < {until} < {ended}"
+        );
+    }
+    let scene = capture_tail_scene(CaptureScopeCoverage::System);
+    let added_before = scene.native.stamps.tick();
+    let scene =
+        ended_before_the_last_reading(scene, ScopeCustody::System, LastRecords::Exec);
+    assert_eq!(scene.edge_count(), 1894);
+    let (until, _) = until(&scene);
+    assert!(until <= added_before, "{until} is after {added_before}");
+}

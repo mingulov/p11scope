@@ -569,6 +569,20 @@ impl CallerRegistry {
         self.intake.staged.push(Mutation::NoteCountedPidExit);
     }
 
+    /// Stage until when a row's calls were counted, once the counting ended.
+    pub(crate) fn note_counted_until(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+        until_ns: u64,
+    ) {
+        self.intake.staged.push(Mutation::NoteCountedUntil {
+            caller,
+            module: module.clone(),
+            until_ns,
+        });
+    }
+
     /// Stage one caller retirement: the caller's edges end with the
     /// reason and its counts freeze. Evidence is retained.
     pub(crate) fn retire_caller(&mut self, caller: CallerId, reason: String, at_ns: u64) {

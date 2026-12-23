@@ -391,6 +391,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                     recovered: false,
                                     deferred_count: false,
                                     receipt_refused: false,
+                                    counted_until_ns: 0,
                                     epoch_pending: false,
                                     diagnostic: RecoveryDiagnostics::default(),
                                 },
@@ -413,6 +414,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         recovery.blocked =
                             matches!(pending.origin, PendingCountOrigin::Recovered(_));
                     }
+                    self.registry.note_counted_until(
+                        pending.caller,
+                        &module,
+                        pending.observation.anchor_ns,
+                    );
                     self.pairs.pair_targets.insert(
                         key,
                         PairTarget::Bound {

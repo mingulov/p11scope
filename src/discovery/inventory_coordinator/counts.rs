@@ -7,6 +7,8 @@ use super::*;
 #[path = "counts_reasons.rs"]
 pub(super) mod reasons;
 
+#[path = "counts/counted_until.rs"]
+mod counted_until;
 #[path = "counts/eligibility.rs"]
 mod eligibility;
 #[path = "counts/ended_at_stop.rs"]
@@ -754,6 +756,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             count.last_ns,
             base,
         );
+        self.registry
+            .note_counted_until(caller, module, count.anchor_ns);
         self.registry
             .note_coverage(caller, module, CoverageNote::Counted { since_ns });
     }

@@ -264,6 +264,8 @@ pub(super) enum Watch {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EdgeCoverage {
     pub(super) counted_since_ns: Option<u64>,
+    /// Through when the count is complete, known once the counting ended.
+    pub(super) counted_until_ns: Option<u64>,
     pub(super) lossy: bool,
     /// The edge's counted loss is (so far) a clean PID-target exit
     /// only: no generic loss touched it. Implies `lossy`; any generic

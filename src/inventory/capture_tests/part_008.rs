@@ -627,6 +627,7 @@ fn detach_lines_for(backend: LaneBackend, attached: usize, stop_seen: bool) -> V
             failed: 0,
             lifecycle: LifecycleTally::default(),
             lifecycle_high_water_bytes: None,
+            removal: std::time::Duration::ZERO,
         },
         capture: ScriptedLane::new(&log),
     };

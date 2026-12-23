@@ -27,6 +27,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         entry_last_seen_ns: None,
         entry_in_flight: false,
         entry_observation: "",
+        counted_until_ns: None,
         coverage: UseCoverage::Counted {
             since_ns: 0,
             lossy: false,
@@ -45,6 +46,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         scope_label: String::new(),
         started_ns: 0,
         ended_ns: 0,
+        counting_ended_ns: None,
         passes: 0,
         usage_feed: false,
         native_witnesses: crate::discovery::native_binding::BindingCensus {

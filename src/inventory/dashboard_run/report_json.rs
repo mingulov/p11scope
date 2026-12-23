@@ -425,7 +425,7 @@ pub(crate) fn edge_json(edge: &crate::inventory_present::EdgeView) -> serde_json
             "last_seen_ns": edge.entry_last_seen_ns,
             "in_flight": edge.entry_in_flight,
             "observation": edge.entry_observation,
-            "coverage": coverage_json(&edge.coverage),
+            "coverage": edge_coverage_json(edge),
         },
         // S1: the summary label (`observed`, or the `unknown` reason),
         // plus — only when the edge holds claims — the mechanism rows
@@ -435,6 +435,15 @@ pub(crate) fn edge_json(edge: &crate::inventory_present::EdgeView) -> serde_json
         "mechanisms": mechanisms_json(&edge.semantics.mechanisms),
         "operations": operations_json(edge.semantics.operations.as_ref()),
     })
+}
+
+/// A row's coverage, with the instant through which its count is complete.
+fn edge_coverage_json(edge: &crate::inventory_present::EdgeView) -> serde_json::Value {
+    let mut coverage = coverage_json(&edge.coverage);
+    if let Some(until_ns) = edge.counted_until_ns {
+        coverage["until_ns"] = until_ns.into();
+    }
+    coverage
 }
 
 pub(crate) fn instance_json(

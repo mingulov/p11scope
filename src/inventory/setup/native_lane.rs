@@ -258,6 +258,18 @@ pub(in crate::inventory) fn info_teardown_suffix(
     suffix
 }
 
+/// Told only when the difference is one a reader would notice: the calls were
+/// counted until the requested end, the probes took longer to remove.
+pub(in crate::inventory) fn counting_end_line(summary: &LaneSummary) -> Option<String> {
+    (summary.removal > Duration::from_secs(1)).then(|| {
+        format!(
+            "p11scope: calls were counted until {:.1} s before this point; the time since then \
+             went into removing the probes",
+            summary.removal.as_secs_f64()
+        )
+    })
+}
+
 pub(in crate::inventory) fn stop_line(summary: &LaneSummary) -> String {
     let retirement = match &summary.retirement {
         crate::inventory_capture::Retirement::Closed(cleanup) => format!(

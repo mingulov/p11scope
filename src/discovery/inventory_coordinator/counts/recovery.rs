@@ -246,6 +246,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) {
         recovery.blocked = true;
         recovery.recovered = false;
+        match self.pairs.pair_targets.get(&key) {
+            Some(PairTarget::Bound { staged_ns, .. }) => recovery.counted_until_ns = *staged_ns,
+            Some(PairTarget::Pending { base_since, .. }) => {
+                recovery.counted_until_ns = *base_since;
+            }
+            _ => {}
+        }
         self.pairs.pair_targets.insert(
             key,
             PairTarget::Suspended {

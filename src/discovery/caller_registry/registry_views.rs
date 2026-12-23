@@ -687,6 +687,14 @@ impl CallerRegistry {
         (observed, saturated)
     }
 
+    /// The start of the last reading whose calls the row holds.
+    pub(crate) fn counted_until_ns(&self, edge: &EdgeRecord) -> Option<u64> {
+        let since_ns = edge.coverage.counted_since_ns?;
+        edge.coverage
+            .counted_until_ns
+            .map(|until_ns| until_ns.max(since_ns))
+    }
+
     /// The edge's published usage coverage. Precedence: counted entries,
     /// then witnessed use, then a counting feed with no entries yet, then
     /// the watch (admitted modules only), then the uncovered reason.

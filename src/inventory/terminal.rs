@@ -640,6 +640,9 @@ pub(super) fn run_with_terminal_budget(
     begin_scan_stdout(stdout, stopped.is_some());
     if let Some(stopped) = &stopped {
         inventory_diagnostic(&stop_line(&stopped.summary));
+        if let Some(line) = counting_end_line(&stopped.summary) {
+            inventory_diagnostic(&line);
+        }
     }
     if let Some(zero) = &zero_pass {
         inventory_diagnostic(&zero.stderr_line());

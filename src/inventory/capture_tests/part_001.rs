@@ -145,6 +145,7 @@ fn exit_finalizer_control(completed: bool) {
                 failed: 0,
                 lifecycle: LifecycleTally::default(),
                 lifecycle_high_water_bytes: None,
+                removal: std::time::Duration::ZERO,
             };
             let write_log = Arc::clone(&actor_log);
             let arm_log = Arc::clone(&actor_log);

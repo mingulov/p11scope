@@ -104,6 +104,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         scope_label: "pid 4242".into(),
         started_ns: 1_000,
         ended_ns: 2_000,
+        counting_ended_ns: None,
         passes: 1,
         usage_feed: true,
         semantic_capture: crate::inventory_semantics::SemanticCaptureSummary::default(),
@@ -198,6 +199,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
             entry_last_seen_ns: Some(1900),
             entry_in_flight: false,
             entry_observation: "observed",
+            counted_until_ns: None,
             coverage: UseCoverage::Counted {
                 since_ns: 1000,
                 lossy: false,

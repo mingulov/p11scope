@@ -112,6 +112,12 @@ pub(crate) struct CaptureCoverage {
     /// The health read of the batch the open CALLER_USE sweep began in
     /// (`None`: the next batch begins one).
     pub(super) sweep_began_ns: Option<u64>,
+    /// When the open reading of all counters began (`None`: the next batch
+    /// begins one), and when the last complete one did.
+    pub(super) counters_began_ns: Option<u64>,
+    pub(super) counters_read_ns: Option<u64>,
+    /// When the counting ended.
+    pub(super) counting_ended_ns: Option<u64>,
     /// Pids of unbound CALLER_USE rows (R-C51-1): their callers' watches
     /// on the rows' modules read `use_before_admission`, whichever is
     /// staged first, the row or the caller's admission.
@@ -258,6 +264,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             last_clean_ns: None,
             prearm_first_loss: None,
             sweep_began_ns: None,
+            counters_began_ns: None,
+            counters_read_ns: None,
+            counting_ended_ns: None,
             preadmission: PreadmissionStash::new(PREADMISSION_STASH_LIMIT),
             stopped: false,
         });
@@ -527,6 +536,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         };
         capture.stopped = true;
+        capture.counting_ended_ns = Some(at_ns);
         // Freeze the pre-arm stop boundary (C1): the published watch
         // interval ends here, never at a later publication read past the
         // detach. First wins: the loop-end freeze (if any) stands.
@@ -542,11 +552,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             "native capture stopped before a clean health read proved the watch",
             until,
         );
+        self.note_counted_until();
         // The deferral summaries append now that no receipt can stage
         // another: one gap per module with the distinct total, the
         // pass count and the stop outcome. Runs once: a second call
         // returns at the stopped check above.
         self.fold_deferred_attach_gaps();
+    }
+
+    /// When the counting ended, which is before the probes are all removed.
+    pub(crate) fn counting_ended_ns(&self) -> Option<u64> {
+        self.coverage.capture()?.counting_ended_ns
     }
 
     /// The coverage note one mapped observation earns from the capture's

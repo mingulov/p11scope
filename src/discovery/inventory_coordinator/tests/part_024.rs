@@ -648,6 +648,7 @@ fn shared_cancel_cites_the_held_read_instead_of_an_unknown_prefix() {
         recovered: false,
         deferred_count: false,
         receipt_refused: false,
+        counted_until_ns: 0,
         epoch_pending: false,
         diagnostic: RecoveryDiagnostics::default(),
     };

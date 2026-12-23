@@ -3319,6 +3319,10 @@
             "selection"
           ]
         },
+        "counting_ended_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
         "ended_ns": {
           "type": "integer",
           "minimum": 0

@@ -807,5 +807,16 @@ fn lane_summary(retirement: crate::inventory_capture::Retirement) -> LaneSummary
             recovery_rescans: 1,
         },
         lifecycle_high_water_bytes: None,
+        removal: std::time::Duration::ZERO,
     }
+}
+
+#[test]
+fn the_end_of_the_counting_is_told_only_when_the_removal_took_longer_than_a_second() {
+    let mut summary = lane_summary(crate::inventory_capture::Retirement::Unsettled("".into()));
+    summary.removal = std::time::Duration::from_millis(900);
+    assert_eq!(counting_end_line(&summary), None);
+    summary.removal = std::time::Duration::from_millis(4_700);
+    let line = counting_end_line(&summary).unwrap();
+    assert!(line.contains("until 4.7 s before this point"), "{line}");
 }

@@ -72,6 +72,8 @@ EXIT = {"qualified": 0, "failed": 1, "nonqualifying": 2, "usage": 64}
 # --- inventory-v1 snapshot ---------------------------------------------------
 # Seven keys since Task 6 C3: `until_ns` is null while capture runs and, after a
 # stop, the frozen end of a watched interval (`since_ns..until_ns`).
+# The last reading of the counters and what waits for it take at most this long.
+LAST_READING_NS = 1_000_000_000
 COVERAGE_KEYS = frozenset({"state", "since_ns", "until_ns", "first_ns", "lossy", "reason", "detail"})
 COVERAGE_STATES = frozenset({"counted", "witnessed", "watched_no_use", "unknown"})
 WATCH_STATE = "watched_no_use"
@@ -934,8 +936,8 @@ def coverage(edge):
 
 def coverage_ok(edge):
     """The documented seven keys, a known state, and fields valid for the
-    state (O5, grounded in inventory/mod.rs coverage_json: until_ns only on
-    a watched interval — never on counted — since_ns on counted and
+    state (O5, grounded in inventory/mod.rs coverage_json: until_ns on a
+    watched interval or a counted row that ended, since_ns on counted and
     watched, first_ns on witnessed, lossy on counted; anything else is
     an invented boundary). A counted feed whose sole loss cause is a clean
     PID-target exit carries that detail with lossy True; any other counted
@@ -948,7 +950,8 @@ def coverage_ok(edge):
     first, lossy = cov.get("first_ns"), cov.get("lossy")
     reason, detail = cov.get("reason"), cov.get("detail")
     if state == "counted":
-        if not (isinstance(since, int) and until is None and first is None
+        if not (isinstance(since, int) and (until is None or (isinstance(until, int) and until >= since))
+                and first is None
                 and isinstance(lossy, bool) and reason is None):
             return False
         if detail is None:
@@ -1992,6 +1995,19 @@ def check_bound_edge(view, cell, ctag, role, prov, edge, use, image, attested_de
            f"{ctag}: coverage {st} not in {sorted(allowed)} (attested={attested})")
     if st == "counted":
         until = cov.get("until_ns")
+        # A counted row says through when it is complete. It may end before
+        # calls the ledger holds only in the last reading of the counters,
+        # or where a gap gives the number of the calls that were not added.
+        if until is not None and all(e["t1"] <= until or e["t0"] > view.window[1] for e in use.lines):
+            until = None
+        if until is not None:
+            ended = view.doc.get("observation", {}).get("counting_ended_ns")
+            named = any(g.get("caller") == edge["caller"] and "unattributed calls" in (g.get("reason") or "")
+                        for g in view.doc.get("gaps", []))
+            res.ok(run, cell, "COUNT-UNTIL",
+                   named or (isinstance(ended, int) and ended - LAST_READING_NS <= until <= ended),
+                   f"{ctag}: counted until {until}, calls followed, the counting ended at {ended} "
+                   "and no gap gives their number")
         window = (view.window[0], min(view.window[1], until)) if until is not None else view.window
         admitted = view.callers.get(edge["caller"], {}).get("first_seen_ns")
         mapping_first = edge.get("mapping", {}).get("first_seen_ns")
@@ -6815,18 +6831,26 @@ def self_test():
             return {"stop_doc": sd}
         case("preadmission-held-table-before-observer", None, preadmission_legit_held)
 
-        # --- O5: invented frozen-count bypass (astra B3) ---------------------
-        # Native Counted has no until_ns (frozen ends belong to
-        # WatchedNoUse), yet the oracle accepts a non-null counted end,
-        # clips COUNT-WINDOW to it and skips COUNT-EXACT — so an early
-        # until_ns with 37->1 calls passes everything.
+        # --- O5: a counted row that ends early ------------------------------
+        # An early until_ns must not clip the window and hide lost calls; one
+        # that covers every call leaves the count exact.
         def counted_until_bypass(s, d, dash):
             match = re.search(r"fn=C_Initialize mech=- n=1 bad=0 phase=setup t0=\d+ t1=(\d+)",
                               s.ledgers["P2"])
             edge = _edge(d, cid(s, "P2"), s.mid["B"])
             edge["entries"]["coverage"]["until_ns"] = int(match.group(1))
             edge["entries"]["count"] = 1
-        case("counted-until-frozen-bypass", "COVERAGE-SHAPE", counted_until_bypass)
+        case("counted-until-frozen-bypass", "COUNT-UNTIL", counted_until_bypass)
+
+        def counted_until_the_end(s, d, dash):
+            edge = _edge(d, cid(s, "P2"), s.mid["B"])
+            edge["entries"]["coverage"]["until_ns"] = d["observation"]["ended_ns"]
+
+        def counted_until_the_end_one_short(s, d, dash):
+            counted_until_the_end(s, d, dash)
+            _edge(d, cid(s, "P2"), s.mid["B"])["entries"]["count"] -= 1
+        case("counted-until-the-end", None, counted_until_the_end)
+        case("counted-until-the-end-one-short", "COUNT-EXACT", counted_until_the_end_one_short)
 
         # --- O6: uncounted evidence vs gap suppression (astra A5) ------------
         # caller_registry's bounded output can suppress the pair-insert gap

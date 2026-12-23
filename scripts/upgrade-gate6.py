@@ -932,7 +932,7 @@ def child_usage(document: dict, pid: int, tier: str,
         if not _exact_int(since_ns) or since_ns < 0:
             return False, None, "entries.coverage.since_ns"
         until_ns = coverage.get("until_ns")
-        if until_ns is not None:
+        if until_ns is not None and not (_exact_int(until_ns) and until_ns >= since_ns):
             return False, None, "entries.coverage.until_ns"
         first_ns = coverage.get("first_ns")
         if first_ns is not None:

@@ -60,6 +60,7 @@ fn lane_none() -> LaneSummary {
         failed: 0,
         lifecycle: LifecycleTally::default(),
         lifecycle_high_water_bytes: None,
+        removal: std::time::Duration::ZERO,
     }
 }
 
@@ -85,6 +86,7 @@ fn lane_some() -> LaneSummary {
             recovery_rescans: 0,
         },
         lifecycle_high_water_bytes: None,
+        removal: std::time::Duration::ZERO,
     }
 }
 

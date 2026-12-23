@@ -643,6 +643,14 @@ and never proves an app identity. See the app identity rows of
     the exit. A zero with the exit detail still reads `unknown (usage
     observation lossy)`: a lower bound of 0 does not prove no use.
     Any later generic loss clears the exit claim.
+    `until_ns` is `null` while the counting runs. Once it has ended
+    (`observation.counting_ended_ns`), it says through when the count is
+    complete: every call that entered from `since_ns` to `until_ns` is in
+    it. That is the start of the last complete reading of the counters;
+    a row with later calls that could not be added names the last
+    reading that was, and a gap gives their number and the reason.
+    Later calls are never counted: `observation.ended_ns` also covers
+    the removal of the probes, which can take seconds.
   - `witnessed`: use was witnessed (first at `first_ns`) but nothing
     counts it — `count` stays 0 for old consumers, `observation` reads
     `unknown (count unavailable; use witnessed)`, and the dashboard

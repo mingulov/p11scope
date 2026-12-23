@@ -19,6 +19,13 @@ versioned separately and are opaque, exact dispatch keys.
   `module_unresolved_counted_slots`, the rows that did count. Names are
   reported as unconfirmed only for those.
 
+- Each counted row of the inventory JSON says through when its count is
+  complete (`entries.coverage.until_ns`), and
+  `observation.counting_ended_ns` says when the counting ended. Removing
+  the probes comes after that and can take seconds on a large machine;
+  calls made meanwhile are not counted. The text says so when it took
+  more than a second.
+
 ### Changed
 
 - The tested kernel matrix moves from Linux 7.4-rc3 to 7.4.

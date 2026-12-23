@@ -168,6 +168,13 @@ pub(super) enum Mutation {
     /// but the sole cause is the exit (no records dropped), so counted
     /// columns name it until a generic loss clears the claim.
     NoteCountedPidExit,
+    /// The row's count is complete through `until_ns`: the start of the reading
+    /// that was just added, or, at the end of the counting, of the last one.
+    NoteCountedUntil {
+        caller: CallerId,
+        module: ModuleKey,
+        until_ns: u64,
+    },
     NoteWitness {
         caller: CallerId,
         module: ModuleKey,

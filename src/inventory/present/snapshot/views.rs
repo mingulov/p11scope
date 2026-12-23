@@ -381,6 +381,8 @@ pub(crate) struct EdgeView {
     pub entry_in_flight: bool,
     pub entry_observation: &'static str,
     pub coverage: UseCoverage,
+    /// Through when a counted row is complete, once the counting has ended.
+    pub counted_until_ns: Option<u64>,
     pub presence: Presence,
     pub capture: Capture,
     pub activity: Activity,

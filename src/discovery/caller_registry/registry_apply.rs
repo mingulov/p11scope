@@ -248,6 +248,18 @@ impl CallerRegistry {
                     self.apply_counted_install(caller, &module, count, first_ns, last_ns);
                 }
             }
+            Mutation::NoteCountedUntil {
+                caller,
+                module,
+                until_ns,
+            } => {
+                if let Some(edge) = self
+                    .module_id_for(&module)
+                    .and_then(|module| self.records.edge_mut(caller, module))
+                {
+                    edge.coverage.counted_until_ns = Some(until_ns);
+                }
+            }
             Mutation::NotePairsUncounted { reason, at_ns } => {
                 let mut demoted = 0usize;
                 #[cfg(test)]

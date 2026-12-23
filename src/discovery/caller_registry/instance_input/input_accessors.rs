@@ -212,6 +212,7 @@ impl CallerRegistry {
             | Mutation::NoteRefreshLoss { .. }
             | Mutation::NoteCountedLoss
             | Mutation::NoteCountedPidExit
+            | Mutation::NoteCountedUntil { .. }
             | Mutation::NoteWitness { .. }
             | Mutation::NoteBoundWitness { .. }
             | Mutation::NoteUnprovenSeedExcluded { .. }

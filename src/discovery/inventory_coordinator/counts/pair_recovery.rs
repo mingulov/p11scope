@@ -86,6 +86,8 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PairRecovery {
     /// Current logical-epoch classification precedes any historical conversion.
     pub(in crate::discovery::engine::inventory_coordinator) discarded_through: u64,
     pub(in crate::discovery::engine::inventory_coordinator) watermark: u64,
+    /// The start of the last reading that was added before the pair waited.
+    pub(in crate::discovery::engine::inventory_coordinator) counted_until_ns: u64,
     pub(in crate::discovery::engine::inventory_coordinator) blocked: bool,
     pub(in crate::discovery::engine::inventory_coordinator) recovered: bool,
     pub(in crate::discovery::engine::inventory_coordinator) deferred_count: bool,
@@ -117,6 +119,7 @@ impl PairRecovery {
             withheld_through: 0,
             discarded_through: 0,
             watermark: 0,
+            counted_until_ns: 0,
             blocked: false,
             recovered: false,
             deferred_count: false,

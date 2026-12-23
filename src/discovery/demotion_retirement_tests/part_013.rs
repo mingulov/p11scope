@@ -334,6 +334,7 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
             recovered: false,
             deferred_count: false,
             receipt_refused: false,
+            counted_until_ns: 0,
             epoch_pending: false,
             diagnostic: RecoveryDiagnostics::default(),
         },

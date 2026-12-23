@@ -349,7 +349,7 @@ MUTATIONS = [
     {
         "site": "measured until gate",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if until_ns is not None:",
+        "old": "        if until_ns is not None and not (_exact_int(until_ns) and until_ns >= since_ns):",
         "new": "        if False:",
         "killer": "UpgradeGate6LedgerTests.test_exact_shape_table_from_live_edge",
     },

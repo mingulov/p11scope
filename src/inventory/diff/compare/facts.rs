@@ -146,7 +146,9 @@ pub(super) fn edge_keys(e: &input::Edge) -> Vec<Vec<u8>> {
     if let Some(c) = &mut coverage {
         c.since_ns = None;
         c.first_ns = None;
-        c.until_ns = c.until_ns.map(|_| 0);
+        // Until when a row was counted is a time like the others; a watch
+        // that ended differs from one that goes on.
+        c.until_ns = c.until_ns.filter(|_| c.state.raw != "counted").map(|_| 0);
     }
     vec![
         encoded(&mapping),

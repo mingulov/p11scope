@@ -220,7 +220,7 @@ fn refused_file_stopped_mid_scan_keeps_its_plain_ceiling_row() {
 /// stops), so the row comes from the normal path, not the break path.
 #[test]
 fn io_exhausted_refused_file_keeps_its_plain_ceiling_row() {
-    fn exhaust_shape(total: u64) -> Option<ScanOutcome> {
+    fn scan(total: u64) -> (String, CaptureWorkBudget, Option<ScanOutcome>) {
         let mut probe = BracketFixture::new(8, true);
         let mut budget = CaptureWorkBudget::new(ScanLimits {
             per_object_bytes: u64::MAX,
@@ -228,33 +228,29 @@ fn io_exhausted_refused_file_keeps_its_plain_ceiling_row() {
         });
         saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES);
         let hints = probe.provider_paths();
-        let Ok(outcome) = probe.run_with_hints(&hints, &mut budget) else {
-            return None;
-        };
-        let gap = outcome.skipped().iter().any(|skip| {
-            skip.subject == "table decode"
-                && skip.reason == "1 provider file was not decoded: table decode ceiling reached"
-        });
-        let io = outcome
-            .skipped()
-            .iter()
-            .any(|skip| skip.reason == IO_CEILING_REASON);
-        (gap && io).then_some(outcome)
+        let outcome = probe.run_with_hints(&hints, &mut budget).ok();
+        (hints[0].display().to_string(), budget, outcome)
     }
-    let total = (512u64..16384)
-        .step_by(64)
-        .find(|total| exhaust_shape(*total).is_some())
-        .expect("a probe total exhausts inside the refused scan");
-
-    let mut f = BracketFixture::new(8, true);
-    let mut budget = CaptureWorkBudget::new(ScanLimits {
-        per_object_bytes: u64::MAX,
-        total_bytes: total,
-    });
-    saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES);
-    let hints = f.provider_paths();
-    let outcome = f.run_with_hints(&hints, &mut budget).unwrap();
-    let provider = hints[0].display().to_string();
+    // The scan also reads the machine's mount table, so the total at which
+    // the mapping reads run dry is found from what a whole scan reads.
+    let (_, whole, _) = scan(u64::MAX);
+    let (provider, budget, outcome) = (1..=whole.attempted_io_bytes().div_ceil(64))
+        .rev()
+        .map(|steps| scan(steps * 64))
+        .filter_map(|(provider, budget, outcome)| Some((provider, budget, outcome?)))
+        .find(|(provider, _, outcome)| {
+            let gap = outcome.skipped().iter().any(|skip| {
+                skip.subject == "table decode"
+                    && skip.reason
+                        == "1 provider file was not decoded: table decode ceiling reached"
+            });
+            let io = outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.subject == *provider && skip.reason == IO_CEILING_REASON);
+            gap && io
+        })
+        .expect("a total exhausts inside the refused scan");
     assert!(
         outcome
             .skipped()

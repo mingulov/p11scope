@@ -312,6 +312,7 @@ impl Engine {
                 crate::render::LEARNED_OVERFLOW_REASON,
             );
         }
+        self.name_unread_tables();
     }
 
     /// End-of-capture drain of paced-out owned-learn proofs (F4
@@ -427,6 +428,7 @@ impl Engine {
             match msg {
                 crate::fanotify::LearnMsg::Load { dev, ino, pid } => {
                     if self.learn.learned_settled.contains(&(dev, ino)) {
+                        self.learn.note_opener((dev, ino), pid);
                         continue;
                     }
                     // Bounded bookkeeping: tallies for unstaged files

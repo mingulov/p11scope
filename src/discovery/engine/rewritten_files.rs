@@ -22,7 +22,8 @@ fn pause_after(readings: u32) -> u64 {
 }
 
 /// For all maps that one tick reads to see who still has a file.
-const MAPS_TIME: std::time::Duration = std::time::Duration::from_millis(100);
+pub(in crate::discovery::engine) const MAPS_TIME: std::time::Duration =
+    std::time::Duration::from_millis(100);
 const MAPS_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Default)]
@@ -84,19 +85,20 @@ impl RewrittenFile {
     }
 }
 
-/// Whether the process maps the file, or its maps cannot be read in time.
-fn view_maps(view: &ProcessView, key: ObjectKey, deadline: std::time::Instant) -> bool {
-    let maps = view
-        .retained_pin()
-        .open_proc_dir()
-        .and_then(|proc| proc.read_maps(deadline, MAPS_LIMIT))
-        .and_then(|maps| {
-            scopekit_procfs::maps::parse_maps(&maps).map_err(|error| error.to_string())
-        });
-    maps.map_or(true, |maps| {
+/// Whether the process maps the file; `None` when its maps cannot be read
+/// before the deadline.
+pub(in crate::discovery::engine) fn pin_maps(
+    pin: &PidPin,
+    key: ObjectKey,
+    deadline: std::time::Instant,
+) -> Option<bool> {
+    let proc = pin.open_proc_dir().ok()?;
+    let maps = proc.read_maps(deadline, MAPS_LIMIT).ok()?;
+    let maps = scopekit_procfs::maps::parse_maps(&maps).ok()?;
+    Some(
         maps.iter()
-            .any(|map| map.device == key.device && map.inode == key.inode)
-    })
+            .any(|map| map.device == key.device && map.inode == key.inode),
+    )
 }
 
 /// The hooks that are left in the old bytes of a file.
@@ -293,7 +295,7 @@ impl Engine {
         let views = self.view_table.views().iter();
         views
             .filter(|view| users.contains(&view.id()) && view.still_the_same())
-            .filter(|view| view_maps(view, key, deadline))
+            .filter(|view| pin_maps(view.retained_pin(), key, deadline).unwrap_or(true))
             .map(ProcessView::id)
             .collect()
     }

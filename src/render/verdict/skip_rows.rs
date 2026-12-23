@@ -216,7 +216,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
-    // Learned-file gaps keep their subject and their eighteen finite
+    // Learned-file gaps keep their subject and their nineteen finite
     // reasons; the counts ride in the `evidence.learned_*` keys.
     // Anything else under the subject falls through to the fail-closed
     // generic below instead of breaking the closed vocabulary.
@@ -228,6 +228,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
                 | LEARNED_CAP_REASON
                 | LEARNED_TABLE_CAP_REASON
                 | LEARNED_TABLE_UNBOUND_REASON
+                | LEARNED_TABLE_LATE_REASON
                 | LEARNED_UNAVAILABLE_REASON
                 | LEARNED_REPLACED_DELETED_REASON
                 | LEARNED_DISABLED_REASON

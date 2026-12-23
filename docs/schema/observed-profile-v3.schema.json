@@ -690,6 +690,7 @@
                   "file learning reached its 32-file per-capture cap; further provider files were not learned",
                   "table learning reached its 32-module per-capture cap; further provider tables were not learned",
                   "a learned provider's tables lost their pinned identity; its calls were not observed",
+                  "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported were not counted before that",
                   "file learning was unavailable; short-lived first loads of new provider files were not learned",
                   "a provider file was replaced or deleted before staging; it was not learned",
                   "file learning was disabled by the operator; short-lived first loads of new provider files were not learned",

@@ -1734,6 +1734,10 @@ LEARNED_TABLE_UNBOUND_REASON = (
     "a learned provider's tables lost their pinned identity; "
     "its calls were not observed"
 )
+LEARNED_TABLE_LATE_REASON = (
+    "the function table of a learned provider file was read late or not at all; "
+    "calls through it to functions that are not exported were not counted before that"
+)
 LEARNED_UNAVAILABLE_REASON = (
     "file learning was unavailable; short-lived first loads "
     "of new provider files were not learned"
@@ -1795,6 +1799,7 @@ LEARNED_SKIP_REASONS = {
     LEARNED_CAP_REASON,
     LEARNED_TABLE_CAP_REASON,
     LEARNED_TABLE_UNBOUND_REASON,
+    LEARNED_TABLE_LATE_REASON,
     LEARNED_UNAVAILABLE_REASON,
     LEARNED_REPLACED_DELETED_REASON,
     LEARNED_DISABLED_REASON,

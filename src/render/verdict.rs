@@ -262,7 +262,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with eighteen finite reasons
+/// Learned-file gaps file under this subject with nineteen finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in
@@ -279,6 +279,7 @@ pub(crate) const LEARNED_CAP_REASON: &str =
 pub(crate) const LEARNED_TABLE_CAP_REASON: &str = "table learning reached its 32-module per-capture cap; further provider tables were not learned";
 pub(crate) const LEARNED_TABLE_UNBOUND_REASON: &str =
     "a learned provider's tables lost their pinned identity; its calls were not observed";
+pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported were not counted before that";
 pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
     "file learning was unavailable; short-lived first loads of new provider files were not learned";
 pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =

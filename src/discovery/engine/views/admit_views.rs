@@ -478,6 +478,9 @@ impl Engine {
                         failed_refresh_pids.insert(pid);
                     }
                     self.note_scan_observed(view.id(), view.view_admission(), &modules);
+                    if complete {
+                        self.note_scanned_opener(pid);
+                    }
                     self.scheduler.note_admitted(pid);
                     new_views.push((view, modules, pins));
                 }

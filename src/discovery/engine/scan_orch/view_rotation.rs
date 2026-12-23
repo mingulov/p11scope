@@ -173,6 +173,7 @@ impl Engine {
                     );
                     if complete {
                         self.note_view_read(*view_id);
+                        self.note_scanned_opener(held_pid);
                     }
                     scans.push((*view_id, modules, pins));
                 }

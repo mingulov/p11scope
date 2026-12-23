@@ -1,0 +1,344 @@
+// ---- the function table of a provider found by file learning ----
+
+/// The functions whose table entry does not lead to the export.
+type Elsewhere = fn(&str) -> bool;
+
+/// A provider with all functions of the 2.40 table. For the functions in
+/// `elsewhere` the table does not lead to the exported function. Without it
+/// the table is made on the heap, where no scan of the file finds it.
+fn build_full_provider(dir: &Path, stem: &str, elsewhere: Option<Elsewhere>) -> PathBuf {
+    let names = || pkcs11_module::FUNCTION_LIST_FIELDS.iter().map(|field| field.name);
+    let mut source = String::from("typedef unsigned long R;\nvoid *malloc(R size);\n");
+    for (number, name) in names().enumerate() {
+        let inner = number + 100;
+        source += &format!("static __attribute__((noinline)) R inner_{name}(void) {{ __asm__ volatile(\"nop\"); return {inner}; }}\n");
+        if name != "C_GetFunctionList" {
+            source += &format!("R {name}(void) {{ return inner_{name}() + 1; }}\n");
+        }
+    }
+    source += "R C_GetFunctionList(void **out);\n";
+    source += "struct list { unsigned char version[8]; void *entries[68]; };\n";
+    if let Some(elsewhere) = elsewhere {
+        source += "static struct list list = {{2, 40}, {\n";
+        for name in names() {
+            let inner = if elsewhere(name) { "inner_" } else { "" };
+            source += &format!("(void *){inner}{name},\n");
+        }
+        source += "}};\nR C_GetFunctionList(void **out) { *out = &list; return 0; }\n";
+    } else {
+        source += "R C_GetFunctionList(void **out) {\nstruct list *list = malloc(sizeof *list);\n";
+        source += "list->version[0] = 2; list->version[1] = 40;\n";
+        for (number, name) in names().enumerate() {
+            source += &format!("list->entries[{number}] = (void *){name};\n");
+        }
+        source += "*out = list; return 0; }\n";
+    }
+    let (file, library) = (dir.join(format!("{stem}.c")), dir.join(format!("{stem}.so")));
+    std::fs::write(&file, source).unwrap();
+    let gcc = std::process::Command::new("gcc")
+        .args(["-shared", "-fPIC", "-O1", "-w", "-o"])
+        .args([&library, &file])
+        .status();
+    assert!(gcc.unwrap().success());
+    library
+}
+
+struct LearnedLoad {
+    loader: LazyLoader,
+    engine: Engine,
+    session: ScriptedSession,
+    learner: std::sync::mpsc::SyncSender<crate::fanotify::LearnMsg>,
+    library: PathBuf,
+    identity: (u64, u64),
+    _dir: tempfile::TempDir,
+}
+
+impl LearnedLoad {
+    /// A system capture that knows the process before it loads the provider.
+    /// No process is polled in it.
+    fn new(elsewhere: Elsewhere) -> Self {
+        Self::with_table(Some(elsewhere))
+    }
+
+    fn with_table(elsewhere: Option<Elsewhere>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let library = build_full_provider(dir.path(), "full", elsewhere);
+        let loader = LazyLoader::spawn(dir.path(), &library);
+        let mut engine = Engine::empty();
+        engine.inputs.scope = Scope::System;
+        engine.turnover.max_scan_pids = 0;
+        engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+        engine.view_table.ids.set_next(1);
+        let view = ProcessView::open(ProcessViewId(0), loader.pid()).unwrap();
+        engine.view_table.views.push(view);
+        let (learner, messages) = std::sync::mpsc::sync_channel(8);
+        engine.set_learned_rx_for_test(messages);
+        let file = std::fs::File::open(&library).unwrap();
+        Self {
+            identity: crate::fanotify::file_identity(&file).unwrap(),
+            loader,
+            engine,
+            session: ScriptedSession::default(),
+            learner,
+            library,
+            _dir: dir,
+        }
+    }
+
+    fn opened_by(&mut self, pid: u32) {
+        self.file_opened_by(self.identity, pid);
+    }
+
+    fn file_opened_by(&mut self, (dev, ino): (u64, u64), pid: u32) {
+        self.learner.send(crate::fanotify::LearnMsg::Load { dev, ino, pid }).unwrap();
+        self.engine.service_learned_files();
+    }
+
+    /// The learner reports the file, opened by `pid`.
+    fn learned(&mut self, pid: u32) {
+        self.file_learned(&self.library.clone(), pid);
+        assert_eq!(self.engine.learned_staged_files_for_test(), 1);
+        self.engine.apply_learned_staging(&mut self.session);
+        assert_eq!(self.hooks().len(), 68, "{:?}", self.hooks());
+    }
+
+    fn file_learned(&mut self, library: &Path, pid: u32) {
+        let file = std::fs::File::open(library).unwrap();
+        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        let candidate = crate::fanotify::LearnedCandidate {
+            file,
+            dev,
+            ino,
+            display_path: library.to_string_lossy().into_owned(),
+            loader_exe: None,
+            loader_unknown_reason: None,
+            run_learned: false,
+            proving_retained: false,
+            loader_pid: None,
+        };
+        self.file_opened_by((dev, ino), pid);
+        self.learner.send(crate::fanotify::LearnMsg::Candidate(candidate)).unwrap();
+        for _ in 0..2 {
+            self.engine.service_learned_files();
+        }
+    }
+
+    fn load(&mut self) {
+        self.loader.send(b'L');
+        self.loader.wait_for(b"P11SCOPE_LAZY loaded\n");
+    }
+
+    fn table_was_read(engine: &Engine) -> bool {
+        let mut modules = engine.publish.modules.iter();
+        modules.any(|module| !module.scanned.tables.is_empty())
+    }
+
+    /// How many hooks each function has.
+    fn hooks(&self) -> BTreeMap<String, usize> {
+        let plan = &self.engine.publish.plan;
+        let mut hooks = BTreeMap::new();
+        for slot in plan.slots.iter().filter(|slot| plan.is_active(slot.index)) {
+            for name in &slot.names {
+                *hooks.entry(name.clone()).or_default() += 1;
+            }
+        }
+        hooks
+    }
+
+    fn says_the_table_was_late(&self) -> bool {
+        has_row(&self.engine, crate::render::LEARNED_TABLE_LATE_REASON)
+    }
+}
+
+/// File learning hooks the exports of a file at once. The process that opened
+/// it is scanned for the table soon, not when the poll gets to it, and the
+/// functions that only the table leads to get hooks too. Where they are the
+/// exports, no function gets a second hook and nothing was missed. A function
+/// whose table entry and export disagree has no name, as in any other scan.
+#[test]
+fn the_table_of_a_learned_provider_is_read_without_the_poll() {
+    let cases: [(Elsewhere, usize); 3] =
+        [(|_| false, 0), (|name| name == "C_GetInfo", 1), (|_| true, 68)];
+    for (elsewhere, more) in cases {
+        let mut load = LearnedLoad::new(elsewhere);
+        load.load();
+        let pid = load.loader.pid();
+        load.learned(pid);
+        let mut expected = load.hooks();
+        assert!(expected.values().all(|hooks| *hooks == 1));
+        wait_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read);
+        if more > 0 {
+            expected.insert(plan::UNKNOWN_FUNCTION_NAME.into(), more);
+        }
+        assert_eq!(load.hooks(), expected);
+        load.engine.shutdown_file_learning();
+        assert_eq!(load.says_the_table_was_late(), more > 0);
+    }
+}
+
+/// The process opened the file but has not mapped it yet when it is looked at
+/// first. It is looked at again.
+#[test]
+fn a_process_that_maps_a_learned_provider_later_is_looked_at_again() {
+    let mut load = LearnedLoad::new(|_| true);
+    let pid = load.loader.pid();
+    load.learned(pid);
+    // One look only: after some more it counts as a reader of the file.
+    apply_ordinary_batch(&mut load.engine, &mut load.session, Vec::new()).unwrap();
+    assert!(!LearnedLoad::table_was_read(&load.engine));
+    load.load();
+    wait_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read);
+}
+
+/// The first process that opened the file is gone. Its table is read in the
+/// next one that opens it.
+#[test]
+fn the_table_of_a_learned_provider_is_read_in_a_later_process() {
+    let mut load = LearnedLoad::new(|_| true);
+    let mut first = std::process::Command::new("true").spawn().unwrap();
+    first.wait().unwrap();
+    load.learned(first.id());
+    assert!(!ticks_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read));
+    load.load();
+    let pid = load.loader.pid();
+    load.opened_by(pid);
+    wait_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read);
+}
+
+/// Nobody could read the table until the capture ends: a row says that calls
+/// can be missing.
+#[test]
+fn a_learned_provider_whose_table_was_never_read_is_named() {
+    let mut load = LearnedLoad::new(|_| true);
+    load.learned(1_000_000_000);
+    assert!(!ticks_until(&mut load.engine, &mut load.session, LearnedLoad::table_was_read));
+    assert_eq!(load.hooks().len(), 68);
+    assert!(!load.says_the_table_was_late());
+    load.engine.shutdown_file_learning();
+    assert!(load.says_the_table_was_late());
+}
+
+/// A program that opens the file in every tick gets it no more scans: the
+/// pause between them grows. New programs change nothing for the old ones.
+#[test]
+fn opening_a_learned_provider_again_and_again_asks_for_no_more_scans() {
+    for always_new in [false, true] {
+        let mut load = LearnedLoad::new(|_| true);
+        load.load();
+        let pid = load.loader.pid();
+        load.learned(pid);
+        for tick in 0..20_000 {
+            // Two ticks each, so that all are looked at in time.
+            let opener = if always_new { 1_000_000_000 + tick / 2 } else { pid };
+            load.opened_by(opener);
+            let now = u64::from(tick) * 10_000_000;
+            load.engine.read_learned_tables(Some(now));
+        }
+        // After 0, 1, 3, 7, 15, 31, 63, 123 and 183 seconds.
+        assert_eq!(load.engine.learn.table_scans_asked(), [9]);
+    }
+}
+
+/// No scan can read a table on the heap. The process that has it is scanned at
+/// its own growing pause, however many short programs open the file.
+#[test]
+fn a_table_that_no_scan_can_read_is_looked_for_ever_more_rarely() {
+    let mut load = LearnedLoad::with_table(None);
+    load.load();
+    let pid = load.loader.pid();
+    load.learned(pid);
+    let start = crate::attach::monotonic_ns().unwrap() + 1_000_000_000_000;
+    let mut scans = 0;
+    for second in 0..14 {
+        load.opened_by(1_000_000_000 + second);
+        let now = start + u64::from(second) * 1_000_000_000;
+        load.engine.read_learned_tables(Some(now));
+        scans += u32::from(load.engine.refresh_queue.contains_key(&pid));
+        ticks_until(&mut load.engine, &mut load.session, |engine| {
+            engine.refresh_queue.is_empty()
+        });
+        assert!(load.engine.refresh_queue.is_empty());
+    }
+    // After 0, 1, 3 and 7 seconds.
+    assert_eq!(scans, 4);
+    assert!(!LearnedLoad::table_was_read(&load.engine));
+}
+
+/// Many programs with many learned files: each tick asks for a few scans, each
+/// file gets its turn, and the requests of events still find a place.
+#[test]
+fn many_unread_tables_share_the_scans_of_a_tick() {
+    let mut load = LearnedLoad::new(|_| true);
+    let dir = tempfile::tempdir().unwrap();
+    let libraries: Vec<_> = (0..20)
+        .map(|number| {
+            let library = dir.path().join(format!("{number}.so"));
+            std::fs::copy(&load.library, &library).unwrap();
+            library
+        })
+        .collect();
+    let all: Vec<_> = libraries.iter().map(|library| library.to_str().unwrap()).collect();
+    let programs: Vec<_> = (0..100)
+        .map(|_| {
+            let mut program = std::process::Command::new("sleep");
+            let program = program.arg("infinity").env("LD_PRELOAD", all.join(":"));
+            SystemScopeChildGuard::new(program.spawn().unwrap())
+        })
+        .collect();
+    let maps_all = |pid: u32| {
+        let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
+        all.iter().all(|library| maps.contains(library))
+    };
+    while !programs.iter().all(|program| maps_all(program.pid())) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for library in &libraries {
+        load.file_learned(library, programs[0].pid());
+        let file = std::fs::File::open(library).unwrap();
+        let identity = crate::fanotify::file_identity(&file).unwrap();
+        for program in &programs {
+            load.file_opened_by(identity, program.pid());
+        }
+    }
+    let asked = |load: &LearnedLoad| load.engine.learn.table_scans_asked();
+    assert_eq!(asked(&load), [0; 20]);
+    // A slow machine looks at fewer files in a tick, but at one at least.
+    let mut before = 0;
+    while before < 20 {
+        load.engine.read_learned_tables(Some(1));
+        let now = asked(&load).iter().sum::<u32>();
+        assert!((1..=MAX_POLLING_RESCANS as u32).contains(&(now - before)), "{before} {now}");
+        before = now;
+    }
+    assert_eq!(asked(&load), [1; 20]);
+
+    // The queue is half full: the rest of it is for events.
+    let mut number = 1_000_000_000;
+    while load.engine.refresh_queue.len() < MAX_PENDING_REFRESH / 2 {
+        number += 1;
+        assert!(load.engine.request_refresh(number, Some(1)));
+    }
+    load.engine.read_learned_tables(Some(100_000_000_000));
+    assert_eq!(asked(&load), [1; 20]);
+    assert!(load.engine.request_refresh(number + 1, Some(1)));
+}
+
+/// Learned files are counted, and so are those whose table is still to be
+/// read. One too many is named.
+#[test]
+fn tables_of_learned_files_past_the_limit_are_named() {
+    let mut load = LearnedLoad::new(|_| true);
+    let identity = |number| (1, number);
+    let key = |number| ObjectKey {
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
+        inode: number,
+    };
+    let limit = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
+    for number in 0..=limit {
+        assert!(!has_row(&load.engine, crate::render::LEARNED_TABLE_CAP_REASON));
+        let number = number as u64;
+        load.engine.owe_table_for_test(key(number), identity(number));
+    }
+    assert!(has_row(&load.engine, crate::render::LEARNED_TABLE_CAP_REASON));
+    assert_eq!(load.engine.learn.table_scans_asked().len(), limit);
+}

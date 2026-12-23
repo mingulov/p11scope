@@ -88,6 +88,7 @@ PRODUCER_CONSTANTS = (
     "LEARNED_CAP_REASON",
     "LEARNED_TABLE_CAP_REASON",
     "LEARNED_TABLE_UNBOUND_REASON",
+    "LEARNED_TABLE_LATE_REASON",
     "LEARNED_UNAVAILABLE_REASON",
     "LEARNED_REPLACED_DELETED_REASON",
     "LEARNED_DISABLED_REASON",
@@ -244,6 +245,7 @@ def producer_reasons():
         const["LEARNED_CAP_REASON"],
         const["LEARNED_TABLE_CAP_REASON"],
         const["LEARNED_TABLE_UNBOUND_REASON"],
+        const["LEARNED_TABLE_LATE_REASON"],
         const["LEARNED_UNAVAILABLE_REASON"],
         const["LEARNED_REPLACED_DELETED_REASON"],
         const["LEARNED_DISABLED_REASON"],
@@ -285,7 +287,7 @@ def producer_reasons():
         len(entry) == 2
         and len(discovery) == 24
         and len(run_tree) == 3
-        and len(learned) == 18
+        and len(learned) == 19
         and len(metrics) == 1
         and len(coverage) == 3
         and len(pause) == 8

@@ -9,6 +9,7 @@ mod harvest;
 mod learned_settlement;
 mod learned_stats;
 mod owned_learn;
+mod table_reading;
 
 owned_state! {
     pub(in crate::discovery::engine) struct LearnState {
@@ -27,6 +28,11 @@ owned_state! {
         /// Distinct loader pids per unstaged learned identity: the staged
         /// note's opens-before-staging count. Taken at staging; capped.
         learned_load_tally: BTreeMap<(u64, u64), BTreeSet<u32>>,
+        /// Staged files whose function table no scan has read yet. Bounded by
+        /// the learned-file cap.
+        unread_tables: BTreeMap<ObjectKey, table_reading::UnreadTable>,
+        /// Turns that were given out for reading them.
+        table_turns: u64,
         /// Learned identities past staging-or-refusal: later `Load`
         /// tallies for these drop (their runs are covered, not missed).
         /// Bounded: past the cap new identities are simply not retained
@@ -244,6 +250,8 @@ impl LearnState {
             learned_rx: None,
             learned_notes: BTreeMap::new(),
             learned_load_tally: BTreeMap::new(),
+            unread_tables: BTreeMap::new(),
+            table_turns: 0,
             learned_settled: BTreeSet::new(),
             learned_waited: BTreeMap::new(),
             learned_pin_retries: BTreeMap::new(),

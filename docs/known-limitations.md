@@ -1156,6 +1156,19 @@ child's exec chain: member arms past 248 refuse with the named reserve gap
 stages), so a fork burst cannot spend the child's own re-arm
 contexts.
 
+### A learned provider's function table is read a little later
+
+File learning hooks the exported functions of a new provider file at
+once. Applications call through the function table, and an entry there
+can lead to another function than the export of the same name (in
+OpenSC 1 of 68 entries does, `C_GetInfo`; in SoftHSM none). A process
+that opened the file is therefore scanned for the table right away, and
+again until it was read. Calls through such an entry before that scan
+are not counted. The `learned provider file` gap `the function table of
+a learned provider file was read late or not at all; calls through it
+to functions that are not exported were not counted before that` names
+it.
+
 ### File learning sees only the observer's mount namespace
 
 Learning marks come from the observer's own mount table

@@ -533,6 +533,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
                 LEARNED_CAP_REASON,
                 LEARNED_TABLE_CAP_REASON,
                 LEARNED_TABLE_UNBOUND_REASON,
+                LEARNED_TABLE_LATE_REASON,
                 LEARNED_UNAVAILABLE_REASON,
                 LEARNED_REPLACED_DELETED_REASON,
                 LEARNED_DISABLED_REASON,

@@ -360,13 +360,12 @@ impl Engine {
             return;
         }
         self.note_object_skips(std::mem::take(&mut pinning.skipped));
-        let loads = self
+        let openers = self
             .learn
             .learned_load_tally
             .remove(&identity)
-            .map(|tally| tally.len() as u64)
-            .unwrap_or(0)
-            .max(1);
+            .unwrap_or_default();
+        let loads = (openers.len() as u64).max(1);
         let note = render::FirstLoadedBy {
             exe: candidate.loader_exe.clone(),
             exe_unknown_reason: candidate.loader_unknown_reason,
@@ -466,6 +465,11 @@ impl Engine {
             }
         }
         self.note_learned_settled(identity);
+        if !candidate.run_learned {
+            for input in &pinning.inputs {
+                self.owe_table(input.key, identity, &openers);
+            }
+        }
         if fresh == 0 {
             return;
         }

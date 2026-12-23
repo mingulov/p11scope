@@ -1,0 +1,463 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The function tables of files found by file learning. Learning knows the
+//! exported functions of a file only. An application calls through the
+//! function table, and that can lead to other functions, so a process that
+//! opened the file is scanned until its table was read.
+
+use super::*;
+use crate::discovery::engine::rewritten_files::{MAPS_TIME, pin_maps};
+
+const SECOND: u64 = 1_000_000_000;
+const LONGEST_PAUSE: u64 = 60 * SECOND;
+/// Processes remembered for one file.
+const OPENERS: usize = 1024;
+/// A process opens a file before it maps it. One that still has not after this
+/// many looks only read it.
+const LOOKS_BEFORE_MAPPED: u8 = 3;
+/// Processes whose maps are read in one tick, over all files.
+const LOOKS_PER_TICK: usize = 64;
+/// Requests of events have the other half of the refresh queue to themselves.
+const QUEUE_SHARE: usize = MAX_PENDING_REFRESH / 2;
+
+fn pause_after(times: u32) -> u64 {
+    (SECOND << times.saturating_sub(1).min(6)).min(LONGEST_PAUSE)
+}
+
+/// A process that opened a learned file.
+#[derive(Debug, Default)]
+struct Opener {
+    /// When it was looked at last, as a running number. New ones come first.
+    turn: u64,
+    /// When it is looked at again.
+    due: u64,
+    /// How often it was looked at in vain.
+    looks: u8,
+    /// The last time its maps could not be read.
+    unread: bool,
+    /// Scans that were asked for.
+    asks: u32,
+    /// It seems only to read the file: the scan that was asked for is its last.
+    last_scan: bool,
+}
+
+/// A learned file whose function table was not read yet.
+#[derive(Debug)]
+pub(in crate::discovery::engine) struct UnreadTable {
+    /// The file as the learner names it.
+    identity: (u64, u64),
+    openers: BTreeMap<u32, Opener>,
+    due: u64,
+    /// The end of the second in which it had its last turn.
+    rests_until: u64,
+    /// When it had its last turn, as a running number.
+    turn: u64,
+    /// Scans that were asked for.
+    asks: u32,
+}
+
+impl UnreadTable {
+    fn new(identity: (u64, u64), openers: impl IntoIterator<Item = u32>) -> Self {
+        let openers = openers.into_iter().take(OPENERS);
+        Self {
+            identity,
+            openers: openers.map(|pid| (pid, Opener::default())).collect(),
+            due: 0,
+            rests_until: 0,
+            turn: 0,
+            asks: 0,
+        }
+    }
+
+    /// A process that is known already changes nothing. A new one is looked at
+    /// soon, and that changes nothing for the others.
+    fn opened_by(&mut self, pid: u32) {
+        if self.openers.contains_key(&pid) {
+            return;
+        }
+        if self.openers.len() >= OPENERS {
+            // Rather forget one that did not map the file when it was looked at.
+            let openers = self.openers.iter();
+            let in_vain = openers.filter(|(_, opener)| opener.looks > 0 && !opener.unread);
+            let Some(forgotten) = in_vain.max_by_key(|(_, opener)| opener.looks) else {
+                return;
+            };
+            let forgotten = *forgotten.0;
+            self.openers.remove(&forgotten);
+        }
+        self.openers.insert(pid, Opener::default());
+        self.due = self.rests_until;
+    }
+
+    /// A scan of this process ran to its end. One that only reads the file has
+    /// nothing more to show.
+    fn scanned(&mut self, pid: u32) {
+        if self
+            .openers
+            .get(&pid)
+            .is_some_and(|opener| opener.last_scan)
+        {
+            self.openers.remove(&pid);
+        }
+    }
+
+    /// Gives the file its turn: picks the process to scan, one that maps the
+    /// file, and of those the one whose turn was longest ago. Looks at one
+    /// process at least. When `looks` or the time run out before all that are
+    /// due were looked at, the file stays due and the rest comes first.
+    fn next_to_scan(
+        &mut self,
+        now: u64,
+        turn: u64,
+        looks: &mut usize,
+        deadline: std::time::Instant,
+        maps_it: impl Fn(u32) -> Maps,
+    ) -> Option<u32> {
+        self.turn = turn;
+        let openers = self.openers.iter();
+        let mut order: Vec<_> = openers
+            .filter(|(_, it)| it.due <= now)
+            .map(|(pid, it)| (it.turn, *pid))
+            .collect();
+        order.sort_unstable();
+        let mut chosen = None;
+        for (number, (_, pid)) in order.into_iter().enumerate() {
+            if number > 0 && (*looks == 0 || std::time::Instant::now() >= deadline) {
+                return None;
+            }
+            *looks = looks.saturating_sub(1);
+            let maps = maps_it(pid);
+            if maps == Maps::ProcessGone {
+                self.openers.remove(&pid);
+                continue;
+            }
+            let opener = self.openers.entry(pid).or_default();
+            opener.turn = turn;
+            opener.unread = maps == Maps::Unread;
+            if maps == Maps::Yes {
+                opener.looks = 0;
+                opener.last_scan = false;
+                chosen = Some(pid);
+                break;
+            }
+            opener.looks = opener.looks.saturating_add(1);
+            if opener.looks < LOOKS_BEFORE_MAPPED {
+                opener.due = now.saturating_add(pause_after(opener.looks.into()));
+            }
+        }
+        // On an overlay the maps can name the file differently, so one that
+        // seems to read it only is scanned once all the same. One whose maps
+        // could not be read stays.
+        let chosen = chosen.or_else(|| {
+            let mut others = self.openers.iter_mut();
+            let in_vain = |it: &Opener| it.due <= now && it.looks >= LOOKS_BEFORE_MAPPED;
+            let (pid, opener) = others.find(|(_, opener)| in_vain(opener))?;
+            opener.last_scan = !opener.unread;
+            Some(*pid)
+        });
+        if let Some(opener) = chosen.and_then(|pid| self.openers.get_mut(&pid)) {
+            opener.asks = opener.asks.saturating_add(1);
+            opener.due = now.saturating_add(pause_after(opener.asks));
+            self.asks = self.asks.saturating_add(1);
+        }
+        self.rests_until = now.saturating_add(SECOND);
+        let next = self.openers.values().map(|opener| opener.due).min();
+        self.due = next.unwrap_or(u64::MAX).max(self.rests_until);
+        chosen
+    }
+}
+
+/// Whether a process maps a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Maps {
+    Yes,
+    No,
+    /// Its maps could not be read, or not in time.
+    Unread,
+    ProcessGone,
+}
+
+fn maps_of(pid: u32, key: ObjectKey, deadline: std::time::Instant) -> Maps {
+    let pin = PidPin::open(pid).ok();
+    match pin.as_ref().and_then(|pin| pin_maps(pin, key, deadline)) {
+        Some(true) => Maps::Yes,
+        Some(false) => Maps::No,
+        None if crate::process::process_proven_exited(pid)
+            || pin.is_some_and(|pin| pin.original_exited() == Ok(true)) =>
+        {
+            Maps::ProcessGone
+        }
+        None => Maps::Unread,
+    }
+}
+
+impl LearnState {
+    /// `pid` opened a file. Only one whose table is still to be read matters.
+    pub(super) fn note_opener(&mut self, identity: (u64, u64), pid: u32) {
+        let mut files = self.unread_tables.values_mut();
+        if let Some(file) = files.find(|file| file.identity == identity) {
+            file.opened_by(pid);
+        }
+    }
+
+    /// How often a scan was asked for, by file.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn table_scans_asked(&self) -> Vec<u32> {
+        let files = self.unread_tables.values();
+        files.map(|file| file.asks).collect()
+    }
+}
+
+impl Engine {
+    /// `key` was learned from its exports. Unless a scan has read its table
+    /// already, that is owed from now on.
+    pub(super) fn owe_table(
+        &mut self,
+        key: ObjectKey,
+        identity: (u64, u64),
+        openers: &BTreeSet<u32>,
+    ) {
+        if self.learn.unread_tables.contains_key(&key) || self.table_beyond_exports(key).is_some() {
+            return;
+        }
+        if self.learn.unread_tables.len() >= crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
+            self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
+            self.mark_partial(
+                crate::render::LEARNED_SKIP_SUBJECT,
+                crate::render::LEARNED_TABLE_CAP_REASON,
+            );
+            return;
+        }
+        let file = UnreadTable::new(identity, openers.iter().copied());
+        self.learn.unread_tables.insert(key, file);
+    }
+
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn owe_table_for_test(
+        &mut self,
+        key: ObjectKey,
+        identity: (u64, u64),
+    ) {
+        self.owe_table(key, identity, &BTreeSet::new());
+    }
+
+    /// `None` while no scan has read the table of `key`. Then whether it leads
+    /// to functions that are not among the exports.
+    fn table_beyond_exports(&self, key: ObjectKey) -> Option<bool> {
+        let modules = self.publish.modules();
+        let planned: Vec<_> = modules.iter().map(|module| module.object).collect();
+        let pins = self.publish.pinned();
+        let file = pins
+            .resolve_exact_note_target(key, &planned)
+            .or_else(|| pins.resolve_split_note_target(key, &planned))?;
+        let staged = self.inputs.prearm_input().into_iter();
+        let exports: BTreeSet<u64> = staged
+            .flat_map(|staged| &staged.inputs)
+            .filter(|input| input.key == key)
+            .flat_map(|input| input.proved.iter().map(|(_, offset)| *offset))
+            .collect();
+        let mut read = false;
+        let mut beyond = false;
+        for module in modules.iter().filter(|module| module.object == file) {
+            for (table, objects) in module.scanned.tables.iter().zip(&module.entry_objects) {
+                for (entry, object) in table.entries.iter().zip(objects) {
+                    read = true;
+                    beyond |= *object != file || !exports.contains(&entry.file_offset);
+                }
+            }
+        }
+        read.then_some(beyond)
+    }
+
+    /// Asks for a scan of a process that has a learned file whose table is
+    /// still to be read. The poll of quiet processes finds them too, but with
+    /// many processes only after minutes.
+    pub(in crate::discovery::engine) fn read_learned_tables(&mut self, now: Option<u64>) {
+        let Some(now) = now else { return };
+        let files = self.learn.unread_tables.iter();
+        let mut due: Vec<_> = files
+            .filter(|(_, file)| file.due <= now)
+            .map(|(key, file)| (file.turn, *key))
+            .collect();
+        due.sort_unstable();
+        let mut scans = MAX_POLLING_RESCANS;
+        let mut looks = LOOKS_PER_TICK;
+        let deadline = std::time::Instant::now() + MAPS_TIME;
+        for (_, key) in due {
+            if self.settle_read_table(key) {
+                continue;
+            }
+            if scans == 0
+                || looks == 0
+                || self.refresh_queue.len() >= QUEUE_SHARE
+                || (looks < LOOKS_PER_TICK && std::time::Instant::now() >= deadline)
+            {
+                break;
+            }
+            self.learn.table_turns += 1;
+            let turn = self.learn.table_turns;
+            let Some(file) = self.learn.unread_tables.get_mut(&key) else {
+                continue;
+            };
+            let next = file.next_to_scan(now, turn, &mut looks, deadline, |pid| {
+                maps_of(pid, key, deadline)
+            });
+            if let Some(pid) = next {
+                scans -= 1;
+                self.request_refresh(pid, Some(now));
+            }
+        }
+    }
+
+    /// A scan of this process ran to its end.
+    pub(in crate::discovery::engine) fn note_scanned_opener(&mut self, pid: u32) {
+        for file in self.learn.unread_tables.values_mut() {
+            file.scanned(pid);
+        }
+    }
+
+    /// Ends what is owed for a file whose table was read. Calls through a table
+    /// that leads elsewhere were missing until then.
+    fn settle_read_table(&mut self, key: ObjectKey) -> bool {
+        let Some(beyond) = self.table_beyond_exports(key) else {
+            return false;
+        };
+        self.learn.unread_tables.remove(&key);
+        if beyond {
+            self.name_unread_table();
+        }
+        true
+    }
+
+    /// The capture ends: a table that was never read is a gap.
+    pub(super) fn name_unread_tables(&mut self) {
+        let keys: Vec<_> = self.learn.unread_tables.keys().copied().collect();
+        for key in keys {
+            self.settle_read_table(key);
+        }
+        if !std::mem::take(&mut self.learn.unread_tables).is_empty() {
+            self.name_unread_table();
+        }
+    }
+
+    fn name_unread_table(&mut self) {
+        self.mark_partial(
+            crate::render::LEARNED_SKIP_SUBJECT,
+            crate::render::LEARNED_TABLE_LATE_REASON,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LATER: std::time::Duration = std::time::Duration::from_secs(600);
+
+    fn look(file: &mut UnreadTable, second: u64, mappers: &[u32]) -> Option<u32> {
+        let mut looks = usize::MAX;
+        let maps = |pid| match mappers.contains(&pid) {
+            true => Maps::Yes,
+            false => Maps::No,
+        };
+        let later = std::time::Instant::now() + LATER;
+        file.next_to_scan(second * SECOND, second + 1, &mut looks, later, maps)
+    }
+
+    /// Any number of processes that only read a file do not keep one out that
+    /// maps it, and that one is scanned before them.
+    #[test]
+    fn readers_of_a_file_do_not_keep_out_the_process_that_maps_it() {
+        const MAPPER: u32 = 1_000_000;
+        let mut file = UnreadTable::new((1, 2), 0..OPENERS as u32);
+        assert_eq!(look(&mut file, 1, &[MAPPER]), None);
+        file.opened_by(MAPPER);
+        assert_eq!(file.openers.len(), OPENERS);
+        assert_eq!(look(&mut file, 2, &[MAPPER]), Some(MAPPER));
+        // Nor do new readers push it out again.
+        for reader in 0..2 * OPENERS as u32 {
+            file.opened_by(2_000_000 + reader);
+        }
+        assert_eq!(look(&mut file, 3, &[MAPPER]), Some(MAPPER));
+    }
+
+    /// The processes that map a file take turns, and each has its own growing
+    /// pause. A new one comes first and changes nothing for the others.
+    #[test]
+    fn each_process_that_maps_a_file_has_its_own_pause() {
+        let mut file = UnreadTable::new((1, 2), [5, 6]);
+        let mappers = [4, 5, 6];
+        let scans: Vec<_> = (0..12)
+            .filter_map(|second| {
+                if second == 3 {
+                    file.opened_by(4);
+                }
+                (file.due <= second * SECOND).then(|| look(&mut file, second, &mappers))
+            })
+            .map(Option::unwrap_or_default)
+            .collect();
+        assert_eq!(scans, [5, 6, 5, 4, 6, 5, 4, 6, 4, 5, 6]);
+    }
+
+    /// One that only reads the file goes when a scan of it ran to its end, not
+    /// when that was asked for.
+    #[test]
+    fn a_reader_of_a_file_stays_until_it_was_scanned() {
+        let mut file = UnreadTable::new((1, 2), [5]);
+        let scans: Vec<_> = (0..6)
+            .filter_map(|second| look(&mut file, second, &[]))
+            .collect();
+        assert_eq!(scans, [5, 5]);
+        file.scanned(5);
+        assert!(file.openers.is_empty());
+    }
+
+    /// Slow maps: when the time is over no other process is looked at, but one
+    /// is every time, and the next time goes on behind it.
+    #[test]
+    fn slow_maps_end_a_look_and_the_next_one_goes_on_there() {
+        let mut file = UnreadTable::new((1, 2), 0..5);
+        let time = std::time::Duration::from_millis(20);
+        let seen = std::cell::RefCell::new(Vec::new());
+        for turn in 1..=4 {
+            let deadline = std::time::Instant::now() + time;
+            let slow = |pid| {
+                seen.borrow_mut().push(pid);
+                std::thread::sleep(time);
+                match pid {
+                    3 => Maps::Yes,
+                    _ => Maps::Unread,
+                }
+            };
+            assert_eq!(file.due, 0);
+            let scan = file.next_to_scan(1, turn, &mut 64, deadline, slow);
+            assert_eq!(scan, (turn == 4).then_some(3));
+        }
+        assert_eq!(*seen.borrow(), [0, 1, 2, 3]);
+        assert_eq!(file.openers.len(), 5);
+    }
+
+    /// Only the end of a process takes it off the list. One whose maps cannot
+    /// be read is scanned now and then, and stays.
+    #[test]
+    fn a_process_whose_maps_cannot_be_read_stays() {
+        let (alive, ended) = (std::process::id(), 1_000_000_000);
+        let key = ObjectKey {
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
+            inode: u64::MAX,
+        };
+        let now = std::time::Instant::now();
+        assert_eq!(maps_of(alive, key, now + LATER), Maps::No);
+        assert_eq!(maps_of(alive, key, now), Maps::Unread);
+        assert_eq!(maps_of(ended, key, now), Maps::ProcessGone);
+
+        let mut file = UnreadTable::new((1, 2), [alive, ended]);
+        for second in 0..6 {
+            let unread = |pid| maps_of(pid, key, now);
+            file.next_to_scan(second * SECOND, second, &mut 64, now + LATER, unread);
+            file.scanned(alive);
+            assert!(file.openers.keys().eq([&alive]));
+        }
+        assert_eq!(file.asks, 2);
+    }
+}

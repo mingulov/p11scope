@@ -160,7 +160,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 DiagnosticReason::BudgetRefused,
             );
             self.registry
-                .note_retirement_count_gap(caller, base, observation.count);
+                .note_retirement_count_gap(caller, base, observation.count, "");
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }
@@ -179,7 +179,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 DiagnosticReason::BudgetRefused,
             );
             self.registry
-                .note_retirement_count_gap(caller, base, observation.count);
+                .note_retirement_count_gap(caller, base, observation.count, "");
             if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                 recovery.watermark = recovery.watermark.max(observation.count);
             }

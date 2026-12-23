@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/inventory_coordinator/counts.rs
 
+use super::ended_at_stop::LastCalls;
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
@@ -123,10 +124,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // classification. Keep an unarmed ordinary pair pending until
             // that classification, rather than permanently treating this
             // scheduling race as an ownership change. This stages no count
-            // and grants no current-image proof. Stop and every independent
+            // and grants no current-image proof. Every independent
             // refusal below still cancel, even before another catalog pass.
+            // After the stop no pass follows: the kernel's records decide.
+            let last_calls = self.last_calls(key, &recovery);
             let classification_pending = live.is_none()
-                && !self.stop.is_stopped()
+                && (!self.stop.is_stopped()
+                    || matches!(last_calls, Some(LastCalls::Wait | LastCalls::Own)))
                 && recovery.ordinary_checkpoint != 0
                 && !recovery.blocked
                 && !Self::retirement_armed(&recovery)
@@ -166,10 +170,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .is_some_and(|capture| capture.unproven.is_some())
                 {
                     DiagnosticReason::CaptureLoss
+                } else if let Some(LastCalls::Withheld(reason)) = last_calls {
+                    reason
                 } else {
                     DiagnosticReason::IdentityChanged
                 };
                 self.cancel_retirement_candidate(key, &mut recovery, held, reason);
+                self.recovery.recoveries.insert(key, recovery);
+                continue;
+            }
+            if classification_pending
+                && last_calls == Some(LastCalls::Own)
+                && let Some(module) = self.sole_bound_module(key)
+            {
+                self.resume_deferred_count(key, &mut recovery, &module, held);
                 self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
@@ -363,7 +377,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         None,
                     );
                     self.registry
-                        .note_retirement_count_gap(caller, watermark, split_base);
+                        .note_retirement_count_gap(caller, watermark, split_base, "");
                     // Re-baseline to ordinary-pending BEFORE staging so
                     // the resumed window stages under an Ordinary origin:
                     // no binding proof is needed for same-carrier,
@@ -564,6 +578,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     recovery.caller,
                     recovery.watermark,
                     read.count,
+                    "",
                 );
                 recovery.watermark = read.count;
                 recovery.withheld_through = recovery.watermark;

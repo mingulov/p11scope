@@ -114,16 +114,30 @@ impl LiveOrder {
     /// between): the stop drain, the terminal read (before coverage
     /// ends), the post-stop refresh read and the domain's finish, then
     /// the final commit.
-    fn stop_after_exit(&mut self, terminal: u64) {
+    fn stop_after_exit(&mut self, terminal: u64, ran_another_program: bool) {
         self.native.scene.source.kill(7);
-        self.stop(terminal);
+        let records = ran_another_program.then(|| exec_of(7, self.native.stamps.tick()));
+        self.stop_with(terminal, records.into_iter().collect());
     }
 
     /// The same finite stop while the target still runs.
     fn stop(&mut self, terminal: u64) {
+        self.stop_with(terminal, Vec::new());
+    }
+
+    fn stop_with(
+        &mut self,
+        terminal: u64,
+        records: Vec<p11scope_ebpf_common::DiscoveryRecord>,
+    ) {
         self.native.scene.coordinator.stop();
         self.drain();
         self.read(Vec::new(), vec![(41, 1, 0, terminal)]);
+        if self.native.scene.coordinator.last_calls_wait() {
+            let at = self.native.stamps.tick();
+            let batch = DiscoveryBatch::scripted(self.native.domain, records, at);
+            self.native.stage(NativeBatch::Lifecycle(batch));
+        }
         let at = self.native.stamps.tick();
         self.native.scene.coordinator.end_capture_coverage(at);
         self.drain();
@@ -193,15 +207,26 @@ fn steady_caller_first_projected_with_its_provider_attributes_every_count() {
     );
 }
 
-/// The same caller exits after its last counted pass and the capture
-/// stops before any pass classifies that exit. Every count up to the
-/// last pass lands exactly; the tail read after the death stays
-/// disclosed, never placed: no pass proved the exit, so the liveness
-/// cancel holds (under `--pid` the lost scope custody cancels as well).
+/// The same caller exits after its last counted pass and the capture stops
+/// before any pass records that exit. The kernel's records decide the tail:
+/// without an exec since the last counted reading it is the caller's own.
 #[test]
-fn steady_caller_exit_before_any_pass_classifies_it_discloses_only_the_tail() {
+fn steady_caller_exit_before_any_pass_classifies_it_counts_the_tail() {
     let mut scene = live_steady_passes();
-    scene.stop_after_exit(1_027_812);
+    scene.stop_after_exit(1_027_812, false);
+    let expected: Vec<(u64, Vec<String>)> = [0, 0, 0, 427_579, 608_121, 815_289, 1_027_812]
+        .into_iter()
+        .map(|edge| (edge, Vec::new()))
+        .collect();
+    assert_eq!(scene.observed, expected);
+}
+
+/// With an exec since the last counted reading the tail is disclosed exactly
+/// and never placed.
+#[test]
+fn steady_caller_exec_then_exit_at_the_stop_discloses_only_the_tail() {
+    let mut scene = live_steady_passes();
+    scene.stop_after_exit(1_027_812, true);
     let (last, rest) = scene.observed.split_last().expect("stop observed");
     let expected: Vec<(u64, Vec<String>)> = [0, 0, 0, 427_579, 608_121, 815_289]
         .into_iter()
@@ -212,7 +237,8 @@ fn steady_caller_exit_before_any_pass_classifies_it_discloses_only_the_tail() {
     assert_eq!(last.1.len(), 1, "one disclosed tail: {:?}", last.1);
     assert!(
         last.1[0].contains("physical owner is not proven")
-            && last.1[0].contains("(815289, 1027812]"),
+            && last.1[0].contains("(815289, 1027812]")
+            && last.1[0].contains("ran another program"),
         "the tail is disclosed exactly: {:?}",
         last.1
     );

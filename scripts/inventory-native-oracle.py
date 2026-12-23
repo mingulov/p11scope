@@ -3609,6 +3609,10 @@ def _check_demotion_segment(receipt, inventory, ledger, manifest):
                 lo, hi = record["base_count"], record["absolute_count"]
                 if kind == "retirement_prefix":
                     reason = f"the current physical owner is not proven for absolute count range ({lo}, {hi}] ({hi - lo} unattributed calls); historical counts remain and no witness or module-level use is recorded"
+                    # The gap may end with the cause ("; they were read when ...").
+                    told = gap.get("reason")
+                    if type(told) is str and told.startswith(reason + "; "):
+                        reason = told
                     expected = (caller["public_id"], None, "rejected demoted count", reason)
                 else:
                     reason = f"a native witness endpoint is shared by 2 admitted modules (re-resolved with {hi - lo} unattributed calls after sharing appeared): which module was used is ambiguous, so no edge and no module-level use is recorded"

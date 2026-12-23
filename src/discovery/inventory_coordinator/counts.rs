@@ -9,6 +9,8 @@ pub(super) mod reasons;
 
 #[path = "counts/eligibility.rs"]
 mod eligibility;
+#[path = "counts/ended_at_stop.rs"]
+mod ended_at_stop;
 #[path = "counts/folded_pairs.rs"]
 mod folded_pairs;
 #[path = "counts/ownership.rs"]
@@ -432,28 +434,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // commit stay sound.
         for (key, caller, module, endpoint, object, count, staged_abs, staged_ns) in recheck {
             let admitted = self.update_modules_for_endpoint(endpoint, object);
-            let confirmed = match &admitted {
-                Ok(modules) => {
-                    // The admitted set itself must be exactly the cached
-                    // module (round 3, F3-01): an admitted-but-unpublished
-                    // sharer (its mapping stages, no commit yet) reads
-                    // edged == [cached] against the committed snapshot,
-                    // and confirming there would stage up to one pass's
-                    // shared growth to the cached arm. Anything else
-                    // re-resolves pending and lets publication decide.
-                    if modules.len() != 1 || modules[0] != module {
-                        false
-                    } else {
-                        let mut edged = modules.iter().filter(|key| {
-                            self.registry
-                                .module_id_for(key)
-                                .is_some_and(|id| self.registry.edge(caller, id).is_some())
-                        });
-                        matches!((edged.next(), edged.next()), (Some(only), None) if *only == module)
-                    }
-                }
-                Err(()) => false,
-            };
+            let confirmed = self.sole_edge(caller, &module, &admitted);
             if confirmed {
                 // Retaining a proved exit before adapter classification is
                 // pending work, not permission for this earlier staging arm.
@@ -481,6 +462,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // owner-unproven. A genuine block still skips.
                 let held = match self.recovery.recoveries.get(&key) {
                     Some(recovery) if recovery.blocked => true,
+                    // The kernel's records decide, in the reconciliation.
+                    Some(recovery) if self.last_calls(key, recovery).is_some() => true,
                     Some(recovery) if !recovery.deferred_count => false,
                     Some(recovery) if self.retirement_exit_clean(key, recovery) => {
                         // A clean exit freezes the pair's history: its
@@ -581,7 +564,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                 }
                 self.registry
-                    .note_retirement_count_gap(caller, new_base, count.count);
+                    .note_retirement_count_gap(caller, new_base, count.count, "");
                 let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
                 self.pairs.pair_targets.insert(
                     key,
@@ -624,6 +607,48 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
         }
+    }
+
+    /// Whether `module` is the only module the endpoint can belong to and the
+    /// only one of them this caller has an edge to.
+    fn sole_edge(
+        &self,
+        caller: CallerId,
+        module: &ModuleKey,
+        admitted: &Result<Vec<ModuleKey>, ()>,
+    ) -> bool {
+        let Ok(modules) = admitted else {
+            return false;
+        };
+        // The admitted set itself must be exactly the cached module (round 3,
+        // F3-01): an admitted-but-unpublished sharer (its mapping stages, no
+        // commit yet) reads edged == [cached] against the committed snapshot,
+        // and confirming there would stage up to one pass's shared growth to
+        // the cached arm. Anything else re-resolves pending and lets
+        // publication decide.
+        if modules.len() != 1 || modules[0] != *module {
+            return false;
+        }
+        self.registry
+            .module_id_for(module)
+            .is_some_and(|id| self.registry.edge(caller, id).is_some())
+    }
+
+    /// The module a bound pair counts for, while it is still the only one.
+    fn sole_bound_module(&self, key: PairKey) -> Option<ModuleKey> {
+        let Some(PairTarget::Bound {
+            caller,
+            module,
+            endpoint,
+            ..
+        }) = self.pairs.pair_targets.get(&key)
+        else {
+            return None;
+        };
+        let object = self.attach_set.endpoint(*endpoint)?.object;
+        let admitted = self.update_modules_for_endpoint(*endpoint, object);
+        self.sole_edge(*caller, module, &admitted)
+            .then(|| module.clone())
     }
 
     pub(super) fn original_pid_exit_matches(&self, key: PairKey, recovery: &PairRecovery) -> bool {

@@ -58,6 +58,23 @@ impl JointAuditSubjectDiagnosis {
     }
 }
 
+/// The end of a withheld-calls gap: why the calls were not added, where the
+/// cause is one the reader can act on.
+pub(super) fn withheld_why(reason: DiagnosticReason) -> &'static str {
+    match reason {
+        DiagnosticReason::CaptureStopped => {
+            "; they were read when the counting had ended or before their owner was proven again"
+        }
+        DiagnosticReason::CaptureLoss => {
+            "; records of the kernel were lost or the watch was not proven, so an exec in between cannot be ruled out"
+        }
+        DiagnosticReason::IdentityChanged => {
+            "; the process ended or ran another program since the last counted reading"
+        }
+        _ => "",
+    }
+}
+
 fn diagnostic_revocation_reason(cause: RevocationCause) -> Option<DiagnosticReason> {
     Some(match cause {
         RevocationCause::None => return None,

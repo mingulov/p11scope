@@ -134,6 +134,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     recovery.caller,
                     recovery.watermark,
                     held.count,
+                    withheld_why(reason),
                 );
                 recovery.watermark = recovery.watermark.max(held.count);
             }

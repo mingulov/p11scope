@@ -177,6 +177,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 recovery.caller,
                 recovery.watermark,
                 held.count,
+                "",
             );
             recovery.watermark = recovery.watermark.max(held.count);
         }
@@ -276,6 +277,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             recovery.caller,
             recovery.watermark,
             recovery.withheld_through,
+            "",
         );
         recovery.watermark = recovery.watermark.max(recovery.withheld_through);
         recovery.withheld_through = recovery.watermark;

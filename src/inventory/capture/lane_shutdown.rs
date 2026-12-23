@@ -141,7 +141,7 @@ impl<L> NativeLane<L> {
         let sweep_deadline = Instant::now() + self.windows.terminal_sweep_budget;
         loop {
             let terminal = self.read();
-            let swept = terminal.sweep_completed;
+            let swept = terminal.sweep_completed && terminal.refresh_sweep_completed;
             events.extend(
                 host.stage_native(
                     NativeBatch::Witness(Box::new(terminal)),
@@ -151,6 +151,19 @@ impl<L> NativeLane<L> {
                 .events,
             );
             if swept || Instant::now() >= sweep_deadline {
+                break;
+            }
+        }
+        // The records behind the last reading decide whose the last calls of
+        // a process are that has just ended.
+        while host.last_calls_wait() {
+            let batch = self.drain_one();
+            let done = batch.drained() || batch.failure.is_some();
+            events.extend(
+                host.stage_native(NativeBatch::Lifecycle(batch), &mut self.capture, now_ns())
+                    .events,
+            );
+            if done || Instant::now() >= sweep_deadline {
                 break;
             }
         }

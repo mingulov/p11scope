@@ -201,7 +201,7 @@ fn dropped_pair_raw_reads_remain_diagnostic_without_becoming_published_counts() 
             // replace the retained history or revive this placement.
             coordinator
                 .registry
-                .note_retirement_count_gap(scene.caller, 161950, 162003);
+                .note_retirement_count_gap(scene.caller, 161950, 162003, "");
             coordinator.drop_pair_count(&row, DiagnosticReason::IdentityChanged);
             coordinator.commit_batch(false).unwrap();
             let NativeBatch::Witness(mut read) =

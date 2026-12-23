@@ -335,14 +335,21 @@ impl CallerRegistry {
 
     /// A retirement boundary is uncertainty, never a witness or a count.
     /// The coordinator supplies disjoint absolute ranges through its watermark.
-    pub(crate) fn note_retirement_count_gap(&mut self, caller: CallerId, base: u64, absolute: u64) {
+    /// `why` names the cause where one is known, or is empty.
+    pub(crate) fn note_retirement_count_gap(
+        &mut self,
+        caller: CallerId,
+        base: u64,
+        absolute: u64,
+        why: &str,
+    ) {
         if absolute <= base {
             return;
         }
         self.record_gap(RegistryGap {
             caller: Some(caller), module: None, pid: None,
             subject: DEMOTED_COUNT_REJECTED.into(),
-            reason: format!("the current physical owner is not proven for absolute count range ({base}, {absolute}] ({} unattributed calls); historical counts remain and no witness or module-level use is recorded", absolute - base),
+            reason: format!("the current physical owner is not proven for absolute count range ({base}, {absolute}] ({} unattributed calls); historical counts remain and no witness or module-level use is recorded{why}", absolute - base),
             budget: None,
             units: None,
         });

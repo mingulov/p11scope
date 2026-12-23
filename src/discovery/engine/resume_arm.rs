@@ -368,7 +368,7 @@ impl Engine {
             if self.pressure_view_shielded(pid)
                 && (self.pressure.in_service()
                     || self.pressure.head_parked()
-                    || self.loader_view_has_live_context(view))
+                    || self.loader_registry.has_context_for_view(view))
             {
                 // A pressure episode protects this pid: leave it alone
                 // and serve past it. The intent stays queued — the
@@ -376,7 +376,8 @@ impl Engine {
                 // tick of a starved frame shields every pid that a waiting
                 // record names. As long as records keep waiting that is
                 // each such tick, so a view without a context is armed all
-                // the same: there is none that its records depend on.
+                // the same: there is none that its records depend on. A
+                // context that is being retired still blocks a new one.
                 continue;
             }
             let admission = self.view_table.views()[position].view_admission();

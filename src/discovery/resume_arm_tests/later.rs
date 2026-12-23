@@ -211,8 +211,8 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
 
 /// The forced tick of a starved frame shields every process that a waiting
 /// record names. While records keep waiting that is every such tick, so a
-/// view without a loader context is armed all the same; one with a context
-/// waits, as in an episode.
+/// view without a loader context is armed all the same; one with a context,
+/// also one that is being retired, waits, as in an episode.
 #[test]
 fn a_starved_tick_arms_a_view_whose_records_wait() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
@@ -221,8 +221,11 @@ fn a_starved_tick_arms_a_view_whose_records_wait() {
         pids: BTreeSet::from([child.pid()]),
         block_all: false,
     };
-    for with_context in [false, true] {
-        if with_context {
+    for (with_context, retired) in [(false, false), (true, false), (true, true)] {
+        if retired {
+            let id = engine.loader_registry.ids_for_view(view)[0];
+            engine.loader_registry.tombstone(id).expect("retire it");
+        } else if with_context {
             let prepared = engine
                 .loader_registry
                 .preflight(LoaderContextSpec {
@@ -259,7 +262,7 @@ fn a_starved_tick_arms_a_view_whose_records_wait() {
             .unwrap();
         engine.frame.end_starvation_tick(deadline);
         let served = engine.arm_outcomes().len() - before;
-        assert_eq!(served > 0, !with_context, "with a context: {with_context}");
+        assert_eq!(served > 0, !with_context, "with a context: {with_context}, retired: {retired}");
         assert_eq!(engine.resume_arm.is_queued(view), with_context);
     }
 }

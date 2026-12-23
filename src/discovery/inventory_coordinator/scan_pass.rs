@@ -717,11 +717,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         budget.set_progress(progress);
         let tiers = self.tiers_for_selection();
         let priors = self.priors_for_collection();
+        let arrivals = self.newcomers.arrivals();
         move || {
             if cgroup_requires_transaction {
                 bail!("cgroup inventory requires the bounded scoped collection job");
             }
-            match scope {
+            let collected = match scope {
                 InventoryScope::Pid(pid) => {
                     crate::inspect_system::collect_pid_with_count_manifests(
                         pid,
@@ -747,7 +748,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     &priors,
                     false,
                 ),
-            }
+            };
+            collected.map(|mut catalog| {
+                let ended = arrivals.load(std::sync::atomic::Ordering::SeqCst);
+                catalog.arrivals_seen = Some(ended);
+                catalog
+            })
         }
     }
 
@@ -777,11 +783,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         budget.set_progress(progress);
         let tiers = self.tiers_for_selection();
         let priors = self.priors_for_collection();
+        let arrivals = self.newcomers.arrivals();
         move || {
             if cgroup_requires_transaction {
                 bail!("cgroup inventory requires the bounded scoped collection job");
             }
-            match scope {
+            let collected = match scope {
                 InventoryScope::Pid(pid) => {
                     crate::inspect_system::collect_pid_with_count_manifests(
                         pid,
@@ -807,7 +814,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     prior_bytes,
                     &priors,
                 ),
-            }
+            };
+            collected.map(|mut catalog| {
+                let ended = arrivals.load(std::sync::atomic::Ordering::SeqCst);
+                catalog.arrivals_seen = Some(ended);
+                catalog
+            })
         }
     }
 

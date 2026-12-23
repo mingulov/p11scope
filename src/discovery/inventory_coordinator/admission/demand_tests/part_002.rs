@@ -385,6 +385,7 @@ fn demand_t5_catalog_stamp_shields_older_absence() {
         };
         Catalog {
             collection_start_ns: Some(stamp),
+            arrivals_seen: None,
             scan_status: "complete",
             lowering: None,
             enumerated: 1,

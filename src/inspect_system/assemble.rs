@@ -275,6 +275,10 @@ pub(crate) struct Catalog {
     /// (legacy paths): no shield, old absence behavior. Internal
     /// capture memory, never rendered.
     pub collection_start_ns: Option<u64>,
+    /// EXEC hooks the coordinator had drained when this collection ended:
+    /// the starts its listing can have held. `None` for a catalog that no
+    /// collection job produced. Never rendered.
+    pub arrivals_seen: Option<u64>,
 }
 
 /// The one scan-only lowering behind a catalog's admission verdicts: the
@@ -954,5 +958,6 @@ pub(super) fn assemble(
         // The funnels stamp the launch instant post-hoc (they own the
         // entry clock); assemble leaves it unmeasured.
         collection_start_ns: None,
+        arrivals_seen: None,
     }
 }

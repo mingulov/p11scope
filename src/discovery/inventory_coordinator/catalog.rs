@@ -332,10 +332,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.advance_pass_clock();
         // The scan completed: hooks that drained before it are covered
         // (or pre-pass), so only later arrivals count as post-pass.
-        // Hooks drained between this collection's end and this apply
-        // (a pending publication's service window) clear as covered
-        // though the catalog could not hold them — a known narrow miss.
-        self.newcomers.pass_covers_starts();
+        // Hooks drained after the collection ended (a pending
+        // publication's service window) stay: it could not hold them.
+        self.newcomers.pass_covers_starts(catalog.arrivals_seen);
         // This pass's examined tasks seed the next pass's freshness
         // selection, so a rotated-out newcomer gets priority next time.
         self.note_applied_scan_tasks(&catalog);

@@ -232,7 +232,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             maps_prior: self.scan_pass.maps_prior.clone(),
             mapper_groups_prior: self.scan_pass.mapper_groups_prior.clone(),
             ever_enumerated: self.newcomers.ever_enumerated.clone(),
-            post_pass_exec_newcomers: self.newcomers.post_pass_exec_newcomers.clone(),
+            post_pass_exec_newcomers: self
+                .newcomers
+                .post_pass_exec_newcomers
+                .keys()
+                .copied()
+                .collect(),
             pending_exec_newcomers: self.newcomers.pending_exec_newcomers.clone(),
             short_lived_never_scanned: self.newcomers.short_lived_never_scanned,
             short_lived_untracked: self.newcomers.short_lived_untracked,

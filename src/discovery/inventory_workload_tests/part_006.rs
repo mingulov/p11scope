@@ -132,6 +132,7 @@ mod c1b {
         }));
         Catalog {
             collection_start_ns: None,
+            arrivals_seen: None,
             scan_status: "complete",
             lowering: None,
             enumerated: (CALLERS + IDLE) as usize,

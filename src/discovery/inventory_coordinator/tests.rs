@@ -60,3 +60,4 @@ include!("tests/part_047.rs");
 include!("tests/part_048.rs");
 include!("tests/part_049.rs");
 include!("tests/part_050.rs");
+include!("tests/part_051.rs");

@@ -15,7 +15,11 @@ owned_state! {
         /// ticket (`None`) keys by pid alone. Arrival order, not hook
         /// stamps, so no clock comparison is needed. Cgroup scope never
         /// inserts (transaction coverage, not scan passes).
-        post_pass_exec_newcomers: BTreeSet<(u32, Option<u64>)>,
+        post_pass_exec_newcomers: BTreeMap<(u32, Option<u64>), u64>,
+        /// Hooks drained so far. Each entry above keeps the number of its
+        /// latest one, so a pass covers only those its collection had seen.
+        /// Shared with the collection job, which reads it when it ends.
+        arrivals: std::sync::Arc<std::sync::atomic::AtomicU64>,
         /// Every task identity the latest applied pass enumerated: the
         /// terminal stop diff reports live tasks this never saw, so a
         /// starter that never execs cannot stay invisible. Each applied
@@ -54,7 +58,8 @@ owned_state! {
 impl Newcomers {
     pub(crate) fn new() -> Self {
         Self {
-            post_pass_exec_newcomers: BTreeSet::new(),
+            post_pass_exec_newcomers: BTreeMap::new(),
+            arrivals: Default::default(),
             ever_enumerated: BTreeSet::new(),
             stop_diff_done: false,
             pending_exec_newcomers: BTreeMap::new(),
@@ -77,12 +82,27 @@ impl Newcomers {
 
     /// A process started since the last completed scan pass.
     pub(crate) fn started_after_pass(&mut self, pid: u32, ticket: Option<u64>) {
-        self.post_pass_exec_newcomers.insert((pid, ticket));
+        let number = 1 + self
+            .arrivals
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.post_pass_exec_newcomers.insert((pid, ticket), number);
     }
 
-    /// The scan pass is being applied: earlier starts are covered by it.
-    pub(crate) fn pass_covers_starts(&mut self) {
-        self.post_pass_exec_newcomers.clear();
+    /// The hook count for a collection job to read as it ends.
+    pub(crate) fn arrivals(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        self.arrivals.clone()
+    }
+
+    /// The scan pass is being applied: it covers the starts that had
+    /// drained when its collection ended. Later ones stay owed. `None` is a
+    /// catalog assembled here and now, which covers all.
+    pub(crate) fn pass_covers_starts(&mut self, collected: Option<u64>) {
+        match collected {
+            Some(last) => self
+                .post_pass_exec_newcomers
+                .retain(|_, number| *number > last),
+            None => self.post_pass_exec_newcomers.clear(),
+        }
     }
 
     pub(crate) fn pass_completed(&mut self) {
@@ -184,7 +204,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         stop_lost: usize,
     ) -> bool {
         let mut staged = false;
-        let pending = std::mem::take(&mut self.newcomers.post_pass_exec_newcomers);
+        let pending: BTreeSet<(u32, Option<u64>)> =
+            std::mem::take(&mut self.newcomers.post_pass_exec_newcomers)
+                .into_keys()
+                .collect();
         if self.newcomers.completed_scan_pass && !pending.is_empty() {
             // Name the unscanned processes, not just their count; the
             // list is bounded so a fork storm cannot flood the report.

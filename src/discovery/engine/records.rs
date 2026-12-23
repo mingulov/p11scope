@@ -134,7 +134,9 @@ impl Engine {
         }
         if !preflighted {
             self.lower_registered_retries(session, &mut candidate);
+            self.leave_changed_files_out(session, &mut candidate, extra_views);
         }
+        outcome.left_out = candidate.left_out;
         let mut targets: Vec<_> = candidate
             .delta
             .new

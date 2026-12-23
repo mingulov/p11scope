@@ -387,12 +387,15 @@ pub(in crate::attach) fn process_creation_capture_enabled(
     true
 }
 
-/// The live-attach identity gate: every pinned object must still match
-/// its pin right now (held-fd `fstat`). Shared by the session preflight
+/// The live-attach identity gate: every object the targets lie in must still
+/// match its pin right now (held-fd `fstat`). Another pinned file that changed
+/// gets no hook here and refuses nothing. Shared by the session preflight
 /// and the engine's scripted test session, so engine seams judge the same
 /// gate production applies.
-pub(crate) fn preflight_pinned_identity(objects: &PinnedObjects) -> Result<()> {
-    if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
+pub(crate) fn preflight_pinned_identity(targets: &[Slot], objects: &PinnedObjects) -> Result<()> {
+    let hooked: BTreeSet<_> = targets.iter().map(|slot| slot.object).collect();
+    let changed = objects.changed_among(hooked).map_err(anyhow::Error::msg)?;
+    if !changed.is_empty() {
         bail!("a pinned provider object changed before live attachment");
     }
     Ok(())

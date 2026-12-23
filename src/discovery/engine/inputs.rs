@@ -241,6 +241,44 @@ impl CaptureInputs {
         }
     }
 
+    /// The changed files leave what the user named. A manifest object becomes
+    /// stale; the paths of the other files come back.
+    pub(in crate::discovery::engine) fn drop_changed(
+        &mut self,
+        manifests: &[BTreeSet<PinnedObjectId>],
+        prearm: &BTreeSet<PinnedObjectId>,
+    ) -> Vec<String> {
+        for (input, changed) in self.manifest_inputs.iter_mut().zip(manifests) {
+            for object in &input.manifest.objects {
+                let id = capture_manifest_object_key(&input.manifest, object.id)
+                    .and_then(|(key, path)| input.pins.id_for_manifest(key, path));
+                if id.is_some_and(|id| changed.contains(&id)) {
+                    input
+                        .stale
+                        .push(StaleManifestObject::changed(object.id, object.path.clone()));
+                }
+            }
+            for id in changed {
+                input.pins.remove_unowned_object(*id);
+            }
+        }
+        let mut left_out = Vec::new();
+        if let Some(PrearmInput { pins, inputs }) = &mut self.prearm_input {
+            inputs.retain(|file| {
+                let id = pins.id_for_prearm(file.key, &file.path);
+                let kept = id.is_none_or(|id| !prearm.contains(&id));
+                if !kept {
+                    left_out.push(file.path.clone());
+                }
+                kept
+            });
+            for id in prearm {
+                pins.remove_unowned_object(*id);
+            }
+        }
+        left_out
+    }
+
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {

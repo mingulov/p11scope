@@ -181,6 +181,7 @@ impl Engine {
             // The gate holds only while committed state is rebuild output,
             // so committing this candidate preserves stability.
             built_by_full_rebuild: true,
+            left_out: false,
             // Rows are cloned unchanged: the commit skips the named/held
             // rebuild (see the field doc).
             modules_unchanged: true,

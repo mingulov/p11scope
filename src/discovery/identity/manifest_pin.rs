@@ -31,6 +31,16 @@ pub struct StaleManifestObject {
 }
 
 impl StaleManifestObject {
+    /// An object that was pinned and changed before the capture started.
+    pub(crate) fn changed(object: u32, path: String) -> Self {
+        Self {
+            object,
+            path,
+            reason: ManifestStaleReason::IdentityMismatch,
+            diagnostic: "the pinned file changed before attach".into(),
+        }
+    }
+
     pub fn diagnostic(&self) -> &str {
         &self.diagnostic
     }

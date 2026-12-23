@@ -134,6 +134,41 @@ impl ViewTable {
         }
     }
 
+    /// The changed files leave what the first scan of each process found.
+    pub(in crate::discovery::engine) fn drop_changed(
+        &mut self,
+        changed: &BTreeMap<ProcessViewId, BTreeSet<PinnedObjectId>>,
+    ) {
+        for (view, changed) in changed {
+            let Some(input) = self.scan_inputs.get_mut(view) else {
+                continue;
+            };
+            let ScanInput {
+                modules,
+                pins,
+                counters,
+            } = input;
+            modules.retain(|module| {
+                let id = pins.id_for_scanned(module, module.key, &module.path);
+                let kept = id.is_none_or(|id| !changed.contains(&id));
+                if !kept {
+                    let row = changed_file_row(&module.path);
+                    eprintln!(
+                        "p11scope: discovery skipped {} - {}",
+                        crate::render::escape_controls(&row.subject),
+                        row.reason
+                    );
+                    attribution::note(&row);
+                    counters.object_skips.push(row);
+                }
+                kept
+            });
+            for id in changed {
+                pins.remove_unowned_object(*id);
+            }
+        }
+    }
+
     /// The kept scan inputs' retry noise was reported: counting starts anew.
     pub(in crate::discovery::engine) fn clear_scan_noise(&mut self) {
         for input in self.scan_inputs.values_mut() {

@@ -257,6 +257,7 @@ fn candidate_carry_with_pin_loss_refuses() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let err = engine
@@ -353,6 +354,7 @@ fn preflight_passes_pinless_plan_module() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     assert!(candidate.pinned.summary(victim).is_none());
@@ -391,6 +393,7 @@ fn fresh_module_without_pin_still_refuses_candidate() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     assert!(candidate.pinned.summary(victim).is_none());

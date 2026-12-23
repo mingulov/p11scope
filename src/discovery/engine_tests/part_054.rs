@@ -758,6 +758,7 @@ fn post_attach_generation_loss_detaches_and_cannot_commit_stale_candidate() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     commit_cleaned_candidate_identity(

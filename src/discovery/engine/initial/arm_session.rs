@@ -59,6 +59,7 @@ impl Engine {
             _ => None,
         };
         let session_start_ns = crate::attach::monotonic_ns();
+        let paused = pause_generation.is_some();
         let mut session =
             match start_retained_with(self, named, process::stale_view_ids, |plan, pinned| {
                 Session::start_for_capture(
@@ -66,7 +67,12 @@ impl Engine {
                     scope,
                     pinned,
                     policy,
-                    pause_generation.take(),
+                    // A start that a changed file refused is made again.
+                    pause_generation.take().or_else(|| {
+                        owned_child
+                            .filter(|_| paused)
+                            .map(OwnedPauseGeneration::from_owned_child)
+                    }),
                     ring_bytes,
                     owned_child,
                     backend,

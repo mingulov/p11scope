@@ -343,6 +343,18 @@ impl EngineSession for ScriptedSession {
         self.process_creation_tracking_unavailable
     }
 
+    fn changed_files(
+        &self,
+        hooked: BTreeSet<PinnedObjectId>,
+        objects: &PinnedObjects,
+    ) -> BTreeSet<PinnedObjectId> {
+        // Most fixture pins are invented and match no file.
+        if !self.preflight_checks_pins {
+            return BTreeSet::new();
+        }
+        objects.changed_among(hooked).unwrap_or_default()
+    }
+
     fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()> {
         #[cfg(feature = "h6-reexec-diagnostic")]
         self.diagnostic_at_preflight.set(
@@ -372,7 +384,7 @@ impl EngineSession for ScriptedSession {
             bail!("scripted target preflight refused the candidate");
         }
         if self.preflight_checks_pins {
-            crate::attach::preflight_pinned_identity(objects)?;
+            crate::attach::preflight_pinned_identity(targets, objects)?;
         }
         Ok(())
     }

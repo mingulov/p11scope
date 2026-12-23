@@ -21,12 +21,16 @@ impl Engine {
         &mut self,
         session: &dyn EngineSession,
         pass: InventoryDiagnosticPass,
-        candidate: &LiveCandidate,
+        candidate: &mut LiveCandidate,
         removed: &BTreeSet<ProcessViewId>,
         new_views: &[InventoryNewView],
         declined: &BTreeSet<ProcessViewId>,
+        failed_refresh_pids: &mut BTreeSet<u32>,
     ) -> CandidateAdmission {
         let start = crate::attach::monotonic_ns();
+        let newcomers: Vec<_> = new_views.iter().map(|(view, _, _)| view).collect();
+        failed_refresh_pids.extend(self.leave_changed_files_out(session, candidate, &newcomers));
+        let candidate = &*candidate;
         let admission = inventory_admission_observed(
             session,
             pass,

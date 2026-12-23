@@ -233,6 +233,7 @@ fn growth_candidate(
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     }
 }

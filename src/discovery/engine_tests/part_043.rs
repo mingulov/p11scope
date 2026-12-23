@@ -643,6 +643,7 @@ fn seed_loop_candidate(plan: plan::AttachPlan, pinned: PinnedObjects) -> LiveCan
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     }
 }

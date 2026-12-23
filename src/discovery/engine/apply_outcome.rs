@@ -57,6 +57,9 @@ pub(super) struct LiveCandidate {
     /// re-establishes rebuild stability; cached, hand-built and post-build
     /// mutated candidates do not.
     pub(super) built_by_full_rebuild: bool,
+    /// Hooks were taken out because their file changed. An apply of this
+    /// candidate is not all that was asked for.
+    pub(super) left_out: bool,
     /// Whether `modules` is an unchanged clone of the committed rows
     /// (the cached/unchanged paths). Committing one skips the
     /// named/held rebuild: row naming is identical, and releases and
@@ -167,6 +170,8 @@ pub(super) struct ApplyOutcome {
     /// arm denied only by this abort defers to a re-arm instead of
     /// recording an unbound context.
     pub(super) silent_proven_exit_abort: bool,
+    /// The candidate went without the hooks in files that changed.
+    pub(super) left_out: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

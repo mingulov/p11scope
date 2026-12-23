@@ -668,8 +668,9 @@ impl Engine {
         // refreshes, and an accept with additions blocked, leave it set.
         // A counter growth refusal ran the call: the latch clears, and the
         // unattached provider stays covered per file by the hold's
-        // `provider_object_attached` and the watchdog-loss row.
-        if outcome.disposition == ApplyDisposition::Accepted && attach_ran {
+        // `provider_object_attached` and the watchdog-loss row. A staged file
+        // that changed was left out and is still to be attached.
+        if outcome.disposition == ApplyDisposition::Accepted && attach_ran && !outcome.left_out {
             self.learn.note_staging_attached();
         }
         if publication.is_err() {

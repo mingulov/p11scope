@@ -454,6 +454,13 @@ impl PrearmState {
         self.scope_start_ns
     }
 
+    /// The plan is built again before the session starts. That numbers the
+    /// files anew, and what was kept by the old numbers would name others.
+    pub(crate) fn restart(&mut self) {
+        self.watches.clear();
+        self.initial_module_objects.clear();
+    }
+
     /// Records the initial build's module objects. A module absent here at
     /// assembly was discovered late.
     pub(crate) fn record_initial_modules(

@@ -561,11 +561,16 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         discovered.invalidate_causal_timing();
     }
     // Freeze each pre-arm watch's declared endpoint set from the
-    // operator-declared keys. Existing watches are never reset.
+    // operator-declared keys, and record the build's module set: assembly
+    // reads late discovery off it.
     let declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
+    discovered.prearm_watch.restart();
     discovered
         .prearm_watch
         .create_watches(&plan.modules, &declared, &pinned);
+    discovered
+        .prearm_watch
+        .record_initial_modules(plan.modules.iter().map(|module| module.object));
     discovered.stage_timings.span(
         crate::timing::StageKind::Plan,
         "build_initial_plan",

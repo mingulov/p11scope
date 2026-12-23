@@ -231,7 +231,7 @@ impl Session {
             self.detach.reasons(),
             &targets.iter().map(|slot| slot.index).collect::<Vec<_>>(),
         )?;
-        preflight_pinned_identity(objects)?;
+        preflight_pinned_identity(targets, objects)?;
         let admitted: BTreeSet<u32> = admitted.into_iter().collect();
         for target in targets.iter().filter(|slot| admitted.contains(&slot.index)) {
             objects

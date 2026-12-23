@@ -783,6 +783,18 @@ A provider that returns with changed evidence while the slot budget is
 full drops that tick's candidate until the provider leaves, instead of
 reviving onto its retired slot. Rare, self-healing and fail-closed.
 
+### A provider file rewritten during a capture is no longer counted
+
+When the bytes of a provider file change while a capture runs, p11scope
+cannot tell whether the functions are still where they were. Once it has
+read a process that uses the file again, it takes its probes out of that
+file. Calls until then are counted, later ones are not, and the report
+reads PARTIAL with the gap `counting probes were retired mid-capture; calls
+in the retire window were not observed`. Other providers are not affected.
+A package upgrade puts a new file in place of the old one and does not
+change the bytes of the one in use. Start a new capture after rewriting a
+provider file.
+
 ### Copy-up in-place truncation
 
 A spanning capture now attributes both sides of a container copy-up,

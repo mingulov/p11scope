@@ -40,20 +40,43 @@ impl PinnedObjects {
             }
         }
         for entry in self.by_id.values() {
-            let before = crate::attach::monotonic_ns();
-            if pin_of(&entry.file).map_err(|e| format!("{}: {e}", entry.path))? != entry.pin {
-                if !entry.changed.get() {
-                    entry.changed.set(true);
-                    entry.detected_ns.set(crate::attach::monotonic_ns());
-                }
-                self.changed.set(true);
+            if !self.entry_unchanged_now(entry)? {
                 return Ok(false);
-            }
-            if !entry.changed.get() {
-                entry.last_ok_ns.set(before);
             }
         }
         Ok(true)
+    }
+
+    fn entry_unchanged_now(&self, entry: &Entry) -> Result<bool, String> {
+        let before = crate::attach::monotonic_ns();
+        if pin_of(&entry.file).map_err(|e| format!("{}: {e}", entry.path))? != entry.pin {
+            if !entry.changed.get() {
+                entry.changed.set(true);
+                entry.detected_ns.set(crate::attach::monotonic_ns());
+            }
+            self.changed.set(true);
+            return Ok(false);
+        }
+        if !entry.changed.get() {
+            entry.last_ok_ns.set(before);
+        }
+        Ok(true)
+    }
+
+    /// Those of `ids` that [`Self::check_unchanged`] would refuse now.
+    pub(crate) fn changed_among(
+        &self,
+        ids: impl IntoIterator<Item = PinnedObjectId>,
+    ) -> Result<BTreeSet<PinnedObjectId>, String> {
+        let mut changed = BTreeSet::new();
+        for id in ids {
+            if let Some(entry) = self.by_id.get(&id)
+                && !self.entry_unchanged_now(entry)?
+            {
+                changed.insert(id);
+            }
+        }
+        Ok(changed)
     }
 
     /// Whether any `check_unchanged` so far saw a pinned object change.

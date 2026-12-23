@@ -128,6 +128,7 @@ pub(crate) mod inventory_coordinator;
 
 mod carried;
 mod cgroup;
+mod changed_files;
 mod counter_refusals;
 mod finish;
 mod getter;
@@ -207,6 +208,7 @@ use self::initial_plan::*;
 pub(crate) use self::module_only::count_trusted_reservation_rows;
 
 use self::cgroup::*;
+use self::changed_files::*;
 pub(crate) use self::counter_refusals::{
     counter_growth_refusal_text, counter_staging_refusal_text,
 };

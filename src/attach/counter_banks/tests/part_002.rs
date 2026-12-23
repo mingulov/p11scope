@@ -751,3 +751,30 @@ fn scaled_counts_geometry_and_record_layouts_are_checked() {
         Err(BankRefusal::Shape(BankShapeCause::MetaShape))
     );
 }
+
+/// A file that changed stops the new counter slots in it, and no others.
+#[test]
+fn a_changed_file_stops_only_new_counter_slots_in_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut objects = PinnedObjects::empty();
+    let paths = ["changed.so", "kept.so"].map(|name| {
+        let path = directory.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        let pins = crate::discovery::identity::test_fixture::real_scan_pin(&path, None, 1, "00");
+        assert!(objects.absorb(pins).is_empty());
+        path
+    });
+    let slots: Vec<_> = objects
+        .pinned()
+        .enumerate()
+        .map(|(index, pin)| (pin.path.to_string(), slot(index as u32, pin.id.0)))
+        .collect();
+    std::fs::write(&paths[0], "other bytes").unwrap();
+    for (path, slot) in slots {
+        let fresh = BankExtent { first: 0, end: 1 };
+        let kept = std::path::Path::new(&path) == paths[1];
+        assert_eq!(fresh_files_unchanged(&[slot], fresh, &objects), kept, "{path}");
+    }
+    let missing = BankExtent { first: 0, end: 1 };
+    assert!(!fresh_files_unchanged(&[], missing, &objects));
+}

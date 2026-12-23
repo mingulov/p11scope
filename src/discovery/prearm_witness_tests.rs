@@ -723,3 +723,55 @@ impl StderrCapture {
 
 #[path = "prearm_witness_tests/later.rs"]
 mod later;
+
+/// A pre-armed file that changes before the start leaves the plan, and the
+/// others get new numbers. Each watch must go on with its own file: the watch
+/// of the changed one names other functions.
+#[test]
+fn a_changed_prearm_file_does_not_hand_its_watch_to_another_one() {
+    use std::io::Write as _;
+    const SOURCE: &str = "\
+#ifdef PAD
+int padding(int value) { return value * 7 + 3; }
+#endif
+int C_Initialize(void *arguments) { return arguments != 0; }
+int C_Finalize(void *reserved) { return reserved != 0; }
+";
+    let fixture = DiscoveryLifecycleFixture::start();
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("provider.c");
+    std::fs::write(&source, SOURCE).unwrap();
+    let files = [("changed.so", "-DPAD"), ("kept.so", "-DPLAIN")].map(|(name, define)| {
+        let file = directory.path().join(name);
+        let built = std::process::Command::new("gcc")
+            .args(["-shared", "-fPIC", "-O0", define, "-o"])
+            .args([&file, &source])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        file
+    });
+    let mut engine = discover_prearm_never_mapped(&fixture, &files, false);
+    assert_eq!(engine.prearm_watch.prearm.watches().len(), 2);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&files[0])
+        .unwrap()
+        .write_all(b"changed")
+        .unwrap();
+
+    assert!(engine.drop_changed_start_files().unwrap());
+    let planned: BTreeSet<_> = engine
+        .publish
+        .plan
+        .slots
+        .iter()
+        .map(crate::plan::AttachKey::of)
+        .collect();
+    let watches = engine.prearm_watch.prearm.watches();
+    assert_eq!(watches.len(), 1);
+    let (object, watch) = watches.iter().next().unwrap();
+    let kept = engine.publish.pinned.summary(*object).unwrap();
+    assert_eq!(std::path::Path::new(kept.path), files[1]);
+    assert_eq!(*watch.declared(), planned);
+}

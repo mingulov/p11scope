@@ -768,6 +768,7 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let outcome = engine

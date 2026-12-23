@@ -416,6 +416,19 @@ impl Engine {
         if withheld.is_empty() {
             return;
         }
+        self.withhold_targets(candidate, &withheld);
+        self.mark_partial(
+            "live discovery attach",
+            "a declined view's fresh attach targets were withheld for a proven generation",
+        );
+    }
+
+    /// Takes the named slots out of what the candidate attaches.
+    pub(in crate::discovery::engine) fn withhold_targets(
+        &mut self,
+        candidate: &mut LiveCandidate,
+        withheld: &BTreeSet<u32>,
+    ) {
         // Withholding deactivates and excises cells a rebuild would derive,
         // so committing this candidate no longer installs rebuild output.
         self.publish.note_plan_moved();
@@ -428,7 +441,7 @@ impl Engine {
             .delta
             .replace
             .retain(|slot| !withheld.contains(&slot.index));
-        for index in &withheld {
+        for index in withheld {
             candidate.plan.deactivate(*index);
         }
         // A withheld `delta.new` cell was allocated by this candidate and
@@ -438,7 +451,7 @@ impl Engine {
         // through the ordinary path on the next proven tick.
         let old_to_new = candidate
             .plan
-            .excise_unlinked_tail_cells(self.publish.plan().slots.len(), &withheld);
+            .excise_unlinked_tail_cells(self.publish.plan().slots.len(), withheld);
         for slot in candidate
             .delta
             .new
@@ -458,9 +471,5 @@ impl Engine {
                 slot.index = new;
             }
         }
-        self.mark_partial(
-            "live discovery attach",
-            "a declined view's fresh attach targets were withheld for a proven generation",
-        );
     }
 }

@@ -45,6 +45,11 @@ impl EnginePrearmState {
         self.prearm.record_initial_modules(objects);
     }
 
+    /// The plan is built again before the session starts.
+    pub(in crate::discovery::engine) fn restart(&mut self) {
+        self.prearm.restart();
+    }
+
     /// A plan was built: each pre-armed module in it gets its watch.
     pub(in crate::discovery::engine) fn create_watches(
         &mut self,

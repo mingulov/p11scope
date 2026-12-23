@@ -182,6 +182,7 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let outcome = engine

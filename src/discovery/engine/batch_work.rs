@@ -22,6 +22,7 @@ impl ApplyOutcome {
             && self.stale_views.is_empty()
             && self.missing_contexts.is_empty()
             && self.static_failures.is_empty()
+            && !self.left_out
     }
 
     pub(super) fn record_completions(

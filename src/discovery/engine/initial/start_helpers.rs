@@ -235,7 +235,16 @@ pub(in crate::discovery::engine) fn start_retained_with<S>(
         remove_stale_views(discovered, &stale)?;
     }
 
-    let session = start(discovered.publish.plan(), discovered.publish.pinned())?;
+    // Every pass takes at least one changed file out, so this is bounded too.
+    discovered.drop_changed_start_files()?;
+    let session = loop {
+        match start(discovered.publish.plan(), discovered.publish.pinned()) {
+            Err(error)
+                if crate::attach::is_pinned_provider_changed(&error)
+                    && discovered.drop_changed_start_files()? => {}
+            outcome => break outcome?,
+        }
+    };
     let stale = stale_views(discovered.view_table.views());
     if stale.is_empty() {
         return Ok(session);

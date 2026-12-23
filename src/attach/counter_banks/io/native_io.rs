@@ -118,6 +118,18 @@ pub(in crate::attach::counter_banks) struct NativeIo<'a> {
     pub(in crate::attach::counter_banks) last_check: Option<&'static str>,
 }
 
+/// The files of the slots that are new in this step are the scanned ones. A
+/// file that changed under older hooks does not stop hooks in other files.
+pub(in crate::attach::counter_banks) fn fresh_files_unchanged(
+    slots: &[Slot],
+    fresh: BankExtent,
+    objects: &PinnedObjects,
+) -> bool {
+    slots
+        .get(fresh.first as usize..fresh.end as usize)
+        .is_some_and(|slots| crate::attach::preflight_pinned_identity(slots, objects).is_ok())
+}
+
 impl NativeIo<'_> {
     /// `validate_targets` with the failing `Topology` gate predicate named.
     /// Non-Topology refusals carry no name.
@@ -135,7 +147,7 @@ impl NativeIo<'_> {
             .as_ref()
             .is_some_and(|banks| banks.validate_backend(self.session.backend).is_ok());
         let scope_admitted = counter_scope_admitted(self.session.uprobe_scope);
-        let unchanged_ok = self.objects.check_unchanged() == Ok(true);
+        let unchanged_ok = fresh_files_unchanged(slots, fresh, self.objects);
         let cpus_now = aya::util::nr_cpus().ok();
         if let Err(check) = native_target_gate(
             stopped,
@@ -353,7 +365,7 @@ impl BankIo for NativeIo<'_> {
                 .iter()
                 .map(|(slot, _)| *slot)
                 .eq(slots.iter().map(|slot| slot.index))
-            || self.objects.check_unchanged() != Ok(true)
+            || crate::attach::preflight_pinned_identity(slots, self.objects).is_err()
             || slots.iter().any(|slot| {
                 !sides.contains(&(slot.index, crate::attach::ProbeSide::Entry))
                     || !sides.contains(&(slot.index, crate::attach::ProbeSide::Return))
@@ -370,6 +382,10 @@ impl BankIo for NativeIo<'_> {
         all_slots: &[Slot],
         published: &[u32],
     ) -> CandidateCheck {
+        let fresh = BankExtent {
+            first: expected.commit.first,
+            end: expected.commit.end,
+        };
         if validate_maps(&self.session.ebpf, self.geometry).is_err()
             || self.session.mutation_stopped()
             || self
@@ -378,17 +394,13 @@ impl BankIo for NativeIo<'_> {
                 .as_ref()
                 .is_none_or(|banks| banks.validate_backend(self.session.backend).is_err())
             || !counter_scope_admitted(self.session.uprobe_scope)
-            || self.objects.check_unchanged() != Ok(true)
+            || !fresh_files_unchanged(all_slots, fresh, self.objects)
         {
             return CandidateCheck::Contradictory;
         }
         if aya::util::nr_cpus().ok() != Some(self.cpus) {
             return CandidateCheck::Unreadable;
         }
-        let fresh = BankExtent {
-            first: expected.commit.first,
-            end: expected.commit.end,
-        };
         if validate_provider_union(
             all_slots,
             published,

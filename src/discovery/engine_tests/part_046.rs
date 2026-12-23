@@ -61,6 +61,7 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: true,
+        left_out: false,
         modules_unchanged: false,
     };
     let mut additions_allowed = true;

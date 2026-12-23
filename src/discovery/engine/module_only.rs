@@ -219,17 +219,6 @@ pub(super) fn pin_module_only(
 /// plan end here, so the two paths cannot drift in what they publish.
 pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     rebuild_discovered(discovered)?;
-    // The initial build's module set: assembly reads late discovery off it.
-    // Recorded once here (not in the rebuild: stale-view re-runs must not
-    // re-mark the set).
-    discovered.prearm_watch.record_initial_modules(
-        discovered
-            .publish
-            .plan()
-            .modules
-            .iter()
-            .map(|module| module.object),
-    );
     discovered.publish.scan_counters().report_notes();
     // Task 3.2 (S1): one categorical summary per noise class instead of one
     // line per skipped view. Cleared here so live accumulation starts fresh

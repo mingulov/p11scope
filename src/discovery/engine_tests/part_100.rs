@@ -694,6 +694,7 @@ fn midfinal_res3_tableless_provider_peer_does_not_authorize_retry() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let declined: BTreeSet<ProcessViewId> = [view_a].into_iter().collect();
@@ -814,6 +815,7 @@ fn midfinal_res3_exact_target_contribution_from_healthy_peer_attaches() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let declined: BTreeSet<ProcessViewId> = [view_a].into_iter().collect();

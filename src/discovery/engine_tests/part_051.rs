@@ -73,6 +73,7 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let outcome = engine
@@ -163,6 +164,7 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
         exec_completions: Vec::new(),
         asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
+        left_out: false,
         modules_unchanged: false,
     };
     let outcome = engine

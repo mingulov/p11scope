@@ -429,10 +429,11 @@ impl Engine {
         let mut admission = self.preflight_tick_candidate(
             session,
             InventoryDiagnosticPass::First,
-            &candidate,
+            &mut candidate,
             &removed,
             new_views,
             &declined,
+            &mut failed_refresh_pids,
         );
         let mut changed = if matches!(self.inputs.scope(), Scope::Pid(_))
             && !self.view_table.exec_rearm_views().is_empty()
@@ -783,10 +784,11 @@ impl Engine {
                 let mut admission = self.preflight_tick_candidate(
                     session,
                     InventoryDiagnosticPass::Final,
-                    &candidate,
+                    &mut candidate,
                     &removed,
                     new_views,
                     &declined,
+                    &mut failed_refresh_pids,
                 );
                 if !admission.stale_views.is_empty() {
                     let left = self.leave_out_ended(

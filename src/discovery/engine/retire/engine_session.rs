@@ -210,6 +210,15 @@ pub(crate) trait EngineSession {
     fn detach_failures(&self) -> &[String];
     fn lifecycle_tracking_unavailable(&self) -> Option<&str>;
     fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()>;
+    /// The files the preflight would refuse because they changed since their
+    /// pin was made. One that cannot be read is left to the preflight.
+    fn changed_files(
+        &self,
+        hooked: BTreeSet<PinnedObjectId>,
+        objects: &PinnedObjects,
+    ) -> BTreeSet<PinnedObjectId> {
+        objects.changed_among(hooked).unwrap_or_default()
+    }
     fn attach_targets(
         &mut self,
         targets: &[plan::Slot],

@@ -7,7 +7,6 @@ use super::*;
 mod new_program;
 mod owned;
 mod spawn;
-use new_program::OldProgram;
 pub(in crate::run) use new_program::ProgramLook;
 pub(crate) use owned::OriginalRootExit;
 #[cfg(test)]
@@ -205,7 +204,7 @@ impl OwnedChild {
         if Instant::now() >= deadline {
             return Err(ExecHandoffError::Deadline);
         }
-        let old = self.look_at_old_program()?;
+        let old = self.look_at_program()?;
         let byte = 1u8;
         write_release_with(deadline, &mut cancelled, || {
             // SAFETY: writer is live and byte is valid for one-byte write.
@@ -245,7 +244,7 @@ impl OwnedChild {
     pub(super) fn await_exec(
         &mut self,
         reader: &OwnedFd,
-        old: OldProgram,
+        old: ProgramLook,
         deadline: Instant,
         mut cancelled: impl FnMut() -> Option<i32>,
         mut pending: impl FnMut(),

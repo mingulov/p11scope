@@ -42,6 +42,22 @@ fn an_exec_is_confirmed_after_its_record() {
     child.terminate_and_reap().unwrap();
 }
 
+/// p11scope that starts itself without address randomisation has the places of
+/// the old program again. The record says that it is the new one; without one
+/// nothing does. A memory that is not filled in is never taken.
+#[test]
+fn a_recorded_exec_is_confirmed_with_the_places_of_the_old_program() {
+    let old = ProgramLook::Shown([1, 2, 3, 4, 5]);
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let looks = [old, ProgramLook::Empty, ProgramLook::Hidden(None), old, old];
+    child.scripted_looks = looks.into();
+    let deadline = Instant::now() + EXEC_HANDOFF_TIMEOUT;
+    child.release_until_recorded(deadline, || None, || Some(true)).unwrap();
+    assert!(child.scripted_looks.is_empty());
+    assert_eq!(child.program, Some(old));
+    child.terminate_and_reap().unwrap();
+}
+
 /// A program that never shows ends the start with its own error, and the child
 /// is killed where it stands.
 #[test]

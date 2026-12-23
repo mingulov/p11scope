@@ -10,10 +10,12 @@
 //!
 //! It hides these places from an observer without the right to look into the
 //! process, such as one without root that starts a setuid program. The
-//! arguments are never hidden, so they decide then.
+//! arguments are never hidden, so they decide then, and are read only then.
 //!
 //! The kernel writes its record of the exec after all that. A capture waits
-//! for the record too, so what it stamps from then on is later than it.
+//! for the record too, so what it stamps from then on is later than it. With
+//! the record a whole program is the new one, also when it has the places of
+//! the old one, as p11scope that starts itself without address randomisation.
 
 use super::*;
 use std::hash::{Hash, Hasher};
@@ -45,13 +47,6 @@ pub(in crate::run) enum ProgramLook {
     Ended,
 }
 
-/// The program before the release.
-#[derive(Debug, Clone, Copy)]
-pub(in crate::run) struct OldProgram {
-    look: ProgramLook,
-    arguments: Option<u64>,
-}
-
 impl ProgramLook {
     fn of(pid: u32) -> io::Result<Self> {
         let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))?;
@@ -81,14 +76,22 @@ impl ProgramLook {
         })
     }
 
-    /// Whether this is a whole program and another one than `old`.
-    fn is_new_since(self, old: OldProgram) -> bool {
-        match self {
-            Self::Ended => true,
-            Self::Empty | Self::Hidden(None) => false,
-            Self::Hidden(arguments) => arguments != old.arguments,
-            Self::Shown(_) => self != old.look,
-        }
+    /// Whether the memory of a program is filled in, or no more needed.
+    fn is_whole(self) -> bool {
+        !matches!(self, Self::Empty | Self::Hidden(None))
+    }
+
+    /// Whether this whole program is another one than `old`, which was a copy
+    /// of this process and had the arguments that `own_arguments` reads.
+    fn differs_from(
+        self,
+        old: Self,
+        own_arguments: impl FnOnce() -> io::Result<Option<u64>>,
+    ) -> io::Result<bool> {
+        Ok(match self {
+            Self::Hidden(arguments) => arguments != own_arguments()?,
+            look => look != old,
+        })
     }
 }
 
@@ -110,7 +113,7 @@ fn look_error(source: io::Error) -> ExecHandoffError {
 }
 
 impl OwnedChild {
-    fn look_at_program(&mut self) -> Result<ProgramLook, ExecHandoffError> {
+    pub(super) fn look_at_program(&mut self) -> Result<ProgramLook, ExecHandoffError> {
         #[cfg(test)]
         if let Some(look) = self.scripted_looks.pop_front() {
             return Ok(look);
@@ -118,19 +121,13 @@ impl OwnedChild {
         ProgramLook::of(self.pid).map_err(look_error)
     }
 
-    pub(super) fn look_at_old_program(&mut self) -> Result<OldProgram, ExecHandoffError> {
-        Ok(OldProgram {
-            look: self.look_at_program()?,
-            arguments: arguments_of(self.pid).map_err(look_error)?,
-        })
-    }
-
-    /// Waits until `/proc` shows another program than `old`, the same one in
-    /// two looks, and until the record of the exec is there, when `recorded`
-    /// expects one. Keeps what it saw.
+    /// Waits until `/proc` shows a whole program, the same one in two looks,
+    /// and until the record of the exec is there, when `recorded` expects one.
+    /// Without the record it must be another program than `old`. Keeps what it
+    /// saw.
     pub(super) fn await_new_program(
         &mut self,
-        old: OldProgram,
+        old: ProgramLook,
         deadline: Instant,
         mut cancelled: impl FnMut() -> Option<i32>,
         mut recorded: impl FnMut() -> Option<bool>,
@@ -138,14 +135,25 @@ impl OwnedChild {
         let mut shown_at = None;
         loop {
             let look = self.look_at_program()?;
-            if look.is_new_since(old) && self.look_at_program()? == look {
+            // An exec that an ended process made is recorded already.
+            let record = match look {
+                ProgramLook::Ended => Some(true),
+                look if look.is_whole() => recorded(),
+                _ => Some(false),
+            };
+            // The second look comes after the record.
+            if look.is_whole()
+                && (record == Some(true)
+                    || look
+                        .differs_from(old, || arguments_of(std::process::id()))
+                        .map_err(look_error)?)
+                && self.look_at_program()? == look
+            {
                 self.program = Some(look);
-                let waited = shown_at.get_or_insert_with(Instant::now).elapsed();
-                // An exec that an ended process made is recorded already.
-                if recorded() != Some(false) || look == ProgramLook::Ended {
+                if record != Some(false) {
                     return Ok(());
                 }
-                if waited >= RECORD_TIME {
+                if shown_at.get_or_insert_with(Instant::now).elapsed() >= RECORD_TIME {
                     emit_capture_diagnostic(
                         "p11scope: the kernel's record of the start of the command did not arrive",
                     );
@@ -169,7 +177,9 @@ impl OwnedChild {
     }
 
     /// Whether the child still runs the program that its start was confirmed
-    /// with, and not one that this one started in its place.
+    /// with, and not one that this one started in its place. Where the places
+    /// are hidden, a program that rewrote its arguments counts as another one:
+    /// the capture goes on with ordinary discovery and names that gap.
     pub(super) fn runs_the_confirmed_program(&self) -> io::Result<bool> {
         Ok(self.program == Some(ProgramLook::of(self.pid)?))
     }
@@ -191,22 +201,19 @@ mod tests {
         };
         let look = stat([10, 20, 30, 40, 50]);
         assert_eq!(look, ProgramLook::Shown([10, 20, 30, 40, 50]));
-        let old = OldProgram {
-            look,
-            arguments: Some(1),
-        };
-        assert!(!look.is_new_since(old));
-        assert!(stat([10, 20, 31, 40, 50]).is_new_since(old));
+        let differs = |shown: ProgramLook| shown.differs_from(look, || Ok(Some(1))).unwrap();
+        assert!(look.is_whole() && !differs(look));
+        assert!(differs(stat([10, 20, 31, 40, 50])));
         // Partly filled in.
         for missing in 0..5 {
             let mut places = [11, 21, 31, 41, 51];
             places[missing] = 0;
-            assert!(!stat(places).is_new_since(old), "{missing}");
+            assert!(!stat(places).is_whole(), "{missing}");
         }
         // Hidden places never differ. The arguments do.
         assert_eq!(stat([1, 1, 0, 0, 0]), ProgramLook::Hidden(None));
-        assert!(!ProgramLook::Hidden(None).is_new_since(old));
-        assert!(!ProgramLook::Hidden(Some(1)).is_new_since(old));
-        assert!(ProgramLook::Hidden(Some(2)).is_new_since(old));
+        assert!(!ProgramLook::Hidden(None).is_whole());
+        assert!(!differs(ProgramLook::Hidden(Some(1))));
+        assert!(differs(ProgramLook::Hidden(Some(2))));
     }
 }

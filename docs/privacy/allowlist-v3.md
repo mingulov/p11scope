@@ -2576,3 +2576,14 @@ decisions; no target content publishes from them.
 read, p11scope reads the target's file-backed provider mappings that
 hold the getter's data only to page them in, discards the bytes unread,
 and nothing from these reads reaches any output.
+
+## Start of the owned command (v0.8.2)
+
+**Status: documented in v0.8.2.** `run` confirms that the command it
+starts itself is running before it looks at the process. Nothing from
+these reads reaches any output.
+
+| Field | Source, authority and validation | Retention and public output | Failure and required evidence |
+| --- | --- | --- | --- |
+| Places of the program | `/proc/<pid>/stat` fields 26, 27, 28, 48 and 51 (start and end of the code, start of the stack, of the arguments, and the end of the environment) of the owned child only, before its release, until its exec is confirmed, and once more when the prepared program is checked. | Compared with each other. The last ones stay in private memory while the child is followed. Never published. | A program that does not show within the start limit ends the start with a named error. |
+| Arguments, only where the kernel hides the places | At most 64 KiB of `/proc/<pid>/cmdline` of the owned child, whose arguments p11scope was given itself, and of p11scope's own process. Not read when the places are shown. | Hashed at once and compared. The hash never leaves the process; the bytes are dropped. | No arguments: not confirmed yet. A program that rewrites its arguments counts as changed, which is a named discovery gap. |

@@ -610,7 +610,7 @@ fn a_row_naming_a_failed_endpoint_is_integrity_not_a_witness() {
     );
     assert_eq!(
         witness_rejection(&BTreeMap::new(), Some(40), &value(41, 0)).as_deref(),
-        Some("host tgid 41 is outside PID scope 40")
+        Some("a CALLER_USE row is from a process outside the PID scope")
     );
 }
 

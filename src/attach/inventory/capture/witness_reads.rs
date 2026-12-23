@@ -91,7 +91,8 @@ pub(super) fn apply_health(batch: &mut WitnessBatch, assessed: HealthAssessment)
 
 /// Rows a published binding alone does not make witnesses: a failed
 /// endpoint's row is integrity evidence (its link may be suspect), and a
-/// PID-scoped capture rejects any other tgid.
+/// PID-scoped capture rejects any other tgid. The reason reaches the
+/// report, so it carries no process number.
 pub(super) fn witness_rejection(
     failed: &BTreeMap<u32, String>,
     scope_pid: Option<u32>,
@@ -105,7 +106,7 @@ pub(super) fn witness_rejection(
     }
     scope_pid
         .filter(|pid| value.host_tgid != *pid)
-        .map(|pid| format!("host tgid {} is outside PID scope {pid}", value.host_tgid))
+        .map(|_| "a CALLER_USE row is from a process outside the PID scope".into())
 }
 
 /// Rechecks at most `PIN_RECHECK_PER_READ` held pins, round-robin, and

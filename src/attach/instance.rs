@@ -47,6 +47,8 @@ use std::path::{Path, PathBuf};
 pub(crate) use self::birth_rows::*;
 pub(super) use self::btf_proto::*;
 pub(crate) use self::checked_events::*;
+#[cfg(test)]
+pub(crate) use self::hook_health::audit_skips_for_test;
 pub(super) use self::hook_health::*;
 pub(super) use self::lto::*;
 pub(crate) use self::maps::*;

@@ -88,8 +88,15 @@ struct ScriptIo {
 
 /// Skipped hook runs, as the kernel counts them and as the health read
 /// handles them: the first read after a skip raises the fault.
-#[derive(Default)]
 struct HookMisses {
+    /// The hook program that the next skips hit.
+    program: &'static str,
+    /// A process runs another program than its waiting calls name.
+    program_changed: bool,
+    /// Skipped runs of each program, as the kernel counts them, and as the
+    /// last health read found them.
+    counted: BTreeMap<&'static str, u64>,
+    baseline: BTreeMap<&'static str, u64>,
     /// Skipped, but no health read has seen it yet.
     unseen: u64,
     /// Skip this many while the next image scan runs.
@@ -101,6 +108,24 @@ struct HookMisses {
     ring: crate::attach::CheckedEvents,
     /// How far the ring is filled, as the next check reads it.
     filled: usize,
+}
+
+impl Default for HookMisses {
+    fn default() -> Self {
+        Self {
+            program: "p11_inst_vma_map",
+            program_changed: false,
+            counted: BTreeMap::new(),
+            baseline: BTreeMap::new(),
+            unseen: 0,
+            in_next_scan: 0,
+            in_every_check: 0,
+            seen: 0,
+            raises: 0,
+            ring: Default::default(),
+            filled: 0,
+        }
+    }
 }
 
 /// Counts of substituted native leaves (and leaf units) a capture
@@ -321,8 +346,11 @@ impl ScriptIo {
     fn read_hook_misses(&mut self) -> bool {
         let unseen = std::mem::take(&mut self.hooks.unseen) + self.hooks.in_every_check;
         let filled = self.hooks.filled;
-        self.hooks.ring.note_check(filled, unseen != 0);
-        if unseen == 0 {
+        *self.hooks.counted.entry(self.hooks.program).or_default() += unseen;
+        let (counted, baseline) = (&self.hooks.counted, &mut self.hooks.baseline);
+        let raised = crate::attach::audit_skips_for_test(counted, baseline, || ()).unwrap();
+        self.hooks.ring.note_check(filled, raised);
+        if !raised {
             return false;
         }
         self.hooks.seen += unseen;

@@ -185,6 +185,30 @@ fn a_raising_closing_audit_retries_both_seals() {
     }
 }
 
+/// The process changes its program while it is read, and the hook that would
+/// mark its image record is skipped: the kernel still answers with the old
+/// program, while the memory is already that of the new one, without the
+/// provider. Nothing of that is proved about the old program.
+#[test]
+fn a_skipped_program_change_does_not_prove_the_old_program_free_of_a_provider() {
+    let [old, new] = [0, 1].map(|exec_id| ImageIdentity {
+        task_cookie: 7,
+        exec_id,
+    });
+    for hook in ["p11_image_exec_release", "p11_image_mmap_release"] {
+        let mut source = absence_script();
+        source.script.images = VecDeque::from([old, old, new, new, new]);
+        let (mut audits, mut baseline) = (0, std::collections::BTreeMap::new());
+        source.script.audit_reader = Some(Box::new(move || {
+            audits += 1;
+            let skipped = [(hook, u64::from(audits > 1))].into();
+            Ok(crate::attach::audit_skips_for_test(&skipped, &mut baseline, || ()).unwrap())
+        }));
+        let proof = prove_absence_with(&mut source, domain(), 3, 4).unwrap();
+        assert_eq!(proof.image(), new, "{hook}");
+    }
+}
+
 #[test]
 fn absence_seal_refuses_moved_mapping_by_identity() {
     // C1a(b): the mremap shape — the SAME file-backed watched

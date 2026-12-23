@@ -530,7 +530,13 @@ impl CaptureIo for HeldIo {
         {
             return Err(ImageQueryRefusal::Unstable);
         }
-        self.scan_proof(job.image, job.endpoint, fence)
+        // The kernel names the program that runs now.
+        let changed = self.script.hooks.program_changed;
+        let running = self.targets.values().map(|(_, image)| *image);
+        let running = running
+            .filter(|image| changed && image.task_cookie == job.image.task_cookie);
+        let image = running.last().unwrap_or(job.image);
+        self.scan_proof(image, job.endpoint, fence)
     }
     fn scan_selected(
         &mut self,

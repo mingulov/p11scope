@@ -316,11 +316,13 @@ fn production_stepped_hook_audit_reads_once_per_step() {
     );
     assert_eq!(reads, vec![1; 7], "one native read per step");
     assert!(coverage.enabled());
-    let mut grown = healthy_hook_stats();
-    grown[0].1.recursion_misses = 1;
-    let (step, _) = stepped_audit(&coverage, &grown, 0, 0, 3, 4, "1");
-    assert_eq!(step, HealthStep::Moved, "a grown miss is left to the tick");
-    assert!(coverage.enabled(), "a move is not a failure");
+    for missed in 0..super::INSTANCE_PROGRAMS.len() {
+        let mut grown = healthy_hook_stats();
+        grown[missed].1.recursion_misses = 1;
+        let (step, _) = stepped_audit(&coverage, &grown, 0, 0, 3, 4, "1");
+        assert_eq!(step, HealthStep::Moved, "a grown miss is left to the tick");
+        assert!(coverage.enabled(), "a move is not a failure");
+    }
     for case in 0..6 {
         let coverage = super::super::image_query::CoverageControl::test_owner(true);
         let mut stats = healthy_hook_stats();
@@ -340,16 +342,6 @@ fn production_stepped_hook_audit_reads_once_per_step() {
         assert_eq!(step, HealthStep::Failed, "stepped case {case} was accepted");
         assert!(!coverage.enabled(), "stepped case {case} latches coverage");
     }
-    let mut exec = healthy_hook_stats();
-    exec[3].1.recursion_misses = 1;
-    let coverage = super::super::image_query::CoverageControl::test_owner(true);
-    let (step, _) = stepped_audit(&coverage, &exec, 0, 0, 0, 4, "1");
-    assert_eq!(
-        step,
-        HealthStep::Failed,
-        "an exec-release miss is permanent"
-    );
-    assert!(!coverage.enabled());
 }
 
 #[test]
@@ -458,18 +450,20 @@ fn production_hook_health_failures_permanently_latch_coverage() {
 /// calls re-prove instead of shedding for the rest of the capture.
 #[test]
 fn production_hook_recursion_misses_raise_the_fault_era_without_latching() {
-    let expected: std::collections::BTreeMap<_, _> = healthy_hook_stats()
-        .into_iter()
-        .map(|(name, stats)| (name, stats.program_id))
-        .collect();
-    // The exec-release hook (index 3) keeps the permanent latch; see
-    // `production_exec_release_hook_misses_still_latch_coverage`.
-    for missed in 0..super::INSTANCE_PROGRAMS.len() - 1 {
+    let legacy = super::INSTANCE_PROGRAMS.map(|(name, _)| name);
+    let mut newer = legacy;
+    newer[3] = super::EXEC_RELEASE_MMAP_PROGRAM;
+    let every_hook = (0..4).map(|missed| (legacy, missed));
+    for (names, missed) in every_hook.chain([(newer, 3)]) {
+        let expected: std::collections::BTreeMap<_, _> = healthy_hook_stats_for(&names)
+            .into_iter()
+            .map(|(name, stats)| (name, stats.program_id))
+            .collect();
         let coverage = super::super::image_query::CoverageControl::test_owner(true);
         let mut misses = std::collections::BTreeMap::new();
         let raises = std::cell::Cell::new(0);
         let mut audit = |count: u64| {
-            let mut stats = healthy_hook_stats();
+            let mut stats = healthy_hook_stats_for(&names);
             stats[missed].1.recursion_misses = count;
             super::audit_image_hooks_with(
                 &coverage,
@@ -499,48 +493,8 @@ fn production_hook_recursion_misses_raise_the_fault_era_without_latching() {
         assert!(audit(5).is_ok());
         assert_eq!(raises.get(), 2, "each later growth raises again");
         assert!(coverage.enabled(), "coverage survives recursion misses");
-    }
-}
-
-/// BPF treats a lost exec invalidation as permanent, so a miss on the
-/// exec-release hook (either variant) still latches coverage off.
-#[test]
-fn production_exec_release_hook_misses_still_latch_coverage() {
-    for exec in [
-        super::INSTANCE_PROGRAMS[3].0,
-        super::EXEC_RELEASE_MMAP_PROGRAM,
-    ] {
-        let mut names: Vec<&'static str> = super::INSTANCE_PROGRAMS
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        names[3] = exec;
-        let expected: std::collections::BTreeMap<_, _> = healthy_hook_stats_for(&names)
-            .into_iter()
-            .map(|(name, stats)| (name, stats.program_id))
-            .collect();
-        let coverage = super::super::image_query::CoverageControl::test_owner(true);
-        let mut stats = healthy_hook_stats_for(&names);
-        stats[3].1.recursion_misses = 1;
-        let raises = std::cell::Cell::new(0);
-        let result = super::audit_image_hooks_with(
-            &coverage,
-            true,
-            4,
-            &expected,
-            || Ok("1".into()),
-            || Ok(stats),
-            || Ok((0, 0)),
-            &mut std::collections::BTreeMap::new(),
-            || {
-                raises.set(raises.get() + 1);
-                Ok(1)
-            },
-        );
-        assert!(result.is_err(), "{exec}: an exec-release miss latches");
-        assert_eq!(raises.get(), 0);
+        assert!(audit(4).is_err(), "a counter never runs backwards");
         assert!(!coverage.enabled());
-        assert!(coverage.enable().is_err());
     }
 }
 

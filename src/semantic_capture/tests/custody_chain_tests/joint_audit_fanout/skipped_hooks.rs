@@ -483,3 +483,178 @@ fn skips_in_every_check_do_not_stop_the_final_read() {
     scene.finish();
     assert_eq!(scene.fate() - start, scene.lost(3), "{:#?}", scene.rows());
 }
+
+/// The hook at a program change is the one that is skipped. Both forms of it:
+/// Linux up to 7.2, and later.
+const AT_PROGRAM_CHANGE: [&str; 2] = ["p11_image_exec_release", "p11_image_mmap_release"];
+
+impl SigningScene {
+    fn settled_before_program_change(hook: &'static str) -> Self {
+        let mut scene = Self::settled(2);
+        scene.hooks(|hooks| hooks.program = hook);
+        scene
+    }
+
+    /// The second process runs another program from now on, under its old
+    /// process number. No hook of ours saw it.
+    fn other_changes_program(&mut self) {
+        let mut h0 = self.machine.scene.real.h0.0.borrow_mut();
+        h0.io.targets.get_mut(&self.other.id()).unwrap().1.exec_id += 1;
+        h0.io.script.hooks.program_changed = true;
+    }
+
+    /// Discovery reports the new program, and it is bound for its calls.
+    fn other_is_found(&mut self) -> CallerId {
+        let pid = self.other.id();
+        let real = &mut self.machine.scene.real;
+        let image = real.h0.0.borrow().io.targets[&pid].1;
+        let found = &mut real.scene;
+        let old = found.coordinator.adapter().live_id(pid).unwrap();
+        let domain = found.detailed;
+        found.answer(pid, domain, image.task_cookie);
+        found.coordinator.note_extend_receipt(
+            &crate::attach::capture::ExtendReceipt {
+                activated_roots: true,
+                exec_coverage: Some(crate::attach::capture::ExecCoverage::scripted(domain, 0)),
+                ..Default::default()
+            },
+            crate::discovery::engine::inventory_coordinator::ReceiptKind::Pass,
+        );
+        for (exec_id, at) in [(image.exec_id - 1, 1_000), (image.exec_id, 2_000)] {
+            SIGHT_NS.with(|clock| clock.set(at + 5));
+            let row = (image.task_cookie, exec_id, pid, at);
+            found.bind_image(domain, vec![row], at);
+        }
+        let new = found.coordinator.adapter().live_id(pid).unwrap();
+        assert_ne!(new, old, "the new program is another caller");
+        assert_eq!(super::super::sem1_feed::admit_mapped(real, pid), new);
+        super::super::sem1_feed::production_bind(real, new, pid, image);
+        new
+    }
+
+    /// Counted calls of each caller.
+    fn callers(&self) -> BTreeMap<CallerId, u64> {
+        let registry = self.machine.scene.real.scene.coordinator.registry();
+        let mut callers = BTreeMap::new();
+        for row in registry.instance_semantic_edges() {
+            *callers.entry(row.caller).or_default() += row.api_returns.unwrap_or(0);
+        }
+        callers
+    }
+
+    fn other_caller(&self) -> CallerId {
+        let coordinator = &self.machine.scene.real.scene.coordinator;
+        coordinator.adapter().live_id(self.other.id()).unwrap()
+    }
+}
+
+#[test]
+fn no_call_of_a_new_program_goes_to_the_old_one() {
+    for hook in AT_PROGRAM_CHANGE {
+        let mut scene = SigningScene::settled_before_program_change(hook);
+        let old = scene.other_caller();
+        let fate = scene.course(|scene| {
+            scene.sign(3);
+            scene.check();
+            scene.skip(1);
+            scene.other_changes_program();
+            scene.sign(2);
+        });
+        // The old program was gone before its last calls were sealed: these
+        // count, but without a key, as after any program change.
+        let wanted = (scene.all_of(3).joined, scene.lost(2).shed);
+        assert_eq!(
+            (fate.joined, fate.shed),
+            wanted,
+            "{hook}: {:#?}",
+            scene.rows()
+        );
+
+        let before = scene.callers();
+        let new = scene.other_is_found();
+        for _ in 0..2 {
+            let fate = scene.batch();
+            let all = scene.all_of(5);
+            assert_eq!(
+                (fate.joined, fate.shed),
+                (all.joined, 0),
+                "{hook}: {:#?}",
+                scene.rows()
+            );
+        }
+        let after = scene.callers();
+        assert_eq!(after[&old], before[&old], "{hook}");
+        assert_eq!(after[&new], scene.all_of(10).joined / 2, "{hook}");
+    }
+}
+
+#[test]
+fn a_skip_without_a_program_change_costs_only_the_calls_around_it() {
+    for hook in AT_PROGRAM_CHANGE {
+        let mut scene = SigningScene::settled_before_program_change(hook);
+        let known = scene.keys();
+        let fate = scene.course(|scene| {
+            scene.sign(3);
+            scene.check();
+            scene.skip(1);
+            scene.sign(2);
+        });
+        let kept = scene.all_of(3);
+        let shed = scene.lost(2).shed;
+        assert_eq!(fate, Fate { shed, ..kept }, "{hook}: {:#?}", scene.rows());
+        scene.assert_recovered();
+        scene.assert_recovered();
+        assert_eq!(scene.callers().len(), 2);
+        assert!(scene.keys().len() >= known.len());
+    }
+}
+
+#[test]
+fn two_skips_at_program_changes_in_a_row_are_two_losses() {
+    for hook in AT_PROGRAM_CHANGE {
+        let mut scene = SigningScene::settled_before_program_change(hook);
+        let old = scene.other_caller();
+        for _ in 0..2 {
+            let fate = scene.course(|scene| {
+                scene.skip(1);
+                scene.sign(2);
+            });
+            assert_eq!(fate, scene.lost(2), "{hook}: {:#?}", scene.rows());
+        }
+        scene.other_changes_program();
+        let before = scene.callers();
+        let new = scene.other_is_found();
+        let fate = scene.batch();
+        assert_eq!((fate.joined, fate.shed), (scene.all_of(5).joined, 0));
+        assert_eq!(scene.callers()[&old], before[&old], "{hook}");
+        assert_eq!(scene.callers()[&new], scene.all_of(5).joined / 2, "{hook}");
+    }
+}
+
+/// The scan that is to prove the processes again runs into the next skip.
+#[test]
+fn a_program_change_during_the_new_proof_starts_it_again() {
+    for hook in AT_PROGRAM_CHANGE {
+        let mut scene = SigningScene::settled_before_program_change(hook);
+        let old = scene.other_caller();
+        let fate = scene.course(|scene| {
+            scene.sign(2);
+            scene.skip(1);
+        });
+        assert_eq!(fate, scene.lost(2), "{hook}: {:#?}", scene.rows());
+        let before = scene.callers();
+        scene.other_changes_program();
+        let new = scene.other_is_found();
+        scene.hooks(|hooks| hooks.in_next_scan = 1);
+        let first = scene.batch();
+        assert_eq!(first.joined + first.shed, scene.all_of(5).joined);
+        scene.hooks(|hooks| assert_eq!(hooks.in_next_scan, 0, "a scan ran"));
+        let second = scene.batch();
+        assert_eq!((second.joined, second.shed), (scene.all_of(5).joined, 0));
+        assert_eq!(scene.callers()[&old], before[&old], "{hook}");
+        assert!(
+            scene.callers()[&new] >= scene.all_of(5).joined / 2,
+            "{hook}"
+        );
+    }
+}

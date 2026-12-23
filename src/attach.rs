@@ -118,6 +118,8 @@ mod instance;
 #[cfg(test)]
 pub(crate) use instance::CheckedEvents;
 pub(crate) use instance::InstanceHooksCause;
+#[cfg(test)]
+pub(crate) use instance::audit_skips_for_test;
 // For the INSTANCE_GEN owner, which alone holds that map.
 pub(crate) use instance::{fetch_add_mmapped_attach, raise_mmapped_fault};
 pub(crate) use load::policy_map_data;

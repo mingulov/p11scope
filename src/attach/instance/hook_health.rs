@@ -147,14 +147,10 @@ pub(super) fn check_hook_ids(ids: impl Iterator<Item = u32>) -> Result<()> {
 }
 
 /// One hook's recursion-miss counter against the last audit's
-/// baseline: whether it grew. A counter that went backwards, or any
-/// miss of the exec-release hook, is permanent.
-pub(super) fn check_hook_miss(name: &str, now: u64, before: u64) -> Result<bool> {
+/// baseline: whether it grew. A counter that went backwards is
+/// permanent.
+pub(super) fn check_hook_miss(now: u64, before: u64) -> Result<bool> {
     ensure!(now >= before, "image hook miss counter regressed");
-    ensure!(
-        now == before || (name != INSTANCE_PROGRAMS[3].0 && name != EXEC_RELEASE_MMAP_PROGRAM),
-        "image exec-release hook missed"
-    );
     Ok(now > before)
 }
 
@@ -224,7 +220,7 @@ pub(in crate::attach) fn audit_image_hooks_step_with(
             let stats = read_stat(name)?;
             check_hook_stat(Some(expected), name, &stats)?;
             walk.ids[step - 1] = stats.program_id;
-            walk.grew |= check_hook_miss(name, stats.recursion_misses, baseline(name)?)?;
+            walk.grew |= check_hook_miss(stats.recursion_misses, baseline(name)?)?;
             if step == names.len() {
                 check_hook_ids(walk.ids.iter().copied())?;
                 if walk.grew {
@@ -282,12 +278,18 @@ pub(in crate::attach) fn audit_image_hooks_with(
         // every call stamped across the miss (collected before this audit)
         // fails as a counted coverage fault and later calls re-prove. A
         // counter that went backwards, or a failed raise, stays permanent.
-        // The exec-release hook keeps the permanent latch: BPF treats a lost
-        // exec invalidation as permanent too, and it shows no misses even
-        // under an exec storm, so the latch costs nothing in practice.
+        //
+        // The exec-release hook is no exception. A skipped run leaves the
+        // image record of the ended program READY, but every reader of that
+        // record, and every call, also carries the leader's `self_exec_id`,
+        // which the kernel raises before the new program runs its first
+        // instruction. So the stale record can only mislead a scan or a
+        // receipt that reads the process between the two. The raise drops
+        // what those proved, for every process; one made later in that gap
+        // is never used, because the ended program makes no more calls.
         let mut grew = false;
         for (name, now) in &seen {
-            grew |= check_hook_miss(name, *now, misses.get(name).copied().unwrap_or(0))?;
+            grew |= check_hook_miss(*now, misses.get(name).copied().unwrap_or(0))?;
         }
         if grew {
             raise_fault()?;
@@ -305,4 +307,42 @@ pub(in crate::attach) fn audit_image_hooks_with(
         coverage.fail();
     }
     result
+}
+
+/// One audit of an otherwise healthy hook set whose skip counters stand at
+/// `skipped`, by the rule the Session follows.
+#[cfg(test)]
+pub(crate) fn audit_skips_for_test(
+    skipped: &BTreeMap<&'static str, u64>,
+    baseline: &mut BTreeMap<&'static str, u64>,
+    raise: impl FnOnce(),
+) -> Result<bool> {
+    let mut names = INSTANCE_PROGRAMS.map(|(name, _)| name);
+    if skipped.contains_key(EXEC_RELEASE_MMAP_PROGRAM) {
+        names[3] = EXEC_RELEASE_MMAP_PROGRAM;
+    }
+    assert!(skipped.keys().all(|name| names.contains(name)));
+    let stats = names.iter().zip(1..).map(|(name, program_id)| {
+        let recursion_misses = skipped.get(name).copied().unwrap_or(0);
+        let stats = HookStats {
+            program_id,
+            recursion_misses,
+            ..HookStats::default()
+        };
+        (*name, stats)
+    });
+    audit_image_hooks_with(
+        &super::super::image_query::CoverageControl::test_owner(true),
+        true,
+        names.len(),
+        &names.into_iter().zip(1..).collect(),
+        || Ok("1".into()),
+        || Ok(stats.collect()),
+        || Ok((0, 0)),
+        baseline,
+        || {
+            raise();
+            Ok(1)
+        },
+    )
 }

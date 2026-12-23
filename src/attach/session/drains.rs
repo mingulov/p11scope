@@ -213,11 +213,7 @@ impl Session {
         self.pid_lifecycle.as_ref()?;
         self.stage_discovery(DiscoveryStage::CAPACITY, engine_held)
             .ok()?;
-        let facts = self.pid_lifecycle.as_ref()?.facts().ok()?;
-        match facts.latest_exec {
-            Some(_) => Some(true),
-            None => (facts.fault_serial == 0).then_some(false),
-        }
+        self.pid_lifecycle.as_ref()?.facts().ok()?.exec_recorded()
     }
 
     /// Every staged item, in ring order, leaving the FIFO empty.

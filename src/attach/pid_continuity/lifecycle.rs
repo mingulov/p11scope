@@ -35,6 +35,18 @@ pub(crate) struct LifecycleFacts {
     pub(crate) empty: Option<EmptyRead>,
 }
 
+impl LifecycleFacts {
+    /// Whether an exec was recorded. An exit takes the latest exec away but
+    /// comes after it. `None`: a fault may have hidden it.
+    pub(crate) fn exec_recorded(&self) -> Option<bool> {
+        if self.latest_exec.is_some() || self.greatest_break_ns.is_some() {
+            Some(true)
+        } else {
+            (self.fault_serial == 0).then_some(false)
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct LifecycleState {
     pub(super) facts: LifecycleFacts,

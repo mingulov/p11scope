@@ -548,6 +548,28 @@ fn pid_continuity_frontier_requires_genuine_empty_cursor() {
     }
 }
 
+/// A program that ends at once: its exec and its exit are read together.
+#[test]
+fn an_exit_does_not_take_back_that_an_exec_was_recorded() {
+    let exec = p11scope_ebpf_common::DISCOVERY_EXEC_SAME_TASK_CANDIDATE;
+    let exit = proof_lifecycle(7, 120, p11scope_ebpf_common::DISCOVERY_KIND_LEADER_EXIT);
+    let (mut drain, tap) = pid_cursor([
+        discovery_bytes(&pid_lifecycle_record(100, exec)),
+        discovery_bytes(&exit),
+    ]);
+    assert_eq!(tap.test_facts().unwrap().exec_recorded(), Some(false));
+    for now in [200, 210] {
+        drain.dequeue_with_clock(|| Some(now)).unwrap();
+    }
+    let facts = tap.test_facts().unwrap();
+    assert!(facts.latest_exec.is_none());
+    assert_eq!(facts.exec_recorded(), Some(true));
+    // After a fault nobody knows, unless a record says so.
+    let (mut drain, tap) = pid_cursor([vec![0]]);
+    drain.dequeue_with_clock(|| Some(200));
+    assert_eq!(tap.test_facts().unwrap().exec_recorded(), None);
+}
+
 #[test]
 fn pid_continuity_preserves_breaks_and_transport_faults() {
     use crate::attach::{

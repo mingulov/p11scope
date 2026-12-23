@@ -56,6 +56,7 @@ fn split_prearm_join_fixture() -> (
             key: fd_key,
             proved: vec![("C_Initialize".to_string(), 0x1000)],
             non_executable: Vec::new(),
+            learned: false,
         }],
     };
     (dir, module, scan, prearm, maps_key, fd_key)
@@ -208,6 +209,7 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
             key: other_fd_key,
             proved: vec![("C_Initialize".to_string(), 0x1000)],
             non_executable: Vec::new(),
+            learned: false,
         }],
     });
     rebuild_discovered(&mut discovered).unwrap();

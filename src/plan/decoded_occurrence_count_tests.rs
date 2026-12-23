@@ -35,6 +35,7 @@ fn piece(
         },
         path: "/lib/provider.so",
         module_named: false,
+        learned: false,
         source,
         tables: Vec::new(),
         interfaces: 0,

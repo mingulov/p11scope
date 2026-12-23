@@ -100,6 +100,8 @@ pub struct PrearmPlanPiece {
     /// Standard-name exports not proved executable: disclosed as skipped,
     /// never attached pre-mapping.
     pub(crate) non_executable: Vec<(String, u64)>,
+    /// The capture learned this file; the operator did not name it.
+    pub(crate) learned: bool,
 }
 
 /// One module lowered for `merge`.
@@ -113,6 +115,9 @@ pub(super) struct Discovered<'a> {
     /// operator-named closure exception reads it; manifest and prearm
     /// pieces carry `false`.
     pub(super) module_named: bool,
+    /// A file that the capture learned, lowered from its proved exports. It
+    /// has no scan evidence and is not named by the operator either.
+    pub(super) learned: bool,
     pub(super) source: &'static str,
     pub(super) tables: Vec<TableSummary>,
     pub(super) interfaces: usize,

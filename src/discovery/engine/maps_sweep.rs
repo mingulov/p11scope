@@ -120,6 +120,7 @@ pub(super) fn resolve_prearm_pieces(
                             path: input.path.clone(),
                             proved: input.proved.clone(),
                             non_executable: input.non_executable.clone(),
+                            learned: input.learned,
                         }
                     })
                 })

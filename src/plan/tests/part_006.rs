@@ -490,6 +490,7 @@ fn prearm_piece(proved: Vec<(String, u64)>) -> PrearmPlanPiece {
         path: "/opt/p11.so".into(),
         proved,
         non_executable: Vec::new(),
+        learned: false,
     }
 }
 
@@ -897,3 +898,46 @@ fn slot_descriptor_indices_follow_manifest_authority() {
     ]));
     assert_eq!(conflict.slots[0].descriptor_index, 0);
 }
+
+/// A learned file is not one that the operator named: it is classed by its
+/// scan evidence, so a learned forwarding layer stays one. A named file
+/// stays operator, and a learned ordinary provider keeps its slots.
+#[test]
+fn a_learned_file_is_classed_by_its_evidence_not_as_operator_named() {
+    let object = PinnedObjectId(31);
+    let piece = |learned| PrearmPlanPiece {
+        object,
+        key: scanned_key(object),
+        learned,
+        ..prearm_piece(vec![("C_GetFunctionList".into(), 0x10)])
+    };
+    let class = |scanned: &[ReconciledModule], learned| {
+        build_with_prearm(scanned, &[], &[piece(learned)])
+            .modules
+            .iter()
+            .find(|module| module.object == object)
+            .and_then(|module| module.admission_class)
+    };
+    let layer = [provider_with_tables(31, P11_KIT, 65, 68, false)];
+    assert_eq!(class(&layer, true), Some("closure_array"));
+    assert_eq!(class(&layer, false), Some("operator"));
+    let mut named = provider_with_tables(31, P11_KIT, 65, 68, false);
+    named.scanned.module_hint = Some(P11_KIT.into());
+    assert_eq!(class(&[named], true), Some("operator"), "--module");
+    // The command already holds a learned layer's tables, so its leading
+    // templates attach without a publication; an unnamed scanned one waits.
+    let attached = build_with_prearm(&layer, &[], &[piece(true)]).slots.len();
+    assert!(attached > 68, "a prefix of the templates: {attached}");
+    assert!(build_with_prearm(&layer, &[], &[]).slots.is_empty());
+
+    let ordinary = [provider_with_tables(31, "/opt/p11.so", 1, 68, true)];
+    assert_eq!(class(&ordinary, true), Some("corroborated"));
+    assert_eq!(class(&ordinary, false), Some("operator"));
+    let slots = |learned| build_with_prearm(&ordinary, &[], &[piece(learned)]).slots;
+    assert_eq!(slots(true), slots(false), "the same attach either way");
+    assert!(!slots(true).is_empty());
+
+    assert_eq!(class(&[], true), Some("corroborated"), "exports only");
+    assert_eq!(class(&[], false), Some("operator"));
+}
+

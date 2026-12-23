@@ -249,10 +249,14 @@ pub(super) fn merge(
             None => true,
             Some(first) => first.contains(&object),
         } && first_plan_had_provider;
-        // Operator-named exception: any scan piece of this object matched an
-        // operator-named `--module` input at scan time. Generic object
-        // identity only — no provider names, offsets or symbols.
-        let closure_named = group.iter().any(|module| module.module_named);
+        // Named or learned exception: any scan piece of this object matched an
+        // operator-named `--module` input at scan time, or the capture
+        // learned the file from its own command. Either way the tables are
+        // already handed out when the probes go in. Generic object identity
+        // only — no provider names, offsets or symbols.
+        let closure_named = group
+            .iter()
+            .any(|module| module.module_named || module.learned);
         // PA-5 C1+M3 plus the operator-named exception, extended to every
         // scope by JK-22a: a Detailed closure array, late-start (PA-9/C1:
         // beside a provider in the first plan) or operator-named, with no

@@ -120,6 +120,7 @@ fn discovered_for_capacity(
         },
         path,
         module_named: false,
+        learned: false,
         source: "manifest",
         tables: vec![],
         interfaces: 0,

@@ -7,8 +7,9 @@ use super::*;
 /// A module's admission class, in admission order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum AdmissionClass {
-    /// Named by the operator's `--manifest`: attested, admitted first and
-    /// under the named-scope rule.
+    /// Named by the operator's `--manifest` or `--prearm-module`: attested,
+    /// admitted first and under the named-scope rule. A file that the capture
+    /// learned is not named by that alone.
     Operator,
     /// At least one table with publication evidence, and no closure-array
     /// excess of unresolved lookalikes. Observation authorization is independent
@@ -73,11 +74,18 @@ pub(super) fn admission_class(group: &[Discovered<'_>]) -> (AdmissionClass, usiz
         .filter(|authorized| !**authorized)
         .count();
     let corroborated = observations.values().any(|authorized| *authorized);
-    let class = if group.iter().any(|module| module.scan_evidence.is_none()) {
+    // A learned file that `--module` also names is still the operator's.
+    let module_named = group.iter().any(|module| module.module_named);
+    let named = group
+        .iter()
+        .any(|module| module.scan_evidence.is_none() && (!module.learned || module_named));
+    // A learned file that no scan has read yet has only its proved exports.
+    let exports_only = group.iter().all(|module| module.scan_evidence.is_none());
+    let class = if named {
         AdmissionClass::Operator
     } else if unresolved > MAX_TABLES_PER_OBJECT {
         AdmissionClass::ClosureArray
-    } else if corroborated {
+    } else if corroborated || exports_only {
         AdmissionClass::Corroborated
     } else {
         AdmissionClass::Heuristic

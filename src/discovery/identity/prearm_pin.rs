@@ -100,6 +100,9 @@ pub(crate) struct PrearmPinnedInput {
     pub(crate) proved: Vec<(String, u64)>,
     /// Standard-name exports not proved executable: disclosed as skipped.
     pub(crate) non_executable: Vec<(String, u64)>,
+    /// The capture learned this file while it ran; the operator did not
+    /// name it.
+    pub(crate) learned: bool,
 }
 
 /// Every `--prearm-module` pin of one capture: the pin union plus the
@@ -530,6 +533,7 @@ pub(super) fn prove_prearm_requests_in_views(
                 key,
                 proved: proved_exports,
                 non_executable,
+                learned: false,
             },
         });
     }

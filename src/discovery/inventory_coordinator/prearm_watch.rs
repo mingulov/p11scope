@@ -203,6 +203,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         path: input.path.clone(),
                         proved: input.proved.clone(),
                         non_executable: input.non_executable.clone(),
+                        learned: input.learned,
                     }
                 })
             })

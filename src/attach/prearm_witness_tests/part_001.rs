@@ -2,6 +2,7 @@
 /// Re-exec entrypoint selector for fixture children.
 const ENTRYPOINT: &str = "attach::prearm_witness::prearm_witness_tests::witness_fixture_entrypoint";
 const ENV_SO: &str = "P11SCOPE_PW_SO";
+const ENV_CANARY: &str = "P11SCOPE_PW_CANARY";
 const ENV_MEMBER_PID: &str = "P11SCOPE_PW_MEMBER_PID";
 const ENV_RELEASE: &str = "P11SCOPE_PW_RELEASE";
 /// Arms the 1M-VMA assertion in the scale cell (set by the loaded-guest
@@ -59,6 +60,17 @@ fn run_cell(cell: Cell) -> WitnessVerdict {
 fn probe_nested_pidns_start() -> Result<WitnessVerdict, Unavailable> {
     let _serial = CELL_LOCK.lock().expect("cell lock");
     scenario_nested_pidns()
+}
+
+/// Asserts that the watched target is clean while the canary, which the
+/// cell maps inside the window, is latched: hooks that never fire also
+/// report a clean target.
+fn assert_clean_beside_canary(verdict: &WitnessVerdict) {
+    let verdicts: Vec<_> = verdict.slots.iter().map(|slot| slot.verdict).collect();
+    assert_eq!(
+        verdicts,
+        vec![FileVerdict::Clear, FileVerdict::Keep(KeepReason::Latched)]
+    );
 }
 
 fn single_verdict(verdict: &WitnessVerdict) -> FileVerdict {
@@ -396,8 +408,15 @@ fn live_start(
     so: &Path,
     scope: &crate::attach::Scope,
 ) -> super::StartupWitness<super::LiveBackend> {
+    live_start_files(&[so.to_path_buf()], scope)
+}
+
+fn live_start_files(
+    files: &[PathBuf],
+    scope: &crate::attach::Scope,
+) -> super::StartupWitness<super::LiveBackend> {
     super::start(
-        &[so.to_path_buf()],
+        files,
         scope,
         pidns_initial(),
         &mut crate::discovery::scan::CaptureWorkBudget::default(),
@@ -409,10 +428,18 @@ fn scenario_map_and_call_after_finalize() -> WitnessVerdict {
     let dir = tempfile::tempdir().expect("cell dir");
     let so = build_target_so(dir.path());
     let so_str = so.to_str().expect("utf8 so path");
-    let mut child = FixtureChild::spawn("scripted", &[(ENV_SO, so_str)], true);
+    let canary = dir.path().join("canary.so");
+    std::fs::copy(&so, &canary).expect("copy the canary");
+    let canary_str = canary.to_str().expect("utf8 canary path");
+    let envs = [(ENV_SO, so_str), (ENV_CANARY, canary_str)];
+    let mut child = FixtureChild::spawn("scripted", &envs, true);
     // PID scope: the hooks ignore every ambient task, so the verdict is
     // deterministic even when unrelated processes exit mid-window.
-    let witnessed = live_start(&so, &crate::attach::Scope::Pid(child.child.id()));
+    let witnessed = live_start_files(
+        &[so.clone(), canary.clone()],
+        &crate::attach::Scope::Pid(child.child.id()),
+    );
+    child.roundtrip("MMAP_CANARY", "OK MMAP_CANARY");
     let verdict = witnessed.finalize(false).expect("verdict");
     // Only now does the fixture map and call: the verdict predates it.
     child.roundtrip("MAP", "OK MAP");
@@ -428,7 +455,10 @@ fn scenario_observer_self_map() -> WitnessVerdict {
     use std::os::unix::io::AsRawFd as _;
     let dir = tempfile::tempdir().expect("cell dir");
     let so = build_target_so(dir.path());
-    let witnessed = live_start(&so, &crate::attach::Scope::System);
+    let canary = dir.path().join("canary.so");
+    std::fs::copy(&so, &canary).expect("copy the canary");
+    let witnessed = live_start_files(&[so.clone(), canary.clone()], &crate::attach::Scope::System);
+    super::tests::map_in_child(&canary);
     // The observer maps F itself mid-window: excluded, still clean.
     let file = std::fs::File::open(&so).expect("open target");
     let len = file.metadata().expect("fstat").len() as usize;
@@ -651,14 +681,14 @@ fn scenario_nested_pidns() -> Result<WitnessVerdict, Unavailable> {
 #[ignore = "privileged: witness P2-7 map-and-call-after-finalize cell"]
 fn privileged_map_and_call_after_finalize_is_clean() {
     let verdict = run_cell(Cell::MapAndCallAfterFinalize);
-    assert_eq!(single_verdict(&verdict), FileVerdict::Clear);
+    assert_clean_beside_canary(&verdict);
 }
 
 #[test]
 #[ignore = "privileged: witness P2-7 observer-self-map cell"]
 fn privileged_observer_self_map_during_startup_is_clean() {
     let verdict = run_cell(Cell::ObserverSelfMap);
-    assert_eq!(single_verdict(&verdict), FileVerdict::Clear);
+    assert_clean_beside_canary(&verdict);
 }
 
 #[test]
@@ -864,6 +894,26 @@ fn fixture_scripted() {
                 assert_ne!(addr, libc::MAP_FAILED, "mmap the target");
                 mapped = Some((addr, len));
                 say("OK MMAP_FILE");
+            }
+            "MMAP_CANARY" => {
+                let path = std::env::var(ENV_CANARY).expect("fixture canary path");
+                let file = std::fs::File::open(path).expect("open canary");
+                // SAFETY: private read-only mapping of our own file.
+                let addr = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        4096,
+                        libc::PROT_READ,
+                        libc::MAP_PRIVATE,
+                        file.as_raw_fd(),
+                        0,
+                    )
+                };
+                assert_ne!(addr, libc::MAP_FAILED, "mmap the canary");
+                // Unmapped again: only the hooks can still report it.
+                // SAFETY: unmap exactly what the mmap above returned.
+                assert_eq!(unsafe { libc::munmap(addr, 4096) }, 0, "munmap");
+                say("OK MMAP_CANARY");
             }
             "MUNMAP_FILE" => {
                 let (addr, len) = mapped.take().expect("mapped first");

@@ -562,8 +562,10 @@ fn privileged_finalize_clears_clean_start() {
     };
     let loaded = super::load_witness_programs(&btf, depart, false).expect("witness loads");
     let backend = super::LiveBackend::from_loaded(loaded.ebpf);
+    let canary = path.with_extension("canary");
+    std::fs::write(&canary, [0x7f, b'E', b'L', b'F']).expect("write canary");
     let mut witnessed = super::start_with(
-        std::slice::from_ref(&path),
+        &[path.clone(), canary.clone()],
         3,
         0,
         0,
@@ -575,8 +577,13 @@ fn privileged_finalize_clears_clean_start() {
     )
     .expect("live start succeeds");
     let ftrace = std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled").ok();
-    let verdicts = super::finalize_with(&mut witnessed.backend, 1, ftrace);
-    if verdicts != vec![super::FileVerdict::Clear] {
+    map_in_child(&canary);
+    let verdicts = super::finalize_with(&mut witnessed.backend, 2, ftrace);
+    let clean_beside_canary = vec![
+        super::FileVerdict::Clear,
+        super::FileVerdict::Keep(super::KeepReason::Latched),
+    ];
+    if verdicts != clean_beside_canary {
         let state = witnessed.backend.read_state().expect("read state");
         eprintln!(
             "witness state: latch={:#x} torn={:#x} found={:#x} mig={} pin={} pout={} faults={} stuck={} wend={} wruns={} wvmas={} busy={}",
@@ -594,8 +601,38 @@ fn privileged_finalize_clears_clean_start() {
             state.busy
         );
     }
-    assert_eq!(verdicts, vec![super::FileVerdict::Clear]);
+    assert_eq!(verdicts, clean_beside_canary);
     eprintln!("witness live finalize ok: Clear");
+}
+
+/// Maps and unmaps `path` in a forked child and reaps it. A live witness
+/// must latch such a canary, which shows that its hooks fire in this run.
+pub(super) fn map_in_child(path: &std::path::Path) {
+    use std::os::unix::io::AsRawFd as _;
+    let file = std::fs::File::open(path).expect("open canary");
+    let fd = file.as_raw_fd();
+    // SAFETY: the child only calls mmap, munmap and _exit, safe after fork.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork the canary mapper");
+    if pid == 0 {
+        // SAFETY: as above, on the child's own mapping.
+        unsafe {
+            let addr = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                fd,
+                0,
+            );
+            let failed = addr == libc::MAP_FAILED || libc::munmap(addr, 4096) != 0;
+            libc::_exit(i32::from(failed));
+        }
+    }
+    let mut status = 0;
+    // SAFETY: reaping our own child.
+    assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
 }
 
 /// Privileged twin: quiesce settles under parallel maps churn.
@@ -616,8 +653,10 @@ fn privileged_finalize_settles_under_churn() {
     };
     let loaded = super::load_witness_programs(&btf, depart, false).expect("witness loads");
     let backend = super::LiveBackend::from_loaded(loaded.ebpf);
+    let canary = path.with_extension("canary");
+    std::fs::write(&canary, [0x7f, b'E', b'L', b'F']).expect("write canary");
     let mut witnessed = super::start_with(
-        std::slice::from_ref(&path),
+        &[path.clone(), canary.clone()],
         3,
         0,
         0,
@@ -656,11 +695,18 @@ fn privileged_finalize_settles_under_churn() {
         }
     });
     let ftrace = std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled").ok();
-    let verdicts = super::finalize_with(&mut witnessed.backend, 1, ftrace);
+    map_in_child(&canary);
+    let verdicts = super::finalize_with(&mut witnessed.backend, 2, ftrace);
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     churner.join().expect("churner joins");
     // Unwatched churn must not latch or break quiescence.
-    assert_eq!(verdicts, vec![super::FileVerdict::Clear]);
+    assert_eq!(
+        verdicts,
+        vec![
+            super::FileVerdict::Clear,
+            super::FileVerdict::Keep(super::KeepReason::Latched),
+        ]
+    );
     eprintln!("witness quiesce under churn ok: Clear");
 }
 

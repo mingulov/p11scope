@@ -30,6 +30,39 @@ impl AttachPlan {
             .count();
     }
 
+    /// A replacement of this slot is not made: the slot stays as `accepted`
+    /// has it, with its link. `false` when it is no longer the same target or
+    /// a module that claims it is gone.
+    pub(crate) fn keep_unreplaced(&mut self, accepted: &AttachPlan, slot: u32) -> bool {
+        let position = slot as usize;
+        let (Some(old), Some(new)) = (accepted.slots.get(position), self.slots.get(position))
+        else {
+            return false;
+        };
+        let claimed = |id: &ModuleId| self.modules.iter().any(|module| module.id == *id);
+        if !accepted.is_active(slot)
+            || !self.is_active(slot)
+            || AttachKey::of(old) != AttachKey::of(new)
+            || !old.module_ids.iter().all(claimed)
+        {
+            return false;
+        }
+        self.mutations.bump();
+        self.slots[position] = old.clone();
+        self.aggregate_owners[position] = accepted.aggregate_owners[position];
+        if accepted.standard_layout_slots.contains(&slot) {
+            self.standard_layout_slots.insert(slot);
+        } else {
+            self.standard_layout_slots.remove(&slot);
+        }
+        self.module_ambiguous = self
+            .aggregate_owners
+            .iter()
+            .filter(|owner| matches!(owner, AggregateOwner::Ambiguous))
+            .count();
+        true
+    }
+
     /// Forgets one retired position: a descriptor-replaced slot must
     /// never revive its old descriptor or reuse its cookie, so a failed
     /// replacement leaves no revival memory behind at its index. The

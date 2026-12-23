@@ -2,11 +2,12 @@
 /// ended and no tick has seen that yet. Another process reports its own table.
 /// Its hooks are attached at once: the plan keeps the hook of the ended process,
 /// so no removal puts the report off. When a removal is under way for another
-/// reason, the report is put off and a row says so.
+/// reason, the report is put off and a row says so. When the hook of the ended
+/// process is due for replacement, it stays as it is until a tick removes it.
 #[test]
 fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
-    for removal_under_way in [false, true] {
-        let what = format!("removal under way: {removal_under_way}");
+    for (removal_under_way, replacement_due) in [(false, false), (true, false), (false, true)] {
+        let what = format!("removal under way: {removal_under_way}, replacement: {replacement_due}");
         let (mut ender, mut engine, mut session, binding) = attached_selection_route();
         let dir = tempfile::tempdir().expect("a fixture directory");
         let driver = system_scope_build_driver(dir.path());
@@ -81,6 +82,16 @@ fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
             let ticket = session.begin_global_static_retirement(&unrelated).unwrap().unwrap();
             engine.retire.pending_global_retirement = Some(ticket);
         }
+        if replacement_due {
+            // The next plan proves less for this hook than the present one.
+            let descriptor = crate::kinds::function_id("C_Sign").unwrap() + 1;
+            let hook = &mut engine.publish.plan.slots[owned as usize];
+            hook.descriptor_index = descriptor;
+            hook.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
+            hook.semantic_authorized = true;
+            hook.semantic_ambiguous = false;
+        }
+        let hook_before = engine.publish.plan.slots[owned as usize].clone();
         let mut table = engine
             .publish
             .modules()
@@ -122,6 +133,12 @@ fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
         assert_eq!(read_again, removal_under_way, "{what}: the process is read again");
         if !removal_under_way {
             assert!(engine.publish.plan.is_active(owned), "a tick removes this hook, not a report");
+            assert_eq!(engine.publish.plan.slots[owned as usize], hook_before, "{what}");
+            assert!(!session.replaced_slot_indices.concat().contains(&owned), "{what}");
+            session.global_retirement = None;
+            u07_tick(&mut engine, &mut session, &mut true);
+            u07_tick(&mut engine, &mut session, &mut true);
+            assert!(!engine.publish.plan.is_active(owned), "{what}: the tick removes it");
         }
     }
 }

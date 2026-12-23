@@ -362,7 +362,8 @@ impl Engine {
     /// view scanning the same provider authorize an endpoint its tables
     /// never contained. Withheld targets leave the delta and stay
     /// deactivated (their keys leave the index), so the next proven tick
-    /// retries them through the ordinary path; newly allocated cells are
+    /// retries them through the ordinary path; a hook that was to be replaced
+    /// stays as it is instead; newly allocated cells are
     /// excised rather than kept, so repeated deferral ticks do not
     /// consume lifetime slot capacity. A target with any live provider —
     /// a non-declined view whose table or own report contains the exact
@@ -416,6 +417,21 @@ impl Engine {
         if withheld.is_empty() {
             return;
         }
+        // No removal starts here: it would put off the plan of a living process.
+        // The tick that retires the declined view takes its hooks off.
+        let accepted = self.publish.plan();
+        let kept: BTreeSet<_> = candidate
+            .delta
+            .replace
+            .extract_if(.., |slot| {
+                withheld.contains(&slot.index)
+                    && (!accepted.is_active(slot.index)
+                        || candidate.plan.keep_unreplaced(accepted, slot.index))
+            })
+            .map(|slot| slot.index)
+            .filter(|slot| accepted.is_active(*slot))
+            .collect();
+        let withheld = withheld.difference(&kept).copied().collect();
         self.withhold_targets(candidate, &withheld);
         self.mark_partial(
             "live discovery attach",

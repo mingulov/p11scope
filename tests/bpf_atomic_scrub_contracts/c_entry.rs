@@ -716,11 +716,6 @@ pub(crate) fn c_function_like_macros_are_classified() {
 /// Every helper-pointer binding (name to BPF helper number), pinned: a
 /// new or renumbered binding changes taint seeding and forces a review.
 pub(crate) const HELPER_BINDINGS: &[(&str, u64)] = &[
-    ("bank_delete", 3),
-    ("bank_ktime", 5),
-    ("bank_seq_write", 127),
-    ("bank_tail_call", 12),
-    ("bank_update", 2),
     ("baseline_ktime", 5),
     ("baseline_lookup", 1),
     ("baseline_output", 127),

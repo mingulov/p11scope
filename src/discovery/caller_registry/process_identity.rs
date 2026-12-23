@@ -184,7 +184,7 @@ pub(crate) fn read_exe_maps_identity_with(
 ) -> Option<ExeIdentity> {
     let proc_exe = format!("/proc/{pid}/exe");
     let link = std::fs::read_link(&proc_exe).ok()?;
-    let link_text = link.to_string_lossy().into_owned();
+    let link_text = ExeIdentity::display_path(link.to_string_lossy().into_owned());
     let metadata = std::fs::metadata(&proc_exe).ok()?;
     let (dev, ino) = maps(&proc_exe)?;
     Some(ExeIdentity {
@@ -236,7 +236,7 @@ pub(super) fn exe_identity_from_followed_metadata(
         ino: metadata.ino(),
         mtime_secs: metadata.mtime(),
         mtime_nanos: metadata.mtime_nsec(),
-        path: link,
+        path: link.map(ExeIdentity::display_path),
     })
 }
 

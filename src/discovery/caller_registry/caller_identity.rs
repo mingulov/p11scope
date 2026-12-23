@@ -32,8 +32,11 @@ impl ModuleId {
 /// generation: the device, inode, and mtime of `/proc/<pid>/exe`. This is
 /// a change detector only — generation identity is the pin plus
 /// start-time. A mismatch retires the incarnation (a conservative split),
-/// never merges two images.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// never merges two images. `path` is for display and no part of the
+/// identity: the link text of a running program changes when its file is
+/// deleted or replaced, or a folder above it is renamed. An exec of the
+/// same file is invisible here; the native exec witness sees it.
+#[derive(Debug, Clone)]
 pub(crate) struct ExeIdentity {
     pub dev: u64,
     pub ino: u64,
@@ -41,6 +44,33 @@ pub(crate) struct ExeIdentity {
     pub mtime_nanos: i64,
     pub path: Option<String>,
 }
+
+impl ExeIdentity {
+    /// Whether both were read from one executable image.
+    pub(crate) fn same_image(&self, other: &Self) -> bool {
+        (self.dev, self.ino, self.mtime_secs, self.mtime_nanos)
+            == (other.dev, other.ino, other.mtime_secs, other.mtime_nanos)
+    }
+
+    /// A `/proc/<pid>/exe` link text without the marker the kernel appends
+    /// once the file has no name left.
+    pub(crate) fn display_path(mut link: String) -> String {
+        if let Some(name) = link.strip_suffix(" (deleted)") {
+            link.truncate(name.len());
+        }
+        link
+    }
+}
+
+/// Equality is [`ExeIdentity::same_image`], so that every comparison, also
+/// of the records that hold one, decides an exec the same way.
+impl PartialEq for ExeIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_image(other)
+    }
+}
+
+impl Eq for ExeIdentity {}
 
 /// One launcher-chain ancestor: one (pid, start-time) generation and its
 /// executable basename. Chains run nearest first. The `label` hook stays

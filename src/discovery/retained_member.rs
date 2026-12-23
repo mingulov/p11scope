@@ -333,7 +333,8 @@ impl RetainedGroupMember {
             ino: metadata.ino(),
             mtime_secs: metadata.mtime(),
             mtime_nanos: metadata.mtime_nsec(),
-            path: read_link_relative(self.member_dir.as_fd(), c"exe"),
+            path: read_link_relative(self.member_dir.as_fd(), c"exe")
+                .map(ExeIdentity::display_path),
         })
     }
 

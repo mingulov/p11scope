@@ -110,3 +110,109 @@ pub(crate) fn deliver_pending_decisions(
         .pending_count_decisions
         .extend_from_slice(decisions);
 }
+
+/// Start `command`, riding out the `ETXTBSY` another test's fork can cause
+/// while it still holds a copy of the program's write descriptor.
+fn spawn_copied(command: &mut std::process::Command) -> std::process::Child {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match command.spawn() {
+            Ok(child) => return child,
+            Err(error)
+                if error.raw_os_error() == Some(libc::ETXTBSY)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => panic!("the copied program does not start: {error}"),
+        }
+    }
+}
+
+/// An upgrade deletes or replaces the file of a running program, and a
+/// folder can be renamed: the `/proc/<pid>/exe` text changes, the image
+/// does not. One process stays one caller, under the path first read.
+#[test]
+pub(super) fn a_deleted_replaced_or_moved_program_file_keeps_its_one_caller() {
+    for change in ["deleted", "replaced", "folder renamed"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap().join("app");
+        std::fs::create_dir(&home).unwrap();
+        // Named for the multicall coreutils, which dispatch on it.
+        let program = home.join("sleep");
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        let mut child = spawn_copied(std::process::Command::new(&program).arg("60"));
+        let pid = child.id();
+        let mut adapter = CallerAdapter::new(
+            OsProcessSource,
+            CallerRegistry::new(RegistryLimits::default_limits()).semantic_storage_reserver(),
+        );
+        let id = adapter.admit(pid, AUTHORITY, 10).unwrap();
+        let first = program.to_string_lossy().into_owned();
+        let later = match change {
+            "deleted" => {
+                std::fs::remove_file(&program).unwrap();
+                first.clone()
+            }
+            "replaced" => {
+                let next = home.join("next");
+                std::fs::copy("/bin/sleep", &next).unwrap();
+                std::fs::rename(&next, &program).unwrap();
+                first.clone()
+            }
+            _ => {
+                let moved = home.with_file_name("moved");
+                std::fs::rename(&home, &moved).unwrap();
+                moved.join("sleep").to_string_lossy().into_owned()
+            }
+        };
+        let events = adapter.reconcile(&BTreeSet::from([pid]), &mut |_| AUTHORITY, 20);
+        let record = adapter.record(id).unwrap();
+        let kept = record.exe.as_ref().and_then(|exe| exe.path.clone());
+        let retired = record.retired;
+        let fresh = read_exe_identity(pid).and_then(|exe| exe.path);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(events.is_empty(), "{change}: {events:?}");
+        assert!(!retired, "{change}");
+        assert_eq!(adapter.records().count(), 1, "{change}");
+        assert_eq!(kept, Some(first), "{change}");
+        // A first read after the change carries no kernel marker either.
+        assert_eq!(fresh, Some(later), "{change}");
+    }
+}
+
+/// The twin: an exec of another file under the same pid is a new image.
+#[test]
+pub(super) fn an_exec_of_another_file_still_makes_a_second_caller() {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "read line; exec /bin/sleep 60"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut adapter = CallerAdapter::new(
+        OsProcessSource,
+        CallerRegistry::new(RegistryLimits::default_limits()).semantic_storage_reserver(),
+    );
+    let old = adapter.admit(pid, AUTHORITY, 10).unwrap();
+    let shell = read_exe_identity(pid).unwrap();
+    child.stdin.take().unwrap().write_all(b"\n").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while read_exe_identity(pid).is_none_or(|now| now.ino == shell.ino) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the exec never showed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let events = adapter.reconcile(&BTreeSet::from([pid]), &mut |_| AUTHORITY, 20);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(
+        matches!(events.as_slice(), [CallerEvent::ExecRetired { old: was, .. }] if *was == old),
+        "{events:?}"
+    );
+    assert_eq!(adapter.records().count(), 2);
+}

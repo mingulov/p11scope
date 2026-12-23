@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine/refresh.rs
 
-use super::candidate_reuse::CandidateInputState;
+use super::candidate_reuse::{CandidateInputState, FirstInputs};
 use super::ended_in_tick::LeftOut;
 use super::tick_stages::TickRetirements;
 use super::*;
@@ -266,6 +266,7 @@ impl Engine {
             }
             return Ok(stride_changed);
         }
+        self.publish.begin_held_back_attempt();
 
         // The tick's deep-scan phase starts here: refreshed rescans plus
         // new-view admissions share one wall-time quantum and one admission
@@ -368,23 +369,11 @@ impl Engine {
         // remember the set the first build starts from.
         let saved_rejected_keys = self.retire.rejected_keys().clone();
         let saved_superseded_keys = self.retire.superseded_keys().clone();
-        // First-candidate reuse fences: the inputs the First build is
-        // about to consume, the pin-set generation it clones, and the
-        // changed-latch flags it clones (a `Cell` latch bumps no
-        // version). The Final build may reuse the First candidate only
-        // if every fence still matches there.
         #[cfg(not(test))]
         let reuse_enabled = true;
         #[cfg(test)]
         let reuse_enabled = self.candidate_reuse_enabled();
-        let first_removed = removed.clone();
-        let mut first_new_view_ids: Vec<_> =
-            new_views.iter().map(|(view, _, _)| view.id()).collect();
-        let first_pinned_fence = (
-            self.publish.pinned().revision(),
-            self.publish.pinned().copy_version(),
-        );
-        let first_pinned_changed = self.publish.pinned().changed_flags_snapshot();
+        let mut first_inputs = FirstInputs::of(self, &removed, new_views);
         let (mut candidate, first_direct) = match inventory_candidate_observed(
             session,
             InventoryDiagnosticPass::First,
@@ -472,7 +461,7 @@ impl Engine {
             )
         {
             left_out = left;
-            first_new_view_ids = new_views.iter().map(|(view, _, _)| view.id()).collect();
+            first_inputs.note_new_views(new_views);
         }
         if !admission.stale_views.is_empty() {
             changed |= self.settle_stale_admission(
@@ -716,17 +705,8 @@ impl Engine {
         // before.
         let reuse_first = reusable_first.is_some()
             && !self.newcomer.full_candidate_forced()
-            && removed == first_removed
             && declined == first_declined
-            && new_views
-                .iter()
-                .map(|(view, _, _)| view.id())
-                .eq(first_new_view_ids.iter().copied())
-            && (
-                self.publish.pinned().revision(),
-                self.publish.pinned().copy_version(),
-            ) == first_pinned_fence
-            && self.publish.pinned().changed_flags_snapshot() == first_pinned_changed
+            && first_inputs == FirstInputs::of(self, &removed, new_views)
             && first_state.is_unchanged(self)
             && self.selection.claims().is_empty()
             && self.selection.tables().is_empty()

@@ -6,6 +6,42 @@
 
 use super::*;
 
+/// What the first build of a tick is given, the generation of the pins that it
+/// clones, and their changed flags (setting one bumps no version). The first
+/// candidate can be the final one only if all of it still holds then.
+#[derive(PartialEq)]
+pub(super) struct FirstInputs {
+    removed: BTreeSet<ProcessViewId>,
+    new_views: Vec<ProcessViewId>,
+    pins: (u64, u64),
+    changed: (bool, Vec<(PinnedObjectId, bool)>),
+}
+
+impl FirstInputs {
+    pub(super) fn of(
+        engine: &Engine,
+        removed: &BTreeSet<ProcessViewId>,
+        new_views: &[InventoryNewView],
+    ) -> Self {
+        let pins = engine.publish.pinned();
+        Self {
+            removed: removed.clone(),
+            new_views: Self::ids(new_views),
+            pins: (pins.revision(), pins.copy_version()),
+            changed: pins.changed_flags_snapshot(),
+        }
+    }
+
+    /// Ended newcomers left the candidate without a new build.
+    pub(super) fn note_new_views(&mut self, new_views: &[InventoryNewView]) {
+        self.new_views = Self::ids(new_views);
+    }
+
+    fn ids(new_views: &[InventoryNewView]) -> Vec<ProcessViewId> {
+        new_views.iter().map(|(view, _, _)| view.id()).collect()
+    }
+}
+
 /// The committed state a candidate reads, taken after the first admission.
 pub(super) struct CandidateInputState {
     plan: Option<plan::PlanFence>,

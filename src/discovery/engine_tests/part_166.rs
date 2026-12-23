@@ -149,3 +149,41 @@ fn hooks_without_a_descriptor_at_the_start_are_attached_later() {
     assert!(now.iter().all(|slot| session.has_slot_link(*slot)), "each has its probes");
     assert!(!engine.publish.hooks_are_held_back());
 }
+
+/// An attempt that is refused before it attaches anything waits before the
+/// next one like an attempt that finds no descriptor.
+#[test]
+fn a_refused_attempt_for_held_back_hooks_is_not_repeated_in_every_tick() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let provider = system_scope_build_fixture(dir.path(), "refused-retry");
+    let driver = system_scope_build_driver(dir.path());
+    let holder = system_scope_spawn_loaded(&driver, &provider);
+    let (mut engine, _scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
+    let mut session = ScriptedSession::default();
+    session.stamp_attached_slots = Some(1);
+    session.fail_target_slots(3..4096);
+    session.exhaust_target_slots(3..4096);
+    u07_tick(&mut engine, &mut session, &mut true);
+    assert!(engine.publish.hooks_are_held_back());
+
+    session.fail_target_slots([]);
+    session.exhaust_target_slots([]);
+    session.refuse_preflights([true; 1000]);
+    let before = session.preflight_targets.borrow().len();
+    let mut busy = 0;
+    for _ in 0..32 {
+        let judged = session.preflight_targets.borrow().len();
+        u07_tick(&mut engine, &mut session, &mut true);
+        busy += usize::from(session.preflight_targets.borrow().len() > judged);
+    }
+    assert!(session.preflight_targets.borrow().len() > before, "it is tried");
+    assert!(busy <= 5, "{busy} of 32 ticks tried it");
+
+    session.refuse_preflights([]);
+    for _ in 0..16 {
+        u07_tick(&mut engine, &mut session, &mut true);
+    }
+    let (active, _) = u07_provider_slots(&engine, "refused-retry.so");
+    assert!(active.len() > 3 && active.iter().all(|slot| session.has_slot_link(*slot)));
+    assert!(!engine.publish.hooks_are_held_back(), "every hook is in");
+}

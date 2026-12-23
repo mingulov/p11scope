@@ -25,10 +25,19 @@ pub(in crate::discovery::engine) const HOOKS_WAIT_FOR_DESCRIPTORS: &str = "no fi
 /// Hooks that wait for a free descriptor.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::discovery::engine) struct HeldBackHooks {
-    /// Attempts in a row that found no descriptor.
+    /// Attempts in a row that did not attach them.
     failures: u32,
+    /// The last attempt was counted when it began.
+    counted: bool,
     /// Ticks without other work since the last attempt.
     idle_ticks: u32,
+}
+
+impl HeldBackHooks {
+    /// Each failed attempt doubles the ticks until the next one.
+    fn is_due(&self) -> bool {
+        self.idle_ticks >= 1 << (self.failures - 1).min(4)
+    }
 }
 
 owned_state! {
@@ -164,9 +173,12 @@ impl PublishState {
 
     /// Hooks were cut out of the candidate that is being applied.
     pub(in crate::discovery::engine) fn note_hooks_held_back(&mut self) {
-        let failures = self.hooks_held_back.map_or(0, |held| held.failures) + 1;
+        let failures = self
+            .hooks_held_back
+            .map_or(1, |held| held.failures + u32::from(!held.counted));
         self.hooks_held_back = Some(HeldBackHooks {
             failures,
+            counted: false,
             idle_ticks: 0,
         });
         self.note_plan_moved();
@@ -189,8 +201,18 @@ impl PublishState {
     pub(in crate::discovery::engine) fn held_back_attempt_due(&mut self) -> bool {
         self.hooks_held_back.as_mut().is_some_and(|held| {
             held.idle_ticks += 1;
-            held.idle_ticks >= 1 << (held.failures - 1).min(4)
+            held.is_due()
         })
+    }
+
+    /// The tick goes on to build its plan. A due attempt counts from here, so
+    /// one that is refused before it attaches anything waits like the others.
+    pub(in crate::discovery::engine) fn begin_held_back_attempt(&mut self) {
+        if let Some(held) = self.hooks_held_back.as_mut().filter(|held| held.is_due()) {
+            held.failures += 1;
+            held.counted = true;
+            held.idle_ticks = 0;
+        }
     }
 
     /// A rebuild now would reproduce the committed state.

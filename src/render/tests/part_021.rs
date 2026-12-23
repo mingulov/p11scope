@@ -205,9 +205,30 @@ fn every_gap_counter_files_its_cause_in_its_class() {
     assert_eq!(classes.open_calls, 1);
 }
 
-/// Every internal skip publishes the reason named here, every published
-/// reason is in the v3 schema's closed enum, and only a function row keeps
-/// a caller-supplied name.
+/// The words the owned-handoff seals file straight into `skipped[]`, read
+/// where they are declared (the lint gate refuses an unused constant).
+fn handoff_reasons() -> Vec<String> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/run/handoff/handoff_error.rs"
+    );
+    let source = std::fs::read_to_string(path).unwrap();
+    source
+        .split("const HANDOFF_REASON_")
+        .skip(1)
+        .map(|declaration| {
+            declaration
+                .split('"')
+                .nth(1)
+                .expect("a quoted reason")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Every internal skip publishes the reason named here, only a function row
+/// keeps a caller-supplied name, and what these rows and the handoff seals
+/// publish is the v3 schema's closed enum, no more and no less.
 #[test]
 fn every_internal_skip_publishes_a_documented_reason() {
     use crate::discovery::engine::{WORK_INTERVAL_GAP_REASON, WORK_INTERVAL_GAP_SUBJECT};
@@ -540,21 +561,29 @@ fn every_internal_skip_publishes_a_documented_reason() {
         NULL_POINTER_REASON,
     );
 
+    let mut published: std::collections::BTreeSet<String> = handoff_reasons().into_iter().collect();
     for (subject, reason, public) in rows {
         let out = capture_skipped_out(&Skipped {
             subject: subject.into(),
             reason: reason.clone(),
         });
         assert_eq!(out.reason, public, "({subject:?}, {reason:?})");
-        assert!(
-            allowed.contains(&out.reason),
-            "{:?} is not a schema skip reason",
-            out.reason
-        );
+        published.insert(out.reason.clone());
         assert!(
             !out.name.contains("/opt/") && !out.name.contains("/proc/"),
             "({subject:?}, {reason:?}) published the name {:?}",
             out.name
         );
     }
+    let allowed: std::collections::BTreeSet<String> = allowed.into_iter().collect();
+    let unnamed: Vec<_> = published.difference(&allowed).collect();
+    assert!(
+        unnamed.is_empty(),
+        "published, not in the schema: {unnamed:?}"
+    );
+    let unproduced: Vec<_> = allowed.difference(&published).collect();
+    assert!(
+        unproduced.is_empty(),
+        "in the schema, never published: {unproduced:?}"
+    );
 }

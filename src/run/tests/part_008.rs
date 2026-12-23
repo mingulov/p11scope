@@ -494,47 +494,6 @@ fn owned_handoff_failure_twin_publishes_partial_and_returns_err() {
     );
 }
 
-/// The handoff seals file their gaps straight into
-/// `evidence.skipped[]`, past the discovery sanitizer — so every
-/// handoff reason must be a member of the published schema's closed
-/// reason enum, or every handoff `-o` JSON is schema-invalid output.
-#[test]
-fn owned_handoff_gap_reasons_are_schema_reasons() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/schema/observed-profile-v3.schema.json"
-    );
-    let schema: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let allowed: Vec<&str> = schema
-        .pointer("/properties/evidence/properties/skipped/items/properties/reason/enum")
-        .expect("the schema names its skip reasons")
-        .as_array()
-        .expect("skip reasons are an enum")
-        .iter()
-        .map(|reason| reason.as_str().expect("a skip reason is a string"))
-        .collect();
-    for reason in [
-        HANDOFF_REASON_STEP_PROFILE,
-        HANDOFF_REASON_STEP_TRACE,
-        HANDOFF_REASON_IDENTITY,
-        HANDOFF_REASON_TAIL_RETIRE,
-        HANDOFF_REASON_TAIL_CANCELLED,
-        HANDOFF_REASON_TAIL_DEADLINE,
-        HANDOFF_REASON_TAIL_DRAIN,
-        HANDOFF_REASON_EVENTS_DRAIN,
-        HANDOFF_REASON_EVENTS_OPEN,
-        HANDOFF_REASON_COUNTER,
-        HANDOFF_REASON_RING_LOSS,
-        HANDOFF_REASON_KERNEL,
-    ] {
-        assert!(
-            allowed.contains(&reason),
-            "{reason:?} is not a schema skip reason"
-        );
-    }
-}
-
 /// Each handoff seal files its own step sentence: the profile seal
 /// says the report holds the capture, the trace seal says the trace
 /// holds it. Swapping the two constants between the seals reddens

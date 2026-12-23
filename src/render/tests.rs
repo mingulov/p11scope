@@ -25,5 +25,6 @@ include!("tests/part_018.rs");
 include!("tests/part_019.rs");
 include!("tests/part_020.rs");
 include!("tests/part_021.rs");
+include!("tests/part_022.rs");
 
 mod controls;

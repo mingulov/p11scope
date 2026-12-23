@@ -136,8 +136,9 @@ impl Session {
             .pause_cell
             .owned_tgid()
             .context("this session has no owned pause generation")?;
-        let pid_filter: HashMap<_, u32, u64> =
-            HashMap::try_from(self.ebpf.map("PID_FILTER").context("PID_FILTER map")?)?;
+        let pid_filter: HashMap<_, u32, u64> = HashMap::try_from(
+            crate::bpf_maps::scope_filter::pids::map(&self.ebpf).context("PID_FILTER map")?,
+        )?;
         pid_filter
             .get(&tgid, 0)
             .context("reading back owned PID_FILTER generation token")

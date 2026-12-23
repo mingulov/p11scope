@@ -49,7 +49,7 @@ fn downgrade_in_place_carries_the_preconditions_and_no_link_mutation() {
             .and_then(|tail| tail.split_once("\n    }\n").map(|(text, _)| text))
     }
     const REQUIRED: [&str; 10] = [
-        "\"SLOT_COUNT_ONLY\"",
+        "count_only::switches::",
         "has_slot_link",
         "AttachKey::of",
         "descriptor_index != 0",
@@ -259,7 +259,7 @@ fn attach_refuses_a_set_switch_unless_the_slot_is_count_only() {
         let Some(text) = body(source) else {
             return false;
         };
-        text.contains("\"SLOT_COUNT_ONLY\"")
+        text.contains("count_only::switches::map(")
             && text.contains("count-only switch is set")
             && text.contains(".and_then(|map| Array::try_from(map).ok())")
     }
@@ -270,7 +270,7 @@ fn attach_refuses_a_set_switch_unless_the_slot_is_count_only() {
     );
     let start = source.find("    pub(crate) fn attach_targets(").unwrap();
     for marker in [
-        "\"SLOT_COUNT_ONLY\"",
+        "count_only::switches::",
         "count-only switch is set",
         ".and_then(|map| Array::try_from(map).ok())",
     ] {

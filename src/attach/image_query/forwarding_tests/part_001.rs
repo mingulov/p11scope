@@ -469,7 +469,7 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     pinned_exact(
         "src/attach/snapshot.rs",
         "Session::semantic_receipt_readback_stride",
-        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let map = self.ebpf.map(\"DESCRIPTORS\").ok_or(Refusal::Attachment)?; let descriptors: Array<_, SlotSemantics> = Array::try_from(map).map_err(|_| Refusal::Attachment)?; semantic_receipt_readback_range( self.policy, descriptors.len() as usize, start, len, || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)), |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment), )",
+        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let map = crate::bpf_maps::descriptors::slots::map(&self.ebpf).ok_or(Refusal::Attachment)?; let descriptors: Array<_, SlotSemantics> = Array::try_from(map).map_err(|_| Refusal::Attachment)?; semantic_receipt_readback_range( self.policy, descriptors.len() as usize, start, len, || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)), |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment), )",
     );
     // The raised source layer forwards through the tested
     // audit value and domain forwarders, nothing else.

@@ -67,6 +67,9 @@ owned_state! {
         pending_loader_arm_scans: BTreeSet<PendingLoaderScanKey>,
         /// Whether the next frame may make looks.
         look_turn: LookTurn,
+        /// The look that found the handle table full, how many did so in a
+        /// row, and the frames since the last one.
+        look_shortage: Option<(PendingLoaderScanKey, u32, u32)>,
         /// Loader-arm attempts driven by inventory (`arm_loader_or_partial`
         /// calls) — the hook half of the same oracle.
         loader_arms: u64,
@@ -182,6 +185,35 @@ impl LoaderState {
             self.look_turn = LookTurn::Ticks;
         }
         self.look_turn == LookTurn::Free
+    }
+
+    pub(in crate::discovery::engine) fn note_look_shortage(&mut self, key: PendingLoaderScanKey) {
+        let failures = self.look_shortage.map_or(0, |(_, failures, _)| failures) + 1;
+        self.look_shortage = Some((key, failures, 0));
+    }
+
+    /// Whether looks may ask for handles again. Each look that found the table
+    /// full doubles the frames until the next one.
+    pub(in crate::discovery::engine) fn look_shortage_waits(&mut self) -> bool {
+        self.look_shortage
+            .as_mut()
+            .is_some_and(|(_, failures, frames)| {
+                *frames += 1;
+                *frames < 1 << (*failures - 1).min(4)
+            })
+    }
+
+    /// These looks, beginning after the process that found the table full.
+    pub(in crate::discovery::engine) fn looks_in_turn(
+        &self,
+        due: BTreeSet<PendingLoaderScanKey>,
+    ) -> Vec<PendingLoaderScanKey> {
+        let mut looks: Vec<_> = due.into_iter().collect();
+        if let Some((last, ..)) = self.look_shortage {
+            let next = looks.partition_point(|key| *key <= last);
+            looks.rotate_left(next);
+        }
+        looks
     }
 
     /// An inventory tick starts.
@@ -305,6 +337,7 @@ impl LoaderState {
             pending_loader_scans: BTreeMap::new(),
             pending_loader_arm_scans: BTreeSet::new(),
             look_turn: LookTurn::Free,
+            look_shortage: None,
             loader_arms: 0,
             initial_arming_pending: false,
             #[cfg(test)]

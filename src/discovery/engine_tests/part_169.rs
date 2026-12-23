@@ -148,6 +148,34 @@ fn a_look_that_was_cut_too_often_is_named_and_dropped() {
     assert!(unfinished_look_rows(&engine) >= 1);
 }
 
+/// While no library handle is free, looks try again after longer and longer
+/// pauses, each time beginning with the next process.
+#[test]
+fn looks_without_library_handles_wait_longer_and_take_turns() {
+    let mut loader = Engine::empty().loader;
+    let looks: Vec<_> = (0..3)
+        .map(|view| PendingLoaderScanKey {
+            view: ProcessViewId(view),
+            context: LoaderContextId::from_case_id(view as u8),
+        })
+        .collect();
+    let due: BTreeSet<_> = looks.iter().copied().collect();
+    let mut pauses = Vec::new();
+    let mut first = Vec::new();
+    for _ in 0..7 {
+        let mut waited = 0;
+        while loader.look_shortage_waits() {
+            waited += 1;
+        }
+        pauses.push(waited);
+        let key = loader.looks_in_turn(due.clone())[0];
+        first.push(looks.iter().position(|look| *look == key).unwrap());
+        loader.note_look_shortage(key);
+    }
+    assert_eq!(pauses, [0, 0, 1, 3, 7, 15, 15]);
+    assert_eq!(first, [0, 1, 2, 0, 1, 2, 0]);
+}
+
 /// The start scans every process first and hooks them one by one after that,
 /// which takes long on a busy host. A provider mapped in between is found by
 /// the look that follows, not only by the process's next load.

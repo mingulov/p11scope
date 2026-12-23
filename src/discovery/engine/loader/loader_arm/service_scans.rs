@@ -61,7 +61,7 @@ impl Engine {
     ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
         let mut changed = false;
         let mut complete = true;
-        if !self.loader.take_look_turn() {
+        if !self.loader.take_look_turn() || self.loader.look_shortage_waits() {
             return Ok(DiscoveryRecordOutcome::applied(false, due.is_empty()));
         }
         // New processes wait for their hooks behind these looks. So one look
@@ -69,7 +69,7 @@ impl Engine {
         // after looks that took longer the inventory tick has its turn first.
         let share_ends = crate::attach::monotonic_ns()
             .map(|now| now.saturating_add(self.frame.work_budget_ns() / 4));
-        for key in due {
+        for key in self.loader.looks_in_turn(due) {
             if self.loader.look_turn == LookTurn::Spent {
                 complete = false;
                 break;
@@ -258,6 +258,7 @@ impl Engine {
                 // The table is full for every remaining key too: this
                 // context stays owed; file one gap and end the service.
                 self.file_handles_wait_gap();
+                self.loader.note_look_shortage(key);
                 complete = false;
                 break;
             }
@@ -266,6 +267,7 @@ impl Engine {
                 complete = false;
                 break;
             }
+            self.loader.look_shortage = None;
             // Applied: only now is the look no longer owed.
             self.loader.pending_loader_arm_scans.remove(&key);
             changed |= outcome.changed();

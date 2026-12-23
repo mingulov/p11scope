@@ -649,3 +649,28 @@ fn quiet_service_polls_none_and_confirms_nothing() {
     service.note_cancel(PromotionEnd::Cancelled);
     assert!(service.poll(&mut sink).is_none());
 }
+
+/// A worker thread the host refuses to create refuses the request; the
+/// service stays idle and runs the next one.
+#[test]
+fn a_worker_that_cannot_be_created_refuses_and_stays_idle() {
+    let (_promoter, first) = taken_request_for_test();
+    let (_promoter, second) = taken_request_for_test();
+    let mut service = SelectedLifecycleService::new();
+    let job = || PreparationOutcome::Failed(SelectedPreparationFailure::scripted_settled());
+    assert_eq!(
+        service.start_on(
+            crate::threads::builder().stack_size(1 << 60),
+            first,
+            capacity(),
+            stub_source(None).0,
+            job,
+        ),
+        Err(PromotionRefusal::PreparationFailed)
+    );
+    assert!(service.is_idle());
+    service
+        .start(second, capacity(), stub_source(None).0, job)
+        .expect("the service starts the next request");
+    poll_until(&mut service, Duration::from_secs(5)).expect("terminal event");
+}

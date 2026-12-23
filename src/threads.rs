@@ -2,24 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The one place that starts threads.
 
-use std::thread::{Builder, JoinHandle, Scope};
+use std::thread::{Builder, Scope};
 
 /// A thread builder; name it and spawn from it.
 #[inline]
 pub(crate) fn builder() -> Builder {
     Builder::new()
-}
-
-/// An unnamed thread. Panics when the thread cannot be created; use
-/// [`builder`] to handle that.
-#[inline]
-#[track_caller]
-pub(crate) fn spawn<F, T>(body: F) -> JoinHandle<T>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    std::thread::spawn(body)
 }
 
 /// Scoped threads, joined before this returns.

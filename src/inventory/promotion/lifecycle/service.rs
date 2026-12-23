@@ -128,13 +128,26 @@ impl SelectedLifecycleService {
         source: Box<dyn NativeActivationSource>,
         job: impl FnOnce() -> PreparationOutcome + Send + 'static,
     ) -> Result<(), PromotionRefusal> {
+        self.start_on(crate::threads::builder(), request, capacity, source, job)
+    }
+
+    /// [`Self::start`] on a given thread builder. A worker that cannot be
+    /// created refuses the request and leaves the service idle.
+    pub(crate) fn start_on(
+        &mut self,
+        builder: std::thread::Builder,
+        request: PromotionRequest,
+        capacity: PromotionInstallCapacity,
+        source: Box<dyn NativeActivationSource>,
+        job: impl FnOnce() -> PreparationOutcome + Send + 'static,
+    ) -> Result<(), PromotionRefusal> {
         if !self.is_idle() {
             return Err(PromotionRefusal::Busy);
         }
         #[cfg(test)]
         let post_send_hook = self.post_send_hook.take();
         let (tx, rx) = std::sync::mpsc::channel();
-        let worker = crate::threads::spawn(move || {
+        let worker = builder.spawn(move || {
             let outcome = job();
             if let Err(returned) = tx.send(outcome) {
                 // The service is gone (process teardown past the
@@ -151,6 +164,9 @@ impl SelectedLifecycleService {
                 let _ = hook.send(());
             }
         });
+        let Ok(worker) = worker else {
+            return Err(PromotionRefusal::PreparationFailed);
+        };
         #[cfg(test)]
         let channel_id = NEXT_CUSTODY_TEST_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.state = ServiceState::Preparing {

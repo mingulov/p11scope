@@ -396,9 +396,16 @@ impl ClassicDriver<'_> {
             return;
         }
         let update = request.status_update(crate::inventory_promotion::PromotionOutcome::Preparing);
-        self.lifecycle
+        // The take requires an idle service, so only a worker thread that
+        // cannot be created refuses here.
+        let unstarted = request.clone();
+        if let Err(reason) = self
+            .lifecycle
             .start(request, capacity, source, || bundle.prepare())
-            .expect("take requires an idle service");
+        {
+            self.refuse_promotion_request(&unstarted, reason);
+            return;
+        }
         if let Some(display) = self.display.as_mut() {
             display.set_promotion_status(update);
         }

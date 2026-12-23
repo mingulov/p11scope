@@ -444,12 +444,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         });
     }
     // Departure calibration: one thread exit must self-depart.
-    let departed = crate::threads::spawn(|| {}).join().is_ok();
-    if !departed {
-        return Err(Unavailable::Calibration(
-            "witness departure thread failed".into(),
-        ));
-    }
+    start_departing_thread(crate::threads::builder())?;
     let self_departs = backend
         .read_self_departs()
         .map_err(|error| Unavailable::Calibration(format!("witness departs read: {error:?}")))?;
@@ -571,4 +566,38 @@ pub(crate) fn start(
         || crate::attach::monotonic_ns().unwrap_or(0),
         budget,
     )
+}
+
+/// Starts one thread and joins it, so that its exit is there to be seen. A
+/// thread that cannot be created (a `pids.max` limit) makes the witness
+/// unavailable instead of ending the run.
+fn start_departing_thread(builder: std::thread::Builder) -> Result<(), Unavailable> {
+    let departed = builder
+        .spawn(|| {})
+        .map_err(|error| {
+            Unavailable::Calibration(format!(
+                "witness departure thread could not be created: {error}"
+            ))
+        })?
+        .join();
+    departed.map_err(|_| Unavailable::Calibration("witness departure thread failed".into()))
+}
+
+#[cfg(test)]
+mod departing_thread_tests {
+    use super::*;
+
+    /// A thread the host refuses to create is a refusal, not a panic.
+    #[test]
+    fn a_departure_thread_that_cannot_be_created_is_unavailable() {
+        assert!(start_departing_thread(crate::threads::builder()).is_ok());
+        let refused = start_departing_thread(crate::threads::builder().stack_size(1 << 60));
+        assert!(
+            matches!(
+                &refused,
+                Err(Unavailable::Calibration(reason)) if reason.contains("could not be created")
+            ),
+            "{refused:?}"
+        );
+    }
 }

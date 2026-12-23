@@ -343,6 +343,7 @@ int main(int argc, char **argv) {
            "verify_signature_update=%lu verify_signature_final=%lu "
            "logout=1 close=1 fini=1\n", n_verify, n_verify, 2 * n_verify,
            n_verify, n_verify, n_verify);
+    printf("DRIVER pid=%ld\n", (long)getpid());
     fflush(stdout);
     if (post_ms > 0) {
         usleep(post_ms * 1000);

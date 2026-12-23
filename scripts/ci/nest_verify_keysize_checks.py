@@ -34,11 +34,14 @@ inner counted as a second application call) and its signature
 length relays onto its outer's completion (sized once: a missing or
 partial size total would mean the relay was lost). C_VerifyRecover
 is a kindless outer that is not a relay outer, so it stays unsized.
+One loss is accepted, and only by its name: a driver that ended before
+the scan pass that has to read its libraries (excuse_unseen_drivers).
 No privilege, no provider, no observer: pure functions over a
 parsed doc. Suite: tests/python/test_nest_verify_keysize.py.
 """
 import json
 import os
+import re
 import sys
 
 # Sibling import that also works under `python3 -I` (which omits the
@@ -67,6 +70,53 @@ DEMAND_LOSS_SUBJECTS = frozenset((
 # docs/known-limitations.md). Any other reason, or such an image for
 # a pid the key-operations lane did not attribute, is unattributed use.
 WITNESS_ONLY_REASONS = frozenset(("caller_exited", "no_live_caller"))
+
+
+UNSEEN_DRIVER_SUBJECT = "caller exited before it could be identified"
+UNSEEN_DRIVER_REASON = re.compile(
+    r"pid ([0-9]+) exited before demand admission; "
+    r"([0-9]+) calls unattributed(; exe .*)?")
+
+
+def excuse_unseen_drivers(exp, launched):
+    """Take the drivers that ended before a scan could read them out of
+    the records `exp`, and return how many they are.
+
+    Nobody can know afterwards which provider such a process used, so its
+    calls are reported as one row with its pid and their number. Exactly
+    that row is accepted: once for the driver, with at least every call of
+    its LEDGER (`launched`: pid -> calls), and only when nothing else is
+    reported for it. The same calls are in the unattributed total and are
+    taken off it; what is left there fails the cell. Every other loss row stays and fails the cell. At
+    least one driver has to be attributed."""
+    attributed = set(exp["fixture_pids"].values())
+    excused = {}
+    for pid, calls in launched.items():
+        rows = [row for row in exp["demand_loss"] if row[1] == pid]
+        if pid in attributed or len(rows) != 1:
+            continue
+        match = UNSEEN_DRIVER_REASON.fullmatch(str(rows[0][2]))
+        if (rows[0][0] == UNSEEN_DRIVER_SUBJECT and match
+                and int(match[1]) == pid and int(match[2]) >= calls):
+            excused[pid] = int(match[2])
+    if not excused or len(excused) >= len(launched):
+        return 0
+    exp["demand_loss"] = [
+        row for row in exp["demand_loss"] if row[1] not in excused]
+    exp["unattributed"] -= sum(excused.values())
+    exp["witness_unattributed"] = [
+        (pid, stray) for pid, stray in exp["witness_unattributed"]
+        if pid not in excused or stray]
+    return len(excused)
+
+
+def parse_launched(raw):
+    """The PID:CALLS list of the drivers, as a dict."""
+    launched = {}
+    for item in filter(None, raw.split(",")):
+        pid, calls = item.split(":")
+        launched[int(pid)] = int(calls)
+    return launched
 
 
 def is_rsa2048_verify_row(row):
@@ -355,6 +405,7 @@ def _attribution_facts(doc, observations, subset, driver_path,
             "per_caller": {caller: per_caller.get(caller, {
                 "verify_recover": 0, "verify": 0})
                 for caller in fixture_pids},
+            "fixture_pids": fixture_pids,
             "witness_only": witness_only,
             "witness_unattributed": witness_unattributed}
 
@@ -477,12 +528,14 @@ def _one_line(text):
 
 def main(argv):
     # --judge OUT_JSON DRIVER PROVIDER SPAWNED SIGN_FAIL OBS_EXIT
-    # EXPECTED EXPECTED_SIG: print shaped_pass, shaped_detail,
-    # relayed_pass, relayed_detail.
+    # EXPECTED EXPECTED_SIG [PID:CALLS,...]: print shaped_pass,
+    # shaped_detail, relayed_pass, relayed_detail.
+    launched = parse_launched(argv.pop()) if len(argv) == 10 else {}
     if len(argv) != 9 or argv[0] != "--judge":
         raise SystemExit("usage: nest_verify_keysize_checks.py "
                          "--judge OUT_JSON DRIVER PROVIDER SPAWNED "
-                         "SIGN_FAIL OBS_EXIT EXPECTED EXPECTED_SIG")
+                         "SIGN_FAIL OBS_EXIT EXPECTED EXPECTED_SIG "
+                         "[PID:CALLS,...]")
     (_, out_path, driver, provider, spawned, sign_fail, obs_exit,
      expected_raw, expected_sig_raw) = argv
     try:
@@ -496,37 +549,42 @@ def main(argv):
         expected_ok = expected >= 1 and expected_sig >= 1
     except ValueError:
         expected, expected_sig, expected_ok = 0, 0, False
+    spawned = int(spawned)
+    unseen, exp, bad_doc = 0, None, "missing or unparsable observer doc"
+    if doc is not None:
+        try:
+            exp = expectations(doc, driver, provider)
+        except ValueError as exc:
+            bad_doc = str(exc)
+    if (exp is not None and expected_ok and len(launched) == spawned
+            and expected % spawned == 0 and expected_sig % spawned == 0):
+        unseen = excuse_unseen_drivers(exp, launched)
+        expected -= unseen * (expected // spawned)
+        expected_sig -= unseen * (expected_sig // spawned)
     if int(sign_fail) > 0:
         shaped = (False, f"{sign_fail} driver failure(s)")
     elif int(obs_exit) != 0:
         shaped = (False, f"observer exit {obs_exit}")
-    elif doc is None:
-        shaped = (False, "missing or unparsable observer doc")
+    elif exp is None:
+        shaped = (False, bad_doc)
     elif not expected_ok:
         shaped = (False, f"bad EXPECTED {expected_raw!r}")
     else:
-        try:
-            exp = expectations(doc, driver, provider)
-            shaped = check_shaped(exp, expected, int(spawned))
-            if shaped[0]:
-                attributed = check_attributed(
-                    exp, expected, expected_sig, int(spawned))
-                if not attributed[0]:
-                    shaped = attributed
-        except ValueError as exc:
-            shaped = (False, str(exc))
-    if doc is None:
-        relayed = (False, "missing or unparsable observer doc")
+        shaped = check_shaped(exp, expected, spawned - unseen)
+        if shaped[0]:
+            attributed = check_attributed(
+                exp, expected, expected_sig, spawned - unseen)
+            if not attributed[0]:
+                shaped = attributed
+    if exp is None:
+        relayed = (False, bad_doc)
     elif not expected_ok:
         relayed = (False, "no successful driver LEDGER")
     else:
-        try:
-            relayed = check_relayed(
-                expectations(doc, driver, provider), expected_sig)
-        except ValueError as exc:
-            relayed = (False, str(exc))
+        relayed = check_relayed(exp, expected_sig)
     print(1 if shaped[0] else 0)
-    print(_one_line(f"spawned={spawned} {shaped[1]}"))
+    ended = f"; {unseen} driver(s) ended before their scan, by name" if unseen else ""
+    print(_one_line(f"spawned={spawned} {shaped[1]}{ended}"))
     print(1 if relayed[0] else 0)
     print(_one_line(relayed[1]))
 

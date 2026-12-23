@@ -830,5 +830,67 @@ class AttributionTests(unittest.TestCase):
         self.assertIn("1 demand-admission loss row(s)", printed[1])
         self.assertEqual(printed[2], "1")
 
+    def _judge_with_unseen_driver(self, change=lambda doc: None,
+                                  launched="100:32,101:32,102:32"):
+        # Three drivers; the third one ended before any scan read it. The
+        # shape of the records is the one of a recorded run.
+        doc = self._doc()
+        doc["gaps"].append({
+            "subject": "caller exited before it could be identified",
+            "caller": None, "module": "m0", "pid": 102,
+            "reason": "pid 102 exited before demand admission; "
+                      "35 calls unattributed"})
+        doc["object_observations"]["unattributed"] = [
+            {"count": 35, "reason": "caller_unidentified"}]
+        self._unbound(doc, 102, {"no_live_caller": 1})
+        change(doc)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.json"
+            out.write_text(json.dumps(doc), encoding="utf-8")
+            printed = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/ci/nest_verify_keysize_checks.py"),
+                 "--judge", str(out), self.DRIVER, self.PROVIDER, "3", "0", "0", "9", "18",
+                 launched],
+                check=True, capture_output=True, text=True).stdout.splitlines()
+        return printed
+
+    def test_a_driver_that_ended_unseen_is_accepted_by_its_name_only(self):
+        printed = self._judge_with_unseen_driver()
+        self.assertEqual((printed[0], printed[2]), ("1", "1"), printed)
+        self.assertIn("1 driver(s) ended before their scan, by name", printed[1])
+
+        def gap(**change):
+            return lambda doc: doc["gaps"][0].update(change)
+        refused = {
+            "no row": lambda doc: doc["gaps"].clear(),
+            "another subject": gap(subject="calls expired before demand admission"),
+            "another pid": gap(pid=103),
+            "another reason": gap(reason="pid 102 exited; 35 calls unattributed"),
+            "too few calls": gap(
+                reason="pid 102 exited before demand admission; 31 calls unattributed"),
+            "two rows": lambda doc: doc["gaps"].append(dict(doc["gaps"][0])),
+            "a second loss": lambda doc: doc["gaps"].append({
+                "subject": "calls not attributed to a process", "pid": None,
+                "reason": "1 calls"}),
+            "more unattributed calls": lambda doc: doc["object_observations"].update(
+                unattributed=[{"count": 36, "reason": "caller_unidentified"}]),
+            "an attributed driver lost calls": lambda doc: doc["object_observations"].update(
+                key_operations=self._rows("i0", recover=2) + self._rows("i1")),
+        }
+        for label, change in refused.items():
+            with self.subTest(label=label):
+                self.assertEqual(self._judge_with_unseen_driver(change)[0], "0")
+        for launched in ("", "100:32,101:32,103:32", "102:32"):
+            with self.subTest(launched=launched):
+                self.assertEqual(
+                    self._judge_with_unseen_driver(launched=launched)[0], "0")
+
+    def test_not_every_driver_may_end_unseen(self):
+        exp = {"fixture_pids": {}, "unattributed": 32, "witness_unattributed": [],
+               "demand_loss": [(
+                   "caller exited before it could be identified", 5,
+                   "pid 5 exited before demand admission; 32 calls unattributed")]}
+        self.assertEqual(checks.excuse_unseen_drivers(exp, {5: 32}), 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -336,6 +336,8 @@ driver_fail=0
 spawned=0
 EXPECTED=0
 EXPECTED_SIG=0
+# PID:CALLS of each driver, for the one loss the judge accepts by name.
+LAUNCHED=
 i=1
 while [ "$i" -le "$N_DRIVERS" ]; do
     if "$DRIVER" "$PROVIDER" "$DRIVER_SETTLE_MS" "$N_VERIFY" \
@@ -365,6 +367,10 @@ while [ "$i" -le "$N_DRIVERS" ]; do
                 spawned=$((spawned + 1))
                 EXPECTED=$((EXPECTED + n))
                 EXPECTED_SIG=$((EXPECTED_SIG + single + multi))
+                pid=$(sed -n 's/^DRIVER pid=\([0-9]*\)$/\1/p' "$dir/driver-$i.log")
+                calls=$(printf '%s' "$ledger" | tr ' ' '\n' |
+                    awk -F= 'NF == 2 { n += $2 } END { print n + 0 }')
+                [ -z "$pid" ] || LAUNCHED="$LAUNCHED,$pid:$calls"
               fi ;;
             esac
         else
@@ -422,6 +428,7 @@ cat "$dir"/driver-*.log > "$OUTDIR/drivers.log" || die "cannot copy drivers.log"
 
 judge=$(python3 -I "$CHECKS" --judge "$dir/out.json" "$DRIVER" "$PROVIDER" \
     "$spawned" "$driver_fail" "$OBS_EXIT" "$EXPECTED" "$EXPECTED_SIG" \
+    "${LAUNCHED#,}" \
     2> "$dir/judge.stderr") || {
     say "judge failed:"
     cat "$dir/judge.stderr" >&2

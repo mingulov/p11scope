@@ -24,6 +24,30 @@ impl Engine {
         )
     }
 
+    /// Applies a candidate built for one process: the arm of its loader, or
+    /// something that one of its hooks reported. Another process that ended
+    /// meanwhile must not refuse it, or on a busy machine hardly any passes.
+    /// It keeps its rows until a tick retires it, and nothing new is attached
+    /// for it. A capture that names one process keeps the strict rule.
+    pub(in crate::discovery::engine) fn apply_candidate_for(
+        &mut self,
+        session: &mut dyn EngineSession,
+        candidate: LiveCandidate,
+        additions_allowed: &mut bool,
+        subject: ProcessViewId,
+    ) -> Result<ApplyOutcome> {
+        self.apply_candidate_fully(
+            session,
+            candidate,
+            additions_allowed,
+            false,
+            &[],
+            None,
+            None,
+            Some(subject),
+        )
+    }
+
     /// `exit_proven`: modules whose every committed mapper the
     /// conservative replay proved exited by its original-process pin
     /// (`None` for every other apply). Only those can park a zero-mapper
@@ -39,6 +63,30 @@ impl Engine {
         ended: Option<&PendingEndedPidRetirement>,
         exit_proven: Option<&BTreeSet<plan::ModuleId>>,
     ) -> Result<ApplyOutcome> {
+        self.apply_candidate_fully(
+            session,
+            candidate,
+            additions_allowed,
+            preflighted,
+            extra_views,
+            ended,
+            exit_proven,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_candidate_fully(
+        &mut self,
+        session: &mut dyn EngineSession,
+        candidate: LiveCandidate,
+        additions_allowed: &mut bool,
+        preflighted: bool,
+        extra_views: &[&ProcessView],
+        ended: Option<&PendingEndedPidRetirement>,
+        exit_proven: Option<&BTreeSet<plan::ModuleId>>,
+        subject: Option<ProcessViewId>,
+    ) -> Result<ApplyOutcome> {
         let mut outcome = self.apply_candidate_inner(
             session,
             candidate,
@@ -47,6 +95,7 @@ impl Engine {
             extra_views,
             ended,
             exit_proven,
+            subject,
         );
         if let Ok(outcome) = &mut outcome {
             let left = &outcome.left_newcomers;

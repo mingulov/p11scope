@@ -364,13 +364,14 @@ fn a_closure_after_admission_requests_the_newcomer_it_left_unarmed() {
     );
 }
 
-/// U-07 fix round 1 (Minor 1). A closure can also land inside the arm phase:
-/// a foreign generation that ends while the first newcomer's loader
-/// candidate is being admitted closes the tick. That skips every newcomer
-/// armed after it, and the first one is not armed either. Each owned
-/// newcomer left unarmed must be requested, and the next tick must arm it.
+/// Another newcomer ends while the first one's loader is armed. The first is
+/// armed all the same, in that tick. When nothing proves what became of the
+/// other, the arm is refused, the tick closes, and the newcomer it left
+/// unarmed is requested again.
 #[test]
-fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
+fn a_foreign_exit_during_arming_does_not_stop_a_newcomers_arm() {
+    for proven in [true, false] {
+        let what = format!("proven: {proven}");
     let dir = tempfile::tempdir().expect("a fixture directory");
     let first = system_scope_build_fixture(dir.path(), "u07-arm-first");
     let second = system_scope_build_fixture(dir.path(), "u07-arm-second");
@@ -389,8 +390,12 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
     );
     let mut session = ScriptedSession::default();
     // Preflights 1 and 2 are the tick's own; 3 is the survivor's loader
-    // candidate, where the other newcomer ends.
-    session.lose_generations_at_preflight([None, None, Some(lost.pid())]);
+    // candidate. So is the second apply.
+    if proven {
+        session.lose_generations_at_preflight([None, None, Some(lost.pid())]);
+    } else {
+        engine.apply_knobs.lose_proof_at_apply_for_test = Some((lost.pid(), 1));
+    }
     let mut additions = true;
     u07_tick(&mut engine, &mut session, &mut additions);
     // The seam killed and reaped it: its guard must not signal the pid again.
@@ -403,26 +408,29 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
         .find(|view| view.pid() == survivor.pid())
         .map(ProcessView::id)
         .expect("the surviving newcomer is admitted");
-    assert!(!additions, "the foreign exit inside arming closes the tick");
-    assert!(
-        engine.loader_registry.ids_for_view(view).is_empty(),
-        "the closed tick leaves the surviving newcomer unarmed"
-    );
-    assert!(
+    let armed = !engine.loader_registry.ids_for_view(view).is_empty();
+    assert_eq!(additions, proven, "{what}: the tick stays open");
+    assert_eq!(armed, proven, "{what}: armed in this tick");
+    assert_eq!(
         engine.refresh_queue.contains_key(&survivor.pid()),
-        "the newcomer the closed tick left unarmed is requested again"
+        !proven,
+        "{what}: what is left unarmed is requested again"
     );
+    if !proven {
+        continue;
+    }
 
     u07_name_members(scope.path(), &[survivor.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
         !engine.loader_registry.ids_for_view(view).is_empty(),
-        "the next tick arms the surviving newcomer"
+        "the arm stands"
     );
     assert!(
         !engine.refresh_queue.contains_key(&survivor.pid()),
         "arming consumes the refresh request"
     );
+    }
 }
 
 /// A process that ends between its scan and either preflight of the tick is a
@@ -494,16 +502,14 @@ fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
     }
 }
 
-/// U-07 fix round 2 (C2). While the tick is still open, the retain before the
-/// arm phase drops the refresh request of every view it refreshed. A
-/// module-owning foreign view that ends while a refreshed view's loader
-/// candidate is admitted closes the tick inside the arm phase, so that view
-/// was left unarmed with no request. That is the main dlopen path: an
-/// exploratory member that gains a provider is armed as a refreshed view,
-/// and once it owns modules polling never rescans it. It must be requested,
-/// and the next tick must arm it.
+/// The same for a process that loads its provider later, so that it is armed
+/// as a refreshed view. An armed view that holds a provider of its own ends
+/// inside that arm. Once a view owns modules polling never rescans it, so an
+/// arm that is refused must be requested again.
 #[test]
-fn a_foreign_exit_during_arming_requests_the_refreshed_view_it_left_unarmed() {
+fn a_foreign_exit_during_arming_does_not_stop_a_refreshed_views_arm() {
+    for proven in [true, false] {
+        let what = format!("proven: {proven}");
     let dir = tempfile::tempdir().expect("a fixture directory");
     let provider = system_scope_build_fixture(dir.path(), "u07-rearm");
     let foreign_provider = system_scope_build_fixture(dir.path(), "u07-rearm-foreign");
@@ -539,8 +545,12 @@ fn a_foreign_exit_during_arming_requests_the_refreshed_view_it_left_unarmed() {
     member.wait_for(b"P11SCOPE_LAZY loaded\n");
     engine.request_refresh(member.pid(), None);
     // Preflights 1 and 2 are the tick's own; 3 is the member's loader
-    // candidate, where the foreign view ends.
-    session.lose_generations_at_preflight([None, None, Some(foreign.pid())]);
+    // candidate. So is the second apply.
+    if proven {
+        session.lose_generations_at_preflight([None, None, Some(foreign.pid())]);
+    } else {
+        engine.apply_knobs.lose_proof_at_apply_for_test = Some((foreign.pid(), 1));
+    }
     let mut additions = true;
     u07_tick(&mut engine, &mut session, &mut additions);
     // The seam killed and reaped it: its guard must not signal the pid again.
@@ -552,26 +562,29 @@ fn a_foreign_exit_during_arming_requests_the_refreshed_view_it_left_unarmed() {
         !active.is_empty(),
         "the refresh attaches the member's new provider"
     );
-    assert!(!additions, "the foreign exit inside arming closes the tick");
-    assert!(
-        engine.loader_registry.ids_for_view(view).is_empty(),
-        "the closed tick leaves the refreshed member unarmed"
-    );
-    assert!(
+    let armed = !engine.loader_registry.ids_for_view(view).is_empty();
+    assert_eq!(additions, proven, "{what}: the tick stays open");
+    assert_eq!(armed, proven, "{what}: armed in this tick");
+    assert_eq!(
         engine.refresh_queue.contains_key(&member.pid()),
-        "the refreshed view the closed tick left unarmed is requested again"
+        !proven,
+        "{what}: what is left unarmed is requested again"
     );
+    if !proven {
+        continue;
+    }
 
     u07_name_members(scope.path(), &[member.pid()]);
     u07_tick(&mut engine, &mut session, &mut true);
     assert!(
         !engine.loader_registry.ids_for_view(view).is_empty(),
-        "the next tick arms the member"
+        "the arm stands"
     );
     assert!(
         !engine.refresh_queue.contains_key(&member.pid()),
         "arming consumes the refresh request"
     );
+    }
 }
 
 /// Whole-branch review finding 3 (Important). Two module-owning views are

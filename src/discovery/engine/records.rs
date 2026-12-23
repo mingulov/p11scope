@@ -21,6 +21,7 @@ impl Engine {
         extra_views: &[&ProcessView],
         ended: Option<&PendingEndedPidRetirement>,
         exit_proven: Option<&BTreeSet<plan::ModuleId>>,
+        subject: Option<ProcessViewId>,
     ) -> Result<ApplyOutcome> {
         #[cfg(test)]
         if std::mem::take(&mut self.apply_knobs.fail_next_apply_for_test) {
@@ -34,6 +35,16 @@ impl Engine {
         #[cfg(test)]
         if let Some(pid) = self.apply_knobs.end_pid_at_next_apply_for_test.take() {
             Self::reap_pid_for_test_hook(pid);
+        }
+        #[cfg(test)]
+        if let Some((pid, others)) = self.apply_knobs.lose_proof_at_apply_for_test.take() {
+            if others > 0 {
+                self.apply_knobs.lose_proof_at_apply_for_test = Some((pid, others - 1));
+            } else {
+                let mut views = self.view_table.views.iter_mut();
+                let view = views.find(|view| view.pid() == pid);
+                view.expect("a retained process").lose_proof_for_test();
+            }
         }
         #[cfg(test)]
         if self.apply_knobs.capture_candidates_for_test {
@@ -180,15 +191,15 @@ impl Engine {
             self.publish.pinned(),
             targets_ok,
         );
-        // The tick made this check a moment ago.
+        // The tick made this check a moment ago, a hook's report never did.
         if preflighted && self.an_ended_newcomer_brought_rows(&candidate, &admission, extra_views) {
             self.teach_owned_run(&mut candidate, extra_views);
             outcome.given_back = Some(Box::new((candidate, admission)));
             return Ok(outcome);
         }
-        if preflighted {
+        if preflighted || subject.is_some() {
             outcome.left_newcomers =
-                self.leave_ended_out(&mut candidate, &mut admission, None, extra_views);
+                self.leave_ended_out(&mut candidate, &mut admission, subject, extra_views);
             // Hooks that stay may have moved to other cells.
             let delta = &candidate.delta;
             targets = delta.new.iter().chain(&delta.replace).cloned().collect();
@@ -217,7 +228,17 @@ impl Engine {
         self.teach_owned_run(&mut candidate, extra_views);
         if generation_stale {
             outcome.note_blocked(blocked_static);
-            *additions_allowed = false;
+            // When only the process ended that this candidate is about, the
+            // others go on: nothing is known to be wrong with them.
+            let about_an_ended_one = subject.is_some_and(|subject| {
+                outcome.stale_views == BTreeSet::from([subject])
+                    && stale_views_all_dead(
+                        &outcome.stale_views,
+                        self.view_table.views(),
+                        extra_views,
+                    )
+            });
+            *additions_allowed &= about_an_ended_one;
             // An apply aborted only by proven exits is the ordinary end
             // of those processes, not a discovery loss: every call was
             // already counted exactly, and the terminal drain settles the

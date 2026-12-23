@@ -780,17 +780,21 @@ impl Engine {
                 }
             };
             if let Some((session, additions_allowed, pending_views)) = transaction {
-                let outcome =
-                    match self.apply_candidate(session, candidate, additions_allowed, false, &[]) {
-                        Ok(outcome) => outcome,
-                        Err(error) => {
-                            return Err(classify_loader_step_error(
-                                LoaderStep::Apply,
-                                LoaderHelper::CandidateApply,
-                                format!("{error:#}"),
-                            ));
-                        }
-                    };
+                let outcome = match self.apply_candidate_for(
+                    session,
+                    candidate,
+                    additions_allowed,
+                    binding.view,
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        return Err(classify_loader_step_error(
+                            LoaderStep::Apply,
+                            LoaderHelper::CandidateApply,
+                            format!("{error:#}"),
+                        ));
+                    }
+                };
                 self.record_apply_timing(&outcome);
                 self.queue_apply_outcome(&outcome, pending_views);
                 claim_authorized = outcome.selection_authorized;

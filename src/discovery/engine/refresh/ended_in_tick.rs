@@ -149,9 +149,8 @@ impl Engine {
     /// rows until a tick retires it. A newcomer without a provider is not
     /// published (returned), so the tick asks for it again and settles it as
     /// ended. What stays stale refuses the candidate: `subject`, the process
-    /// it was built for, a newcomer that brought rows into it, and every
-    /// process that changed without a proven end. So does every change in a
-    /// capture that names one process.
+    /// it was built for, and every process that changed without a proven end.
+    /// So does every change in a capture that names one process.
     pub(in crate::discovery::engine) fn leave_ended_out(
         &mut self,
         candidate: &mut LiveCandidate,
@@ -197,33 +196,5 @@ impl Engine {
         candidate.views.retain(|view| !left.contains(view));
         admission.stale_views.retain(|view| !left.contains(view));
         newcomers
-    }
-
-    /// Leaves the other processes that ended out of a candidate that only arms
-    /// one process's loader. They keep their rows until a tick retires them,
-    /// and nothing new is attached for them. One of them would otherwise refuse
-    /// every arm until then. A capture that names one process keeps that rule.
-    pub(in crate::discovery::engine) fn leave_ended_out_of_arm(
-        &mut self,
-        candidate: &mut LiveCandidate,
-        armed: ProcessViewId,
-    ) {
-        if matches!(self.inputs.scope(), Scope::Pid(_)) {
-            return;
-        }
-        let ended: BTreeSet<_> = self
-            .view_table
-            .views()
-            .iter()
-            .filter(|view| {
-                view.id() != armed
-                    && candidate.views.contains(&view.id())
-                    && !view.still_the_same()
-                    && view.original_exited() == Ok(true)
-            })
-            .map(ProcessView::id)
-            .collect();
-        candidate.views.retain(|view| !ended.contains(view));
-        self.withhold_declined_retry_targets(candidate, &ended);
     }
 }

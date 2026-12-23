@@ -120,6 +120,12 @@ impl ProcessView {
         });
     }
 
+    /// Tests only: nothing proves any more what became of this process.
+    #[cfg(test)]
+    pub(crate) fn lose_proof_for_test(&mut self) {
+        self.pin = Arc::new(PidPin::test_pidfd_fallback(self.pin.pid, None));
+    }
+
     /// Original leader metadata only, for native-owner custody before an
     /// Inventory scan window exists. This never starts a cold task census or
     /// allocates a default discovery allowance. Cold discovery requires the

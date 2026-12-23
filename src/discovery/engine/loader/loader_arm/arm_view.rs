@@ -139,7 +139,7 @@ impl Engine {
             .clone()
             .map_err(anyhow::Error::msg)?;
 
-        let (mut candidate, loader) = self
+        let (candidate, loader) = self
             .loader_candidate(
                 view_id,
                 &loader_module,
@@ -148,7 +148,6 @@ impl Engine {
                 skipped,
             )
             .map_err(LoaderArmFailure::invariant)?;
-        self.leave_ended_out_of_arm(&mut candidate, view_id);
         let Some(loader) = loader else {
             self.mark_partial(
                 "live loader arming",
@@ -160,7 +159,7 @@ impl Engine {
             #[cfg(test)]
             self.record_arm_outcome(view_id, Some(pid), ArmOutcomeKind::OrdinaryFailure);
             let outcome = self
-                .apply_candidate(session, candidate, additions_allowed, false, &[])
+                .apply_candidate_for(session, candidate, additions_allowed, view_id)
                 .map_err(LoaderArmFailure::invariant)?;
             self.queue_apply_outcome(&outcome, pending_views);
             return Ok(outcome.changed);
@@ -188,7 +187,7 @@ impl Engine {
         };
         let cookie = prepared.cookie();
         let outcome = self
-            .apply_candidate(session, candidate, additions_allowed, false, &[])
+            .apply_candidate_for(session, candidate, additions_allowed, view_id)
             .map_err(LoaderArmFailure::invariant)?;
         self.queue_apply_outcome(&outcome, pending_views);
         let changed = outcome.changed;

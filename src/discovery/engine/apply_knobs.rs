@@ -32,6 +32,9 @@ pub(in crate::discovery::engine) struct ApplyTestKnobs {
     /// Kills and reaps this process when the next apply begins: it ends
     /// after the last check of the caller.
     pub(crate) end_pid_at_next_apply_for_test: Option<u32>,
+    /// Nothing proves any more what became of this process, from the apply
+    /// on that comes after this many others.
+    pub(crate) lose_proof_at_apply_for_test: Option<(u32, usize)>,
     /// The kind and time of each record that was dispatched, in order.
     pub(crate) dispatched_for_test: Vec<(u8, u64)>,
     /// Replaces the injected apply failure's text when set (fail-closed
@@ -77,6 +80,7 @@ impl ApplyTestKnobs {
             restage_deferral_between_builds_for_test: None,
             fail_next_apply_for_test: false,
             end_pid_at_next_apply_for_test: None,
+            lose_proof_at_apply_for_test: None,
             dispatched_for_test: Vec::new(),
             fail_next_apply_reason_for_test: None,
             capture_candidates_for_test: false,

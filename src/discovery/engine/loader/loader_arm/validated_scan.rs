@@ -752,7 +752,8 @@ impl Engine {
         // earlier record of this batch closed them). An apply that closes
         // additions itself names its own cause and leaves its own retry.
         let closed_on_entry = !*additions_allowed;
-        let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])
+        let subject = self.view_table.views()[position].id();
+        let outcome = match self.apply_candidate_for(session, candidate, additions_allowed, subject)
         {
             Ok(outcome) => outcome,
             Err(error) => {

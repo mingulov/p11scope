@@ -90,12 +90,17 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         self.validate_finish_q(q)
             .map_err(|_| RawQuantumRefusal::Stopped)?;
         self.native.collect_calls += 1;
+        let checked = self.checked_events_end(None);
         RawJointQuantum::begin_bounded_with_adapter(
             self.drain,
             &publish_object_descriptors(),
             capacity,
             work,
-            Some(q.events_stop()),
+            Some(if checked < q.events_stop() {
+                EventsStop::Checked(checked)
+            } else {
+                EventsStop::AtQ(q.events_stop())
+            }),
             &DisposedNativeFault((*self.h0).clone()),
             self.producers,
             |bytes| reserve.reserve(bytes),
@@ -114,11 +119,16 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         self.validate_finish_q(q)
             .map_err(|_| RawQuantumRefusal::Stopped)?;
         self.native.continue_calls += 1;
+        let checked = self.checked_events_end(raw.calls_began_at());
         raw.continue_bounded_with_adapter(
             self.drain,
             &publish_object_descriptors(),
             work,
-            Some(q.events_stop()),
+            Some(if checked < q.events_stop() {
+                EventsStop::Checked(checked)
+            } else {
+                EventsStop::AtQ(q.events_stop())
+            }),
             &DisposedNativeFault((*self.h0).clone()),
             self.producers,
             adapter,
@@ -279,12 +289,13 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         work: usize,
     ) -> Result<(RawJointQuantum, Option<crate::events::DispatchPoll>), RawQuantumRefusal> {
         self.native.collect_calls += 1;
+        let checked = self.checked_events_end(None);
         RawJointQuantum::begin_bounded_with_adapter(
             self.drain,
             &publish_object_descriptors(),
             capacity,
             work,
-            None,
+            Some(EventsStop::Checked(checked)),
             &DisposedNativeFault((*self.h0).clone()),
             self.producers,
             |bytes| reserve.reserve(bytes),
@@ -300,11 +311,12 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         work: usize,
     ) -> Result<crate::events::DispatchPoll, RawQuantumRefusal> {
         self.native.continue_calls += 1;
+        let checked = self.checked_events_end(raw.calls_began_at());
         raw.continue_bounded_with_adapter(
             self.drain,
             &publish_object_descriptors(),
             work,
-            None,
+            Some(EventsStop::Checked(checked)),
             &DisposedNativeFault((*self.h0).clone()),
             self.producers,
             adapter,

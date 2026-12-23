@@ -44,17 +44,12 @@ pub(super) enum StagedItem {
 /// the seal state, and collection consumes staged records first, then
 /// the ring directly once the queue runs dry. Positions and cuts stay
 /// in ring coordinates, so bounds, lineage and post-Q checks behave
-/// exactly as on the bare ring for stops at or past the staged span;
-/// an unstaged queue is transparent. A bounded stop below the staged
-/// span is a caller bug and refuses loudly: production stops are
-/// producer positions taken after staging, so they never sit there.
+/// exactly as on the bare ring; an unstaged queue is transparent.
 ///
 /// Invariants (each pinned by a unit test below):
 /// - order and exactly-once: staging appends in pull order and every
 ///   pulled byte is consumed exactly once, staged or direct;
-/// - a bounded read refuses loudly when the queue is non-empty and
-///   the stop sits below the inner cursor, instead of serving a
-///   trimmed prefix the bare ring would not serve;
+/// - a bounded read ends exactly at its stop, also inside the queue;
 /// - the logical consumer moves only on consumption, never on staging,
 ///   so cuts chain across interleaved staging and collection;
 /// - kernel discards observed while pulling surface as markers that
@@ -259,42 +254,37 @@ impl<S: BoundedRecordSource> BoundedRecordSource for StagedEvents<S> {
         &mut self,
         stop: usize,
     ) -> Result<BoundedRecord<impl Deref<Target = [u8]> + '_>> {
-        // A stop below the staged span cannot read like the bare
-        // ring: staged bytes already passed it, and per-entry spans
-        // may straddle it. Refuse loudly instead of misreading.
-        if !self.fifo.is_empty() && stop < self.inner.consumer() {
-            anyhow::bail!(
-                "bounded read stop {stop} is below the staged span (inner cursor {})",
-                self.inner.consumer()
-            );
-        }
         loop {
-            match self.fifo.front() {
-                Some(StagedItem::Bytes { span, .. }) => {
-                    let start = self.consumed_to;
-                    // Staged bytes below the stop serve in order; anything
-                    // at or past it ends the read, and a record straddling
-                    // the stop (impossible: staging never pulls past it)
-                    // ends it too, failing closed downstream instead of
-                    // serving past Q.
-                    if start >= stop || start.saturating_add(*span) > stop {
-                        return Ok(BoundedRecord::Reached);
-                    }
-                    let Some(StagedItem::Bytes { span, bytes }) = self.fifo.pop_front() else {
-                        unreachable!("the peeked staged head pops");
-                    };
+            let start = self.consumed_to;
+            let Some(head) = self.fifo.front_mut() else {
+                break;
+            };
+            let (StagedItem::Bytes { span, .. } | StagedItem::Discarded { span, .. }) = &mut *head;
+            if start >= stop {
+                return Ok(BoundedRecord::Reached);
+            }
+            if start.saturating_add(*span) > stop {
+                // A stop is where some reservation began, and an entry spans
+                // one record and the discarded reservations around it: only
+                // discarded bytes lie below the stop.
+                let below = stop - start;
+                *span -= below;
+                if matches!(head, StagedItem::Bytes { .. }) {
+                    self.fifo_spans = self.fifo_spans.saturating_sub(below);
+                }
+                self.consumed_to = stop;
+                return Ok(BoundedRecord::Reached);
+            }
+            match self.fifo.pop_front().expect("the peeked staged head pops") {
+                StagedItem::Bytes { span, bytes } => {
                     self.consumed_to = self.consumed_to.saturating_add(span);
                     self.fifo_spans = self.fifo_spans.saturating_sub(span);
                     return Ok(BoundedRecord::Item(bytes));
                 }
-                Some(StagedItem::Discarded { .. }) => {
-                    let Some(StagedItem::Discarded { count, span }) = self.fifo.pop_front() else {
-                        unreachable!("the peeked staged marker pops");
-                    };
+                StagedItem::Discarded { count, span } => {
                     self.consumed_to = self.consumed_to.saturating_add(span);
                     self.discarded_consumed = self.discarded_consumed.saturating_add(count);
                 }
-                None => break,
             }
         }
         enum OwnedRead {

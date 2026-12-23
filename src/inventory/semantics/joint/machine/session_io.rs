@@ -4,6 +4,19 @@
 
 use super::*;
 
+/// The final read ends at Q, but first where calls from before skipped hooks
+/// end, so that those are still judged by their own time.
+fn stop_before_q(
+    session: &crate::attach::Session,
+    q: &CollectedFinishQ,
+    calls_from: Option<usize>,
+) -> EventsStop {
+    match session.checked_events_end(calls_from) {
+        Some(checked) if checked < q.events_stop() => EventsStop::Checked(checked),
+        _ => EventsStop::AtQ(q.events_stop()),
+    }
+}
+
 /// No Session borrow survives a leaf call. The retained producer allocation
 /// is captured once; every operation checks it against the same live owner.
 #[allow(dead_code)] // The actual Session bridge is staged until ordinary driver selection.
@@ -152,6 +165,7 @@ impl JointMachineIo for SessionMachineIo {
         let live = self
             .live_at_q(lane, q)
             .map_err(|_| RawQuantumRefusal::Stopped)?;
+        let stop = stop_before_q(&live.session, q, None);
         let (drain, rows, fault) = live
             .session
             .joint_collection_io_at_q(q)
@@ -162,7 +176,7 @@ impl JointMachineIo for SessionMachineIo {
             rows,
             capacity,
             work,
-            Some(q.events_stop()),
+            Some(stop),
             &fault,
             &self.producers,
             |bytes| reserve.reserve(bytes),
@@ -181,6 +195,7 @@ impl JointMachineIo for SessionMachineIo {
         let live = self
             .live_at_q(lane, q)
             .map_err(|_| RawQuantumRefusal::Stopped)?;
+        let stop = stop_before_q(&live.session, q, raw.calls_began_at());
         let (drain, rows, fault) = live
             .session
             .joint_collection_io_at_q(q)
@@ -189,7 +204,7 @@ impl JointMachineIo for SessionMachineIo {
             drain,
             rows.ok_or(RawQuantumRefusal::ForeignDescriptors)?,
             work,
-            Some(q.events_stop()),
+            Some(stop),
             &fault,
             &self.producers,
             adapter,
@@ -271,6 +286,10 @@ impl JointMachineIo for SessionMachineIo {
         work: usize,
     ) -> Result<(RawJointQuantum, Option<DispatchPoll>), RawQuantumRefusal> {
         let live = self.live(lane).map_err(|_| RawQuantumRefusal::Stopped)?;
+        let stop = live
+            .session
+            .checked_events_end(None)
+            .map(EventsStop::Checked);
         let (drain, rows, fault) = live
             .session
             .joint_collection_io()
@@ -281,7 +300,7 @@ impl JointMachineIo for SessionMachineIo {
             rows,
             capacity,
             work,
-            None,
+            stop,
             &fault,
             &self.producers,
             |bytes| reserve.reserve(bytes),
@@ -297,12 +316,16 @@ impl JointMachineIo for SessionMachineIo {
         work: usize,
     ) -> Result<DispatchPoll, RawQuantumRefusal> {
         let live = self.live(lane).map_err(|_| RawQuantumRefusal::Stopped)?;
+        let stop = live
+            .session
+            .checked_events_end(raw.calls_began_at())
+            .map(EventsStop::Checked);
         let (drain, rows, fault) = live
             .session
             .joint_collection_io()
             .map_err(|_| RawQuantumRefusal::DrainUnbound)?;
         let rows = rows.ok_or(RawQuantumRefusal::ForeignDescriptors)?;
-        raw.continue_bounded_with_adapter(drain, rows, work, None, &fault, &self.producers, adapter)
+        raw.continue_bounded_with_adapter(drain, rows, work, stop, &fault, &self.producers, adapter)
     }
 
     fn tick_collected(

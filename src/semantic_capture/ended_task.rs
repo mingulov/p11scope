@@ -138,7 +138,8 @@ impl SemanticCapture {
     /// Calls joined to an ended process: nothing can scan it again, and
     /// nothing it had mapped can change any more, so what its newest scan
     /// proved is current for them as long as the router still stands by it.
-    /// Returns whether the process has ended.
+    /// The same holds for calls made before skipped hooks. Returns whether
+    /// one of the two is the case.
     pub(super) fn renew_ended_task(
         &mut self,
         io: &mut impl CaptureIo,
@@ -156,7 +157,7 @@ impl SemanticCapture {
             || !binding.current
             || binding.image != image
             || binding.pin.pid() != pid
-            || !binding.pin.original_ended()
+            || !(self.skipped.ahead() || binding.pin.original_ended())
         {
             return false;
         }

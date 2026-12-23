@@ -118,6 +118,12 @@ impl SemanticCapture {
             }
         };
         let (misses, raises) = io.hook_miss_totals();
+        if self.calls_precede_skip(io, health.fault) && health.sticky == self.fault.sticky() {
+            self.stay_before_skip(report);
+            return false;
+        }
+        self.skipped.note_passed();
+        io.events_skip_passed();
         if self.fault.note_miss_totals(misses, raises, health.fault) {
             // The fault moved for hook misses only: unchanged loads
             // re-prove onto their previous instances (continuity uncertain).

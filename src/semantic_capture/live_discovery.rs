@@ -39,6 +39,7 @@ impl SemanticCapture {
             limits,
             positions: Positions::new(),
             fault: FaultEra::new(),
+            skipped: SkippedHooks::new(),
             coverage: CoverageState::new(),
             stop: StopLatch::new(),
             discovery: DiscoveryStatus::new(),

@@ -203,10 +203,9 @@ impl SemanticCapture {
             return Err(Refusal::CurrentPartition);
         }
         let health = io.health().map_err(|_| Refusal::CurrentPartition)?;
-        if health.fault != self.fault.fault()
-            || health.sticky != self.fault.sticky()
-            || health.sticky != 0
-        {
+        let same_time =
+            health.fault == self.fault.fault() || self.calls_precede_skip(io, health.fault);
+        if !same_time || health.sticky != self.fault.sticky() || health.sticky != 0 {
             return Err(Refusal::CurrentPartition);
         }
         Ok(())
@@ -311,7 +310,11 @@ impl SemanticCapture {
         if state.image != receipt.image {
             return Err(Refusal::WitnessStale);
         }
-        if state.epochs != effective {
+        let mut live = state.epochs;
+        if self.calls_precede_skip(io, live.fault) {
+            live.fault = effective.fault;
+        }
+        if live != effective {
             // Live ahead of the newest accepted observation races
             // for the refresh scan to prove: the take carries no
             // ranges and sees no recorded absence or storage break,
@@ -346,7 +349,10 @@ impl SemanticCapture {
     ) -> Result<(), crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
         match self.validate_birth_candidate(io, candidate, false) {
-            Err(Refusal::CustodyLost) if candidate.process_ended() => {
+            Err(refusal)
+                if refusal == Refusal::CustodyLost && candidate.process_ended()
+                    || self.overtaken_by_skip(io, refusal) =>
+            {
                 self.check_birth_standing(io, candidate, false).map(drop)
             }
             outcome => outcome.map(drop),
@@ -685,7 +691,7 @@ impl SemanticCapture {
             return Err(Refusal::Attachment);
         }
         if !self.audit(io, report) {
-            return Err(Refusal::Audit);
+            return self.proved_before_skip(receipt);
         }
         if !self.receipt_partition_matches(receipt) {
             return Err(Refusal::Partition);
@@ -696,7 +702,7 @@ impl SemanticCapture {
             self.read_receipt_state(io, receipt)
         };
         if !self.audit(io, report) {
-            return Err(Refusal::Audit);
+            return self.proved_before_skip(receipt);
         }
         // A failed native read is permanent even when the later audit itself
         // succeeded. Ordinary epoch/attachment refusals do not restamp proof.

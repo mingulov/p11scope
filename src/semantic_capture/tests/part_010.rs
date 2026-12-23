@@ -673,7 +673,7 @@ fn joint_birth_cut_cannot_bridge_busy_discard_or_malformed_movement() {
             &mut drain,
             &harness.rows,
             4_096,
-            stop,
+            stop.map(EventsStop::AtQ),
             &BirthFault,
             &harness.producers,
             |bytes| harness.pool.reserve(bytes),

@@ -44,9 +44,14 @@ impl FaultEra {
     /// fault moved for hook misses only.
     pub(super) fn note_miss_totals(&mut self, misses: u64, raises: u64, fault: u64) -> bool {
         self.hook_misses = misses;
-        let only_misses = moved_only_by_miss_raises(self.miss_raises, raises, self.fault, fault);
+        let only_misses = self.only_missed(raises, fault);
         self.miss_raises = raises;
         only_misses
+    }
+
+    /// Whether the fault moved since the last audit for hook misses only.
+    pub(super) fn only_missed(&self, raises: u64, fault: u64) -> bool {
+        moved_only_by_miss_raises(self.miss_raises, raises, self.fault, fault)
     }
 
     /// Accept one health read's era, reporting whether it moved.

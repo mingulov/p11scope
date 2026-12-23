@@ -589,6 +589,39 @@ fn live_discovery_malformed_is_sticky_until_h0_consumes_the_events_prefix() {
     assert_eq!(io.event_drain.as_ref().unwrap().source().remaining(), 0);
 }
 
+/// Without key tracking the tick reads the ring itself; it too judges the
+/// calls from before skipped hooks by the time they were made in.
+#[test]
+fn calls_checked_before_a_skip_join_in_a_plain_tick() {
+    let mut io = ScriptIo::small(NativeDomainId::mint());
+    let mut capture = capture(&io);
+    let joined = prime(&mut capture, &mut io);
+    for _ in 0..3 {
+        io.call(1, 0);
+    }
+    let records: Vec<_> = io
+        .records
+        .drain(..)
+        .map(|record| crate::events::record_bytes(&record.base))
+        .collect();
+    let mut drain =
+        crate::events::EventDrain::over(crate::events::ScriptedRecords::records(records, 4));
+    io.checked_events_end(&drain, None);
+    io.hooks.unseen = 1;
+    io.call(1, 0);
+    let late = io.records.pop_back().unwrap();
+    let late = crate::events::record_bytes(&late.base);
+    drain.source_mut().push_record(late);
+    io.event_drain = Some(drain);
+
+    let report = capture.tick_with(&mut io).unwrap();
+    let routes: Vec<_> = report.calls().map(|call| call.route()).collect();
+    assert_eq!(routes, [joined; 3]);
+    let report = capture.tick_with(&mut io).unwrap();
+    let routes: Vec<_> = report.calls().map(|call| call.route()).collect();
+    assert_eq!(routes, [Route::Unknown(UnknownReason::FaultEra)]);
+}
+
 fn prime(capture: &mut SemanticCapture, io: &mut ScriptIo) -> Route {
     io.call(1, 0);
     let report = capture.tick_with(io).unwrap();

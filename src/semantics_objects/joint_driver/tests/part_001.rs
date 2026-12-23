@@ -269,7 +269,7 @@
                 &mut drain,
                 &rows,
                 1,
-                Some(stop),
+                Some(EventsStop::AtQ(stop)),
                 &fault,
                 &retained,
                 &mut adapter,

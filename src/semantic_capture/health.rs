@@ -33,6 +33,8 @@ pub(super) struct Collection {
     /// The poll stopped at its record quantum with more possibly
     /// waiting: the ring likely still holds uncollected records.
     pub(super) quantum_exhausted: bool,
+    /// Which part of the ring the records come from, where that is known.
+    pub(super) ring: Option<crate::semantics_objects::journal::joint_driver::RingPassage>,
 }
 
 /// Which native read failed inside [`CaptureIo::health`], with its

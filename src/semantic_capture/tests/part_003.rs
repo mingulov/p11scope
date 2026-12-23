@@ -52,6 +52,7 @@ struct ScriptIo {
     fault_cell: Arc<std::sync::atomic::AtomicU64>,
     concurrent_raise: bool,
     storage_null: Option<u64>,
+    hooks: HookMisses,
     /// Scripted kernel-side count of lost calls.
     call_losses: Option<u64>,
     /// Native-call spy for the budgeted cadence twins: every
@@ -83,6 +84,21 @@ struct ScriptIo {
     /// A native storage_null miss landing right after the next scan
     /// returns (its counter, then its global bump): consumed once.
     after_scan: Option<(Option<u64>, u32)>,
+}
+
+/// Skipped hook runs, as the kernel counts them and as the health read
+/// handles them: the first read after a skip raises the fault.
+#[derive(Default)]
+struct HookMisses {
+    /// Skipped, but no health read has seen it yet.
+    unseen: u64,
+    /// Skip this many while the next image scan runs.
+    in_next_scan: u64,
+    seen: u64,
+    raises: u64,
+    ring: crate::attach::CheckedEvents,
+    /// How far the ring is filled, as the next check reads it.
+    filled: usize,
 }
 
 /// Counts of substituted native leaves (and leaf units) a capture
@@ -209,6 +225,7 @@ impl ScriptIo {
             fault_cell: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             concurrent_raise: false,
             storage_null: None,
+            hooks: HookMisses::default(),
             call_losses: None,
             spy: NativeSpy::default(),
             targets_absent: false,
@@ -273,6 +290,49 @@ impl ScriptIo {
     }
 }
 impl ScriptIo {
+    /// As the Session does before it reads the ring: check the hooks and say
+    /// how far the ring may be read.
+    fn checked_events_end(
+        &mut self,
+        drain: &crate::events::EventDrain<crate::events::ScriptedRecords>,
+        calls_from: Option<usize>,
+    ) -> usize {
+        let consumer = self.check_hooks(drain);
+        self.hooks.ring.read_to(consumer, calls_from)
+    }
+
+    /// Returns where the reader stands.
+    fn check_hooks(
+        &mut self,
+        drain: &crate::events::EventDrain<crate::events::ScriptedRecords>,
+    ) -> usize {
+        let ring = crate::events::event_drain_positions(drain);
+        self.hooks.filled = ring.producer;
+        if self.read_hook_misses() {
+            self.read_hook_misses();
+        }
+        ring.consumer
+    }
+
+    /// The health read finds skipped hook runs and raises the fault for
+    /// them, once. Calls that enter after this carry the new fault.
+    fn read_hook_misses(&mut self) -> bool {
+        let unseen = std::mem::take(&mut self.hooks.unseen);
+        let filled = self.hooks.filled;
+        self.hooks.ring.note_check(filled, unseen != 0);
+        if unseen == 0 {
+            return false;
+        }
+        self.hooks.seen += unseen;
+        self.hooks.raises += 1;
+        self.last_health.fault += 1;
+        self.fault_cell.store(
+            self.last_health.fault,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        true
+    }
+
     /// Advance the scripted capture clock (retention horizons,
     /// deadlines). Wall-clock registration stamps are unaffected.
     pub(crate) fn advance_now(&mut self, by: Duration) {
@@ -287,8 +347,12 @@ impl CaptureIo for ScriptIo {
         self.now
     }
     fn collect(&mut self, limit: usize) -> Collection {
-        if let Some(drain) = self.event_drain.as_mut() {
-            return collect_event_prefix(drain, None, limit);
+        if let Some(mut drain) = self.event_drain.take() {
+            let stop = self.checked_events_end(&drain, None);
+            let skipped = self.events_skipped_from().is_some();
+            let collection = collect_checked_events(&mut drain, None, limit, stop, skipped);
+            self.event_drain = Some(drain);
+            return collection;
         }
         Collection {
             records: (0..limit + self.over_deliver)
@@ -296,6 +360,7 @@ impl CaptureIo for ScriptIo {
                 .collect(),
             status: std::mem::replace(&mut self.collection_status, CollectionStatus::Complete),
             quantum_exhausted: false,
+            ring: None,
         }
     }
     fn health(&mut self) -> Result<Health, HealthReadError> {
@@ -303,11 +368,21 @@ impl CaptureIo for ScriptIo {
             NativeSpy::bump(&self.spy.health, 1);
             self.now += self.health_advance;
         }
+        self.read_hook_misses();
         let result = self.health.pop_front().unwrap_or(Ok(self.last_health));
         if let Ok(health) = result {
             self.last_health = health;
         }
         result
+    }
+    fn hook_miss_totals(&mut self) -> (u64, u64) {
+        (self.hooks.seen, self.hooks.raises)
+    }
+    fn events_skipped_from(&self) -> Option<usize> {
+        self.hooks.ring.skipped_from()
+    }
+    fn events_skip_passed(&mut self) {
+        self.hooks.ring.skip_passed();
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
         self.raises += 1;

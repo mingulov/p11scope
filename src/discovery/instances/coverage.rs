@@ -121,6 +121,13 @@ impl InstanceRouter {
         resolved
     }
 
+    /// Hooks were skipped: a call that waits for a scan can no longer be
+    /// proven, while the retained observations still stand for the calls made
+    /// before the skip.
+    pub(crate) fn lose_waiting_before_skip(&mut self) -> Vec<(u64, Route)> {
+        self.fail_pending(|_| true, UnknownReason::FaultEra)
+    }
+
     pub(crate) fn fail_image_coverage(&mut self) -> Vec<(u64, Route)> {
         self.standing.image_coverage_failed();
         self.forget_observations();

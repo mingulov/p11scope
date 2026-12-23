@@ -197,6 +197,8 @@ pub(crate) struct InstanceTracking {
     pub(super) hook_misses: std::sync::Mutex<BTreeMap<&'static str, u64>>,
     /// Fault raises made for recursion-miss growth (counts only).
     pub(super) miss_raises: std::sync::atomic::AtomicU64,
+    /// Which part of the event ring these checks cover.
+    pub(super) checked_events: std::sync::Mutex<CheckedEvents>,
 }
 
 impl InstanceTracking {
@@ -367,6 +369,17 @@ impl InstanceTracking {
             misses,
             self.miss_raises.load(std::sync::atomic::Ordering::SeqCst),
         )
+    }
+
+    /// The ring positions these checks cover. A poisoned lock covers nothing.
+    pub(in crate::attach) fn checked_events<T>(
+        &self,
+        read: impl FnOnce(&mut CheckedEvents) -> T,
+    ) -> Option<T> {
+        self.checked_events
+            .lock()
+            .ok()
+            .map(|mut ring| read(&mut ring))
     }
 
     /// Returns whether this audit raised the fault era for new misses.

@@ -475,11 +475,6 @@ fn production_forwarding_glue_matches_pinned_bodies() {
     // audit value and domain forwarders, nothing else.
     pinned_exact(
         "src/attach/image_query.rs",
-        "Session::audit_image_continuity_raised",
-        "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))",
-    );
-    pinned_exact(
-        "src/attach/image_query.rs",
         "Session::native_domain",
         "image_query_domain(self.image_query.as_ref())",
     );

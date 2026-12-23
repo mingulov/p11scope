@@ -179,7 +179,49 @@ impl super::super::Session {
         if !self.policy.wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
-        audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))
+        // The ring first, the counters second: see `CheckedEvents`.
+        let filled = self
+            .events
+            .get()
+            .map(|drain| crate::events::event_drain_positions(drain).producer);
+        let raised = audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))?;
+        if let Some(filled) = filled {
+            self.instance
+                .checked_events(|ring| ring.note_check(filled, raised));
+        }
+        Ok(raised)
+    }
+
+    /// Check the hooks, again if the check found skipped ones: the calls
+    /// behind them count from a check that finds nothing.
+    fn check_hooks(&self) -> Option<()> {
+        if self.audit_image_continuity_raised().ok()? {
+            self.audit_image_continuity_raised().ok()?;
+        }
+        Some(())
+    }
+
+    /// Check the hooks now and say how far the event ring may be read in one
+    /// go, given where the calls the reader still holds began. `None` when no
+    /// check is possible: whoever routes the calls then finds that out for
+    /// itself.
+    pub(crate) fn checked_events_end(&self, calls_from: Option<usize>) -> Option<usize> {
+        let consumer = crate::events::event_drain_positions(self.events.get()?).consumer;
+        self.check_hooks()?;
+        self.instance
+            .checked_events(|ring| ring.read_to(consumer, calls_from))
+    }
+
+    /// Calls below this ring position were made before skipped hooks that
+    /// the reader of the ring has not passed yet.
+    pub(crate) fn events_skipped_from(&self) -> Option<usize> {
+        self.instance
+            .checked_events(|ring| ring.skipped_from())
+            .flatten()
+    }
+
+    pub(crate) fn events_skip_passed(&self) {
+        self.instance.checked_events(|ring| ring.skip_passed());
     }
 
     /// One step of the cadence's stepped, read-only continuity health

@@ -182,6 +182,7 @@ impl RawJointQuantum {
             quantum: self.identity,
             ring: self.cuts.as_ref().and_then(|cuts| {
                 Some(RingPassage {
+                    begun_at: cuts.start.consumed(),
                     produced_at_start: cuts.start.producer_bound(),
                     consumed: cuts.end.as_ref()?.consumed(),
                 })
@@ -262,6 +263,15 @@ impl RawJointQuantum {
     /// reconstructed from scalar native/EVENTS words or another allocation.
     pub(crate) fn ledger_binding(&self) -> Option<CollectedLedgerBinding> {
         self.ledger_generation.map(CollectedLedgerBinding)
+    }
+
+    /// Every call of this quantum was made before skipped hooks, in the time
+    /// of `fault`: a later epoch the collection read is not about them.
+    pub(crate) fn note_before_skip(&mut self, fault: u64) {
+        if self.audit.fault_error.is_none() {
+            self.audit.fault_before = self.audit.fault_before.min(fault);
+            self.audit.fault_after = self.audit.fault_after.min(fault);
+        }
     }
 
     pub(crate) fn h0_waiting(&self) -> bool {

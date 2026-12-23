@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use self::birth_rows::*;
 pub(super) use self::btf_proto::*;
+pub(crate) use self::checked_events::*;
 pub(super) use self::hook_health::*;
 pub(super) use self::lto::*;
 pub(crate) use self::maps::*;
@@ -54,6 +55,7 @@ pub(crate) use self::tracking::*;
 
 mod birth_rows;
 mod btf_proto;
+mod checked_events;
 mod hook_health;
 mod lto;
 mod maps;

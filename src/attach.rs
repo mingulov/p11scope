@@ -115,6 +115,8 @@ pub(crate) mod host_btf;
 pub(crate) mod image_query;
 #[allow(dead_code)]
 mod instance;
+#[cfg(test)]
+pub(crate) use instance::CheckedEvents;
 pub(crate) use instance::InstanceHooksCause;
 pub(crate) mod member_stop;
 pub(crate) mod prearm_witness;

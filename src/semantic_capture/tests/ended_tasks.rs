@@ -214,6 +214,7 @@ fn an_ended_task_leaves_although_the_ring_never_empties() {
         let mut raw = harness.collect();
         let mut delivery = raw.h0_delivery(harness.io.domain, 1024).unwrap();
         delivery.ring = ring.map(|(produced_at_start, consumed)| RingPassage {
+            begun_at: 0,
             produced_at_start,
             consumed,
         });

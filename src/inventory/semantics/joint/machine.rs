@@ -36,8 +36,8 @@ use crate::semantics_edge::resources::{
 use crate::semantics_objects::journal::joint_audit::DisposedJointQuantum;
 use crate::semantics_objects::journal::joint_audit::IngestedJointQuantum;
 use crate::semantics_objects::journal::joint_driver::{
-    CollectedLedgerBinding, IngestedRaw, RawDisposeReason, RawDisposition, RawJointQuantum,
-    RawQuantumIdentity, RawQuantumRefusal,
+    CollectedLedgerBinding, EventsStop, IngestedRaw, RawDisposeReason, RawDisposition,
+    RawJointQuantum, RawQuantumIdentity, RawQuantumRefusal,
 };
 use crate::semantics_objects::journal::{
     ConsumptionOrdinal, EndpointClass, FaultEpoch, FaultReadError, JournalAdapter,

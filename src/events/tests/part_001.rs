@@ -482,10 +482,9 @@ fn staged_stop_never_pulls_past_q_with_trailing_discard() {
 }
 
 #[test]
-fn staged_stop_below_staged_span_refuses_split_record() {
+fn a_stop_inside_the_queue_ends_before_the_next_record() {
     // Ring [call, discard, call] staged with no stop, then read up
-    // to 16: the stop sits below the staged span, so the queue
-    // refuses loudly instead of stopping early at 8 like before.
+    // to 16, where the second call begins.
     let make_script = || {
         let mut script = ScriptedRecords::records([numbered_call(0)], 3);
         script.push_discard();
@@ -494,17 +493,13 @@ fn staged_stop_below_staged_span_refuses_split_record() {
     };
     let mut queued = EventDrain::over(StagedEvents::with_caps(make_script(), 1024, 1024 * 1024));
     queued.source_mut().stage(100, None);
-    let consumer = queued.source.consumer();
-    let staged = queued.source_mut().staged_len();
-    let discarded = queued.discarded();
-    assert!(queued.source_mut().bounded_record(16).is_err());
-    // The refusal changed nothing: the queue still holds the
-    // staged span and the loss count is untouched.
-    assert_eq!(queued.source.consumer(), consumer);
-    assert_eq!(queued.source_mut().staged_len(), staged);
-    assert_eq!(queued.discarded(), discarded);
-    // A stop at the staged span reads exactly like the bare ring.
     let mut bare = EventDrain::over(make_script());
+    assert_eq!(
+        bounded_to_stop(&mut queued, 16).0,
+        bounded_to_stop(&mut bare, 16).0
+    );
+    assert_eq!(queued.source.consumer(), 16);
+    // Then to the end of the ring, with the same losses counted.
     assert_eq!(
         bounded_to_stop(&mut queued, 24),
         bounded_to_stop(&mut bare, 24)
@@ -512,10 +507,9 @@ fn staged_stop_below_staged_span_refuses_split_record() {
 }
 
 #[test]
-fn staged_stop_below_staged_span_refuses_trailing_discards() {
+fn a_stop_inside_queued_discards_is_not_passed() {
     // Ring [call, discard, discard] staged with no stop, then read
-    // up to 16: the stop sits below the staged span, so the queue
-    // refuses loudly instead of overshooting to 24 like before.
+    // up to 16, between the two discards.
     let make_script = || {
         let mut script = ScriptedRecords::records([numbered_call(0)], 3);
         script.push_discard();
@@ -524,17 +518,13 @@ fn staged_stop_below_staged_span_refuses_trailing_discards() {
     };
     let mut queued = EventDrain::over(StagedEvents::with_caps(make_script(), 1024, 1024 * 1024));
     queued.source_mut().stage(100, None);
-    let consumer = queued.source.consumer();
-    let staged = queued.source_mut().staged_len();
-    let discarded = queued.discarded();
-    assert!(queued.source_mut().bounded_record(16).is_err());
-    // The refusal changed nothing: the queue still holds the
-    // staged span and the loss count is untouched.
-    assert_eq!(queued.source.consumer(), consumer);
-    assert_eq!(queued.source_mut().staged_len(), staged);
-    assert_eq!(queued.discarded(), discarded);
-    // A stop at the staged span reads exactly like the bare ring.
     let mut bare = EventDrain::over(make_script());
+    assert_eq!(
+        bounded_to_stop(&mut queued, 16).0,
+        bounded_to_stop(&mut bare, 16).0
+    );
+    assert_eq!(queued.source.consumer(), 16);
+    // Then to the end of the ring, with the same losses counted.
     assert_eq!(
         bounded_to_stop(&mut queued, 24),
         bounded_to_stop(&mut bare, 24)

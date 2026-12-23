@@ -16,6 +16,13 @@ pub(super) trait CaptureIo {
     fn hook_miss_totals(&mut self) -> (u64, u64) {
         (0, 0)
     }
+    /// Calls below this position of the event ring were made before skipped
+    /// hooks that the reader of the ring has not passed yet.
+    fn events_skipped_from(&self) -> Option<usize> {
+        None
+    }
+    /// From here on calls are judged by the time after those hooks.
+    fn events_skip_passed(&mut self) {}
     fn retained_attachment(
         &self,
         slot: u32,
@@ -155,14 +162,81 @@ pub(super) fn collect_attested_with<T>(
 }
 
 pub(super) fn collect_session_events(session: &mut Session, limit: usize) -> Collection {
+    let stop = session.checked_events_end(None);
+    let skipped = session.events_skipped_from().is_some();
     let Ok((drain, table)) = session.event_drain_with_object_table() else {
         return Collection {
             records: Vec::new(),
             status: CollectionStatus::ReadError,
             quantum_exhausted: false,
+            ring: None,
         };
     };
-    collect_event_prefix(drain, table, limit)
+    match stop {
+        Some(stop) => collect_checked_events(drain, table, limit, stop, skipped),
+        None => collect_event_prefix(drain, table, limit),
+    }
+}
+
+/// The calls whose hooks were checked, see `CheckedEvents`. The producers
+/// still write: a record that is reserved but not written ends the read, as
+/// it does without a stop. Calls behind skipped hooks count as waiting.
+pub(super) fn collect_checked_events<S: crate::events::BoundedRecordSource>(
+    drain: &mut crate::events::EventDrain<S>,
+    table: Option<
+        &[p11scope_ebpf_common::object_wire::ObjectDescriptorWire;
+             p11scope_ebpf_common::MAX_DESCRIPTORS as usize],
+    >,
+    limit: usize,
+    stop: usize,
+    skipped: bool,
+) -> Collection {
+    let malformed = drain.malformed();
+    let start = crate::events::event_drain_positions(drain);
+    let mut records = Vec::with_capacity(limit);
+    let polled = match table {
+        Some(table) => crate::events::poll_object_records_to_position(
+            drain,
+            stop,
+            Some(limit),
+            table,
+            |record| {
+                records.push(record);
+                ControlFlow::Continue(())
+            },
+        ),
+        None => crate::events::poll_records_to_position(drain, stop, Some(limit), |record| {
+            records.push(DecodedEventRecord {
+                joint_resource: None,
+                base: record,
+                object: None,
+            });
+            ControlFlow::Continue(())
+        }),
+    };
+    let (more, readable) = match polled {
+        Ok((past, cut)) => (cut || past && skipped, true),
+        Err(error) => (false, error.is::<crate::events::BoundedDrainError>()),
+    };
+    let status = if !readable {
+        CollectionStatus::ReadError
+    } else if drain.malformed() != malformed {
+        CollectionStatus::Malformed
+    } else {
+        CollectionStatus::Complete
+    };
+    Collection {
+        records,
+        status,
+        quantum_exhausted: more,
+        ring: Some(
+            crate::semantics_objects::journal::joint_driver::RingPassage {
+                begun_at: start.consumer,
+                produced_at_start: start.producer,
+                consumed: crate::events::event_drain_positions(drain).consumer,
+            },
+        ),
+    }
 }
 
 pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
@@ -204,6 +278,7 @@ pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
         records,
         status,
         quantum_exhausted,
+        ring: None,
     }
 }
 
@@ -281,6 +356,12 @@ impl CaptureIo for SessionIo<'_> {
     }
     fn hook_miss_totals(&mut self) -> (u64, u64) {
         self.session.hook_miss_totals()
+    }
+    fn events_skipped_from(&self) -> Option<usize> {
+        self.session.events_skipped_from()
+    }
+    fn events_skip_passed(&mut self) {
+        self.session.events_skip_passed();
     }
     fn retained_attachment(
         &self,

@@ -9,14 +9,20 @@ impl RawJointQuantum {
         self.cuts.as_ref().map(|cuts| &cuts.birth)
     }
 
-    /// The production cursor-bound collector. `stop` is the genuine terminal
-    /// producer position when present; ordinary service leaves it absent.
+    /// Where this quantum's calls began, once it holds one: all its calls are
+    /// judged together, so it must not grow across skipped hooks.
+    pub(crate) fn calls_began_at(&self) -> Option<usize> {
+        let cuts = self.cuts.as_ref()?;
+        (!self.ordinary.is_empty()).then(|| cuts.start.consumed())
+    }
+
+    /// The production cursor-bound collector.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn collect_bounded_with_adapter<S: BoundedRecordSource>(
         drain: &mut EventDrain<S>,
         descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
         limit: usize,
-        stop: Option<usize>,
+        stop: Option<EventsStop>,
         fault: &impl FaultEpoch,
         producers: &SessionDrainProducers,
         reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
@@ -44,7 +50,7 @@ impl RawJointQuantum {
         descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
         capacity: usize,
         initial_work: usize,
-        stop: Option<usize>,
+        stop: Option<EventsStop>,
         fault: &impl FaultEpoch,
         producers: &SessionDrainProducers,
         reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
@@ -119,7 +125,7 @@ impl RawJointQuantum {
         drain: &mut EventDrain<S>,
         rows: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
         work: usize,
-        stop: Option<usize>,
+        stop: Option<EventsStop>,
         ordinary: &mut dyn FnMut(DecodedEventRecord) -> ControlFlow<()>,
         journal: &mut dyn FnMut(JournalRecord) -> ControlFlow<()>,
     ) -> anyhow::Result<crate::events::DispatchPoll> {
@@ -128,7 +134,11 @@ impl RawJointQuantum {
         };
         let delivered = Cell::new(0usize);
         let malformed = drain.malformed();
-        let (post_stop, backlog) = crate::events::poll_dispatched_records_to_position(
+        let (stop, last) = match stop {
+            EventsStop::AtQ(stop) => (stop, true),
+            EventsStop::Checked(stop) => (stop, false),
+        };
+        let polled = crate::events::poll_dispatched_records_to_position(
             drain,
             stop,
             Some(work),
@@ -141,8 +151,14 @@ impl RawJointQuantum {
                 delivered.set(delivered.get() + 1);
                 journal(record)
             },
-        )?;
-        anyhow::ensure!(!post_stop, "records beyond original terminal cut");
+        );
+        let (post_stop, backlog) = match polled {
+            // The producers still run: a record may be reserved and not yet
+            // written, and more records may follow.
+            Err(error) if !last && error.is::<crate::events::BoundedDrainError>() => (false, false),
+            polled => polled?,
+        };
+        anyhow::ensure!(!(last && post_stop), "records beyond original terminal cut");
         Ok(crate::events::DispatchPoll {
             attempted: delivered.get() + drain.malformed().saturating_sub(malformed) as usize,
             backlog,
@@ -155,7 +171,7 @@ impl RawJointQuantum {
         drain: &mut EventDrain<S>,
         descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
         work: usize,
-        stop: Option<usize>,
+        stop: Option<EventsStop>,
         fault: &impl FaultEpoch,
         producers: &SessionDrainProducers,
         adapter: &mut JournalAdapter,

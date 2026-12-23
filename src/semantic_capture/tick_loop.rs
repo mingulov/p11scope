@@ -25,6 +25,8 @@ impl SemanticCapture {
         let mut owned;
         let is_collected = collected.is_some();
         let ring = collected.as_ref().map(|input| (input.quantum, input.ring));
+        self.skipped
+            .begin_quantum(ring.and_then(|(_, passage)| passage));
         let (records, status, mut positions, birth_cut, failed_permanent, quantum_audit) =
             match collected {
                 Some(input) => (
@@ -41,6 +43,7 @@ impl SemanticCapture {
                 ),
                 None => {
                     owned = io.collect(self.limits.records);
+                    self.skipped.begin_quantum(owned.ring);
                     owned.status = owned.status.combine(self.discovery.take());
                     report.collection_saturated = owned.quantum_exhausted;
                     // Legacy drain failures stay permanent: without the
@@ -243,6 +246,9 @@ impl SemanticCapture {
                     birth_cut: birth_cut.clone(),
                 });
             }
+        }
+        if self.skipped.ahead() {
+            self.stay_before_skip(&mut report);
         }
         // Terminal retirement runs after the collected batch routes, so
         // already-collected calls join before their task's exit retires

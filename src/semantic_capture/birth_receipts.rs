@@ -563,8 +563,11 @@ impl RetainedBirthWitness {
             }
             // Its marker row went with it, also when it ended between the
             // check that it lives and the read of that row.
-            Err(Refusal::CustodyLost | Refusal::RowUnreadable)
-                if self.candidate.process_ended() && self.last_live_covers(io, cut.frontier) =>
+            Err(refusal)
+                if (matches!(refusal, Refusal::CustodyLost | Refusal::RowUnreadable)
+                    && self.candidate.process_ended()
+                    || capture.overtaken_by_skip(io, refusal))
+                    && self.last_live_covers(io, cut.frontier) =>
             {
                 capture.check_birth_standing(io, &self.candidate, true)?;
                 if control.map_err(|_| Refusal::RowUnreadable)?.failed != 0 {

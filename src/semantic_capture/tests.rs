@@ -6,6 +6,7 @@ use super::*;
 use crate::attach::image_query::{CompleteEpochs, acquire_test_scan};
 use crate::discovery::instances::MapRange;
 use crate::fixture_guard::DieWithParent as _;
+use crate::semantics_objects::journal::joint_driver::EventsStop;
 use p11scope_ebpf_common::{InstanceStamp, instance};
 
 mod current_receipts_tests {

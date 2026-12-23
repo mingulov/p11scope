@@ -382,6 +382,12 @@ impl HeldIo {
         if self.absent_files.contains(&endpoint.file_slot) {
             return Err(ImageQueryRefusal::Empty);
         }
+        // The health read that closes a scan finds the skip: the scan read
+        // its epochs before the raise and is refused.
+        self.script.hooks.unseen += std::mem::take(&mut self.script.hooks.in_next_scan);
+        if self.script.read_hook_misses() {
+            return Err(ImageQueryRefusal::Unstable);
+        }
         // The production `LiveImageScan::audit` guard, mirrored at the
         // fake leaf: a watched file that reports changed refuses every
         // scan with Custody, on both the tick and the refresh paths.
@@ -434,6 +440,15 @@ impl CaptureIo for HeldIo {
     }
     fn health(&mut self) -> Result<Health, HealthReadError> {
         self.script.health()
+    }
+    fn hook_miss_totals(&mut self) -> (u64, u64) {
+        self.script.hook_miss_totals()
+    }
+    fn events_skipped_from(&self) -> Option<usize> {
+        self.script.events_skipped_from()
+    }
+    fn events_skip_passed(&mut self) {
+        self.script.events_skip_passed();
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
         self.script.raise_fault()

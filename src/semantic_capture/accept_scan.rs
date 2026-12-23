@@ -307,6 +307,9 @@ impl SemanticCapture {
         }
         let mut report = self.tick_with_inner(io, Some(delivery))?;
         self.stamp_disposition(&mut report);
+        if self.skipped.ahead() {
+            quantum.note_before_skip(self.fault.fault());
+        }
         self.note_collected_disposition(quantum, &report)?;
         Ok(report)
     }

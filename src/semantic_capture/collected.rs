@@ -538,6 +538,8 @@ impl SemanticCapture {
         {
             return Ok(report);
         }
+        // The gap ends this time for every call, also for those before a skip.
+        self.skipped.begin_quantum(None);
         if !self.audit(io, &mut report) {
             return Ok(report);
         }

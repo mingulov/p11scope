@@ -223,9 +223,20 @@ pub(crate) struct H0Delivery<'a> {
     pub(crate) ring: Option<RingPassage>,
 }
 
-/// Two positions of the EVENTS ring around one quantum. They only grow.
+/// Where a bounded read of the EVENTS ring ends.
+#[derive(Clone, Copy)]
+pub(crate) enum EventsStop {
+    /// The final producer position: no record may stand past it.
+    AtQ(usize),
+    /// As far as the hooks were checked; the producers go on writing.
+    Checked(usize),
+}
+
+/// Positions of the EVENTS ring around one quantum. They only grow.
 #[derive(Clone, Copy)]
 pub(crate) struct RingPassage {
+    /// The quantum's first record stands at or above this.
+    pub(crate) begun_at: usize,
     /// All records written before the quantum began lie below this.
     pub(crate) produced_at_start: usize,
     /// The quantum, or one before it, read all records below this.

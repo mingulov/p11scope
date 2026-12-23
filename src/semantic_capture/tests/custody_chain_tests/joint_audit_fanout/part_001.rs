@@ -225,6 +225,13 @@ struct HeldMachineIo<'a> {
     stage_probe: Option<&'a mut StageFinishProbe>,
 }
 
+impl HeldMachineIo<'_> {
+    fn checked_events_end(&mut self, calls_from: Option<usize>) -> usize {
+        let script = &mut self.h0.0.borrow_mut().io.script;
+        script.checked_events_end(self.drain, calls_from)
+    }
+}
+
 /// An optional staged EVENTS drain behind `HeldMachineIo::stage_events`,
 /// recording every stop the machine passes. `None` (every existing test)
 /// keeps the trait's no-op; only armed finish tests observe staging.

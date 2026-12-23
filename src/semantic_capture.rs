@@ -57,6 +57,7 @@ mod refresh_queue;
 mod report;
 mod retention;
 mod revised;
+mod skipped_hooks;
 mod stop_latch;
 mod take_refresh;
 mod tallies;
@@ -80,6 +81,7 @@ pub(crate) use refresh_queue::*;
 pub(crate) use report::*;
 use retention::Retention;
 use revised::Revised;
+use skipped_hooks::SkippedHooks;
 use stop_latch::StopLatch;
 use tallies::Tallies;
 use tasks::TaskBinding;
@@ -240,6 +242,7 @@ pub(crate) struct SemanticCapture {
     limits: TickLimits,
     positions: Positions,
     fault: FaultEra,
+    skipped: SkippedHooks,
     coverage: CoverageState,
     stop: StopLatch,
     discovery: DiscoveryStatus,

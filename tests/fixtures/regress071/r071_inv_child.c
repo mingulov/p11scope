@@ -5,11 +5,11 @@
  * C_GetSlotList, K counted call rounds, C_Finalize, print COUNTS,
  * linger LINGER_S so the exit spans a scan pass, and exit 0. Cell (c)
  * streams these at 1/s and asserts the driver's entry totals are
- * counted. Expected entries per child: 3 + 4*K (init + slotlist +
- * finalize + K getinfo/slotlist/getslotinfo/gettokeninfo rounds).
+ * counted. Expected entries per child: 4 + 4*K (getfunctionlist + init +
+ * slotlist + finalize + K getinfo/slotlist/getslotinfo/gettokeninfo rounds).
  *
  * usage: r071_inv_child PROVIDER K WAIT_S LINGER_S
- * stdout: COUNTS init=.. slotlist=.. getinfo=.. getslotinfo=..
+ * stdout: COUNTS gfl=1 init=.. slotlist=.. getinfo=.. getslotinfo=..
  *   gettokeninfo=.. finalize=.. failed=..
  */
 #define _GNU_SOURCE
@@ -49,16 +49,6 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	void *l;
-	/* Test seam: stretch the spawn-to-seed window by a fixed sleep so
-	 * a setup attach landing after the spawn still witnesses the seed.
-	 * Unset (or empty) means zero behaviour change; the weak-seed
-	 * regression cell sets milliseconds. */
-
-	{
-		const char *d = getenv("P11SCOPE_R071_SEED_DELAY_MS");
-		if (d && *d)
-			usleep((unsigned)atoi(d) * 1000);
-	}
 	if (g(&l)) {
 		fprintf(stderr, "gfl\n");
 		return 1;
@@ -106,7 +96,7 @@ int main(int argc, char **argv)
 		failed++;
 	else
 		fin = 1;
-	printf("COUNTS init=%lu slotlist=%lu getinfo=%lu getslotinfo=%lu gettokeninfo=%lu finalize=%lu failed=%lu\n",
+	printf("COUNTS gfl=1 init=%lu slotlist=%lu getinfo=%lu getslotinfo=%lu gettokeninfo=%lu finalize=%lu failed=%lu\n",
 	       init, sl, gi, gsi, gti, fin, failed);
 	fflush(stdout);
 	if (failed)

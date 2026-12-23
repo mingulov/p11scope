@@ -388,7 +388,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return BTreeMap::new();
         };
         let absorbed = self.attach_set.absorb(&lowering.plan, &lowering.pins);
-        self.note_setup_endpoints(&lowering.plan, &absorbed);
         // DEMO-4: retain this pass's reconciled scan modules and
         // their aggregate pins for one no-manifest scan-seal
         // attempt after the pass (consumed there; never more than

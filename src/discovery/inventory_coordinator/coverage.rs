@@ -75,10 +75,6 @@ pub(crate) struct CaptureCoverage {
     /// The first caller proven to be the scope incarnation.
     pub(super) bound: Option<CallerId>,
     pub(super) attached_at: BTreeMap<EndpointId, u64>,
-    /// Per-endpoint attach instant in clock ticks since boot, stamped
-    /// beside `attached_at`: the seed base compares it against caller
-    /// start times on the shared boot-time basis.
-    pub(super) attached_ticks: BTreeMap<EndpointId, u64>,
     /// Sticky: a failed endpoint is never retried, so its modules never
     /// read watched.
     pub(super) failed: BTreeSet<EndpointId>,
@@ -253,7 +249,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             scope,
             bound: None,
             attached_at: BTreeMap::new(),
-            attached_ticks: BTreeMap::new(),
             failed: BTreeSet::new(),
             unproven: None,
             original_pid_exit: None,
@@ -330,18 +325,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(capture) = self.coverage.capture.as_mut() else {
             return;
         };
-        // One tick stamp per receipt (not per endpoint): every attach
-        // in the receipt shares it.
-        let receipt_ticks = crate::semantic_capture::current_uptime_ticks();
         for attached in &receipt.attached {
             capture.attached_at.insert(attached.id, attached.at_ns);
-            if let Some(ticks) = receipt_ticks {
-                capture.attached_ticks.insert(attached.id, ticks);
-            }
         }
         for failed in &receipt.failed {
             capture.attached_at.remove(&failed.id);
-            capture.attached_ticks.remove(&failed.id);
             capture.failed.insert(failed.id);
         }
         // The receipt's stamps just landed; feed the pre-arm watches.

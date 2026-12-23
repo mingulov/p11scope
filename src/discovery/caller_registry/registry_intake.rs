@@ -244,23 +244,6 @@ impl CallerRegistry {
         });
     }
 
-    /// Stage one unproven-seed exclusion the fresh bind took: `modules`
-    /// are the witness's candidates. Attribution resolves at
-    /// application (after this publication's mappings commit), never
-    /// from the pre-publish snapshot: the bind stages this just
-    /// before the bound witness with no edge-mutating mutation
-    /// between (a pending count may intervene; it never touches the
-    /// edge set), so both see identical edges.
-    pub(crate) fn note_unproven_seed_excluded(
-        &mut self,
-        caller: CallerId,
-        modules: Vec<ModuleKey>,
-    ) {
-        self.intake
-            .staged
-            .push(Mutation::NoteUnprovenSeedExcluded { caller, modules });
-    }
-
     /// Stage one witness row the native binder could not bind: positive
     /// module-level use, with the reason and a named gap, when `modules` is
     /// a single module; an `ambiguous shared endpoint` gap and no use when

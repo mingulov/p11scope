@@ -37,15 +37,6 @@ pub(in crate::discovery::engine::inventory_coordinator) use self::placement::*;
 owned_state! {
     /// Counts and decisions per witnessed caller and endpoint pair.
     pub(crate) struct PairCounts {
-        /// Endpoints whose plan slot names are all function-table hooks
-        /// (the run's [`HookRegistry`]): a pair's first recorded entry
-        /// through one of these is provably a setup call, never a counted
-        /// call. Populated by [`Self::note_setup_endpoints`] at every plan
-        /// absorb; a matched endpoint's membership follows its latest
-        /// evidence, so a later ordinary alias removes a stale mark.
-        /// Absent (unknown, unauthorized, or aliased names) means no
-        /// setup evidence: counted entries are preserved.
-        setup_endpoints: BTreeSet<EndpointId>,
         /// The latest known count per witnessed pair (C7 C4): first-sight
         /// and refresh counts merge here (the maximum wins, with its
         /// observing read) and stage to the edge once the pair binds. One
@@ -59,25 +50,15 @@ owned_state! {
         /// grace, keeping the exact base for a late revival.
         pair_targets: HashMap<PairKey, PairTarget>,
         count_ownership: CountOwnership,
-        /// Initial-attach cutover in clock ticks since boot (`/proc/uptime`,
-        /// rounded up), stamped by the lane start after the initial attach.
-        /// A caller whose `/proc` start time is strictly later provably
-        /// spawned after the attach, so its first observed call is its seed
-        /// (same rule as the semantic lane's retention cutover). `None`
-        /// (unstamped, or an unreadable clock) disables the seed base,
-        /// keeping base 0.
-        attach_ticks: Option<u64>,
     }
 }
 
 impl PairCounts {
     pub(crate) fn new(registry_limits: RegistryLimits) -> Self {
         Self {
-            setup_endpoints: BTreeSet::new(),
             pair_counts: HashMap::new(),
             pair_targets: HashMap::new(),
             count_ownership: CountOwnership::new(registry_limits),
-            attach_ticks: None,
         }
     }
 
@@ -175,80 +156,6 @@ pub(super) const MAX_PRUNED_PAIR_TOMBSTONES: usize = 65_536;
 pub(super) const PAIR_TOMBSTONE_KEEP_NS: u64 = 2 * EXEC_STATE_GRACE_NS;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Absorbs one extend receipt: attached endpoints with their instants,
-    /// failed endpoints (sticky), and the scope custody.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards receipts.
-    /// Stamp the initial-attach tick cutover once, right after the
-    /// lane's initial attach completes (the lane start calls this once;
-    /// later extends must not move the cutover).
-    pub(crate) fn note_attach_ticks(&mut self) {
-        if self.pairs.attach_ticks.is_none() {
-            self.pairs.attach_ticks = crate::semantic_capture::current_uptime_ticks();
-        }
-    }
-
-    /// Records one bound row's pair target (P3): the pair always
-    /// (re-)binds pending — placement resolves at publication, together
-    /// with the witness, against the mappings the publication commits
-    /// (including this same window's). Nothing here reads the
-    /// pre-publish committed snapshot: a single committed edge proves
-    /// nothing while a second mapping stages, and caching `Bound` from
-    /// it would attribute the count where the witness reads ambiguous.
-    /// A rebind carries the pair's attributed history: rebinding over a
-    /// live or dropped target keeps its base (and staged absolute), so
-    /// only a genuine advance past what is staged stages — and demoted
-    /// past what the base holds (round 4, rebind). The publication's
-    /// decisions finalize the target as `Bound` or `Dropped`.
-    /// Records the setup-class endpoints one absorbed plan matched: an
-    /// endpoint whose every matching active plan slot name is a
-    /// function-table hook of the run's [`HookRegistry`]. Every plan
-    /// absorb (pre-arm, live lowerings and prepared cgroup commits
-    /// alike) calls this with its plan and outcome before the plan
-    /// drops. Matching reuses the absorb's own identity resolution
-    /// (freshly minted or reused endpoints alike), never fresh
-    /// provider reads — including on the no-read cgroup commit. A
-    /// matched endpoint's membership follows its latest evidence: a
-    /// later ordinary alias removes a stale setup mark, preserving
-    /// counted entries; unmatched endpoints keep theirs.
-    pub(crate) fn note_setup_endpoints(
-        &mut self,
-        plan: &crate::plan::AttachPlan,
-        absorbed: &AbsorbOutcome,
-    ) {
-        use std::collections::HashSet;
-        let hooks: HashSet<String> = self
-            .engine
-            .inputs
-            .hooks()
-            .names()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        for (endpoint, positions) in &absorbed.slot_matches {
-            // Setup-class only when every name on every matching slot
-            // is a function-table hook: unknown, unauthorized, empty
-            // and hook-plus-ordinary aliased slots carry no setup
-            // evidence, and counted entries are preserved. Only active
-            // slots speak (the attach set matched those); a retired
-            // slot's names are stale evidence about its key.
-            let mut setup = !positions.is_empty();
-            for position in positions {
-                let setup_pure = plan.slots.get(*position).is_some_and(|slot| {
-                    !slot.names.is_empty() && slot.names.iter().all(|name| hooks.contains(name))
-                });
-                if !setup_pure {
-                    setup = false;
-                    break;
-                }
-            }
-            if setup {
-                self.pairs.setup_endpoints.insert(*endpoint);
-            } else {
-                self.pairs.setup_endpoints.remove(endpoint);
-            }
-        }
-    }
-
     /// Merges one witness read's counts (C7 C4): each row's first-sight
     /// `entry_count` and each refresh count join their pair by maximum
     /// (with the observing read), and bound pairs whose count advanced
@@ -762,15 +669,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .note_coverage(caller, module, CoverageNote::Counted { since_ns });
     }
 
-    /// Stages the counted disclosure for one weak-evidence single-call
-    /// exclusion: attribution resolves at publication against the
-    /// same edges the adjacent witness sees (the registry owns both
-    /// the staging and the decision).
-    fn note_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
-        self.registry
-            .note_unproven_seed_excluded(caller, modules.to_vec());
-    }
-
+    /// Records one bound row's pair target (P3): the pair always
+    /// (re-)binds pending — placement resolves at publication, together
+    /// with the witness, against the mappings the publication commits
+    /// (including this same window's). Nothing here reads the
+    /// pre-publish committed snapshot: a single committed edge proves
+    /// nothing while a second mapping stages, and caching `Bound` from
+    /// it would attribute the count where the witness reads ambiguous.
+    /// A rebind carries the pair's attributed history: rebinding over a
+    /// live or dropped target keeps its base (and staged absolute), so
+    /// only a genuine advance past what is staged stages — and demoted
+    /// past what the base holds (round 4, rebind). The publication's
+    /// decisions finalize the target as `Bound` or `Dropped`.
     pub(super) fn bind_pair_count(
         &mut self,
         row: &WitnessRow,
@@ -820,43 +730,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // task held the same image from the row's first entry to
             // the sighting, so its pre-admission calls are this
             // caller's and count from the row's first entry (data
-            // always: a known count is never dropped). A row whose
-            // first recorded entry passed through a plan-proven setup
-            // endpoint, whose caller spawned after the initial attach
-            // with the endpoint already live, observed its setup seed
-            // first: it bases past exactly that one call, so only
-            // counted calls stage. A setup-member first sight with
-            // weak timing evidence but exactly one observed call
-            // excludes that call as a possible seed and discloses it;
-            // only multi-call weak sights keep base 0.
-            None => {
-                let seeded = self.seeded_first_sight(row, caller);
-                // Ruling 12-16 (R071C is a product defect): the single
-                // observed call may be the setup seed, so excluding it
-                // drops at most the unproven seed and never a proven
-                // call. A tombstone revival keeps its exact drop
-                // lineage instead and files no exclusion.
-                let unproven_single = !seeded
-                    && row.entry_count == 1
-                    && self.pairs.setup_endpoints.contains(&row.endpoint);
-                let fresh = if seeded || unproven_single {
-                    (1, 1, held_first, held_first)
-                } else {
-                    (0, 0, 0, held_first)
-                };
-                let revived = self.pruned_pairs.base_of(&key).is_some();
-                if unproven_single && !revived {
-                    self.note_unproven_seed_excluded(caller, modules);
-                }
-                self.pruned_pairs.base_of(&key).map_or(fresh, |pruned| {
+            // always: a known count is never dropped), the first one
+            // included, whichever function it entered.
+            None => self
+                .pruned_pairs
+                .base_of(&key)
+                .map_or((0, 0, 0, held_first), |pruned| {
                     (
                         pruned.base,
                         pruned.base,
                         pruned.base_since,
                         pruned.base_since,
                     )
-                })
-            }
+                }),
         };
         if self.diag.is_on() {
             let mut record =
@@ -951,40 +837,5 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         } else {
             self.registry.note_use_before_admission(caller, module);
         }
-    }
-
-    /// Whether an on-time row's first sight is the caller's setup seed
-    /// (fetch the function table): the row's witness endpoint — the
-    /// endpoint the pair's first recorded entry passed through — is a
-    /// plan-proven setup hook, the caller provably spawned after the
-    /// initial attach, and that endpoint was already live then, so the
-    /// seed was observed (a seed missed before its endpoint attached
-    /// keeps base 0). Ticks alone never exclude: an ordinary first
-    /// entry at the same timing keeps base 0. All three stamps share
-    /// the boot-time tick basis (suspend-proof). Same-tick births,
-    /// unknown start times, a missing cutover, unattached endpoints
-    /// and unproven endpoints all keep base 0: the seed base applies
-    /// only when every proof holds.
-    fn seeded_first_sight(&self, row: &WitnessRow, caller: CallerId) -> bool {
-        if !self.pairs.setup_endpoints.contains(&row.endpoint) {
-            return false;
-        }
-        let Some(attach) = self.pairs.attach_ticks else {
-            return false;
-        };
-        let Some(started) = self
-            .adapter
-            .record(caller)
-            .and_then(|record| record.start_time)
-        else {
-            return false;
-        };
-        if started <= attach {
-            return false;
-        }
-        self.coverage
-            .capture()
-            .and_then(|capture| capture.attached_ticks.get(&row.endpoint))
-            .is_some_and(|live| *live < started)
     }
 }

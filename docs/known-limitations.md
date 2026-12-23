@@ -849,41 +849,11 @@ no gap: those hooks detect provider publication, they count no calls.
 `--pid` captures arm before the `capturing:` line and have no such
 window.
 
-Since v0.7.2 an on-time newcomer's first recorded entry through a
-plan-proven function-table-hook endpoint — with the caller spawned
-after the initial attach and the endpoint already live then — bases
-past exactly that setup seed call, which real clients always make
-first and which is never counted. Since v0.8.1 a
-setup-member first sight with weaker evidence (same-tick births;
-unknown start times; a missing attach cutover; endpoints attached
-after the spawn; delayed attach receipts) but exactly one observed
-call excludes that call as a possible seed instead of staging it:
-each exclusion discloses through exactly one counted
-`unproven setup seed excluded` gap. A single recorder (or a unique
-edged sharer) records a count of exclusions on its module; with no
-single winner — or no recorder at all — the row is module-less and
-names the candidate count instead of claiming a module. An edged
-count covers only proven calls; when the
-caller wins no edge (unknown start), the commit fold subsumes the
-held absolute and the count covers the call anyway — the gap still
-discloses the bind-time decision. Ordinary endpoints keep base 0
-regardless of timing. Each rebased seed discloses its window through
-exactly one `demoted count placed` gap recording a count of
-placements on its module; an excluded seed's staged growth demotes
-the same way, so an excluded pair may carry both gaps.
-
-Residual (explicit): a setup-member first sight with weaker evidence
-and more than one observed call keeps base 0 and stages whole — the
-seed may be among the calls (+1 risk), but excluding would drop
-proven calls along with it. A weak single-call setup first sight on
-a revived pair (a tombstone exists) is counted from the tombstone
-base instead of excluded: with a zero tombstone the whole absolute
-stages, and with a nonzero tombstone the seed may be among the
-post-tombstone calls (+1 risk either way). An exclusion the commit
-fold subsumes (no edge won) is disclosed but still counted (see
-above). Unknown, unauthorized, empty or aliased slot names likewise
-keep base 0: without a proven slot the endpoint is not a setup
-member at all.
+Every call the counters recorded for a process is in its count, also the
+first one, which usually fetches the function table (`C_GetFunctionList`,
+`C_GetInterface`). Versions 0.7.2 to 0.8.1 left that call out for processes
+that started after the capture, so counts of such processes are one higher
+now.
 
 ### A leader exit retires sessions even while other threads live
 

@@ -266,54 +266,6 @@ pub(super) fn demoted_placed_reason(placements: u64) -> String {
     )
 }
 
-/// One aggregated per-module unproven-seed-exclusion marker: the
-/// exclusion count with the module resolved at the first exclusion.
-/// Keyed by (module, subject) so a late-bind storm folds into one
-/// counted gap per module instead of one gap per caller. Accumulates
-/// silently; the settle disclosure retains one immutable row per key.
-pub(super) struct UnprovenSeedAggregate {
-    pub(super) exclusions: u64,
-    pub(super) module: Option<ModuleId>,
-}
-
-/// Format an aggregated unproven-seed-exclusion reason: the exclusion
-/// count plus the ambiguity every excluded call shares (one
-/// first-sight call on a setup endpoint with weak attach-vs-spawn
-/// evidence, which may be the setup seed and never reaches an edge;
-/// the commit fold may still subsume it when the caller wins none).
-pub(super) fn unproven_seed_excluded_reason(exclusions: u64) -> String {
-    format!(
-        "an unproven setup seed excluded from this module's count ({} exclusion{}): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never reach an edge, but when a caller wins no edge the commit fold subsumes its held absolute and the count covers the call",
-        exclusions,
-        if exclusions == 1 { "" } else { "s" },
-    )
-}
-
-/// Format a module-less unproven-seed-exclusion reason: the exclusion
-/// count plus the candidate ambiguity (how many recorders shared the
-/// endpoint with no single winner, or none resolved). Says "no
-/// single module resolved": the candidates may all be resolved
-/// while only the winner is not. Never claims a module: the
-/// aggregate template's "this module's count" would be a lie on a
-/// module-less row.
-pub(super) fn unproven_seed_excluded_ambiguous_reason(
-    exclusions: u64,
-    candidates: usize,
-) -> String {
-    let detail = if candidates == 0 {
-        "no recorder resolved".to_string()
-    } else if candidates == 1 {
-        "1 candidate recorder".to_string()
-    } else {
-        format!("{candidates} candidate recorders")
-    };
-    format!(
-        "an unproven setup seed excluded with no single module resolved ({} exclusion{}, {detail}): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never reach an edge, but when a caller wins no edge the commit fold subsumes its held absolute and the count covers the call",
-        exclusions,
-        if exclusions == 1 { "" } else { "s" },
-    )
-}
-
 /// Format an aggregated unrouted reason with the exact
 /// single-drain template: `{total} calls shed without a route
 /// ({label}={count} ...) with/from ...`. Labels sort by name
@@ -347,59 +299,5 @@ pub(super) fn aggregated_unrouted_reason(
         )
     } else {
         format!("{total} calls shed without a route ({labels}) with {bindings} bindings")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{unproven_seed_excluded_ambiguous_reason, unproven_seed_excluded_reason};
-
-    #[test]
-    fn unproven_seed_reason_names_exclusion_count() {
-        let two = unproven_seed_excluded_reason(2);
-        assert!(
-            two.contains("(2 exclusions)"),
-            "plural reason must carry the count, got: {two}"
-        );
-        let one = unproven_seed_excluded_reason(1);
-        assert!(
-            one.contains("(1 exclusion)") && !one.contains("(1 exclusions)"),
-            "singular reason must carry the count, got: {one}"
-        );
-    }
-
-    #[test]
-    fn unproven_seed_ambiguous_reason_names_candidates_never_a_module() {
-        let shared = unproven_seed_excluded_ambiguous_reason(1, 2);
-        assert!(
-            shared.contains(
-                "excluded with no single module resolved (1 exclusion, 2 candidate recorders)"
-            ),
-            "shared reason must name the candidate count, got: {shared}"
-        );
-        assert!(
-            !shared.contains("this module's count"),
-            "module-less reason must never claim a module, got: {shared}"
-        );
-        let none = unproven_seed_excluded_ambiguous_reason(1, 0);
-        assert!(
-            none.contains("(1 exclusion, no recorder resolved)"),
-            "empty reason must say so, got: {none}"
-        );
-        assert!(
-            !none.contains("this module's count"),
-            "module-less reason must never claim a module, got: {none}"
-        );
-        let two = unproven_seed_excluded_ambiguous_reason(2, 1);
-        assert!(
-            two.contains(
-                "excluded with no single module resolved (2 exclusions, 1 candidate recorder)"
-            ),
-            "aggregate reason must count exclusions with the candidate, got: {two}"
-        );
-        assert!(
-            !two.contains("this module's count"),
-            "module-less aggregate must never claim a module, got: {two}"
-        );
     }
 }

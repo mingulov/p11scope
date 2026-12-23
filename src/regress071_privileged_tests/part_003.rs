@@ -304,7 +304,6 @@ fn finish_r071c_count(
         "{tag} owned {module_id}: departed_entries={departed} departed_callers={departed_callers} live_sum={live_sum} live_states={live_states:?}"
     );
     println!("{tag} {}", inventory_gaps_summary(doc));
-    weak_seed_tests::print_owned_exclusion_verdict(tag, doc, module_id);
     println!("{tag} driver_expected={expected} counted={counted}");
     let bucket_line = r071c_bucket_line(
         children,
@@ -367,7 +366,7 @@ const C_POOL: usize = 64;
 const C_END_MARGIN_S: u64 = 35;
 
 /// Cell (c): `inventory --system` over a 1/s stream of short-lived
-/// callers (each: map, 20 s admission wait, 3+4K entries, exit). The
+/// callers (each: map, 20 s admission wait, 4+4K entries, exit). The
 /// v0.7.1 regression stops counting entries ~1 min in. The verdict sums
 /// the owned module's departed entries (when the fold exists) plus its
 /// live edge entries (where exited callers stay as rows, as on v0.7.0)
@@ -445,7 +444,7 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         TAG,
     )?;
     obs.wait_for("p11scope: pass 0:", Duration::from_secs(180), TAG)?;
-    weak_seed_tests::settle_after_publish(TAG);
+    std::thread::sleep(Duration::from_secs(10));
     let stream_start = Instant::now();
     let stream_end = obs_start + Duration::from_secs(C_DURATION_S.saturating_sub(C_END_MARGIN_S));
     let driver_log = workload.path("r071c-driver.log");
@@ -510,7 +509,9 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
             next_spawn = Instant::now() + Duration::from_secs_f64(1.0 / C_RATE_PER_S);
             let mins = stream_start.elapsed().as_secs() / 60;
             let k = C_K0 + mins.min(120);
-            let expected = 3 + 4 * k;
+            // The fetch of the function table, C_Initialize, the first
+            // C_GetSlotList and C_Finalize, and four calls per round.
+            let expected = 4 + 4 * k;
             let exe = pool.join(format!("short_{:03}", pool_index % C_POOL));
             pool_index += 1;
             let index = children + inflight.len() as u64 + 1;

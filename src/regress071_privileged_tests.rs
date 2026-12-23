@@ -42,8 +42,6 @@ use anyhow::{Context as _, Result, ensure};
 
 use crate::fixture_guard::DieWithParent as _;
 
-#[path = "regress071_weak_seed_tests.rs"]
-mod weak_seed_tests;
 include!("regress071_privileged_tests/part_001.rs");
 include!("regress071_privileged_tests/part_002.rs");
 include!("regress071_privileged_tests/part_003.rs");

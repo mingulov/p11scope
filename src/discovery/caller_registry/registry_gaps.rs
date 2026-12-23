@@ -131,11 +131,6 @@ owned_state! {
         /// Bounded by distinct (module, subject) pairs (few modules,
         /// one subject).
         demoted_placed_aggregates: BTreeMap<(ModuleKey, &'static str), DemotedPlacedAggregate>,
-        /// Aggregated unproven-seed exclusions by (module, subject):
-        /// repeated weak-evidence single-call exclusions sum here instead
-        /// of one row per caller. Bounded by distinct (module, subject)
-        /// pairs (few modules, one subject).
-        unproven_seed_excluded_aggregates: BTreeMap<(ModuleKey, &'static str), UnprovenSeedAggregate>,
         /// The degraded INFO lane's settled state, if any receipt
         /// filed it yet.
         info_lane_pending: Option<InfoLanePending>,
@@ -167,7 +162,6 @@ impl GapLog {
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
             demoted_placed_aggregates: BTreeMap::new(),
-            unproven_seed_excluded_aggregates: BTreeMap::new(),
             info_lane_pending: None,
             terminal_phase: false,
             uncovered_reason: UnknownReason::ScanOnly,
@@ -458,7 +452,6 @@ impl CallerRegistry {
                 .sum::<u64>()
             + u64::from(self.gap_log.exhaustion_aggregate.is_some())
             + self.gap_log.demoted_placed_aggregates.len() as u64
-            + self.gap_log.unproven_seed_excluded_aggregates.len() as u64
             + u64::from(self.gap_log.info_lane_pending.is_some())
     }
 
@@ -651,7 +644,6 @@ impl CallerRegistry {
                     | Mutation::NoteCountedUntil { .. }
                     | Mutation::NoteWitness { .. }
                     | Mutation::NoteBoundWitness { .. }
-                    | Mutation::NoteUnprovenSeedExcluded { .. }
                     | Mutation::NoteUnboundWitness { .. }
                     | Mutation::NoteUnresolvedWitness
                     | Mutation::NoteUseBeforeAdmission { .. }
@@ -880,31 +872,6 @@ impl CallerRegistry {
             };
             self.push_gap_as(gap, true, false);
         }
-        #[cfg(test)]
-        self.note_registry_visits(self.gap_log.unproven_seed_excluded_aggregates.len());
-        for ((key, subject), aggregate) in
-            std::mem::take(&mut self.gap_log.unproven_seed_excluded_aggregates)
-        {
-            // A module-less aggregate (single candidate, never
-            // acquired an ID) renders the candidate wording, never
-            // the "this module's count" template; the key suffix
-            // still names the exact candidate.
-            let reason = if aggregate.module.is_none() {
-                unproven_seed_excluded_ambiguous_reason(aggregate.exclusions, 1)
-            } else {
-                unproven_seed_excluded_reason(aggregate.exclusions)
-            };
-            let gap = RegistryGap {
-                caller: None,
-                module: aggregate.module,
-                pid: None,
-                subject: subject.to_string(),
-                reason: with_key(reason, aggregate.module, &key),
-                budget: None,
-                units: None,
-            };
-            self.push_gap_as(gap, true, false);
-        }
         if let Some(pending) = self.gap_log.info_lane_pending.take() {
             // Counts alone open the entry, so a cause may never have
             // arrived: mark that narrow case explicitly rather than
@@ -1120,30 +1087,6 @@ impl CallerRegistry {
                 module: None,
             });
         aggregate.placements = aggregate.placements.saturating_add(1);
-        if aggregate.module.is_none() {
-            aggregate.module = module;
-        }
-    }
-
-    /// Count one unproven-seed exclusion into the (module, subject)
-    /// accumulator, keeping the module resolved at the first
-    /// exclusion. Nothing retains mid-run; the settle disclosure
-    /// retains one immutable row per key. Crate-visible: the bind
-    /// site lives in the coordinator, not the registry.
-    pub(crate) fn push_unproven_seed_excluded(
-        &mut self,
-        key: &ModuleKey,
-        module: Option<ModuleId>,
-    ) {
-        let aggregate = self
-            .gap_log
-            .unproven_seed_excluded_aggregates
-            .entry((key.clone(), UNPROVEN_SETUP_SEED_EXCLUDED))
-            .or_insert(UnprovenSeedAggregate {
-                exclusions: 0,
-                module: None,
-            });
-        aggregate.exclusions = aggregate.exclusions.saturating_add(1);
         if aggregate.module.is_none() {
             aggregate.module = module;
         }

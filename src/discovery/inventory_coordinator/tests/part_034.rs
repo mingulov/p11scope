@@ -121,10 +121,6 @@ fn extend_with_setup(native: &mut NativeScene) -> (usize, usize) {
         .absorb(&plan, &native.scene.pins);
     native
         .scene
-        .coordinator
-        .note_setup_endpoints(&plan, &absorbed);
-    native
-        .scene
         .delta
         .endpoints
         .extend(absorbed.delta.endpoints);
@@ -193,10 +189,6 @@ fn extend_with_setup_prepared(native: &mut NativeScene) -> (usize, usize) {
     );
     native
         .scene
-        .coordinator
-        .note_setup_endpoints(&plan, &absorbed);
-    native
-        .scene
         .delta
         .endpoints
         .extend(absorbed.delta.endpoints);
@@ -224,75 +216,6 @@ pub(super) fn watched_native_with_setup_prepared() -> (NativeScene, CallerId, us
     let (mut native, caller) = watched_native();
     let (setup, ordinary) = extend_with_setup_prepared(&mut native);
     (native, caller, setup, ordinary)
-}
-
-/// A watched native scene whose caller was admitted while its
-/// `/proc` was unreadable, so the record never learned a start
-/// time — extended with the setup module like
-/// [`watched_native_with_setup`].
-pub(super) fn watched_native_blind_with_setup() -> (NativeScene, CallerId, usize, usize) {
-    let mut scene = CaptureScene::new(2);
-    scene.source.spawn(7, 500);
-    scene.source.blind(7);
-    let caller = scene
-        .coordinator
-        .adapter
-        .admit(7, ImageAuthority::ScanPinned, 50)
-        .unwrap();
-    // Transient race: readable again right after admission, but the
-    // record never learned the start time.
-    scene.source.unblind(7);
-    scene
-        .coordinator
-        .begin_capture_coverage(CaptureScopeCoverage::System);
-    let mut native = NativeScene::over(scene, 0);
-    native.scene.attach_all(100, ScopeCustody::System);
-    native.scene.project(7, 120);
-    native.scene.coordinator.commit_batch(false).unwrap();
-    let (setup, ordinary) = extend_with_setup(&mut native);
-    (native, caller, setup, ordinary)
-}
-
-/// The pair target base for `row`'s pair after publication, across
-/// all target states: the absolute count accounted so far.
-pub(super) fn pair_base(native: &NativeScene, row: &WitnessRow) -> u64 {
-    let key = PairKey::of(row);
-    match native.scene.coordinator.pairs.pair_targets.get(&key) {
-        Some(
-            PairTarget::Pending { base, .. }
-            | PairTarget::Bound { base, .. }
-            | PairTarget::Dropped { base, .. }
-            | PairTarget::Suspended { base, .. },
-        ) => *base,
-        None => panic!("the row's pair has a target"),
-    }
-}
-
-/// The pair target staged count for `row`'s pair, when its state
-/// carries one: the absolute count staged so far.
-pub(super) fn pair_staged(native: &NativeScene, row: &WitnessRow) -> Option<u64> {
-    let key = PairKey::of(row);
-    match native.scene.coordinator.pairs.pair_targets.get(&key) {
-        Some(PairTarget::Pending { staged, .. } | PairTarget::Bound { staged, .. }) => {
-            Some(*staged)
-        }
-        Some(_) => None,
-        None => panic!("the row's pair has a target"),
-    }
-}
-
-/// Rebase-disclosure gaps on the scene: the seed base discloses
-/// its window through exactly one, and a base-0 bind discloses
-/// none.
-pub(super) fn rebase_gaps(native: &NativeScene) -> usize {
-    native
-        .scene
-        .coordinator
-        .registry
-        .gaps()
-        .iter()
-        .filter(|gap| gap.subject == crate::discovery::caller_registry::DEMOTED_COUNT_PLACED)
-        .count()
 }
 
 fn use_before_admission(coverage: &UseCoverage) -> bool {

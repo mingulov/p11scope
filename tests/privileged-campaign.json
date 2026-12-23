@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 329,
+  "default_floor": 328,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -248,7 +248,6 @@
     "regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64",
     "regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64",
     "regress071_privileged_tests::privileged_inventory_system_shortlived_stream_exact_lp64",
-    "regress071_privileged_tests::weak_seed_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
     "regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64",
     "inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_lists_churned_identity",
     "inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_omits_key_without_churn",

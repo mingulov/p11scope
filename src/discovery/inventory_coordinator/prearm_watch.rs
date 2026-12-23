@@ -217,7 +217,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::plan::AdmissionScope::Shared,
         );
         let absorbed = self.attach_set.absorb(&plan, &pins);
-        self.note_setup_endpoints(&plan, &absorbed);
         // Declared-key → endpoint-id map, before the delta joins the pending
         // targets: match the fresh endpoints by (retained identity, offset),
         // indexed by offset so the per-endpoint scan stays small.

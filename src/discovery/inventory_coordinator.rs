@@ -299,12 +299,8 @@ pub(crate) use inventory_diagnostics_tests::{
 };
 
 #[cfg(test)]
-#[path = "inventory_coordinator/tests/successor_seed_tests.rs"]
-mod successor_seed_tests;
-
-#[cfg(test)]
-#[path = "inventory_coordinator/tests/successor_seed_scope_tests.rs"]
-mod successor_seed_scope_tests;
+#[path = "inventory_coordinator/tests/first_calls_tests.rs"]
+mod first_calls_tests;
 
 #[cfg(test)]
 #[path = "inventory_coordinator/continuity_clock_tests.rs"]

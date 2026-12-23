@@ -453,90 +453,15 @@ fn cgroup_prepared_absorb_preserves_counts_for_unnamed_slots() {
         coordinator.attach_set.len() > 0,
         "the cgroup pass absorbed endpoints"
     );
-    assert!(
-        coordinator.pairs.setup_endpoints.is_empty(),
-        "unknown slot names carry no setup evidence"
-    );
 }
 
 /// Named-slot classification through the prepared absorb: the
 /// hooks-only endpoint lands in the setup evidence with no
 /// provider read at consumption, while the ordinary endpoint
 /// stays out.
-#[test]
-fn prepared_absorb_classifies_named_setup_endpoints() {
-    let (native, _caller, setup, ordinary) = watched_native_with_setup_prepared();
-    let setup_id = native.scene.delta.endpoints[setup].id;
-    let ordinary_id = native.scene.delta.endpoints[ordinary].id;
-    assert!(
-        native.scene.coordinator.pairs.setup_endpoints.contains(&setup_id),
-        "the prepared commit classifies its setup endpoint"
-    );
-    assert!(
-        !native
-            .scene
-            .coordinator
-            .pairs.setup_endpoints
-            .contains(&ordinary_id),
-        "the ordinary endpoint carries no setup evidence"
-    );
-}
-
 /// A reused endpoint that later gains an ordinary alias loses its
 /// setup classification: counted entries are preserved over stale
 /// setup evidence.
-#[test]
-fn a_reused_endpoint_loses_setup_when_an_ordinary_alias_arrives() {
-    use crate::discovery::inventory_attach_set::tests as fx;
-    let (mut native, _caller) = watched_native();
-    let (setup, _ordinary) = extend_with_setup(&mut native);
-    let endpoint = native.scene.delta.endpoints[setup].id;
-    assert!(
-        native.scene.coordinator.pairs.setup_endpoints.contains(&endpoint),
-        "plan 1 records the hooks-only endpoint as setup"
-    );
-    // Plan 2 reuses the same endpoint under an ordinary alias: the
-    // endpoint is retained (no delta), but its slots no longer
-    // prove setup-only use.
-    let path = native.scene.path.clone();
-    let module = fx::module_with_named_targets(
-        &native.scene.pins,
-        &path,
-        &[
-            (&path, 0x2000, "C_GetFunctionList"),
-            (&path, 0x2000, "C_Initialize"),
-        ],
-    );
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let plan = fx::lower_named(std::slice::from_ref(&module), &native.scene.pins, policy);
-    let absorbed = native
-        .scene
-        .coordinator
-        .attach_set
-        .absorb(&plan, &native.scene.pins);
-    native
-        .scene
-        .coordinator
-        .note_setup_endpoints(&plan, &absorbed);
-    assert!(
-        !native.scene.coordinator.pairs.setup_endpoints.contains(&endpoint),
-        "the ordinary alias retires the stale setup evidence"
-    );
-}
-
-#[test]
-fn attach_tick_cutover_stamps_once() {
-    // The lane start stamps the cutover; later stamps never move
-    // it. Tests leave it unstamped (None) unless they set it.
-    let (mut native, _) = watched_native();
-    assert_eq!(native.scene.coordinator.pairs.attach_ticks, None);
-    native.scene.coordinator.note_attach_ticks();
-    native.scene.coordinator.pairs.attach_ticks = Some(123);
-    native.scene.coordinator.note_attach_ticks();
-    assert_eq!(native.scene.coordinator.pairs.attach_ticks, Some(123));
-}
-
 #[test]
 fn counts_for_an_unbound_row_never_publish() {
     // R-C51-1 and DR-C51-PREADMIT: the row never binds, so its

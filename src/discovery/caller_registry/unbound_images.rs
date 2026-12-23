@@ -138,7 +138,6 @@ pub(crate) const WITNESS_SHARED_ENDPOINT: &str = "ambiguous shared endpoint";
 pub(crate) const DEMOTED_COUNT_REJECTED: &str = "rejected demoted count";
 pub(crate) const REVIVED_FOLDED_COUNT: &str = "revived folded count";
 pub(crate) const DEMOTED_COUNT_PLACED: &str = "demoted count placed";
-pub(crate) const UNPROVEN_SETUP_SEED_EXCLUDED: &str = "unproven setup seed excluded";
 
 /// Where every decided native witness row went, each row exactly once
 /// (C4 review M3): `edge` witnessed one caller edge, `module` became one

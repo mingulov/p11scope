@@ -65,6 +65,11 @@ versioned separately and are opaque, exact dispatch keys.
   same-object nesting, counting once at the outer entry, but the
   inventory family has no separate internal-call count to label.
 - A key's history no longer reads as complete after calls were dropped.
+- The first call of a program that starts during an inventory capture is
+  counted. It usually fetches the function table, and versions 0.7.2 to
+  0.8.1 left it out, so **the counts of new programs rise by one**. The
+  p11scope counters had it right all along. The gap `unproven setup seed
+  excluded` is gone.
 
 #### Missing calls
 

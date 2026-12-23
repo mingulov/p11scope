@@ -185,17 +185,6 @@ pub(super) enum Mutation {
         modules: Vec<ModuleKey>,
         first_ns: u64,
     },
-    NoteUnprovenSeedExcluded {
-        caller: CallerId,
-        /// Candidate modules (the witness's): placement resolves at
-        /// application, after this publication's mappings commit.
-        /// The bind stages this just before the bound witness, and
-        /// no edge-mutating mutation may intervene (a pending count
-        /// may: counted/coverage writes never touch the edge set) —
-        /// so both see identical edges and the disclosure names what
-        /// the count takes.
-        modules: Vec<ModuleKey>,
-    },
     NoteUnboundWitness {
         modules: Vec<ModuleKey>,
         first_ns: u64,

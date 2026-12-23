@@ -113,10 +113,6 @@ pub(crate) trait LaneHost<Pin> {
     fn drain_stop_backlog(&mut self) -> bool {
         false
     }
-    /// The lane's initial attach completed: stamp the tick cutover new
-    /// callers are measured against. Default: ignore (test hosts set
-    /// the cutover explicitly when they need it).
-    fn note_attach_ticks(&mut self) {}
     fn note_capture_custody(&mut self, custody: &ScopeCustody);
     fn take_target_delta(&mut self) -> TargetDelta;
     /// Whether the host holds a pending target delta (pre-arm proved
@@ -196,10 +192,6 @@ impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
 
     fn drain_stop_backlog(&mut self) -> bool {
         InventoryCoordinator::drain_stop_backlog(self)
-    }
-
-    fn note_attach_ticks(&mut self) {
-        InventoryCoordinator::note_attach_ticks(self);
     }
 
     fn note_capture_custody(&mut self, custody: &ScopeCustody) {

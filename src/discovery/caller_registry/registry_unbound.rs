@@ -414,52 +414,6 @@ impl CallerRegistry {
         }
     }
 
-    /// Applies one staged unproven-seed exclusion: the publication's
-    /// mappings have committed, so placement resolves against the
-    /// same edges the witness staged just after sees (never the
-    /// pre-publish snapshot; only edge-pure mutations may intervene).
-    /// A single recorder is unambiguous; several
-    /// candidates resolve through the same placement rule the count
-    /// takes (unique edged sharer wins); anything else discloses
-    /// module-less rather than guessing. Never silent either way.
-    pub(super) fn apply_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
-        match modules {
-            [key] => {
-                let module = self.module_id_for(key);
-                self.push_unproven_seed_excluded(key, module);
-            }
-            [] => self.record_unproven_seed_excluded_immediate(0),
-            _ => match self.place_bound_row(caller, modules) {
-                RowPlacement::Edge { key, id } => {
-                    self.push_unproven_seed_excluded(&key, Some(id));
-                }
-                RowPlacement::NoMapping { .. }
-                | RowPlacement::Unresolved
-                | RowPlacement::Shared => {
-                    self.record_unproven_seed_excluded_immediate(modules.len())
-                }
-            },
-        }
-    }
-
-    /// Records one unproven-seed exclusion immediately (no module key
-    /// to aggregate under): the apply step's fallback when no module
-    /// resolved. Retained in the same publication via `push_gap`
-    /// (like witness gaps), never staged another round. Same subject
-    /// as the aggregated row; the reason names the candidate count
-    /// instead of claiming a module.
-    pub(crate) fn record_unproven_seed_excluded_immediate(&mut self, candidates: usize) {
-        self.push_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: UNPROVEN_SETUP_SEED_EXCLUDED.to_string(),
-            reason: unproven_seed_excluded_ambiguous_reason(1, candidates),
-            budget: None,
-            units: None,
-        });
-    }
-
     /// One demoted count install (round 4, re-place): growth past the
     /// pair's accounted `base` accumulates onto the edge. The install
     /// is the edge's publication-start count plus the covered growth

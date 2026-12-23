@@ -424,10 +424,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         // matches reuse the absorb's already-prepared
                         // object identity, so the commit performs no
                         // provider reads for them.
-                        Ok(absorbed) => {
-                            self.note_setup_endpoints(&lowering.plan, &absorbed);
-                            Some(absorbed)
-                        }
+                        Ok(absorbed) => Some(absorbed),
                         Err(reason) => {
                             collection.preparation_incomplete();
                             self.registry.record_gap(RegistryGap {

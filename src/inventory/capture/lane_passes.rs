@@ -55,7 +55,6 @@ impl<L> NativeLane<L> {
             ));
         }
         host.note_extend_receipt(&receipt, ReceiptKind::Activation);
-        host.note_attach_ticks();
         host.note_native_lane();
         if let Some(reason) = lossy {
             let at_ns = receipt

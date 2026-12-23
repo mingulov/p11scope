@@ -28,10 +28,10 @@ impl LiveJointMachine {
         if !self.latch.latched_at_step() {
             return None;
         }
-        if self.finish_no_progress_trip.is_some() {
+        if self.watch.finish_trip().is_some() {
             return Some(JointOverloadCause::FinishWatchdog);
         }
-        if self.audit_no_progress_trip.is_some() {
+        if self.watch.audit_trip().is_some() {
             return Some(JointOverloadCause::AuditWatchdog);
         }
         match self.phase.as_ref() {

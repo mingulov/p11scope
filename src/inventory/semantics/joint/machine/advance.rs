@@ -33,7 +33,7 @@ impl LiveJointMachine {
             // A non-Idle poll ends any Idle episode: the next Idle
             // episode re-scans absence from scratch (new births,
             // bindings, targets or scopes may have arrived outside Idle).
-            self.absence_done = false;
+            self.absence.reopen();
         }
         match phase {
             phase @ (Phase::FinishStopReady(_) | Phase::FinishStopReport { .. }) => {
@@ -52,16 +52,7 @@ impl LiveJointMachine {
                 // before collection. Unchanged inputs keep skipping.
                 let cur_revision = coordinator.semantic_absence_revision();
                 let cur_required = lane.subset().required().len();
-                let inputs_moved =
-                    cur_revision != self.absence_revision || cur_required != self.absence_required;
-                if inputs_moved {
-                    self.absence_done = false;
-                    self.absence_binding = 0;
-                    self.absence_after = None;
-                    self.absence_entry = 0;
-                }
-                self.absence_revision = cur_revision;
-                self.absence_required = cur_required;
+                let inputs_moved = self.absence.observe_inputs(cur_revision, cur_required);
                 // No collection, binder or New can precede this scan. One
                 // accepted current image is paired with one real attached
                 // target per action; no Mapped-only selector/cross-product.
@@ -72,16 +63,16 @@ impl LiveJointMachine {
                 // skips new inputs: when the revision or required set
                 // moved (an admission during the drain), the rescan
                 // runs before any collection.
-                let skip_absence = std::mem::take(&mut self.skip_absence_once) && !inputs_moved;
+                let skip_absence = self.absence.take_skip() && !inputs_moved;
                 // An Idle episode whose absence scan already completed
                 // skips the re-scan and runs the void every poll.
                 let scan_open =
-                    !skip_absence && q.is_none() && self.grant.is_some() && !self.absence_done;
+                    !skip_absence && q.is_none() && self.grant.is_some() && !self.absence.is_done();
                 if scan_open
                     && let Some((binding, adapter)) =
-                        coordinator.joint_absence_parts(self.absence_binding)
+                        coordinator.joint_absence_parts(self.absence.binding_index())
                 {
-                    let target = match self.absence_after {
+                    let target = match self.absence.after() {
                         Some(after) => lane
                             .subset()
                             .required()
@@ -92,30 +83,26 @@ impl LiveJointMachine {
                     .map(|(object, slots)| (*object, slots.first().copied()));
                     budget.spend(1);
                     let Some((object, slot)) = target else {
-                        self.absence_binding += 1;
-                        self.absence_after = None;
-                        self.absence_entry = 0;
+                        self.absence.next_binding();
                         return (Phase::Idle, Ok(Step::Continue));
                     };
                     if !binding.scope_current() || binding.domain() != lane.domain() {
-                        self.absence_after = Some(object);
-                        self.absence_entry = 0;
+                        self.absence.target_done(object);
                         return (Phase::Idle, Ok(Step::Continue));
                     }
                     // The retained table is inspected one entry per shared
                     // action. A budget-one retry resumes its exact position,
                     // rather than rescanning every prior witness/negative.
                     if let Some(matches) = self.births.subject_at(
-                        self.absence_entry,
+                        self.absence.entry_index(),
                         binding,
                         lane.subset().pins(),
                         object,
                     ) {
                         if matches {
-                            self.absence_after = Some(object);
-                            self.absence_entry = 0;
+                            self.absence.target_done(object);
                         } else {
-                            self.absence_entry += 1;
+                            self.absence.next_entry();
                         }
                         return (Phase::Idle, Ok(Step::Continue));
                     }
@@ -161,16 +148,14 @@ impl LiveJointMachine {
                             {
                                 return (Phase::Idle, Err(SemanticRefusal::Unavailable));
                             }
-                            self.absence_after = Some(object);
-                            self.absence_entry = 0;
+                            self.absence.target_done(object);
                             return (Phase::Idle, Ok(Step::Yield));
                         }
                         Err(_) => {
                             // No absence authority was acquired. The actual
                             // later New may still choose only its real Exec
                             // path; this does not manufacture a negative.
-                            self.absence_after = Some(object);
-                            self.absence_entry = 0;
+                            self.absence.target_done(object);
                             return (Phase::Idle, Ok(Step::Continue));
                         }
                     }
@@ -178,10 +163,7 @@ impl LiveJointMachine {
                     // The scan ran out of bindings: mark it complete for
                     // this Idle episode and reset the cursors for the next
                     // episode's fresh scan.
-                    self.absence_done = true;
-                    self.absence_binding = 0;
-                    self.absence_after = None;
-                    self.absence_entry = 0;
+                    self.absence.complete();
                 }
                 // A Joint fault never stops S1: a linked stream broken
                 // while ingesting fences the consumed history and
@@ -215,13 +197,13 @@ impl LiveJointMachine {
                     // unpaid) before disposal and collection.
                     let started = match coordinator.joint_capture_mut().start_void_ingest_break() {
                         Ok(started) => {
-                            self.unpaid_void_yields = 0;
+                            self.watch.note_void_paid();
                             started
                         }
                         Err(RawQuantumRefusal::Resource(_))
-                            if q.is_none() && self.unpaid_void_yields < MAX_UNPAID_VOID_YIELDS =>
+                            if q.is_none() && self.watch.may_wait_for_void() =>
                         {
-                            self.unpaid_void_yields += 1;
+                            self.watch.note_unpaid_void_yield();
                             return (Phase::Idle, Ok(Step::Yield));
                         }
                         Err(_) => return (Phase::Idle, Err(SemanticRefusal::Unavailable)),
@@ -407,7 +389,7 @@ impl LiveJointMachine {
                     // as the synchronous Idle completion above; a void
                     // completes in exactly one of the two places.
                     coordinator.queue_reseed_for_joint_feeds();
-                    self.skip_absence_once = true;
+                    self.absence.skip_next_visit();
                     return (Phase::Idle, Ok(Step::Continue));
                 }
                 coordinator.start_staged_disposal();
@@ -1297,9 +1279,7 @@ impl LiveJointMachine {
                 }
                 match result {
                     Ok(Ok(JointCommitProgress::Published(receipt))) => {
-                        self.finish_no_progress_polls = 0;
-                        self.audit_no_progress_polls = 0;
-                        self.finish_no_progress_since = None;
+                        self.watch.progressed();
                         // The EVENTS ring-loss and length-stash polls
                         // move to the post-publish phase: they are
                         // native counter reads, so each runs only
@@ -1336,22 +1316,12 @@ impl LiveJointMachine {
                         // into one trip.
                         if !progressed {
                             if q.is_some() {
-                                if self.audit_no_progress_polls > 0 {
-                                    self.finish_no_progress_since = None;
-                                }
-                                self.audit_no_progress_polls = 0;
-                                self.finish_no_progress_polls =
-                                    self.finish_no_progress_polls.saturating_add(1);
-                                let now = Instant::now();
-                                let since = *self.finish_no_progress_since.get_or_insert(now);
-                                let stalled = now.duration_since(since);
+                                let stalled = self.watch.count_finish_stall();
                                 if stalled >= JOINT_FINISH_NO_PROGRESS_TIMEOUT {
-                                    let polls = self.finish_no_progress_polls;
                                     let watermarks = frame
                                         .as_ref()
                                         .map(IngestedJointQuantum::no_progress_watermarks);
-                                    self.finish_no_progress_trip =
-                                        Some(FinishNoProgressTrip { polls, stalled });
+                                    let polls = self.watch.trip_finish(stalled);
                                     coordinator.note_scope_gap(
                                         "joint finish made no progress".to_string(),
                                         format!(
@@ -1375,15 +1345,7 @@ impl LiveJointMachine {
                                     );
                                 }
                             } else {
-                                if self.finish_no_progress_polls > 0 {
-                                    self.finish_no_progress_since = None;
-                                }
-                                self.finish_no_progress_polls = 0;
-                                self.audit_no_progress_polls =
-                                    self.audit_no_progress_polls.saturating_add(1);
-                                let now = Instant::now();
-                                let since = *self.finish_no_progress_since.get_or_insert(now);
-                                let stalled = now.duration_since(since);
+                                let stalled = self.watch.count_audit_stall();
                                 if stalled >= JOINT_FINISH_NO_PROGRESS_TIMEOUT {
                                     // Watchdog park (partial, never stop):
                                     // delivery-stuck consumers degrade
@@ -1425,11 +1387,7 @@ impl LiveJointMachine {
                                     // frame or frontier rescans.
                                     let frontier =
                                         coordinator.joint_capture().adapter().consumed_frontier();
-                                    let barrier = match self
-                                        .watchdog_barrier_decision
-                                        .as_ref()
-                                        .and_then(|decision| decision.matches(identity, frontier))
-                                    {
+                                    let barrier = match self.watch.barrier_for(identity, frontier) {
                                         Some(barrier) => barrier,
                                         None => {
                                             let mut scan_budget = watchdog_budget;
@@ -1463,12 +1421,11 @@ impl LiveJointMachine {
                                                 }
                                             };
                                             watchdog_budget = scan_budget;
-                                            self.watchdog_barrier_decision =
-                                                Some(WatchdogBarrierDecision {
-                                                    identity,
-                                                    frontier,
-                                                    barrier,
-                                                });
+                                            self.watch.retain_barrier(WatchdogBarrierDecision {
+                                                identity,
+                                                frontier,
+                                                barrier,
+                                            });
                                             barrier
                                         }
                                     };
@@ -1503,9 +1460,7 @@ impl LiveJointMachine {
                                         }
                                     };
                                     if parked > 0 {
-                                        self.audit_no_progress_polls = 0;
-                                        self.finish_no_progress_polls = 0;
-                                        self.finish_no_progress_since = None;
+                                        self.watch.progressed();
                                         return (
                                             Phase::Audited {
                                                 frame,
@@ -1515,12 +1470,10 @@ impl LiveJointMachine {
                                             Ok(Step::Yield),
                                         );
                                     }
-                                    let polls = self.audit_no_progress_polls;
                                     let watermarks = frame
                                         .as_ref()
                                         .map(IngestedJointQuantum::no_progress_watermarks);
-                                    self.audit_no_progress_trip =
-                                        Some(FinishNoProgressTrip { polls, stalled });
+                                    let polls = self.watch.trip_audit(stalled);
                                     coordinator.note_scope_gap(
                                         "joint audit made no progress".to_string(),
                                         format!(
@@ -1545,9 +1498,7 @@ impl LiveJointMachine {
                                 }
                             }
                         } else {
-                            self.finish_no_progress_polls = 0;
-                            self.audit_no_progress_polls = 0;
-                            self.finish_no_progress_since = None;
+                            self.watch.progressed();
                         }
                         // Cadence: a seal retry stall re-observes
                         // one take-raced key before the next attempt,

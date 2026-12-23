@@ -326,14 +326,7 @@ impl LiveJointMachine {
         Option<crate::discovery::identity::PinnedObjectId>,
         usize,
     ) {
-        (
-            self.absence_done,
-            self.absence_revision,
-            self.absence_required,
-            self.absence_binding,
-            self.absence_after,
-            self.absence_entry,
-        )
+        self.absence.episode_for_test()
     }
 
     #[cfg(test)]
@@ -342,8 +335,8 @@ impl LiveJointMachine {
         lane: &AttestedSemanticLane,
         coordinator: &InventoryCoordinator<OsProcessSource>,
     ) -> Option<(usize, usize, usize)> {
-        let binding = coordinator.joint_absence_binding(self.absence_binding)?;
-        let (object, _) = match self.absence_after {
+        let binding = coordinator.joint_absence_binding(self.absence.binding_index())?;
+        let (object, _) = match self.absence.after() {
             Some(after) => lane
                 .subset()
                 .required()

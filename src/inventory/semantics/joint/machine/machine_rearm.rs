@@ -39,7 +39,7 @@ impl LiveJointMachine {
         if self.finish.is_some() || self.finish_original.is_some() {
             return Some(RunningRearmRefusal::FinishActive);
         }
-        if self.finish_no_progress_trip.is_some() {
+        if self.watch.finish_trip().is_some() {
             return Some(RunningRearmRefusal::WatchdogTripped);
         }
         match self.phase {
@@ -219,15 +219,8 @@ impl LiveJointMachine {
         // A re-armed Idle episode re-scans absence from scratch (the
         // refusal discarded stuck feeds and recorded a break; covers the
         // latch-at-Idle case where no non-Idle poll cleared the flag).
-        self.absence_done = false;
-        self.audit_no_progress_polls = 0;
-        self.finish_no_progress_polls = 0;
-        self.finish_no_progress_since = None;
-        // The re-arm consumed the stuck frame the audit trip named; a
-        // later stop must not report this trip again. (A finish trip
-        // never reaches here: the shape gate refuses it.)
-        self.audit_no_progress_trip = None;
-        self.unpaid_void_yields = 0;
+        self.absence.reopen();
+        self.watch.restart_after_rearm();
         // The window bounds; the total only counts, so it saturates, never wraps.
         self.running_rearms = self.running_rearms.saturating_add(1);
         // Diagnostic-only: later audit refusals count as after re-arm.

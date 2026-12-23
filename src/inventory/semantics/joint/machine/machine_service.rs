@@ -61,7 +61,7 @@ impl LiveJointMachine {
         if stage_events_ahead(io, lane, coordinator, budget, None) > 0 {
             // Conservative: staged events may feed new absence inputs, so
             // the next Idle poll re-scans instead of trusting the flag.
-            self.absence_done = false;
+            self.absence.reopen();
         }
         // Production v0.5.0 installs this machine with no journal producer.
         // Service its own DISCOVERY even while a raw/audited original waits,
@@ -76,7 +76,7 @@ impl LiveJointMachine {
                     if records > 0 {
                         // Conservative: discovery may map new absence
                         // targets (see above).
-                        self.absence_done = false;
+                        self.absence.reopen();
                     }
                 }
                 _ => {

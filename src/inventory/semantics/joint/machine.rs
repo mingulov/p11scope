@@ -58,8 +58,14 @@ use collected_reports::*;
 #[path = "machine/overload.rs"]
 mod overload;
 pub(crate) use overload::*;
+#[path = "machine/absence_scan.rs"]
+mod absence_scan;
 #[path = "machine/advance.rs"]
 mod advance;
+use absence_scan::AbsenceScan;
+#[path = "machine/progress_watch.rs"]
+mod progress_watch;
+use progress_watch::ProgressWatch;
 #[path = "machine/latch.rs"]
 mod latch;
 use latch::Latch;
@@ -97,33 +103,10 @@ pub(crate) struct LiveJointMachine {
     latch: Latch,
     grant: Option<SessionDrainGrant>,
     births: RetainedJointBirths,
-    // Index-only idle selection; no copied image/candidate table. Every
-    // inspected pair/query spends an action before collection can begin.
-    absence_binding: usize,
-    absence_after: Option<PinnedObjectId>,
-    absence_entry: usize,
-    /// Whether the Idle absence scan completed within this Idle episode.
-    /// Set when the scan exhausts its bindings; cleared whenever a poll
-    /// advances a non-Idle phase, on re-arm, when pre-advance staging
-    /// or discovery acts (conservative: new inputs may need a scan),
-    /// and when the admission revision or required-target count moves
-    /// between Idle polls (a direct binder can admit without staging
-    /// EVENTS or entering a non-Idle phase). While set, Idle skips the
-    /// scan and runs the void every poll, instead of re-scanning
-    /// already-dispatched bindings/targets/entries every cycle (each
-    /// re-scan costs polls but dispatches nothing new). Never authority.
-    absence_done: bool,
-    /// Sampled absence-scan inputs from the last Idle poll: the
-    /// coordinator's admission revision plus the lane's required-target
-    /// count. Compared at every Idle poll; any move invalidates the
-    /// completed flag and restarts a partial scan from scratch, so a
-    /// caller admitted between polls is examined before collection.
-    /// Never authority.
-    absence_revision: u64,
-    absence_required: usize,
-    /// Consecutive running Idle ticks that yielded on an ingest-break
-    /// void the semantic pool could not pay for (reset when one applies).
-    unpaid_void_yields: u32,
+    /// Where the Idle absence scan stands.
+    absence: AbsenceScan,
+    /// The bounds on steps that make no progress.
+    watch: ProgressWatch,
     demand: Option<Demand>,
     prepared_base: u64,
     // A request-attempt latch only; it proves no Q, Stop or publication.
@@ -133,39 +116,6 @@ pub(crate) struct LiveJointMachine {
     finish_disposed: Option<DisposedJointQuantum>,
     finish_completed: Option<CompletedJointFinish>,
     finish_receipt: Option<BatchReceipt>,
-    /// Consecutive no-progress Audited polls inside this Finish: a
-    /// diagnostic count for the gap text and the recorded trip. Any
-    /// spending, publication or running visit resets it; the
-    /// wall-time bound (not the count) trips the refusal.
-    finish_no_progress_polls: u32,
-    /// Wall-clock start of the current consecutive no-progress Audited
-    /// stall, if any. Shared by the finish and running bounds: any
-    /// spending or publication clears it, and a mode flip restarts
-    /// it; the wall-time bound trips when the stall reaches it.
-    finish_no_progress_since: Option<Instant>,
-    /// The recorded Audited no-progress trip, if the wall-time bound
-    /// fired. Set once per Finish, never cleared: the trip latches the
-    /// disposition and the lane is held past it.
-    finish_no_progress_trip: Option<FinishNoProgressTrip>,
-    /// Consecutive no-progress Audited polls on the running commit
-    /// path: a diagnostic count for the gap text and the recorded
-    /// trip. Any spending, publication or finish visit resets it;
-    /// the wall-time bound (not the count) trips the refusal.
-    audit_no_progress_polls: u32,
-    /// The recorded running-commit Audited no-progress trip, if the
-    /// wall-time bound fired. Set once per demand, never cleared:
-    /// the trip latches the disposition and the lane is held past it.
-    audit_no_progress_trip: Option<FinishNoProgressTrip>,
-    /// The last completed watchdog barrier decision for the stalled
-    /// frame, if its scan finished: reused while the same frame and
-    /// frontier stand, so a scan that consumed its whole reserve
-    /// still leaves the next tick's reserve to the park.
-    watchdog_barrier_decision: Option<WatchdogBarrierDecision>,
-    /// Skip the absence scan on the next Idle visit only: a sliced
-    /// recovery that just completed continues its pre-void visit
-    /// (void check, then collection on the honest remainder)
-    /// instead of restarting the scan. Taken at Idle entry.
-    skip_absence_once: bool,
     /// Running quanta abandoned and re-armed past in this run: the
     /// stop gap's count. The rate window bounds, not this total.
     running_rearms: u32,

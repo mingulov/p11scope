@@ -195,7 +195,7 @@ impl AttestedSemanticLane {
         self.live.as_deref().and_then(|live| {
             live.joint_machine
                 .as_ref()
-                .and_then(|machine| machine.finish_no_progress_trip)
+                .and_then(|machine| machine.watch.finish_trip())
         })
     }
 
@@ -226,7 +226,7 @@ impl AttestedSemanticLane {
         self.live.as_deref().and_then(|live| {
             live.joint_machine
                 .as_ref()
-                .and_then(|machine| machine.audit_no_progress_trip)
+                .and_then(|machine| machine.watch.audit_trip())
         })
     }
 

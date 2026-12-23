@@ -38,7 +38,7 @@ impl LiveJointMachine {
     /// can pose a stall of any wall-time age without waiting it out.
     #[cfg(test)]
     pub(crate) fn set_finish_no_progress_since_for_test(&mut self, since: Option<Instant>) {
-        self.finish_no_progress_since = since;
+        self.watch.set_stalled_since_for_test(since);
     }
 
     /// Pose (or clear) the boot clock the running re-arm window
@@ -84,13 +84,13 @@ impl LiveJointMachine {
     /// The recorded Audited no-progress trip, if the wall-time bound fired.
     #[cfg(test)]
     pub(crate) fn finish_no_progress_trip_for_test(&self) -> Option<FinishNoProgressTrip> {
-        self.finish_no_progress_trip
+        self.watch.finish_trip()
     }
 
     /// The recorded running-commit Audited no-progress trip, if fired.
     #[cfg(test)]
     pub(crate) fn audit_no_progress_trip_for_test(&self) -> Option<FinishNoProgressTrip> {
-        self.audit_no_progress_trip
+        self.watch.audit_trip()
     }
 
     /// Running quanta abandoned and re-armed past (the stop gap's count).
@@ -139,7 +139,7 @@ impl LiveJointMachine {
     /// for the finish-side wall-time bound).
     #[cfg(test)]
     pub(crate) fn pose_finish_no_progress_trip_for_test(&mut self) {
-        self.finish_no_progress_trip = Some(FinishNoProgressTrip {
+        self.watch.pose_finish_trip_for_test(FinishNoProgressTrip {
             polls: 1,
             stalled: Duration::from_secs(6),
         });
@@ -150,7 +150,7 @@ impl LiveJointMachine {
     /// pose above).
     #[cfg(test)]
     pub(crate) fn pose_audit_no_progress_trip_for_test(&mut self) {
-        self.audit_no_progress_trip = Some(FinishNoProgressTrip {
+        self.watch.pose_audit_trip_for_test(FinishNoProgressTrip {
             polls: 1,
             stalled: Duration::from_secs(6),
         });

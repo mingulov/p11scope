@@ -26,6 +26,34 @@ const MAX_HEADER_TABLE_BYTES: u64 = 1024 * 1024;
 /// Bound on one relocation table: real ones stay below 16 MiB.
 const MAX_RELOCATION_BYTES: u64 = 64 * 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
+/// Bound on the loaded segments: real files have about ten.
+const MAX_LOADS: usize = 64;
+/// Bound on the relocations matched against spans, one step for each pair.
+/// The compact form tells 63 relocations in eight bytes, so a table's size
+/// alone bounds little. A Chromium executable has 1.1 million relocations.
+const MAX_STEPS: u64 = 32 * 1024 * 1024;
+
+/// Why the loader's work on a file could not be told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoaderFilledError {
+    /// The file has no readable relocations, or the caller stopped the read.
+    Unreadable(String),
+    /// The file asks for more work than any real one: nothing is known of the
+    /// words its loader fills in.
+    TooMuchWork,
+}
+
+impl From<String> for LoaderFilledError {
+    fn from(reason: String) -> Self {
+        Self::Unreadable(reason)
+    }
+}
+
+impl From<&str> for LoaderFilledError {
+    fn from(reason: &str) -> Self {
+        Self::Unreadable(reason.into())
+    }
+}
 
 /// One mapping of the file in the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,12 +187,30 @@ impl LoaderFilledSpan {
 
     fn fill(&mut self, vaddr: u64, fill: Fill) {
         if let Some(index) = self.index_of(vaddr) {
+            // A file can name one word any number of times.
+            let words: usize = self.pieces.iter().map(|piece| piece.count).sum();
+            if self.filled.len() >= 2 * words {
+                self.compact();
+            }
             self.filled.push(FilledWord {
                 index,
                 raw: 0,
                 fill,
             });
         }
+    }
+
+    /// Orders the words and keeps one relocation of each: the loader applies
+    /// them in turn, so the last one stays.
+    fn compact(&mut self) {
+        self.filled.sort_by_key(|word| word.index);
+        self.filled.dedup_by(|later, kept| {
+            let same = later.index == kept.index;
+            if same {
+                *kept = *later;
+            }
+            same
+        });
     }
 
     fn file_offset(&self, index: usize) -> Option<u64> {
@@ -211,13 +257,16 @@ pub fn read_loader_filled(
     mappings: &[FileMapping],
     spans: &[(u64, u64)],
     charge: &mut dyn FnMut(u64) -> Result<(), String>,
-) -> Result<Vec<LoaderFilledSpan>, String> {
+) -> Result<Vec<LoaderFilledSpan>, LoaderFilledError> {
     let mut reader = Reader { file, charge };
     let header = reader.header()?;
     let width = header.width;
     let view = LoaderView::new(header.loads.clone()).dynamic_segments(header.dynamics.len());
     if !view.is_plain() {
         return Err("the file's segments have no plain loader layout".into());
+    }
+    if header.loads.len() > MAX_LOADS {
+        return Err(LoaderFilledError::TooMuchWork);
     }
     let mut spans: Vec<_> = (spans.iter())
         .map(|(address, len)| span_at(&header.loads, mappings, *address, *len, width))
@@ -243,7 +292,13 @@ pub fn read_loader_filled(
     let (dt_rela, dt_relasz) = (elf::DT_RELA as u64, elf::DT_RELASZ as u64);
     let (dt_rel, dt_relsz) = (elf::DT_REL as u64, elf::DT_RELSZ as u64);
     let (dt_relr, dt_relrsz) = (elf::DT_RELR as u64, elf::DT_RELRSZ as u64);
-    let mut fill = |vaddr, fill| spans.iter_mut().for_each(|span| span.fill(vaddr, fill));
+    let mut steps = MAX_STEPS;
+    let mut fill = |vaddr, fill| {
+        steps =
+            (steps.checked_sub(spans.len().max(1) as u64)).ok_or(LoaderFilledError::TooMuchWork)?;
+        spans.iter_mut().for_each(|span| span.fill(vaddr, fill));
+        Ok(())
+    };
     for own in [0, OWN_START_CODE_TAG] {
         if let Some((at, size)) = table(dt_relr | own, dt_relrsz | own)? {
             reader.relr(at, size, width, &mut fill)?;
@@ -256,15 +311,7 @@ pub fn read_loader_filled(
         reader.entries(at, size, width, false, header.machine, &mut fill)?;
     }
     for span in &mut spans {
-        // The loader applies a word's relocations in turn: the last one stays.
-        span.filled.sort_by_key(|word| word.index);
-        span.filled.dedup_by(|later, kept| {
-            let same = later.index == kept.index;
-            if same {
-                *kept = *later;
-            }
-            same
-        });
+        span.compact();
         reader.raw_words(span)?;
     }
     if let Some(&symtab) = tags.get(&(elf::DT_SYMTAB as u64)) {
@@ -454,15 +501,15 @@ impl Reader<'_> {
         at: u64,
         len: u64,
         entry_len: usize,
-        mut each: impl FnMut(&[u8]),
-    ) -> Result<(), String> {
+        mut each: impl FnMut(&[u8]) -> Result<(), LoaderFilledError>,
+    ) -> Result<(), LoaderFilledError> {
         let step = CHUNK_BYTES - CHUNK_BYTES % entry_len;
         let len = len - len % entry_len as u64;
         let mut done = 0;
         while done < len {
             let take = (len - done).min(step as u64) as usize;
             let bytes = self.bytes(at + done, take)?;
-            bytes.chunks_exact(entry_len).for_each(&mut each);
+            bytes.chunks_exact(entry_len).try_for_each(&mut each)?;
             done += take as u64;
         }
         Ok(())
@@ -475,8 +522,8 @@ impl Reader<'_> {
         width: usize,
         with_addend: bool,
         machine: u16,
-        fill: &mut dyn FnMut(u64, Fill),
-    ) -> Result<(), String> {
+        fill: &mut dyn FnMut(u64, Fill) -> Result<(), LoaderFilledError>,
+    ) -> Result<(), LoaderFilledError> {
         let entry_len = width * if with_addend { 3 } else { 2 };
         self.table(at, len, entry_len, |entry| {
             let info = word(&entry[width..width * 2]);
@@ -486,11 +533,11 @@ impl Reader<'_> {
                 (info >> 32, info as u32)
             };
             let what = match relocation_kind(machine, kind) {
-                Kind::Ignored => return,
+                Kind::Ignored => return Ok(()),
                 Kind::Relative => Fill::Relative(with_addend.then(|| word(&entry[width * 2..]))),
                 Kind::Resolved => Fill::Resolved(symbol),
             };
-            fill(word(&entry[..width]), what);
+            fill(word(&entry[..width]), what)
         })
     }
 
@@ -501,27 +548,28 @@ impl Reader<'_> {
         at: u64,
         len: u64,
         width: usize,
-        fill: &mut dyn FnMut(u64, Fill),
-    ) -> Result<(), String> {
+        fill: &mut dyn FnMut(u64, Fill) -> Result<(), LoaderFilledError>,
+    ) -> Result<(), LoaderFilledError> {
         let step = width as u64;
         let mut next = 0u64;
         self.table(at, len, width, |entry| {
             let entry = word(entry);
             if entry & 1 == 0 {
-                fill(entry, Fill::Relative(None));
+                fill(entry, Fill::Relative(None))?;
                 next = entry.wrapping_add(step);
-                return;
+                return Ok(());
             }
             let mut bits = entry >> 1;
             let mut address = next;
             while bits != 0 {
                 if bits & 1 != 0 {
-                    fill(address, Fill::Relative(None));
+                    fill(address, Fill::Relative(None))?;
                 }
                 bits >>= 1;
                 address = address.wrapping_add(step);
             }
             next = next.wrapping_add(step * (step * 8 - 1));
+            Ok(())
         })
     }
 

@@ -1361,6 +1361,7 @@ pub(super) fn scan_view_examined_mode(
                 break;
             }
         }
+        skipped.extend(loader_work.refusal(&module.path));
         unfinished |= new_tables.is_empty() && loader_work.proves_no_absence(&snapshots, layout);
         module.interfaces = std::mem::take(&mut cached_ifaces);
         module.tables = merge_resumed_module_tables(

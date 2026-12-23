@@ -7,7 +7,7 @@
 //! its functions.
 
 use super::*;
-use scopekit_elf::{FileMapping, LoaderFilledSpan, read_loader_filled};
+use scopekit_elf::{FileMapping, LoaderFilledError, LoaderFilledSpan, read_loader_filled};
 
 /// Skip reason for a file whose tables the loader has not finished. It is a
 /// "no table found" reason, so the owed rescan withdraws it.
@@ -23,8 +23,10 @@ pub(crate) fn unfinished_tables_reason() -> String {
 pub(in crate::discovery::scan) struct LoaderWork {
     /// By snapshot index.
     spans: BTreeMap<usize, LoaderFilledSpan>,
-    /// The pass had no allowance to look: nothing read now is proven.
+    /// The pass had no allowance to look, or the file asks for too much:
+    /// nothing read now is proven.
     refused: bool,
+    too_much: bool,
 }
 
 impl LoaderWork {
@@ -54,6 +56,10 @@ impl LoaderWork {
         let spans = read_loader_filled(file, &mappings, &ranges, &mut |bytes| {
             debit_window_io(budget, bytes).inspect_err(|_| work.refused = true)
         });
+        if spans == Err(LoaderFilledError::TooMuchWork) {
+            work.refused = true;
+            work.too_much = true;
+        }
         for (snapshot, span) in snapshots.iter_mut().zip(spans.unwrap_or_default()) {
             let mut words = words_of(snapshot, layout);
             span.clear_dead(&mut words);
@@ -65,6 +71,17 @@ impl LoaderWork {
             work.spans.insert(snapshot.index, span);
         }
         work
+    }
+
+    /// The row for a file whose relocations are more than a scan reads.
+    pub(in crate::discovery::scan) fn refusal(&self, path: &str) -> Option<Skipped> {
+        self.too_much.then(|| {
+            let reason = format!(
+                "{NO_TABLE_FOUND_MARKER} that could be checked: the file has more relocations \
+                 than one scan reads; calls through its tables were not observed"
+            );
+            scan_skip(path, reason)
+        })
     }
 
     /// Drops each of `tables`, decoded from `snapshot`, that holds a word only

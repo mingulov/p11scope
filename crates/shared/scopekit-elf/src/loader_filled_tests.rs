@@ -270,7 +270,7 @@ fn words_the_loader_does_not_fill_are_finished_as_they_are() {
     let refused = read_loader_filled(&image.file(), &[], &[(DATA, 32)], &mut |_| {
         Err("no more".into())
     });
-    assert_eq!(refused, Err("no more".to_string()));
+    assert_eq!(refused, Err(LoaderFilledError::from("no more")));
 }
 
 #[test]
@@ -344,4 +344,41 @@ fn without_a_whole_load_no_value_is_told() {
         spans(&image, &mappings, at).complete(&mut memory);
         assert_eq!(memory[1], load + 0x100);
     }
+}
+
+#[test]
+fn repeated_relocations_of_one_word_take_no_more_room_and_end() {
+    // Eight bytes that name 63 words, all over again from the same address.
+    let repeated = |times| Image {
+        width: 8,
+        machine: elf::EM_X86_64,
+        words: vec![0x10100; 64],
+        table: Some((36, 35, [DATA, u64::MAX].repeat(times))),
+        weak: false,
+    };
+    let image = repeated(400);
+    let span = image.span(LOADED);
+    assert_eq!(span.filled.len(), 64);
+    assert!(span.filled.capacity() <= 256, "{}", span.filled.capacity());
+    let mut memory = image.words.clone();
+    assert_eq!(span.complete(&mut memory), 64);
+    assert_eq!(memory, [LOADED + 0x100; 64]);
+    // Every span costs its share of the work, so this many are too much.
+    let at = (LOADED + (DATA - LINKED), 512);
+    let read = |spans: usize| {
+        let spans = vec![at; spans];
+        read_loader_filled(&image.file(), &loaded(LOADED), &spans, &mut |_| Ok(()))
+    };
+    assert!(read(8).is_ok());
+    assert_eq!(read(2000), Err(LoaderFilledError::TooMuchWork));
+    // The last relocation of a word decides, also when the list was cut down.
+    let mut table = [DATA + 8, 8, 0x10100].repeat(300);
+    table.extend([DATA + 8, 8, 0x10200]);
+    let last = Image {
+        table: Some((7, 8, table)),
+        ..repeated(0)
+    };
+    let mut memory = last.words.clone();
+    assert_eq!(last.span(LOADED).complete(&mut memory), 1);
+    assert_eq!(memory[1], LOADED + 0x200);
 }

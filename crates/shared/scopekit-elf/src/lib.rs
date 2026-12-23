@@ -54,7 +54,9 @@ pub use crate::elf_snapshot::{
     classified_object, classified_validated_object, validated_segment_ranges,
 };
 pub use crate::interp::{is_program_file, read_bounded_interpreter};
-pub use crate::loader_filled::{FileMapping, LoaderFilledSpan, read_loader_filled};
+pub use crate::loader_filled::{
+    FileMapping, LoaderFilledError, LoaderFilledSpan, read_loader_filled,
+};
 pub use crate::loader_view::{LoadSegment, LoaderView};
 pub use crate::ranged::{RangedElf, RangedProof, fetch_ranged_elf_with_proof};
 pub use crate::ranged_walk::ranged_exports_authoritative;

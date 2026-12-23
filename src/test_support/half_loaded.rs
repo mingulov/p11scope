@@ -8,12 +8,20 @@ use std::io::{BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
 
 const PROVIDER: &str = r#"
+#ifdef CONSTANT
+__asm__(".text\n.skip 8192, 0xc3\n");
+#endif
 #define F(n) static unsigned long f##n(void) { return n; }
 #define TEN(M, n) M(n##0) M(n##1) M(n##2) M(n##3) M(n##4) M(n##5) M(n##6) M(n##7) M(n##8) M(n##9)
 TEN(F, 1) TEN(F, 2) TEN(F, 3) TEN(F, 4) TEN(F, 5) TEN(F, 6) F(70) F(71) F(72) F(73) F(74) F(75) F(76)
 struct list { unsigned long version; void *slots[68]; };
-extern struct list table;
-unsigned long C_GetFunctionList(struct list **out) { *out = &table; return 0; }
+#ifdef CONSTANT
+#define KIND const
+#else
+#define KIND
+#endif
+extern KIND struct list table;
+unsigned long C_GetFunctionList(struct list **out) { *out = (struct list *)&table; return 0; }
 #define P(n) (void *)f##n,
 #define LIST(getter) { 0x2802, { \
   (void *)f70, (void *)f71, (void *)f72, getter, (void *)f73, (void *)f74, (void *)f75, (void *)f76, \
@@ -23,11 +31,16 @@ static unsigned long own(struct list **out) { return C_GetFunctionList(out); }
 struct list second = LIST((void *)C_GetFunctionList);
 #define C_GetFunctionList own
 #endif
-struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
+KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
+#ifdef MANY_MORE
+#define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
+void *more[] __attribute__((section(".data.z"), visibility("hidden"))) = { HUNDRED HUNDRED HUNDRED HUNDRED HUNDRED };
+#endif
 "#;
 
 /// Maps argv[1] unfilled and argv[2]'s code at its link-time numbers; each
-/// input line fills in the next half of the relocations.
+/// input line fills in the next half of the relocations. With a third
+/// argument the last half comes first.
 const LOADER: &str = r#"
 #define _GNU_SOURCE
 #include <elf.h>
@@ -39,7 +52,7 @@ const LOADER: &str = r#"
 #define UP(x) (((x) + 4095) & ~4095ul)
 int main(int argc, char **argv) {
   int fd = open(argv[1], O_RDONLY), other = open(argv[2], O_RDONLY);
-  Elf64_Ehdr eh; Elf64_Phdr ph[32]; struct stat st; (void)argc;
+  Elf64_Ehdr eh; Elf64_Phdr ph[32]; struct stat st;
   if (fd < 0 || other < 0 || pread(fd, &eh, sizeof eh, 0) != sizeof eh || eh.e_phnum > 32) return 2;
   if (pread(fd, ph, eh.e_phnum * sizeof *ph, eh.e_phoff) < 0 || fstat(other, &st)) return 2;
   unsigned long low = ~0ul, high = 0; Elf64_Dyn *dyn = 0;
@@ -68,7 +81,8 @@ int main(int argc, char **argv) {
   }
   puts("mapped"); fflush(stdout);
   char line[16];
-  for (int half = 0; half < 2 && fgets(line, sizeof line, stdin); half++) {
+  for (int step = 0; step < 2 && fgets(line, sizeof line, stdin); step++) {
+    int half = argc > 3 ? !step : step;
     for (unsigned long i = half ? count / 2 : 0; i < (half ? count : count / 2); i++) {
       unsigned long type = ELF64_R_TYPE(rela[i].r_info), at = 0;
       if (type == R_X86_64_64) at = sym[ELF64_R_SYM(rela[i].r_info)].st_value;
@@ -118,16 +132,38 @@ pub(crate) struct HalfLoadable {
     pub(crate) provider: PathBuf,
     other: PathBuf,
     loader: PathBuf,
+    /// The loader begins with the last relocations.
+    last_first: bool,
 }
 
 impl HalfLoadable {
     pub(crate) fn new(symbols: Symbols) -> Self {
+        Self::built(symbols, &[])
+    }
+
+    /// The provider has many more words than the list, and the loader begins
+    /// with those.
+    pub(crate) fn with_the_list_last(symbols: Symbols) -> Self {
+        Self {
+            last_first: true,
+            ..Self::built(symbols, &["-DMANY_MORE"])
+        }
+    }
+
+    /// The list is constant: it starts the writable segment, in a file page
+    /// that also ends the read-only one, so both mappings show it.
+    pub(crate) fn with_a_shared_page(symbols: Symbols) -> Self {
+        Self::built(symbols, &["-DCONSTANT"])
+    }
+
+    fn built(symbols: Symbols, more: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut flags = vec![
             "-shared",
             "-fPIC",
             "-Wl,-Ttext-segment=0x10000000,-z,nopack-relative-relocs",
         ];
+        flags.extend(more);
         match symbols {
             Symbols::None => flags.push("-Wl,-Bsymbolic"),
             Symbols::InTheList => {}
@@ -142,6 +178,7 @@ impl HalfLoadable {
             provider,
             other,
             loader,
+            last_first: false,
         }
     }
 
@@ -149,6 +186,7 @@ impl HalfLoadable {
     pub(crate) fn start(&self) -> HalfLoaded {
         let mut child = std::process::Command::new(&self.loader)
             .args([&self.provider, &self.other])
+            .args(self.last_first.then_some("last-first"))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()

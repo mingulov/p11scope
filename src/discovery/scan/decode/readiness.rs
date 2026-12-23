@@ -7,7 +7,7 @@
 //! its functions.
 
 use super::*;
-use scopekit_elf::{Extent, LoaderFilledSpan, read_loader_filled_span};
+use scopekit_elf::{FileMapping, LoaderFilledSpan, read_loader_filled};
 
 /// Skip reason for a file whose tables the loader has not finished. It is a
 /// "no table found" reason, so the owed rescan withdraws it.
@@ -18,76 +18,52 @@ pub(crate) fn unfinished_tables_reason() -> String {
     )
 }
 
-/// What the loader still has to do in one file's data, as read by one scan.
+/// The words of one file's data that the loader fills in, for one scan.
 #[derive(Debug, Default)]
 pub(in crate::discovery::scan) struct LoaderWork {
-    /// By snapshot index. Empty once the loader has finished.
+    /// By snapshot index.
     spans: BTreeMap<usize, LoaderFilledSpan>,
     /// The pass had no allowance to look: nothing read now is proven.
     refused: bool,
 }
 
 impl LoaderWork {
-    /// Looks whether the loader still works on `file` (the object `key`), and
-    /// if so completes `snapshots`: each word whose loaded value follows from
-    /// the file and its load address gets that value now, so its tables are
-    /// known before the first call. A file whose relocations cannot be read
-    /// is taken as it is.
+    /// Reads what the loader fills in where the process maps `file` by
+    /// `mappings`, and completes `snapshots`: each word whose loaded value
+    /// follows from the file and its load address gets that value now, so its
+    /// tables are known before the first call. A file whose relocations cannot
+    /// be read is taken as it is.
     pub(in crate::discovery::scan) fn complete(
         file: &File,
-        key: ObjectKey,
+        mappings: &[&MapEntry],
         layout: LinuxLayout,
         snapshots: &mut [DataSnapshot],
-        maps: &MapIndex<'_>,
         budget: &mut CaptureWorkBudget,
     ) -> Self {
         let mut work = Self::default();
-        let mut read = |snapshot: &DataSnapshot, extent| {
-            let Resolved::File {
-                device,
-                inode,
-                file_offset,
-                ..
-            } = maps.resolve(snapshot.base)
-            else {
-                return None;
-            };
-            if (ObjectKey { device, inode }) != key {
-                return None;
-            }
-            let len = snapshot.bytes.len() as u64;
-            read_loader_filled_span(file, file_offset, len, extent, &mut |bytes| {
-                debit_window_io(budget, bytes).inspect_err(|_| work.refused = true)
+        let mappings: Vec<_> = (mappings.iter())
+            .map(|entry| FileMapping {
+                start: entry.start,
+                end: entry.end,
+                offset: entry.file_offset,
             })
-            .ok()
-        };
-        // The loader's last words tell. When none of them is in this data,
-        // only the whole list can.
-        let ends: Vec<_> = (snapshots.iter())
-            .filter_map(|snapshot| Some((snapshot, read(snapshot, Extent::Ends)?)))
             .collect();
-        let at_work = ends
-            .iter()
-            .any(|(snapshot, span)| span.unfinished_in(&words_of(snapshot, layout), snapshot.base))
-            || ends.iter().all(|(_, span)| span.is_empty());
-        if !at_work {
-            return work;
-        }
-        let mut spans = BTreeMap::new();
-        for snapshot in snapshots {
-            let Some(span) = read(snapshot, Extent::All) else {
-                continue;
-            };
+        let ranges: Vec<_> = (snapshots.iter())
+            .map(|snapshot| (snapshot.base, snapshot.bytes.len() as u64))
+            .collect();
+        let spans = read_loader_filled(file, &mappings, &ranges, &mut |bytes| {
+            debit_window_io(budget, bytes).inspect_err(|_| work.refused = true)
+        });
+        for (snapshot, span) in snapshots.iter_mut().zip(spans.unwrap_or_default()) {
             let mut words = words_of(snapshot, layout);
-            if span.complete(&mut words, snapshot.base) > 0 {
-                let width = layout.word_bytes();
-                for (bytes, word) in snapshot.bytes.chunks_exact_mut(width).zip(words) {
-                    bytes.copy_from_slice(&word.to_le_bytes()[..width]);
-                }
+            span.clear_dead(&mut words);
+            span.complete(&mut words);
+            let width = layout.word_bytes();
+            for (bytes, word) in snapshot.bytes.chunks_exact_mut(width).zip(words) {
+                bytes.copy_from_slice(&word.to_le_bytes()[..width]);
             }
-            spans.insert(snapshot.index, span);
+            work.spans.insert(snapshot.index, span);
         }
-        work.spans = spans;
         work
     }
 
@@ -106,7 +82,7 @@ impl LoaderWork {
             tables.retain(|table| {
                 let first = table.address.saturating_sub(snapshot.base) as usize / width;
                 let slots = first..first + table.decoded_slot_count() + 1;
-                !span.unfinished_among(slots, &words, snapshot.base)
+                !span.unfinished(slots, &words)
             });
         } else if self.refused {
             tables.clear();
@@ -124,7 +100,8 @@ impl LoaderWork {
         self.refused
             || snapshots.iter().any(|snapshot| {
                 (self.spans.get(&snapshot.index)).is_some_and(|span| {
-                    span.unfinished_in(&words_of(snapshot, layout), snapshot.base)
+                    let words = words_of(snapshot, layout);
+                    span.unfinished(0..words.len(), &words)
                 })
             })
     }

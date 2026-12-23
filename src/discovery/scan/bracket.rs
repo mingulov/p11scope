@@ -1279,8 +1279,7 @@ pub(super) fn scan_view_examined_mode(
         let mut new_tables = Vec::new();
         let mut swept_tables = 0u64;
         let mut unfinished = false;
-        let loader_work =
-            LoaderWork::complete(&file, key, layout, &mut snapshots, &map_index, budget);
+        let loader_work = LoaderWork::complete(&file, &group, layout, &mut snapshots, budget);
         for shot in &snapshots {
             // Fully table-swept on earlier passes (read for the
             // interface sweep): skip without charges.

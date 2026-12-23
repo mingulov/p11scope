@@ -489,8 +489,30 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
         );
         tables
     };
+    // What the loader fills in is read from the file in every scan.
+    let mut loader_bytes = 0;
+    {
+        let file = std::fs::File::open(&exe).unwrap();
+        let of_exe = || maps.iter().filter(|m| m.inode == inode);
+        let mappings: Vec<_> = of_exe()
+            .map(|m| scopekit_elf::FileMapping {
+                start: m.start,
+                end: m.end,
+                offset: m.file_offset,
+            })
+            .collect();
+        let spans: Vec<_> = of_exe()
+            .filter(|m| m.permissions[0] == b'r' && m.permissions[2] != b'x')
+            .map(|m| (m.start, m.end - m.start))
+            .collect();
+        scopekit_elf::read_loader_filled(&file, &mappings, &spans, &mut |bytes| {
+            loader_bytes += bytes;
+            Ok(())
+        })
+        .unwrap();
+    }
     // Both complete maps snapshots belong to each scan operation.
-    let scan_pass = maps_bytes.len() as u64 * 2 + scan_bytes;
+    let scan_pass = maps_bytes.len() as u64 * 2 + scan_bytes + loader_bytes;
     // The ELF snapshot is read once per capture: the second scan reuses the first
     // scan's cached export facts, so only one copy is budgeted here.
     let limits = ScanLimits {

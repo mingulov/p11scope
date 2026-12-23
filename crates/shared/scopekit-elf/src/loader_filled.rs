@@ -1,11 +1,14 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Which words of a file span the dynamic loader fills in, and whether a
-//! copy of that span read from a process already holds the loader's values.
-//! Until it does, the words are link-time numbers: they name nothing in the
+//! Which words of a mapped file the dynamic loader fills in, and whether a
+//! copy of them read from a process already holds the loader's values. Until
+//! it does, the words are link-time numbers: they name nothing in the
 //! process, but can look like addresses of whatever is mapped there. Most of
 //! the loader's values follow from the file and the load address, so a copy
 //! read too early can be completed instead of read again.
+//!
+//! Every word is judged by itself. A copy is not taken at one moment, so what
+//! one word says about the loader's progress tells nothing about another.
 
 use crate::ElfAbi;
 use crate::loader_view::{LoadSegment, LoaderView};
@@ -18,17 +21,27 @@ use std::os::unix::fs::FileExt as _;
 /// bit. The loader passes them over: the library's own start code fills the
 /// words in, after the loader has reported the file as loaded.
 const OWN_START_CODE_TAG: u64 = 0x0800_0000;
-/// The page size a mapping's start is rounded down to.
-const PAGE_BYTES: u64 = 4096;
-/// Bound on one span.
-const MAX_SPAN_BYTES: u64 = 64 * 1024 * 1024;
-/// How much of each relocation table's end [`Extent::Ends`] reads.
-const END_BYTES: u64 = 4096;
 /// Bound on the program-header table and on the dynamic array.
 const MAX_HEADER_TABLE_BYTES: u64 = 1024 * 1024;
 /// Bound on one relocation table: real ones stay below 16 MiB.
 const MAX_RELOCATION_BYTES: u64 = 64 * 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
+
+/// One mapping of the file in the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileMapping {
+    pub start: u64,
+    pub end: u64,
+    pub offset: u64,
+}
+
+impl FileMapping {
+    fn offset_of(&self, address: u64) -> Option<u64> {
+        (self.start..self.end)
+            .contains(&address)
+            .then(|| self.offset + (address - self.start))
+    }
+}
 
 /// What the loader writes into one word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,55 +49,57 @@ enum Fill {
     /// The load address plus this link-time address, or plus the word's own
     /// link-time number.
     Relative(Option<u64>),
-    /// Another value, which only the loader knows (a symbol's address, an
-    /// indirect function's result).
-    Resolved,
+    /// Another value, which only the loader knows: the address of the symbol
+    /// with this number (0: none), an indirect function's result.
+    Resolved(u64),
     /// Nothing when the symbol is absent: a weak reference may stay zero.
     Optional,
 }
 
-/// Which relocations [`read_loader_filled_span`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extent {
-    All,
-    /// Only each table's last ones. The loader goes through a table in
-    /// order, so these tell cheaply whether it has finished.
-    Ends,
+struct FilledWord {
+    index: usize,
+    /// The word in the file.
+    raw: u64,
+    fill: Fill,
 }
 
-/// The words of one file span as the file holds them, with the ones the
-/// loader fills in.
+/// The part of a span that one segment's file bytes stand behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    first: usize,
+    count: usize,
+    vaddr: u64,
+    offset: u64,
+}
+
+/// The words of one span of a process's memory that the loader fills in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoaderFilledSpan {
     width: usize,
-    /// The span's link-time address.
-    vaddr: u64,
-    /// The span's words with file bytes behind them.
-    count: usize,
-    /// The file's own words from the first loader-filled one to the last.
-    words: Vec<u64>,
-    fills: BTreeMap<usize, Fill>,
+    /// Load address minus link-time address. `None` when the process does not
+    /// map the file the way a loader does: then no value can be told.
+    bias: Option<u64>,
+    pieces: Vec<Piece>,
+    /// The words that belong to a segment, zero fill included. The rest of a
+    /// page shows neighbouring file bytes that nothing uses.
+    inside: Vec<Range<usize>>,
+    /// In order of their index.
+    filled: Vec<FilledWord>,
 }
 
 impl LoaderFilledSpan {
-    /// Whether the loader fills in any word of the span.
-    pub fn is_empty(&self) -> bool {
-        self.fills.is_empty()
-    }
-
-    /// Completes `memory`, the span's words read at `address`: every word
-    /// that still holds its link-time number and whose loaded value follows
-    /// from the file gets that value. Returns how many words changed.
-    pub fn complete(&self, memory: &mut [u64], address: u64) -> usize {
+    /// Completes `memory`, the span's words: every word that still holds its
+    /// link-time number and whose loaded value follows from the file gets that
+    /// value. Returns how many words changed.
+    pub fn complete(&self, memory: &mut [u64]) -> usize {
         let mut changed = 0;
-        for (index, fill) in &self.fills {
-            let (Some(now), Some(raw), Fill::Relative(target)) =
-                (memory.get_mut(*index), self.raw(*index), fill)
-            else {
-                continue;
-            };
-            let loaded = self.loaded(target.unwrap_or(raw), address);
-            if *now == raw && raw != loaded {
+        for word in &self.filled {
+            if let Some(now) = memory.get_mut(word.index)
+                && let Some(loaded) = self.loaded(word)
+                && *now == word.raw
+                && *now != loaded
+            {
                 *now = loaded;
                 changed += 1;
             }
@@ -92,38 +107,70 @@ impl LoaderFilledSpan {
         changed
     }
 
-    fn loaded(&self, target: u64, address: u64) -> u64 {
-        truncate(
-            address.wrapping_sub(self.vaddr).wrapping_add(target),
-            self.width,
-        )
+    fn loaded(&self, word: &FilledWord) -> Option<u64> {
+        match word.fill {
+            Fill::Relative(target) => Some(truncate(
+                self.bias?.wrapping_add(target.unwrap_or(word.raw)),
+                self.width,
+            )),
+            _ => None,
+        }
     }
 
-    fn raw(&self, index: usize) -> Option<u64> {
-        let (first, _) = self.fills.first_key_value()?;
-        self.words.get(index.checked_sub(*first)?).copied()
-    }
-
-    /// Whether `memory`, the span's words read at `address`, still holds a
-    /// link-time number in a word the loader fills in. A word the program
+    /// Whether one of the words `range` of `memory`, the span's words, still
+    /// holds a link-time number that the loader replaces. A word the program
     /// changed later holds neither number and does not count.
-    pub fn unfinished_in(&self, memory: &[u64], address: u64) -> bool {
-        self.unfinished_among(0..memory.len(), memory, address)
+    pub fn unfinished(&self, range: Range<usize>, memory: &[u64]) -> bool {
+        let first = self.filled.partition_point(|word| word.index < range.start);
+        (self.filled[first..].iter())
+            .take_while(|word| word.index < range.end)
+            .any(|word| {
+                memory.get(word.index) == Some(&word.raw)
+                    && match word.fill {
+                        Fill::Relative(_) => self.loaded(word) != Some(word.raw),
+                        Fill::Resolved(_) => true,
+                        Fill::Optional => word.raw != 0,
+                    }
+            })
     }
 
-    /// [`Self::unfinished_in`] for the words `range` of the span only.
-    pub fn unfinished_among(&self, range: Range<usize>, memory: &[u64], address: u64) -> bool {
-        self.fills.range(range).any(|(index, fill)| {
-            let (Some(&now), Some(raw)) = (memory.get(*index), self.raw(*index)) else {
-                return false;
-            };
-            now == raw
-                && match fill {
-                    Fill::Relative(target) => now != self.loaded(target.unwrap_or(raw), address),
-                    Fill::Resolved => true,
-                    Fill::Optional => now != 0,
+    /// Clears the words that belong to no segment. Where a page holds the end
+    /// of one segment and the start of the next, both segments' mappings show
+    /// both, and one of the two copies is dead: neither the loader nor the
+    /// program ever uses it, and it keeps its link-time numbers.
+    pub fn clear_dead(&self, memory: &mut [u64]) {
+        if self.bias.is_some() {
+            for (index, word) in memory.iter_mut().enumerate() {
+                if !self.inside.iter().any(|inside| inside.contains(&index)) {
+                    *word = 0;
                 }
+            }
+        }
+    }
+
+    fn index_of(&self, vaddr: u64) -> Option<usize> {
+        self.pieces.iter().find_map(|piece| {
+            let distance = vaddr.checked_sub(piece.vaddr)?;
+            let index = usize::try_from(distance / self.width as u64).ok()?;
+            (distance.is_multiple_of(self.width as u64) && index < piece.count)
+                .then_some(piece.first + index)
         })
+    }
+
+    fn fill(&mut self, vaddr: u64, fill: Fill) {
+        if let Some(index) = self.index_of(vaddr) {
+            self.filled.push(FilledWord {
+                index,
+                raw: 0,
+                fill,
+            });
+        }
+    }
+
+    fn file_offset(&self, index: usize) -> Option<u64> {
+        let piece = (self.pieces.iter())
+            .find(|piece| (piece.first..piece.first + piece.count).contains(&index))?;
+        Some(piece.offset + ((index - piece.first) * self.width) as u64)
     }
 }
 
@@ -135,56 +182,48 @@ fn truncate(value: u64, width: usize) -> u64 {
     }
 }
 
-/// Reads the loader-filled words of `[offset, offset + len)` of `file`. Every
-/// moved byte is reported to `charge`, which stops the read by an error.
-/// The relocation tables come from the dynamic array, as the loader finds
-/// them, never from section headers.
-pub fn read_loader_filled_span(
+/// The load address (minus the link-time one) under which `address` belongs to
+/// a load of the file: every segment must then be mapped where it says. A
+/// guess from one mapping alone can be a page off, as two segments' mappings
+/// often hold the same file page.
+fn load_bias(loads: &[LoadSegment], mappings: &[FileMapping], address: u64) -> Option<u64> {
+    let offset = (mappings.iter()).find_map(|mapping| mapping.offset_of(address))?;
+    let backed = || loads.iter().filter(|load| load.filesz > 0);
+    backed()
+        .map(|load| {
+            (address.wrapping_sub(offset)).wrapping_sub(load.vaddr.wrapping_sub(load.offset))
+        })
+        .find(|bias| {
+            backed().all(|load| {
+                let start = bias.wrapping_add(load.vaddr);
+                (mappings.iter()).any(|mapping| mapping.offset_of(start) == Some(load.offset))
+            })
+        })
+}
+
+/// Reads the loader-filled words of the spans `[address, address + length)`
+/// that the process maps from `file` by `mappings`, with one read of the
+/// file's relocation tables for all of them. Every moved byte is reported to
+/// `charge`, which stops the read by an error. The relocation tables come from
+/// the dynamic array, as the loader finds them, never from section headers.
+pub fn read_loader_filled(
     file: &std::fs::File,
-    offset: u64,
-    len: u64,
-    extent: Extent,
+    mappings: &[FileMapping],
+    spans: &[(u64, u64)],
     charge: &mut dyn FnMut(u64) -> Result<(), String>,
-) -> Result<LoaderFilledSpan, String> {
-    let mut reader = Reader {
-        file,
-        charge,
-        extent,
-    };
+) -> Result<Vec<LoaderFilledSpan>, String> {
+    let mut reader = Reader { file, charge };
     let header = reader.header()?;
     let width = header.width;
     let view = LoaderView::new(header.loads.clone()).dynamic_segments(header.dynamics.len());
     if !view.is_plain() {
         return Err("the file's segments have no plain loader layout".into());
     }
-    // A mapping starts at its segment's page, before the segment itself, and
-    // that page can also hold the end of the segment before.
-    let end = |load: &LoadSegment| load.offset + load.filesz.min(load.memsz);
-    let shared = |load: &LoadSegment| {
-        let start = offset.max(load.offset & !(PAGE_BYTES - 1));
-        end(load)
-            .min(offset.saturating_add(len))
-            .saturating_sub(start)
-    };
-    let load = (header.loads.iter())
-        .filter(|load| offset >= load.offset & !(PAGE_BYTES - 1) && offset < end(load))
-        .max_by_key(|load| shared(load))
-        .ok_or("the span is in no loaded segment")?;
-    let vaddr = load.vaddr.wrapping_add(offset).wrapping_sub(load.offset);
-    let backed = (end(load) - offset).min(len);
-    let count = usize::try_from(backed / width as u64).map_err(|_| "the span is too large")?;
-    if backed > MAX_SPAN_BYTES {
-        return Err("the span is too large".into());
-    }
-    let mut span = LoaderFilledSpan {
-        width,
-        vaddr,
-        count,
-        words: Vec::new(),
-        fills: BTreeMap::new(),
-    };
+    let mut spans: Vec<_> = (spans.iter())
+        .map(|(address, len)| span_at(&header.loads, mappings, *address, *len, width))
+        .collect();
     let Some(&(dynamic_at, dynamic_len)) = header.dynamics.first() else {
-        return Ok(span);
+        return Ok(spans);
     };
     let tags = reader.dynamic(dynamic_at, dynamic_len, width)?;
     let table = |at: u64, size: u64| -> Result<Option<(u64, u64)>, String> {
@@ -204,35 +243,87 @@ pub fn read_loader_filled_span(
     let (dt_rela, dt_relasz) = (elf::DT_RELA as u64, elf::DT_RELASZ as u64);
     let (dt_rel, dt_relsz) = (elf::DT_REL as u64, elf::DT_RELSZ as u64);
     let (dt_relr, dt_relrsz) = (elf::DT_RELR as u64, elf::DT_RELRSZ as u64);
+    let mut fill = |vaddr, fill| spans.iter_mut().for_each(|span| span.fill(vaddr, fill));
     for own in [0, OWN_START_CODE_TAG] {
         if let Some((at, size)) = table(dt_relr | own, dt_relrsz | own)? {
-            reader.relr(at, size, &mut span)?;
+            reader.relr(at, size, width, &mut fill)?;
         }
     }
-    let mut symbols = Vec::new();
     if let Some((at, size)) = table(dt_rela, dt_relasz)? {
-        reader.entries(at, size, true, header.machine, &mut span, &mut symbols)?;
+        reader.entries(at, size, width, true, header.machine, &mut fill)?;
     }
     if let Some((at, size)) = table(dt_rel, dt_relsz)? {
-        reader.entries(at, size, false, header.machine, &mut span, &mut symbols)?;
+        reader.entries(at, size, width, false, header.machine, &mut fill)?;
     }
-    let symtab = tags.get(&(elf::DT_SYMTAB as u64)).copied();
-    for (index, symbol) in symbols {
-        let optional = symtab.is_some_and(|symtab| {
-            reader
-                .weak_undefined(&view, symtab, symbol, width)
-                .unwrap_or(false)
+    for span in &mut spans {
+        // The loader applies a word's relocations in turn: the last one stays.
+        span.filled.sort_by_key(|word| word.index);
+        span.filled.dedup_by(|later, kept| {
+            let same = later.index == kept.index;
+            if same {
+                *kept = *later;
+            }
+            same
         });
-        if optional {
-            span.fills.insert(index, Fill::Optional);
+        reader.raw_words(span)?;
+    }
+    if let Some(&symtab) = tags.get(&(elf::DT_SYMTAB as u64)) {
+        reader.weak_symbols(&view, symtab, width, &mut spans);
+    }
+    Ok(spans)
+}
+
+/// Which segment stands behind each word of `[address, address + len)`.
+fn span_at(
+    loads: &[LoadSegment],
+    mappings: &[FileMapping],
+    address: u64,
+    len: u64,
+    width: usize,
+) -> LoaderFilledSpan {
+    let bias = load_bias(loads, mappings, address);
+    // Without a load address the words are matched by their place in the file.
+    let offset = (mappings.iter()).find_map(|mapping| mapping.offset_of(address));
+    let words = |start: u64, end: u64, base: u64| {
+        let from = start.max(base);
+        let first = (from - base).div_ceil(width as u64);
+        let last = end.min(base + len).saturating_sub(base) / width as u64;
+        first as usize..last.max(first) as usize
+    };
+    let mut span = LoaderFilledSpan {
+        width,
+        bias,
+        pieces: Vec::new(),
+        inside: Vec::new(),
+        filled: Vec::new(),
+    };
+    for load in loads {
+        let backed = load.filesz.min(load.memsz);
+        let range = match (bias, offset) {
+            (Some(bias), _) => {
+                let base = address.wrapping_sub(bias);
+                let inside = words(load.vaddr, load.vaddr + load.memsz, base);
+                if !inside.is_empty() {
+                    span.inside.push(inside);
+                }
+                (load.vaddr, base)
+            }
+            (None, Some(offset)) => (load.offset, offset),
+            (None, None) => continue,
+        };
+        let (start, base) = range;
+        let range = words(start, start + backed, base);
+        if !range.is_empty() {
+            let skipped = base + (range.start * width) as u64 - start;
+            span.pieces.push(Piece {
+                first: range.start,
+                count: range.len(),
+                vaddr: load.vaddr + skipped,
+                offset: load.offset + skipped,
+            });
         }
     }
-    let ends = (span.fills.first_key_value()).zip(span.fills.last_key_value());
-    if let Some(((&first, _), (&last, _))) = ends {
-        let at = offset + (first * width) as u64;
-        span.words = reader.words(at, last - first + 1, width)?;
-    }
-    Ok(span)
+    span
 }
 
 struct Header {
@@ -245,7 +336,6 @@ struct Header {
 struct Reader<'a> {
     file: &'a std::fs::File,
     charge: &'a mut dyn FnMut(u64) -> Result<(), String>,
-    extent: Extent,
 }
 
 impl Reader<'_> {
@@ -255,6 +345,23 @@ impl Reader<'_> {
             .read_exact_at(&mut bytes, at)
             .map_err(|error| format!("reading the file's relocations failed: {error}"))?;
         (self.charge)(len as u64)?;
+        Ok(bytes)
+    }
+
+    /// At most `len` bytes: fewer where the file ends.
+    fn up_to(&mut self, at: u64, len: usize) -> Result<Vec<u8>, String> {
+        let mut bytes = vec![0u8; len];
+        let mut read = 0;
+        while read < len {
+            match self.file.read_at(&mut bytes[read..], at + read as u64) {
+                Ok(0) => break,
+                Ok(more) => read += more,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(format!("reading the file failed: {error}")),
+            }
+        }
+        bytes.truncate(read);
+        (self.charge)(read as u64)?;
         Ok(bytes)
     }
 
@@ -351,16 +458,12 @@ impl Reader<'_> {
     ) -> Result<(), String> {
         let step = CHUNK_BYTES - CHUNK_BYTES % entry_len;
         let len = len - len % entry_len as u64;
-        let mut done = match self.extent {
-            Extent::All => 0,
-            Extent::Ends => len.saturating_sub(END_BYTES - END_BYTES % entry_len as u64),
-        };
-        while len - done >= entry_len as u64 {
-            let left = len - done;
-            let take = left.min(step as u64) as usize;
-            let bytes = self.bytes(at + done, take - take % entry_len)?;
+        let mut done = 0;
+        while done < len {
+            let take = (len - done).min(step as u64) as usize;
+            let bytes = self.bytes(at + done, take)?;
             bytes.chunks_exact(entry_len).for_each(&mut each);
-            done += bytes.len() as u64;
+            done += take as u64;
         }
         Ok(())
     }
@@ -369,100 +472,137 @@ impl Reader<'_> {
         &mut self,
         at: u64,
         len: u64,
+        width: usize,
         with_addend: bool,
         machine: u16,
-        span: &mut LoaderFilledSpan,
-        symbols: &mut Vec<(usize, u64)>,
+        fill: &mut dyn FnMut(u64, Fill),
     ) -> Result<(), String> {
-        let width = span.width;
         let entry_len = width * if with_addend { 3 } else { 2 };
         self.table(at, len, entry_len, |entry| {
-            let Some(index) = span.index_of(word(&entry[..width])) else {
-                return;
-            };
             let info = word(&entry[width..width * 2]);
             let (symbol, kind) = if width == 4 {
                 (info >> 8, (info & 0xff) as u32)
             } else {
                 (info >> 32, info as u32)
             };
-            let fill = match relocation_kind(machine, kind) {
+            let what = match relocation_kind(machine, kind) {
                 Kind::Ignored => return,
                 Kind::Relative => Fill::Relative(with_addend.then(|| word(&entry[width * 2..]))),
-                Kind::Resolved => {
-                    if symbol != 0 {
-                        symbols.push((index, symbol));
-                    }
-                    Fill::Resolved
-                }
+                Kind::Resolved => Fill::Resolved(symbol),
             };
-            span.fills.insert(index, fill);
+            fill(word(&entry[..width]), what);
         })
     }
 
     /// The compact relative table: an even word is an address, an odd one a
     /// bitmap over the words after the last address. Addends are in place.
-    fn relr(&mut self, at: u64, len: u64, span: &mut LoaderFilledSpan) -> Result<(), String> {
-        let width = span.width as u64;
-        // A bitmap means nothing before the first address.
-        let mut next = None;
-        self.table(at, len, span.width, |entry| {
+    fn relr(
+        &mut self,
+        at: u64,
+        len: u64,
+        width: usize,
+        fill: &mut dyn FnMut(u64, Fill),
+    ) -> Result<(), String> {
+        let step = width as u64;
+        let mut next = 0u64;
+        self.table(at, len, width, |entry| {
             let entry = word(entry);
             if entry & 1 == 0 {
-                span.fill_in_place(entry);
-                next = Some(entry.wrapping_add(width));
+                fill(entry, Fill::Relative(None));
+                next = entry.wrapping_add(step);
                 return;
             }
-            let Some(start) = next else {
-                return;
-            };
             let mut bits = entry >> 1;
-            let mut address = start;
+            let mut address = next;
             while bits != 0 {
                 if bits & 1 != 0 {
-                    span.fill_in_place(address);
+                    fill(address, Fill::Relative(None));
                 }
                 bits >>= 1;
-                address = address.wrapping_add(width);
+                address = address.wrapping_add(step);
             }
-            next = Some(start.wrapping_add(width * (width * 8 - 1)));
+            next = next.wrapping_add(step * (step * 8 - 1));
         })
     }
 
-    /// Whether a symbol is a weak reference to something defined elsewhere.
-    fn weak_undefined(
+    /// Fills in what the file holds in each of the span's words.
+    fn raw_words(&mut self, span: &mut LoaderFilledSpan) -> Result<(), String> {
+        let mut chunk = Chunk::default();
+        for at in 0..span.filled.len() {
+            let index = span.filled[at].index;
+            let Some(offset) = span.file_offset(index) else {
+                continue;
+            };
+            span.filled[at].raw = word(chunk.get(self, offset, span.width)?);
+        }
+        Ok(())
+    }
+
+    /// Marks the words that may stay zero: weak references to something no
+    /// loaded file defines.
+    fn weak_symbols(
         &mut self,
         view: &LoaderView,
         symtab: u64,
-        symbol: u64,
         width: usize,
-    ) -> Option<bool> {
+        spans: &mut [LoaderFilledSpan],
+    ) {
         let (len, info_at, section_at) = if width == 4 { (16, 12, 14) } else { (24, 4, 6) };
-        let at = symtab.checked_add(symbol.checked_mul(len)?)?;
-        let bytes = self.bytes(view.file_offset(at, len)?, len as usize).ok()?;
-        let undefined = bytes[section_at] == 0 && bytes[section_at + 1] == 0;
-        Some(undefined && bytes[info_at] >> 4 == elf::STB_WEAK)
+        let mut zero: Vec<_> = (spans.iter_mut())
+            .flat_map(|span| &mut span.filled)
+            .filter_map(|word| match word.fill {
+                Fill::Resolved(symbol) if symbol != 0 && word.raw == 0 => Some((symbol, word)),
+                _ => None,
+            })
+            .collect();
+        zero.sort_by_key(|(symbol, _)| *symbol);
+        let mut chunk = Chunk::default();
+        for (symbol, word) in zero {
+            let at = (symbol.checked_mul(len)).and_then(|at| symtab.checked_add(at));
+            let Some(offset) = at.and_then(|at| view.file_offset(at, len)) else {
+                continue;
+            };
+            let Ok(entry) = chunk.get(self, offset, len as usize) else {
+                return;
+            };
+            let undefined = entry[section_at] == 0 && entry[section_at + 1] == 0;
+            if undefined && entry[info_at] >> 4 == elf::STB_WEAK {
+                word.fill = Fill::Optional;
+            }
+        }
     }
 }
 
-impl LoaderFilledSpan {
-    fn index_of(&self, address: u64) -> Option<usize> {
-        let distance = address.checked_sub(self.vaddr)?;
-        let index = usize::try_from(distance / self.width as u64).ok()?;
-        (distance.is_multiple_of(self.width as u64) && index < self.count).then_some(index)
-    }
+/// The part of the file read last, for reads that go forward in small steps.
+#[derive(Default)]
+struct Chunk {
+    offset: u64,
+    bytes: Vec<u8>,
+}
 
-    fn fill_in_place(&mut self, address: u64) {
-        if let Some(index) = self.index_of(address) {
-            self.fills.insert(index, Fill::Relative(None));
-        }
+impl Chunk {
+    fn get(&mut self, reader: &mut Reader<'_>, at: u64, len: usize) -> Result<&[u8], String> {
+        let held = |chunk: &Self| {
+            let from = usize::try_from(at.checked_sub(chunk.offset)?).ok()?;
+            (from.checked_add(len)? <= chunk.bytes.len()).then_some(from)
+        };
+        let from = match held(self) {
+            Some(from) => from,
+            None => {
+                self.bytes = reader.up_to(at, CHUNK_BYTES)?;
+                self.offset = at;
+                held(self).ok_or("the file ends inside a word")?
+            }
+        };
+        Ok(&self.bytes[from..from + len])
     }
 }
 
 enum Kind {
     Relative,
     Resolved,
-    /// Lazily bound call slots, copies and padding: no table word.
+    /// Lazily bound call slots, copies, thread variables and padding: no word
+    /// of a function table.
     Ignored,
 }
 
@@ -470,15 +610,37 @@ fn relocation_kind(machine: u16, kind: u32) -> Kind {
     let (relative, ignored): (&[u32], &[u32]) = match machine {
         elf::EM_X86_64 => (
             &[elf::R_X86_64_RELATIVE, elf::R_X86_64_RELATIVE64],
-            &[elf::R_X86_64_JUMP_SLOT, elf::R_X86_64_COPY],
+            &[
+                elf::R_X86_64_JUMP_SLOT,
+                elf::R_X86_64_COPY,
+                elf::R_X86_64_DTPMOD64,
+                elf::R_X86_64_DTPOFF64,
+                elf::R_X86_64_TPOFF64,
+                elf::R_X86_64_TLSDESC,
+            ],
         ),
         elf::EM_386 => (
             &[elf::R_386_RELATIVE],
-            &[elf::R_386_JMP_SLOT, elf::R_386_COPY],
+            &[
+                elf::R_386_JMP_SLOT,
+                elf::R_386_COPY,
+                elf::R_386_TLS_TPOFF,
+                elf::R_386_TLS_DTPMOD32,
+                elf::R_386_TLS_DTPOFF32,
+                elf::R_386_TLS_TPOFF32,
+                elf::R_386_TLS_DESC,
+            ],
         ),
         elf::EM_AARCH64 => (
             &[elf::R_AARCH64_RELATIVE],
-            &[elf::R_AARCH64_JUMP_SLOT, elf::R_AARCH64_COPY],
+            &[
+                elf::R_AARCH64_JUMP_SLOT,
+                elf::R_AARCH64_COPY,
+                elf::R_AARCH64_TLS_DTPMOD,
+                elf::R_AARCH64_TLS_DTPREL,
+                elf::R_AARCH64_TLS_TPREL,
+                elf::R_AARCH64_TLSDESC,
+            ],
         ),
         _ => (&[], &[]),
     };

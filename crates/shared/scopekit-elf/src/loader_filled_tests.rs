@@ -88,41 +88,59 @@ impl Image {
         file
     }
 
-    fn span(&self) -> LoaderFilledSpan {
+    /// The span of the words in a process that loaded the file at `load`.
+    fn span(&self, load: u64) -> LoaderFilledSpan {
         let len = (self.words.len() * self.width) as u64;
-        read_loader_filled_span(&self.file(), DATA_AT, len, Extent::All, &mut |_| Ok(())).unwrap()
+        spans(self, &loaded(load), (load + (DATA - LINKED), len))
     }
+}
+
+fn spans(image: &Image, mappings: &[FileMapping], span: (u64, u64)) -> LoaderFilledSpan {
+    let mut spans = read_loader_filled(&image.file(), mappings, &[span], &mut |_| Ok(())).unwrap();
+    spans.pop().unwrap()
+}
+
+/// The two segments' mappings. Both show the page that the segments share.
+fn loaded(load: u64) -> [FileMapping; 2] {
+    let page = DATA_AT & !0xfff;
+    [
+        FileMapping {
+            start: load,
+            end: load + page + 0x1000,
+            offset: 0,
+        },
+        FileMapping {
+            start: load + 0x1000 + page,
+            end: load + 0x1000 + page + 0x1000,
+            offset: page,
+        },
+    ]
 }
 
 /// One table with slots 1 and 2 filled by the loader: raw, half done, done.
 fn check(image: &Image, load: u64, finished: [u64; 2]) {
-    let span = image.span();
-    let address = load + (DATA - LINKED);
+    let span = image.span(load);
     let raw = image.words.clone();
-    assert!(span.unfinished_in(&raw, address), "link-time numbers");
+    assert!(span.unfinished(0..4, &raw), "link-time numbers");
     let mut half = raw.clone();
     half[1] = finished[0];
-    assert!(span.unfinished_in(&half, address), "half done");
+    assert!(span.unfinished(0..4, &half), "half done");
+    assert!(!span.unfinished(0..2, &half), "the done half");
+    assert!(span.unfinished(2..4, &half), "the other half");
     let mut done = half.clone();
     done[2] = finished[1];
-    assert!(!span.unfinished_in(&done, address), "done");
+    assert!(!span.unfinished(0..4, &done), "done");
     // Relative words are completed from the file, others stay open.
-    let relative = span
-        .fills
-        .values()
-        .all(|fill| matches!(fill, Fill::Relative(_)));
+    let relative = (span.filled.iter()).all(|word| matches!(word.fill, Fill::Relative(_)));
     for state in [&raw, &half, &done] {
         let mut copy = state.clone();
-        let before = span.unfinished_in(state, address);
-        assert_eq!(span.complete(&mut copy, address) > 0, before && relative);
+        let before = span.unfinished(0..4, state);
+        assert_eq!(span.complete(&mut copy) > 0, before && relative);
         assert_eq!(&copy, if relative { &done } else { state });
     }
     // The program put its own function there later.
     done[1] = load + 0x9999;
-    assert!(
-        !span.unfinished_in(&done, address),
-        "changed by the program"
-    );
+    assert!(!span.unfinished(0..4, &done), "changed by the program");
 }
 
 #[test]
@@ -182,12 +200,8 @@ fn compact_relative_entries_under(tags: (u32, u32)) {
             check(&image, LOADED, [LOADED + 0x100, LOADED + 0x200]);
         } else {
             let done = [0x10300, LOADED + 0x100, LOADED + 0x200, 0];
-            assert!(!image.span().unfinished_in(&done, LOADED + (DATA - LINKED)));
-            assert!(
-                image
-                    .span()
-                    .unfinished_in(&image.words, LOADED + (DATA - LINKED))
-            );
+            assert!(!image.span(LOADED).unfinished(0..4, &done));
+            assert!(image.span(LOADED).unfinished(0..4, &image.words));
         }
     }
 }
@@ -227,16 +241,8 @@ fn an_absent_weak_symbol_stays_zero() {
         weak,
     };
     let words = [3, 0, 0, 0];
-    assert!(
-        !image(true)
-            .span()
-            .unfinished_in(&words, LOADED + (DATA - LINKED))
-    );
-    assert!(
-        image(false)
-            .span()
-            .unfinished_in(&words, LOADED + (DATA - LINKED))
-    );
+    assert!(!image(true).span(LOADED).unfinished(0..4, &words));
+    assert!(image(false).span(LOADED).unfinished(0..4, &words));
 }
 
 #[test]
@@ -255,61 +261,20 @@ fn words_the_loader_does_not_fill_are_finished_as_they_are() {
         Some((7, 8, vec![DATA + 8, 7 | 1 << 32, 0])),
     ] {
         image.table = table;
-        assert!(
-            !image
-                .span()
-                .unfinished_in(&image.words, LOADED + (DATA - LINKED))
-        );
+        assert!(!image.span(LOADED).unfinished(0..4, &image.words));
     }
     // A program loaded at its link address: its numbers are right as they are.
     image.table = Some((7, 8, vec![DATA + 8, 8, 0x10100]));
-    assert!(!image.span().unfinished_in(&image.words, DATA));
+    assert!(!image.span(LINKED).unfinished(0..4, &image.words));
     // The caller's limit stops the read.
-    let refused = read_loader_filled_span(&image.file(), DATA_AT, 32, Extent::All, &mut |_| {
+    let refused = read_loader_filled(&image.file(), &[], &[(DATA, 32)], &mut |_| {
         Err("no more".into())
     });
     assert_eq!(refused, Err("no more".to_string()));
 }
 
 #[test]
-fn the_end_of_a_table_tells_whether_the_loader_is_at_work() {
-    // 300 entries for other words, then the span's own: only the end is read.
-    let mut table: Vec<u64> = (0..300).flat_map(|n| [0x20000 + n * 8, 8, 1]).collect();
-    table.extend([DATA + 8, 8, 0x10100]);
-    let mut image = Image {
-        width: 8,
-        machine: elf::EM_X86_64,
-        words: vec![3, 0x10100, 0, 0],
-        table: Some((7, 8, table.clone())),
-        weak: false,
-    };
-    let mut read = 0;
-    let mut ends = |image: &Image| {
-        read = 0;
-        let mut charge = |bytes| {
-            read += bytes;
-            Ok(())
-        };
-        let span =
-            read_loader_filled_span(&image.file(), DATA_AT, 32, Extent::Ends, &mut charge).unwrap();
-        (span, read)
-    };
-    let (span, some) = ends(&image);
-    assert!(span.unfinished_in(&image.words, LOADED + (DATA - LINKED)));
-    assert!(!span.is_empty());
-    let all = read_loader_filled_span(&image.file(), DATA_AT, 32, Extent::All, &mut |_| Ok(()));
-    assert_eq!(all.unwrap(), span);
-    // The span's entry far from the end is not seen there.
-    table.rotate_right(3);
-    image.table = Some((7, 8, table));
-    let (span, same) = ends(&image);
-    assert!(span.is_empty());
-    let table = 301 * 24;
-    assert!(some.max(same) < table, "{some} {same}");
-}
-
-#[test]
-fn a_mapping_starts_at_the_page_before_its_segment() {
+fn a_page_of_two_segments_is_read_as_the_mapping_says() {
     let image = Image {
         width: 8,
         machine: elf::EM_X86_64,
@@ -317,19 +282,66 @@ fn a_mapping_starts_at_the_page_before_its_segment() {
         table: Some((7, 8, vec![DATA + 8, 8, 0x10100, DATA + 16, 8, 0x10200])),
         weak: false,
     };
-    let page = DATA_AT & !0xfff;
-    let (len, address) = (
-        DATA_AT - page + 32,
-        LOADED + (DATA - LINKED) - (DATA_AT - page),
-    );
-    let span =
-        read_loader_filled_span(&image.file(), page, len, Extent::All, &mut |_| Ok(())).unwrap();
-    let mut memory = vec![0; ((DATA_AT - page) / 8) as usize];
-    memory.extend(&image.words);
-    assert!(span.unfinished_in(&memory, address));
-    assert_eq!(span.complete(&mut memory, address), 2);
+    let lead = DATA_AT & 0xfff;
+    let first = (lead / 8) as usize;
+    let mut page = vec![0; first];
+    page.extend(&image.words);
+    let [text, data] = loaded(LOADED);
+    // The data segment's mapping starts at the page, before the segment.
+    let span = spans(&image, &[text, data], (data.start, lead + 32));
+    let mut memory = page.clone();
+    memory[0] = 7;
+    span.clear_dead(&mut memory);
+    assert_eq!(memory, page, "only what precedes the segment is cleared");
+    assert!(span.unfinished(first..first + 4, &memory));
+    assert_eq!(span.complete(&mut memory), 2);
     assert_eq!(
-        memory[memory.len() - 3..],
-        [LOADED + 0x100, LOADED + 0x200, 0]
+        memory[first..],
+        [3, LOADED + 0x100, LOADED + 0x200, 0],
+        "the values the loader writes"
     );
+    // The other segment's mapping shows the same bytes. Nothing uses them, the
+    // loader never touches them, and no value follows from them.
+    let span = spans(&image, &[text, data], (text.end - 0x1000, lead + 32));
+    let mut memory = page.clone();
+    assert!(!span.unfinished(0..memory.len(), &memory));
+    assert_eq!(span.complete(&mut memory), 0);
+    assert_eq!(memory, page);
+    span.clear_dead(&mut memory);
+    assert!(memory.iter().all(|word| *word == 0));
+}
+
+#[test]
+fn without_a_whole_load_no_value_is_told() {
+    let image = Image {
+        width: 8,
+        machine: elf::EM_X86_64,
+        words: vec![3, 0x10100, 0x10200, 0],
+        table: Some((7, 8, vec![DATA + 8, 8, 0x10100, DATA + 16, 8, 0x10200])),
+        weak: false,
+    };
+    let [text, data] = loaded(LOADED);
+    let at = (data.start + (DATA_AT & 0xfff), 32);
+    let moved = FileMapping {
+        start: text.start - 0x5000,
+        end: text.end - 0x5000,
+        ..text
+    };
+    for mappings in [vec![data], vec![moved, data]] {
+        let span = spans(&image, &mappings, at);
+        let mut memory = image.words.clone();
+        assert_eq!(span.complete(&mut memory), 0);
+        assert!(span.unfinished(0..4, &memory), "still link-time numbers");
+        let done = [3, LOADED + 0x100, LOADED + 0x200, 0];
+        assert!(!span.unfinished(0..4, &done));
+    }
+    // Two loads of one file: each address belongs to its own.
+    let second = LOADED + 0x100_0000;
+    let mappings = [loaded(LOADED), loaded(second)].concat();
+    for load in [LOADED, second] {
+        let mut memory = image.words.clone();
+        let at = (load + (DATA - LINKED), 32);
+        spans(&image, &mappings, at).complete(&mut memory);
+        assert_eq!(memory[1], load + 0x100);
+    }
 }

@@ -104,3 +104,68 @@ fn what_one_process_left_unfinished_says_nothing_about_the_next() {
     assert!(module.tables.is_empty());
     assert!(named);
 }
+
+#[test]
+fn a_list_in_a_page_of_two_mappings_is_found_once_and_right() {
+    for symbols in [Symbols::None, Symbols::InTheList] {
+        let files = HalfLoadable::with_a_shared_page(symbols);
+        let mut process = files.start();
+        process.fill_half();
+        process.fill_half();
+        let maps = std::fs::read_to_string(format!("/proc/{}/maps", process.pid())).unwrap();
+        let offsets: Vec<_> = (maps.lines())
+            .filter(|line| line.ends_with("libprov.so"))
+            .map(|line| line.split_whitespace().nth(2).unwrap().to_string())
+            .collect();
+        assert!(
+            (1..offsets.len()).any(|at| offsets[at] == offsets[at - 1]),
+            "two mappings show one page: {offsets:?}"
+        );
+        let mut budget = CaptureWorkBudget::default();
+        let (module, named) = scan(&files, &process, &mut budget);
+        assert_whole_table(&module);
+        let starts = function_offsets(&files.provider);
+        for entry in &module.tables[0].entries {
+            assert!(starts.contains(&entry.file_offset), "{entry:?}");
+        }
+        assert!(!named, "the dead copy is not unfinished work");
+        assert!(module.tables_scan_finished);
+    }
+}
+
+/// Where the file's functions start.
+fn function_offsets(path: &std::path::Path) -> BTreeSet<u64> {
+    use object::{Object as _, ObjectSegment as _, ObjectSymbol as _};
+    let bytes = std::fs::read(path).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    (file.symbols())
+        .filter(|symbol| symbol.kind() == object::SymbolKind::Text && symbol.is_definition())
+        .filter_map(|symbol| {
+            (file.segments())
+                .find(|segment| {
+                    (segment.address()..segment.address() + segment.size())
+                        .contains(&symbol.address())
+                })
+                .map(|segment| segment.file_range().0 + symbol.address() - segment.address())
+        })
+        .collect()
+}
+
+/// A scan reads for a while, and the loader may overtake it: the words it
+/// writes last can then look finished beside a table that is not.
+#[test]
+fn finished_words_elsewhere_say_nothing_about_a_table() {
+    for symbols in [Symbols::None, Symbols::InTheList] {
+        let files = HalfLoadable::with_the_list_last(symbols);
+        let mut process = files.start();
+        let mut budget = CaptureWorkBudget::default();
+        for _ in 0..2 {
+            process.fill_half();
+            let (module, _) = scan(&files, &process, &mut budget);
+            for entry in module.tables.iter().flat_map(|table| &table.entries) {
+                assert_eq!(entry.object, module.key, "a number of another file");
+            }
+        }
+        assert_whole_table(&scan(&files, &process, &mut budget).0);
+    }
+}

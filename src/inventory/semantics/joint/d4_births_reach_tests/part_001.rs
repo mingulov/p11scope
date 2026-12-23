@@ -660,6 +660,9 @@ const ALLOW_NAMES: &[&str] = &[
     "reservation",
     "label",
     "capacity",
+    // The lane's live gate (`lane/live_gate.rs`): one flag each.
+    "gated",
+    "finished",
 ];
 
 /// Check-1 exceptions: (file, item, walk, bound), where walk is

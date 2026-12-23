@@ -431,7 +431,7 @@ impl AttestedSemanticLane {
     /// A pass of work starts: the reads of processes have all its time.
     pub(crate) fn begin_read_pass(&self) {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_ref() {
+        if let Some(test) = self.sub.test_io.as_ref() {
             test.begin_read_pass();
         }
         if let Some(live) = self.live.as_ref() {
@@ -442,7 +442,7 @@ impl AttestedSemanticLane {
     /// Whether this pass has no time left to check another receipt.
     pub(crate) fn receipt_pass_over(&self) -> bool {
         #[cfg(test)]
-        if let Some(test) = self.test_io.as_ref() {
+        if let Some(test) = self.sub.test_io.as_ref() {
             return test.receipt_pass_over();
         }
         self.live

@@ -188,6 +188,63 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
     assert!(admitted(&fixture.engine), "the admitted provider stays");
 }
 
+/// The arm of a process uses up its frame, so its other hooks have to wait.
+/// They follow in the next frame: the process is armed once and its loader
+/// hook is never taken away while it runs.
+#[test]
+fn hooks_put_off_after_an_arm_leave_its_context_in_place() {
+    let mut fixture = RefreshFairnessFixture::new();
+    let pid = fixture.children[0].pid();
+    let engine = &mut fixture.engine;
+    let view = engine.view_table.views[0].id();
+    assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+    engine.resume_arm.lose_frame_after_arm_for_test = true;
+    let mut session = ScriptedSession::default();
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert!(!engine.resume_arm.lose_frame_after_arm_for_test, "the frame ended");
+    let armed = engine.loader_registry.ids_for_view(view);
+    assert_eq!(armed.len(), 1, "the arm ran before");
+    assert!(session.dynamic_export_links.is_empty(), "the other hooks wait");
+    assert!(engine.resume_arm.is_queued(view));
+
+    for _ in 0..3 {
+        engine.drain_discovery_from(&mut session).unwrap();
+        assert_eq!(engine.loader_registry.ids_for_view(view), armed, "the same context");
+    }
+    assert!(!session.dynamic_export_links.is_empty(), "the other hooks are set");
+    assert!(!engine.resume_arm.is_queued(view), "nothing is owed");
+    assert_eq!(engine.loader.loader_arms, 1);
+}
+
+/// The capture ends while hooks of a process are still put off. The report
+/// says so, unless the process has ended as well.
+#[test]
+fn hooks_still_put_off_at_the_end_of_a_capture_are_named() {
+    for ended in [false, true] {
+        let mut fixture = RefreshFairnessFixture::new();
+        let pid = fixture.children[0].pid();
+        let engine = &mut fixture.engine;
+        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+        engine.resume_arm.lose_frame_after_arm_for_test = true;
+        let mut session = ScriptedSession::default();
+        engine.drain_discovery_from(&mut session).unwrap();
+        assert!(engine.resume_arm.is_queued(engine.view_table.views[0].id()));
+        if ended {
+            fixture.children[0].reap().unwrap();
+        }
+        let engine = &mut fixture.engine;
+        engine.settle_frame_deferrals_at_capture_end();
+        let rows = engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason.contains("put off for a process"))
+            .count();
+        assert_eq!(rows, usize::from(!ended), "ended: {ended}");
+    }
+}
+
 /// A process without a loader context is armed by the forced tick although
 /// its own records wait. The arm takes none of them: they keep their order,
 /// the next frame with time applies each once, and the process has one

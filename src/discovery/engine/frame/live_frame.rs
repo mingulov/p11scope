@@ -55,6 +55,7 @@ impl Engine {
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
         self.name_owed_arm_scans();
+        self.name_owed_arms();
         if self.intake.pending().is_empty() {
             return;
         }

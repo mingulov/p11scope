@@ -14,12 +14,15 @@ use super::*;
 use scopekit_identity::file::keys::StatFileId;
 use std::ops::Bound;
 
+const OWED_ARM_REASON: &str =
+    "the capture ended before all hooks that were put off for a process were set";
+
 owned_state! {
     pub(in crate::discovery::engine) struct ResumeArmLedger {
         /// Pending deferred-arm resume intents with the stride rotation cursor.
         resume_arms: ResumeArmState,
-        /// Forces the resume stride's post-arm frame check to read spent
-        /// once: the attempt runs, then the export leg deterministically
+        /// Forces the next post-arm frame check, in the stride or in the
+        /// tick, to read spent once: the attempt runs, then the export leg deterministically
         /// takes the re-record/re-request path. Consumed on read.
         #[cfg(test)]
         lose_frame_after_arm_for_test: bool,
@@ -36,6 +39,12 @@ impl ResumeArmLedger {
     /// `view` has a queued resume intent.
     pub(in crate::discovery::engine) fn is_queued(&self, view: ProcessViewId) -> bool {
         self.resume_arms.queue.contains_key(&view)
+    }
+
+    /// Whether the frame is to count as spent after this arm.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn take_lost_frame_for_test(&mut self) -> bool {
+        std::mem::take(&mut self.lose_frame_after_arm_for_test)
     }
 
     /// The state of a capture that has not started.
@@ -241,6 +250,20 @@ impl Engine {
                 modules,
             },
         );
+    }
+
+    /// The capture ends: a running process that still waits for its arm, or
+    /// for the hooks that follow it, was not watched whole.
+    pub(super) fn name_owed_arms(&mut self) {
+        let owed = std::mem::take(&mut self.resume_arm.resume_arms.queue);
+        let waits = self
+            .view_table
+            .views()
+            .iter()
+            .any(|view| owed.contains_key(&view.id()) && !self.exit_proven(view.id()));
+        if waits {
+            self.mark_partial(LOADER_ARMING_SUBJECT, OWED_ARM_REASON);
+        }
     }
 
     /// Work the next pass serves with no refresh request behind it: a
@@ -469,8 +492,7 @@ impl Engine {
                     // to consult).
                     let frame_spent = self.frame_work_exhausted();
                     #[cfg(test)]
-                    let frame_spent = frame_spent
-                        || std::mem::take(&mut self.resume_arm.lose_frame_after_arm_for_test);
+                    let frame_spent = frame_spent || self.resume_arm.take_lost_frame_for_test();
                     if frame_spent {
                         // The arm ran but its export attach cannot: the
                         // frame is spent. Both legs route through the

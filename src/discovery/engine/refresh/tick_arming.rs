@@ -144,10 +144,18 @@ impl Engine {
                     closure.fail();
                 }
                 for view in export_order {
-                    // H-1: export attach left for the next frame is requested
-                    // the way skipped export work already is.
-                    if self.frame_work_exhausted() {
+                    // H-1: export attach left for the next frame. The arm of
+                    // a view with a context stands, so only the attach is
+                    // owed, as in the stride: a rescan would take the loader
+                    // hook of a running process away and set it again.
+                    let frame_spent = self.frame_work_exhausted();
+                    #[cfg(test)]
+                    let frame_spent = frame_spent || self.resume_arm.take_lost_frame_for_test();
+                    if frame_spent {
                         self.note_frame_deferral();
+                        if self.loader_view_has_live_context(view) {
+                            self.record_resume_arm(view);
+                        }
                         export_incomplete.insert(view);
                         continue;
                     }

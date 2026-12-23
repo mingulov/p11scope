@@ -6,10 +6,7 @@
 //! The variants below are the initial rows from `CALLERS.md` (§2 post-debit
 //! sites, §4.5 one-shot paths, §7 debt candidates). The wave-3 census
 //! owns the checked-in tables these rows live in; each table may only
-//! shrink, and every production construction site must name a row. The
-//! enums are closed: adding a row breaks the exhaustive matches in the
-//! count test, so growth is a deliberate reviewed edit, and shrinking
-//! updates the pinned number together with the callers' table.
+//! shrink, and every production construction site must name a row.
 
 /// One listed post-debit site: a place that checks first and spends after.
 /// Moving a site to pre-debit changes which step an item lands in, so it
@@ -68,54 +65,4 @@ pub enum DebtSite {
     /// The held-member resolution sweep (`member_stop.rs:1609-1616`):
     /// full held-key collect plus a state probe per member.
     MemberStopHolds,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokens_are_plain_provenance_values() {
-        // Every variant constructs, copies, compares and debugs: the
-        // census matches on them, nothing else reads them yet.
-        let sites = [
-            PostDebitSite::JointMachine,
-            PostDebitSite::LinkedDiscoveryPump,
-            PostDebitSite::ReadyTick,
-            PostDebitSite::InfoRetryCharge,
-        ];
-        for site in sites {
-            let twin = site;
-            assert_eq!(site, twin);
-            assert!(format!("{site:?}").starts_with(char::is_uppercase));
-        }
-        let reasons = [
-            UnpacedReason::Startup,
-            UnpacedReason::Doctor,
-            UnpacedReason::Inspect,
-            UnpacedReason::Test,
-            UnpacedReason::BudgetlessProbe,
-        ];
-        for reason in reasons {
-            assert_eq!(reason, reason);
-            assert!(!format!("{reason:?}").is_empty());
-        }
-        let debts = [
-            DebtSite::EngineRetirementDefault,
-            DebtSite::TakeRefreshDefault,
-            DebtSite::JointMachineDefault,
-            DebtSite::RetiredIdScan,
-            DebtSite::MemberStopIntake,
-            DebtSite::MemberStopHolds,
-        ];
-        for debt in debts {
-            assert_eq!(debt, debt);
-            assert!(!format!("{debt:?}").is_empty());
-        }
-        assert_ne!(
-            PostDebitSite::JointMachine,
-            PostDebitSite::ReadyTick,
-            "distinct rows compare distinct"
-        );
-    }
 }

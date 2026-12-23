@@ -218,6 +218,9 @@ pub(in crate::inventory_cbom) struct Projection {
     pub object_observations: String,
     pub profile_note: Option<String>,
     pub completeness: Option<String>,
+    /// Set when mechanism calls came from more than one provider: the
+    /// per-mechanism call counts are sums over all of them.
+    pub calls_note: Option<&'static str>,
     pub applications: Vec<Application>,
     pub providers: Vec<Provider>,
     pub mechanisms: Vec<Mechanism>,

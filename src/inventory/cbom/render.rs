@@ -171,6 +171,9 @@ fn render_metadata(projection: &Projection) -> Value {
     if let Some(note) = &projection.profile_note {
         properties.push(prop("p11scope:profile_note", note.clone()));
     }
+    if let Some(note) = projection.calls_note {
+        properties.push(prop("p11scope:calls_note", note.to_string()));
+    }
     let unknowns = &projection.unknowns;
     for (name, count) in [
         (

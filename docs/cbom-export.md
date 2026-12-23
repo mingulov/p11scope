@@ -150,6 +150,11 @@ here, and no property echoes it.
 
 ## Provenance and unknowns
 
+A mechanism's `p11scope:calls` is summed over every provider it was seen at.
+A call that one provider passes on to another counts at each, so when the
+calls came from more than one provider the metadata carries
+`p11scope:calls_note`, which says so.
+
 The BOM carries no `serialNumber` (no stable identity to mint from)
 and no `metadata.timestamp` (inputs carry capture windows, not wall
 clock: RFC3339 for profile, monotonic nanoseconds for inventory, both

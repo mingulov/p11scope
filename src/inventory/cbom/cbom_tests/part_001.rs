@@ -222,6 +222,36 @@ fn projection_unions_mechanisms_and_links_dependencies() {
     assert_eq!(projection.unknowns.mechanisms_unnamed, 0);
 }
 
+/// A mechanism's calls are summed over the providers it was seen at;
+/// with more than one, the BOM says a passed-on call counts at each.
+#[test]
+fn mechanism_calls_of_two_providers_add_up_and_carry_the_note() {
+    let providers = vec![
+        module("m0", "/lib/proxy.so", Some(&"a".repeat(64))),
+        module("m1", "/lib/p.so", Some(&"b".repeat(64))),
+    ];
+    let at = |module: &str, calls: u64| {
+        let row = mechanism_row(4231, Some("CKM_AES_GCM"), &["encrypt"], calls);
+        edge("c0", module, Some(vec![row]))
+    };
+    let caller_list = vec![caller("c0", Some("/bin/driver"))];
+    let one = parse_input(&inventory_document(
+        caller_list.clone(),
+        providers.clone(),
+        vec![at("m0", 10)],
+    ))
+    .unwrap();
+    assert_eq!(one.calls_note, None);
+    let two = parse_input(&inventory_document(
+        caller_list,
+        providers,
+        vec![at("m0", 10), at("m1", 10)],
+    ))
+    .unwrap();
+    assert_eq!(two.mechanisms[0].calls, 20);
+    assert_eq!(two.calls_note, Some(crate::provider_sum::PASSED_ON_CALLS));
+}
+
 #[test]
 fn projection_degrades_unknowns_without_stopping() {
     let bytes = inventory_document(

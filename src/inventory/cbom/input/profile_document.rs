@@ -114,6 +114,8 @@ pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection>
         rows: u64,
     }
     let mut mechs: BTreeMap<u64, ProfileMechAccum> = BTreeMap::new();
+    // Which providers the mechanism calls came from.
+    let mut calling = crate::provider_sum::ProviderSum::<String>::default();
     for row in arr_of(value, "mechanisms") {
         let Some(id) = row.get("mechanism").and_then(u64_of) else {
             out.unknowns.mechanisms_skipped_invalid_id += 1;
@@ -135,7 +137,13 @@ pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection>
             }
         }
         entry.rows += 1;
+        for share in arr_of(row, "by_module") {
+            let provider = share.get("module").map(Value::to_string);
+            let calls = share.get("calls").and_then(u64_of).unwrap_or(0);
+            calling.add(provider, calls, 0, 0);
+        }
     }
+    out.calls_note = calling.calls_sentence();
     for (id, accum) in &mechs {
         if accum.name.is_none() {
             out.unknowns.mechanisms_unnamed += 1;

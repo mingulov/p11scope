@@ -303,56 +303,64 @@ pub(super) fn convert_inventory(value: &Value) -> Result<Projection> {
             }
         }
     };
-    let mut fold_edge = |edge: &Value, out: &mut Projection| {
-        let caller = edge.get("caller").and_then(str_of);
-        let module = edge.get("module").and_then(str_of);
-        let (Some(caller), Some(module)) = (caller, module) else {
-            out.unknowns.dangling_edge_refs += 1;
-            return;
-        };
-        if !caller_known.contains(caller) || !module_ref.contains_key(module) {
-            out.unknowns.dangling_edge_refs += 1;
-            return;
-        }
-        edges_seen += 1;
-        // The observed mapping itself joins application and provider,
-        // even when this edge carries no mechanism claims.
-        if let (Some(app_path), Some(provider)) = (caller_app.get(caller), module_ref.get(module))
-            && let Some(app) = app_ref_of(app_path)
-        {
-            add_dependency(&mut out.dependencies, &app, provider);
-        }
-        let rows = edge
-            .get("mechanisms")
-            .and_then(Value::as_array)
-            .map(|items| items.iter().collect::<Vec<_>>())
-            .unwrap_or_default();
-        if rows.is_empty() {
-            return;
-        }
-        edges_with_mechanisms += 1;
-        let app = caller_app.get(caller).cloned();
-        let provider = module_ref.get(module).cloned();
-        for row in rows {
-            let Some(id) = row.get("mechanism").and_then(u64_of) else {
-                out.unknowns.mechanisms_skipped_invalid_id += 1;
-                continue;
+    // Which providers the mechanism calls came from.
+    let mut calling = crate::provider_sum::ProviderSum::<String>::default();
+    let row_calls = |row: &Value| row.get("calls").and_then(u64_of).unwrap_or(0);
+    let mut fold_edge =
+        |edge: &Value,
+         out: &mut Projection,
+         calling: &mut crate::provider_sum::ProviderSum<String>| {
+            let caller = edge.get("caller").and_then(str_of);
+            let module = edge.get("module").and_then(str_of);
+            let (Some(caller), Some(module)) = (caller, module) else {
+                out.unknowns.dangling_edge_refs += 1;
+                return;
             };
-            let entry = mechs.entry(id).or_default();
-            fold_mech_row(row, entry);
-            if let Some(app) = &app {
-                entry.callers.insert(app.clone());
+            if !caller_known.contains(caller) || !module_ref.contains_key(module) {
+                out.unknowns.dangling_edge_refs += 1;
+                return;
             }
-            if let Some(provider) = &provider {
-                entry.modules.insert(provider.clone());
+            edges_seen += 1;
+            // The observed mapping itself joins application and provider,
+            // even when this edge carries no mechanism claims.
+            if let (Some(app_path), Some(provider)) =
+                (caller_app.get(caller), module_ref.get(module))
+                && let Some(app) = app_ref_of(app_path)
+            {
+                add_dependency(&mut out.dependencies, &app, provider);
             }
-        }
-    };
+            let rows = edge
+                .get("mechanisms")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().collect::<Vec<_>>())
+                .unwrap_or_default();
+            if rows.is_empty() {
+                return;
+            }
+            edges_with_mechanisms += 1;
+            let app = caller_app.get(caller).cloned();
+            let provider = module_ref.get(module).cloned();
+            for row in rows {
+                let Some(id) = row.get("mechanism").and_then(u64_of) else {
+                    out.unknowns.mechanisms_skipped_invalid_id += 1;
+                    continue;
+                };
+                let entry = mechs.entry(id).or_default();
+                fold_mech_row(row, entry);
+                if let Some(app) = &app {
+                    entry.callers.insert(app.clone());
+                }
+                if let Some(provider) = &provider {
+                    entry.modules.insert(provider.clone());
+                    calling.add(Some(provider.clone()), row_calls(row), 0, 0);
+                }
+            }
+        };
     for edge in arr_of(value, "edges") {
-        fold_edge(edge, &mut out);
+        fold_edge(edge, &mut out, &mut calling);
     }
     for edge in arr_of(value, "semantic_edges") {
-        fold_edge(edge, &mut out);
+        fold_edge(edge, &mut out, &mut calling);
     }
     // Folded mechanism rows merge into the same per-id totals: the
     // fold preserves the edge-row shape. Overflow rows past the
@@ -458,8 +466,10 @@ pub(super) fn convert_inventory(value: &Value) -> Result<Projection> {
                 entry.callers.insert(app.clone());
             }
             entry.modules.insert(provider.clone());
+            calling.add(Some(provider.clone()), row_calls(row), 0, 0);
         }
     }
+    out.calls_note = calling.calls_sentence();
     out.unknowns.edges_without_mechanisms = edges_seen.saturating_sub(edges_with_mechanisms);
     for (id, accum) in &mechs {
         let bom_ref = format!("p11scope:mechanism:0x{id:x}");

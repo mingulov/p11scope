@@ -138,10 +138,15 @@ pub(super) fn a_deleted_replaced_or_moved_program_file_keeps_its_one_caller() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap().join("app");
         std::fs::create_dir(&home).unwrap();
-        // Named for the multicall coreutils, which dispatch on it.
-        let program = home.join("sleep");
-        std::fs::copy("/bin/sleep", &program).unwrap();
-        let mut child = spawn_copied(std::process::Command::new(&program).arg("60"));
+        // A shell that waits for input: some systems' `sleep` ends when its
+        // file is replaced while it still starts.
+        let program = home.join("program");
+        std::fs::copy("/bin/sh", &program).unwrap();
+        let mut child = spawn_copied(
+            std::process::Command::new(&program)
+                .args(["-c", "read line"])
+                .stdin(std::process::Stdio::piped()),
+        );
         let pid = child.id();
         let mut adapter = CallerAdapter::new(
             OsProcessSource,
@@ -156,14 +161,14 @@ pub(super) fn a_deleted_replaced_or_moved_program_file_keeps_its_one_caller() {
             }
             "replaced" => {
                 let next = home.join("next");
-                std::fs::copy("/bin/sleep", &next).unwrap();
+                std::fs::copy("/bin/sh", &next).unwrap();
                 std::fs::rename(&next, &program).unwrap();
                 first.clone()
             }
             _ => {
                 let moved = home.with_file_name("moved");
                 std::fs::rename(&home, &moved).unwrap();
-                moved.join("sleep").to_string_lossy().into_owned()
+                moved.join("program").to_string_lossy().into_owned()
             }
         };
         let events = adapter.reconcile(&BTreeSet::from([pid]), &mut |_| AUTHORITY, 20);

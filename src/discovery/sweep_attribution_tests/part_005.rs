@@ -153,17 +153,17 @@ fn an_exec_range_that_fails_its_proof_is_not_attributed_with_its_reason() {
         (
             Ok(StatFileId::from_word(47, PROVIDER)),
             AttributionLoss::IdentityMismatch,
-            "the range 10001000-10002000 maps another file",
+            "a mapping holds another file",
         ),
         (
             Err(RANGE_NOT_MAPPED.to_string()),
             AttributionLoss::MappingChanged,
-            "the range 10001000-10002000 was no longer one mapping",
+            "a mapping changed before its map_files entry was read",
         ),
         (
             Err("Operation not permitted (os error 1)".to_string()),
             AttributionLoss::MapFilesUnavailable,
-            "the map_files identity of 10001000-10002000 could not be read",
+            "the map_files identity of a mapping could not be read",
         ),
     ];
     for (fault, loss, reason) in cases {
@@ -179,6 +179,8 @@ fn an_exec_range_that_fails_its_proof_is_not_attributed_with_its_reason() {
         let (first, detail) = &attribution.member_losses[&10_001];
         assert_eq!(*first, loss);
         assert!(detail.contains(reason), "{detail}");
+        // The reason reaches reports: it names no address of the caller.
+        assert!(!detail.contains("10001000"), "{detail}");
     }
 }
 
@@ -214,7 +216,9 @@ fn every_executable_range_of_a_key_must_prove() {
         BTreeMap::from([(AttributionLoss::IdentityMismatch, 1)])
     );
     let (_, detail) = &attribution.member_losses[&10_001];
-    assert!(detail.contains("10005000-10006000"), "{detail}");
+    // The second range's file is the reason; its address is not named.
+    assert!(detail.contains("st_ino 9999"), "{detail}");
+    assert!(!detail.contains("10005000"), "{detail}");
 }
 
 /// The proof count, exactly, for libraries of five ranges (one

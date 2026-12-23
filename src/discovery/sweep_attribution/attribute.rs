@@ -119,12 +119,10 @@ pub(super) fn prove_match(
                 if overlay {
                     return Err((
                         AttributionLoss::OverlayKernelUnavailable,
-                        format!(
-                            "the range {:x}-{:x} matches the pinned object by userspace \
-                             identity, but the key needs the kernel proof (overlayfs or an \
-                             unproven filesystem): no userspace fallback",
-                            entry.start, entry.end
-                        ),
+                        "a mapping matches the pinned object by userspace identity, but the \
+                         key needs the kernel proof (overlayfs or an unproven filesystem): no \
+                         userspace fallback"
+                            .into(),
                     ));
                 }
             }
@@ -133,10 +131,8 @@ pub(super) fn prove_match(
                 return Err((
                     AttributionLoss::IdentityMismatch,
                     format!(
-                        "the range {:x}-{:x} maps another file (st_dev {} st_ino {}, the \
-                         pinned object is st_dev {} st_ino {}): a maps key collision",
-                        entry.start,
-                        entry.end,
+                        "a mapping holds another file (st_dev {} st_ino {}, the pinned \
+                         object is st_dev {} st_ino {}): a maps key collision",
                         identity.dev.word(),
                         identity.ino,
                         expected.dev.word(),
@@ -147,39 +143,27 @@ pub(super) fn prove_match(
             Some(RangeProof::NotMapped) => {
                 return Err((
                     AttributionLoss::MappingChanged,
-                    format!(
-                        "the range {:x}-{:x} was no longer one mapping when its map_files \
-                         entry was read",
-                        entry.start, entry.end
-                    ),
+                    "a mapping changed before its map_files entry was read".into(),
                 ));
             }
             Some(RangeProof::Kernel(_)) | Some(RangeProof::KernelNone) => {
                 return Err((
                     AttributionLoss::IdentityMismatch,
-                    format!(
-                        "the range {:x}-{:x} does not prove the held object's anchor",
-                        entry.start, entry.end
-                    ),
+                    "a mapping does not prove the held object's anchor".into(),
                 ));
             }
             Some(RangeProof::Unavailable(error)) => {
                 return Err((
                     AttributionLoss::MapFilesUnavailable,
-                    format!(
-                        "the map_files identity of {:x}-{:x} could not be read: {error}",
-                        entry.start, entry.end
-                    ),
+                    format!("the map_files identity of a mapping could not be read: {error}"),
                 ));
             }
             Some(RangeProof::OverlayRefused) => {
                 return Err((
                     AttributionLoss::OverlayKernelUnavailable,
-                    format!(
-                        "the range {:x}-{:x} needs the kernel proof (overlayfs or an \
-                         unproven filesystem) and no kernel proof covered it",
-                        entry.start, entry.end
-                    ),
+                    "a mapping needs the kernel proof (overlayfs or an unproven filesystem) \
+                     and no kernel proof covered it"
+                        .into(),
                 ));
             }
             // The private witness session proved this range is the held
@@ -188,10 +172,7 @@ pub(super) fn prove_match(
             None => {
                 return Err((
                     AttributionLoss::MapFilesUnavailable,
-                    format!(
-                        "the map_files identity of {:x}-{:x} was not read",
-                        entry.start, entry.end
-                    ),
+                    "the map_files identity of a mapping was not read".into(),
                 ));
             }
         }

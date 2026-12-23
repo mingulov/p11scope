@@ -195,8 +195,8 @@ fn k2_prove_match_overlay_refuses_userspace_joins_kernel() {
     assert_eq!(loss, AttributionLoss::OverlayKernelUnavailable);
     assert_eq!(
         detail,
-        "the range 7f000000-7f001000 needs the kernel proof (overlayfs or an \
-         unproven filesystem) and no kernel proof covered it"
+        "a mapping needs the kernel proof (overlayfs or an unproven filesystem) \
+         and no kernel proof covered it"
     );
     let slots = BTreeSet::from([Slot(0)]);
     let mapped = MappedIdentities::from([(range, RangeProof::Kernel(Slot(0)))]);

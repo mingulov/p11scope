@@ -6,15 +6,19 @@
 #[test]
 fn isolation_baseline_uses_the_full_rebuild() {
     let kept = sleeping_child();
-    let healthy = sleeping_child();
+    let provider_dir = tempfile::tempdir().unwrap();
+    // Only a newcomer with a provider needs a full rebuild of its own; the
+    // plan without it is unchanged, so the fast path would vouch for it.
+    let library = build_full_provider(provider_dir.path(), "newcomer", Some(|_| false));
+    let mut healthy = LazyLoader::spawn(provider_dir.path(), &library);
+    healthy.send(b'L');
+    healthy.wait_for(b"P11SCOPE_LAZY loaded\n");
     let (kept_pid, healthy_pid) = (kept.pid(), healthy.pid());
     let (mut engine, dir, mut session) = settled_engine_over(kept_pid);
     write_procs(&dir, &[kept_pid, healthy_pid]);
     engine.apply_knobs.fail_full_candidate_rebuild_for_test = true;
     let mut dropped = false;
     for _round in 0..12 {
-        // A new program of the known process takes the plan off the fast path.
-        engine.request_refresh_consumed(kept_pid, Some(1));
         apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
         assert_eq!(
             engine.held_back_count_for_test(),

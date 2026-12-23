@@ -68,7 +68,10 @@ fn a_process_that_is_not_to_be_armed_is_owed_nothing_at_the_end() {
         "its turn was put off"
     );
     assert!(engine.view_table.views.iter().any(|held| held.id() == view));
-    assert!(!engine.resume_arm.is_queued(view));
+    assert!(
+        !engine.refresh_queue.contains_key(&child.id()),
+        "the finished scan is not asked for again"
+    );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(owed_arm_rows(&engine), 0);
 }

@@ -110,7 +110,7 @@ impl LiveJointMachine {
         io: &mut I,
     ) -> Result<(), SemanticRefusal> {
         #[cfg(test)]
-        if self.take_inject(FinishSite::ValidateOwner) {
+        if self.posed.take_inject(FinishSite::ValidateOwner) {
             return Err(SemanticRefusal::Unavailable);
         }
         self.validate_owner(lane, coordinator, io)?;
@@ -181,7 +181,7 @@ impl LiveJointMachine {
         budget: &mut JointWorkBudget,
     ) -> Result<JointCommitProgress, SemanticRefusal> {
         #[cfg(test)]
-        if self.take_inject(FinishSite::ValidateOwner) {
+        if self.posed.take_inject(FinishSite::ValidateOwner) {
             return Err(SemanticRefusal::Unavailable);
         }
         self.validate_owner(lane, coordinator, io)?;
@@ -221,7 +221,7 @@ impl LiveJointMachine {
         }
         let q = finish.q.as_deref().expect("owned observed Q");
         #[cfg(test)]
-        if self.take_inject(FinishSite::DiscoveryDomain) {
+        if self.posed.take_inject(FinishSite::DiscoveryDomain) {
             return Err(SemanticRefusal::Unavailable);
         }
         let discovery = io.finish_discovery_domain()?.clone();
@@ -301,14 +301,14 @@ impl LiveJointMachine {
                 Ok(Step::Published) => {
                     if self.finish.completion().is_some() {
                         #[cfg(test)]
-                        if self.take_inject(FinishSite::CompleteFinish) {
+                        if self.posed.take_inject(FinishSite::CompleteFinish) {
                             return Err(SemanticRefusal::Unavailable);
                         }
                         let completed = self.finish.completion().expect("checked just above");
                         lane.complete_collected_finish(completed, q)?;
                         self.finish.drop_completion();
                         #[cfg(test)]
-                        if self.take_inject(FinishSite::MissingReceipt) {
+                        if self.posed.take_inject(FinishSite::MissingReceipt) {
                             return Err(SemanticRefusal::Unavailable);
                         }
                         return self

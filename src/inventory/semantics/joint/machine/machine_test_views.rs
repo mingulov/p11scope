@@ -19,19 +19,7 @@ impl LiveJointMachine {
     /// Arm a one-shot fault at a real Finish `Err` site (latch tests).
     #[cfg(test)]
     pub(crate) fn inject_finish_site_for_test(&mut self, site: FinishSite) {
-        self.inject = Some(site);
-    }
-
-    /// Take an armed fault once. Each injection fires a single time so the
-    /// next poll observes the latched first reason, not a fresh fault.
-    #[cfg(test)]
-    pub(super) fn take_inject(&mut self, site: FinishSite) -> bool {
-        if self.inject == Some(site) {
-            self.inject = None;
-            true
-        } else {
-            false
-        }
+        self.posed.arm_inject(site);
     }
 
     /// Last Q address observed by Finish discovery service (Q-box test).
@@ -73,7 +61,7 @@ impl LiveJointMachine {
     /// Refusal-only hook has no receiver to affect until real output exists.
     #[cfg(test)]
     pub(crate) fn reference_refuse_finish_q_merge_once(&mut self) {
-        self.refuse_finish_q_merge_once = true;
+        self.posed.arm_finish_q_merge_refusal();
     }
 
     /// Borrow the actual receiver-owned report and its retained lease size.
@@ -88,7 +76,7 @@ impl LiveJointMachine {
     /// Refusal only, consumed after actual output and lease are retained.
     #[cfg(test)]
     pub(crate) fn reference_refuse_pending_q_merge_once(&mut self) {
-        self.refuse_pending_q_merge_once = true;
+        self.posed.arm_pending_q_merge_refusal();
     }
 
     #[cfg(test)]

@@ -63,9 +63,17 @@ mod absence_scan;
 #[path = "machine/advance.rs"]
 mod advance;
 use absence_scan::AbsenceScan;
+#[cfg(test)]
+#[path = "machine/posed_faults.rs"]
+mod posed_faults;
+#[cfg(test)]
+use posed_faults::PosedFaults;
 #[path = "machine/progress_watch.rs"]
 mod progress_watch;
 use progress_watch::ProgressWatch;
+#[path = "machine/rearm_rate.rs"]
+mod rearm_rate;
+use rearm_rate::RearmRate;
 #[path = "machine/capture_binding.rs"]
 mod capture_binding;
 use capture_binding::CaptureBinding;
@@ -120,40 +128,10 @@ pub(crate) struct LiveJointMachine {
     demand: CommitDemand,
     /// What a begun Finish owns.
     finish: FinishCustody,
-    /// Running quanta abandoned and re-armed past in this run: the
-    /// stop gap's count. The rate window bounds, not this total.
-    running_rearms: u32,
-    /// Stamps of the re-arms inside the current [`RUNNING_REARM_WINDOW`],
-    /// in boot-clock nanoseconds: a fixed ring, so the window costs no
-    /// heap past the machine's own pool reservation. `None` slots are
-    /// free or expired.
-    rearm_window: [Option<u64>; RUNNING_REARM_LIMIT as usize],
-    /// Posed boot clock for the running re-arm window (tests only):
-    /// `Some(Some(t))` poses instant `t`, `Some(None)` poses a failed
-    /// read; unposed, production reads the boot clock.
+    /// The rate bound on running re-arms.
+    rearm: RearmRate,
     #[cfg(test)]
-    posed_rearm_now: Option<Option<u64>>,
-    /// Why the last attempted running re-arm was refused, for the
-    /// stop gap. A success clears it; a call with no latched
-    /// disposition attempts nothing and leaves it alone.
-    rearm_refusal: Option<RunningRearmRefusal>,
-    #[cfg(test)]
-    refuse_finish_q_merge_once: bool,
-    #[cfg(test)]
-    refuse_pending_q_merge_once: bool,
-    // Armed one-shot fault for the latch tests (read at each site).
-    #[cfg(test)]
-    inject: Option<FinishSite>,
-    // Posed Audited stall for the no-progress twin: the arm skips its
-    // commit, spends nothing and stays Audited, the same observable as
-    // a live no-progress poll. Production never sets this.
-    #[cfg(test)]
-    pose_no_progress_poll: bool,
-    // Posed pre-grant extension timeout for the bound twin: the
-    // Collecting arm closes as if the wall-time bound expired, without
-    // waiting it out. Production never sets this.
-    #[cfg(test)]
-    pose_pregrant_close_timeout: bool,
+    posed: PosedFaults,
     /// Diagnostic counts.
     tallies: Tallies,
     // All original phase buffers and birth leases drop before inline storage.

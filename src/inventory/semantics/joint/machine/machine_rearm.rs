@@ -94,23 +94,22 @@ impl LiveJointMachine {
             let refusal = self
                 .running_rearm_shape_refusal(latched)
                 .unwrap_or(RunningRearmRefusal::Consumed);
-            self.rearm_refusal = Some(refusal);
+            self.rearm.refuse(refusal);
             return None;
         }
         if let Some(refusal) = self.running_rearm_shape_refusal(latched) {
-            self.rearm_refusal = Some(refusal);
+            self.rearm.refuse(refusal);
             return None;
         }
         // An unreadable clock fails closed: without a stamp the
         // window cannot bound, so the lane stops, named for the
         // clock — never as the spent bound, which no re-arm spent.
-        let Some(now) = self.rearm_now() else {
-            self.rearm_refusal = Some(RunningRearmRefusal::ClockUnread);
+        let Some(now) = self.rearm.now() else {
+            self.rearm.refuse(RunningRearmRefusal::ClockUnread);
             return None;
         };
-        self.prune_rearm_window(now);
-        if self.rearm_window.iter().all(Option::is_some) {
-            self.rearm_refusal = Some(RunningRearmRefusal::BoundSpent);
+        if !self.rearm.has_room(now) {
+            self.rearm.refuse(RunningRearmRefusal::BoundSpent);
             return None;
         }
         if !lane.is_live()
@@ -118,7 +117,7 @@ impl LiveJointMachine {
             || lane.exit_retained
             || lane.domain() != self.producers.native_domain()
         {
-            self.rearm_refusal = Some(RunningRearmRefusal::LaneNotLive);
+            self.rearm.refuse(RunningRearmRefusal::LaneNotLive);
             return None;
         }
         // A lane whose next collect cannot re-sync (a stopped adapter,
@@ -130,7 +129,7 @@ impl LiveJointMachine {
             .adapter()
             .lost_quantum_can_resync(self.producers.journal_linked())
         {
-            self.rearm_refusal = Some(RunningRearmRefusal::CannotResync);
+            self.rearm.refuse(RunningRearmRefusal::CannotResync);
             return None;
         }
         self.latch.spend_rearm_eligibility();
@@ -157,7 +156,7 @@ impl LiveJointMachine {
         let frame = self.take_abandoned_frame();
         coordinator.abandon_unfinished_joint_publication(lane, frame, reason.to_string());
         if coordinator.publication_pending() {
-            self.rearm_refusal = Some(RunningRearmRefusal::PublicationPending);
+            self.rearm.refuse(RunningRearmRefusal::PublicationPending);
             return None;
         }
         // An applied abandon strands staged-but-unreduced calls whose
@@ -202,7 +201,7 @@ impl LiveJointMachine {
             match coordinator.take_unaudited_joint_h3(&self.producers) {
                 UnauditedH3Take::Taken | UnauditedH3Take::NothingPending => {}
                 UnauditedH3Take::ForeignHeld => {
-                    self.rearm_refusal = Some(RunningRearmRefusal::H3SlotHeld);
+                    self.rearm.refuse(RunningRearmRefusal::H3SlotHeld);
                     return None;
                 }
             }
@@ -218,17 +217,9 @@ impl LiveJointMachine {
         // latch-at-Idle case where no non-Idle poll cleared the flag).
         self.absence.reopen();
         self.watch.restart_after_rearm();
-        // The window bounds; the total only counts, so it saturates, never wraps.
-        self.running_rearms = self.running_rearms.saturating_add(1);
         // Diagnostic-only: later audit refusals count as after re-arm.
         coordinator.note_joint_running_rearm();
-        let slot = self
-            .rearm_window
-            .iter_mut()
-            .find(|slot| slot.is_none())
-            .expect("the rate gate left a free window slot");
-        *slot = Some(now);
-        self.rearm_refusal = None;
+        self.rearm.record(now);
         // The re-arm consumed the latch; a later stop must not show its code.
         self.latch.clear_audit_refusal();
         let call_word = if discarded_calls == 1 {

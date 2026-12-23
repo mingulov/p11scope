@@ -58,7 +58,7 @@ impl LiveJointMachine {
         // serves the standalone pending-Q entry, which has no wrapper.
         if matches!(self.phase, Some(Phase::PendingQ { .. })) {
             #[cfg(test)]
-            if self.take_inject(FinishSite::PendingReport) {
+            if self.posed.take_inject(FinishSite::PendingReport) {
                 self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             }
@@ -79,7 +79,7 @@ impl LiveJointMachine {
                 return Err(SemanticRefusal::Unavailable);
             }
             #[cfg(test)]
-            if self.take_inject(FinishSite::PendingPhase) {
+            if self.posed.take_inject(FinishSite::PendingPhase) {
                 self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             }
@@ -221,8 +221,7 @@ impl LiveJointMachine {
         }
         budget.spend(1);
         #[cfg(test)]
-        if self.refuse_pending_q_merge_once {
-            self.refuse_pending_q_merge_once = false;
+        if self.posed.take_pending_q_merge_refusal() {
             return (
                 Phase::PendingQ { original, pending },
                 Err(SemanticRefusal::ProviderStorage),

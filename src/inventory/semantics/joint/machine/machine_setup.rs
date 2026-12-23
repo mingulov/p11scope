@@ -22,21 +22,9 @@ impl LiveJointMachine {
             watch: ProgressWatch::default(),
             demand: CommitDemand::default(),
             finish: FinishCustody::default(),
-            running_rearms: 0,
-            rearm_window: [None; RUNNING_REARM_LIMIT as usize],
+            rearm: RearmRate::default(),
             #[cfg(test)]
-            posed_rearm_now: None,
-            rearm_refusal: None,
-            #[cfg(test)]
-            refuse_finish_q_merge_once: false,
-            #[cfg(test)]
-            refuse_pending_q_merge_once: false,
-            #[cfg(test)]
-            inject: None,
-            #[cfg(test)]
-            pose_no_progress_poll: false,
-            #[cfg(test)]
-            pose_pregrant_close_timeout: false,
+            posed: PosedFaults::default(),
             tallies: Tallies::default(),
             _storage: storage,
         })

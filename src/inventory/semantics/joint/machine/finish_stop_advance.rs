@@ -106,8 +106,7 @@ impl LiveJointMachine {
         }
         budget.spend(1);
         #[cfg(test)]
-        if self.refuse_finish_q_merge_once {
-            self.refuse_finish_q_merge_once = false;
+        if self.posed.take_finish_q_merge_refusal() {
             return (
                 Phase::FinishStopReport { original, pending },
                 Err(SemanticRefusal::ProviderStorage),

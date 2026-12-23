@@ -11,7 +11,7 @@ impl LiveJointMachine {
     /// finish twin only poses around finish polls, so it is unaffected).
     #[cfg(test)]
     pub(crate) fn pose_no_progress_poll_for_test(&mut self, on: bool) {
-        self.pose_no_progress_poll = on;
+        self.posed.set_no_progress_poll(on);
     }
 
     /// Pose (or clear) an expired pre-grant extension bound: while
@@ -19,7 +19,7 @@ impl LiveJointMachine {
     /// expired, so the bound twin never waits it out.
     #[cfg(test)]
     pub(crate) fn pose_pregrant_close_timeout_for_test(&mut self, on: bool) {
-        self.pose_pregrant_close_timeout = on;
+        self.posed.set_pregrant_close_timeout(on);
     }
 
     /// Set (or clear) the Collecting quantum's first-poll stamp, so
@@ -46,7 +46,7 @@ impl LiveJointMachine {
     /// waiting it out. Production never sets this.
     #[cfg(test)]
     pub(crate) fn set_rearm_clock_for_test(&mut self, now: Option<u64>) {
-        self.posed_rearm_now = now.map(Some);
+        self.rearm.pose_now_for_test(now.map(Some));
     }
 
     /// Pose a failed boot-clock read for the running re-arm window
@@ -54,31 +54,13 @@ impl LiveJointMachine {
     /// a failed production read would.
     #[cfg(test)]
     pub(crate) fn fail_rearm_clock_for_test(&mut self) {
-        self.posed_rearm_now = Some(None);
+        self.rearm.pose_now_for_test(Some(None));
     }
 
-    /// Boot clock for the running re-arm window, in nanoseconds: the
-    /// posed test clock when set, else `CLOCK_BOOTTIME`, which keeps
-    /// ticking across a suspend. `None` exactly when the clock read
-    /// fails; the gate then fails closed.
+    /// The clock the running re-arm window reads.
+    #[cfg(test)]
     pub(crate) fn rearm_now(&self) -> Option<u64> {
-        #[cfg(test)]
-        if let Some(posed) = self.posed_rearm_now {
-            return posed;
-        }
-        crate::discovery::pause::boot_ns()
-    }
-
-    /// Drop the re-arm stamps older than [`RUNNING_REARM_WINDOW`], so
-    /// only the current rate counts against the bound.
-    pub(super) fn prune_rearm_window(&mut self, now: u64) {
-        for slot in &mut self.rearm_window {
-            if slot.is_some_and(|stamp| {
-                Duration::from_nanos(now.saturating_sub(stamp)) >= RUNNING_REARM_WINDOW
-            }) {
-                *slot = None;
-            }
-        }
+        self.rearm.now()
     }
 
     /// The recorded Audited no-progress trip, if the wall-time bound fired.
@@ -96,7 +78,7 @@ impl LiveJointMachine {
     /// Running quanta abandoned and re-armed past (the stop gap's count).
     #[cfg(test)]
     pub(crate) fn running_rearms_for_test(&self) -> u32 {
-        self.running_rearms
+        self.rearm.total()
     }
 
     /// Diagnostic-only birth-funnel drops: birth-bearing receipts in
@@ -109,7 +91,7 @@ impl LiveJointMachine {
     /// when none was attempted or the last one succeeded).
     #[cfg(test)]
     pub(crate) fn rearm_refusal_for_test(&self) -> Option<RunningRearmRefusal> {
-        self.rearm_refusal
+        self.rearm.refusal()
     }
 
     /// Pose a begun finish on a latched machine: no production path

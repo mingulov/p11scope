@@ -465,7 +465,7 @@ impl LiveJointMachine {
                     // bounds, and never past a failed collection, a
                     // request, or Q.
                     #[cfg(test)]
-                    let posed_pregrant_timeout = self.pose_pregrant_close_timeout;
+                    let posed_pregrant_timeout = self.posed.pregrant_close_timeout();
                     #[cfg(not(test))]
                     let posed_pregrant_timeout = false;
                     let pregrant_timed_out = || {
@@ -1238,7 +1238,7 @@ impl LiveJointMachine {
                 let before = budget.remaining_actions;
                 let final_original = self.finish.is_final_original(identity);
                 #[cfg(test)]
-                let wedged = self.pose_no_progress_poll;
+                let wedged = self.posed.no_progress_poll();
                 #[cfg(not(test))]
                 let wedged = false;
                 let result = if wedged {

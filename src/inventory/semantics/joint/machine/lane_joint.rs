@@ -442,7 +442,7 @@ impl AttestedSemanticLane {
         self.live
             .as_deref()
             .and_then(|live| live.joint_machine.as_ref())
-            .map_or(0, |machine| machine.running_rearms)
+            .map_or(0, |machine| machine.rearm.total())
     }
 
     /// Why this lane's machine refused its last attempted running
@@ -456,7 +456,7 @@ impl AttestedSemanticLane {
         self.live
             .as_deref()
             .and_then(|live| live.joint_machine.as_ref())
-            .and_then(|machine| machine.rearm_refusal)
+            .and_then(|machine| machine.rearm.refusal())
     }
 
     /// This lane's machine's retained audit-step preflight refusal

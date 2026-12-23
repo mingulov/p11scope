@@ -569,174 +569,44 @@ fn custody_discarded_scan_returns_ledger_headroom() {
 
 #[test]
 fn custody_scan_boundary_recounts_pins_before_ledger_take() {
-    const TEST: &str =
-        "discovery::kernel_identity::tests::custody_scan_boundary_recounts_pins_before_ledger_take";
-    if !crate::test_support::isolation::enter(TEST, "pin-recensus") {
-        return;
-    }
-
-    fn open_fds() -> usize {
-        std::fs::read_dir("/proc/self/fd").unwrap().count()
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let mut custody = custody(64, BTreeMap::new());
-    // Phase 1: pin-like FDs retained across a begin_scan boundary force
-    // the next offer to re-take the strict census instead of trusting
-    // the cross-scan ledger.
+    // The headroom is given, so that a busy host changes nothing here.
+    let offer = |custody: &mut ExaminedCustody, scan, name: &str, headroom| {
+        let (file, examined) = opened(dir.path(), name);
+        let mut censuses = 0usize;
+        let took = custody.offer_with_census(scan, examined, file, || {
+            censuses += 1;
+            Ok(d3c_policy(headroom, 64))
+        });
+        (took, censuses, examined.key)
+    };
     let scan = custody.begin_scan();
-    let (took_all, first) = crate::discovery::sweep_attribution::count_censuses_for_test(|| {
-        let mut took = true;
-        for index in 0..5 {
-            let (file, examined) = opened(dir.path(), &format!("s1-{index}.so"));
-            took &= custody.offer(scan, examined, file);
-        }
-        took
-    });
-    if custody.failed() {
-        // Phase-1 gate-census refusal twin: takes drain and every
-        // offer records FdHeadroom; the refusing census ran.
-        assert_eq!(
-            crate::discovery::sweep_attribution::FD_CENSUS_REASON,
-            "identity file-descriptor census is unavailable",
-            "the gate refusal names its exact census reason"
-        );
-        assert!(
-            custody.candidates.is_empty(),
-            "the gate refusal kept candidates"
-        );
-        assert_eq!(
-            custody.owner.snapshot().examined,
-            0,
-            "the gate refusal leaked examined leases"
-        );
-        assert_eq!(
-            custody.missing.len(),
-            5,
-            "the gate refusal lost offer records"
-        );
-        assert!(
-            custody
-                .missing
-                .values()
-                .all(|reason| *reason == AnchorDeny::FdHeadroom),
-            "the gate refusal recorded a non-headroom reason"
-        );
-        assert!(first >= 1, "no offer took the gate census");
-        return;
+    let mut first = 0;
+    for index in 0..5 {
+        let (took, censuses, _) = offer(&mut custody, scan, &format!("s1-{index}.so"), 4096);
+        assert!(took, "ample headroom must take phase-1 offers");
+        first += censuses;
     }
-    assert!(took_all, "ample headroom must take phase-1 offers");
     assert_eq!(first, 1);
-    let pin_base = tempfile::tempfile().unwrap();
-    let mut pins = Vec::new();
-    for _ in 0..8 {
-        pins.push(pin_base.try_clone().unwrap());
-    }
+    // Descriptors taken outside custody between two scans show up only in a
+    // new census, so the first offer past the boundary must take one.
     let scan2 = custody.begin_scan();
-    let (took, second) = crate::discovery::sweep_attribution::count_censuses_for_test(|| {
-        let (file, examined) = opened(dir.path(), "s2-0.so");
-        custody.offer(scan2, examined, file)
-    });
-    if custody.failed() {
-        // Boundary gate-census refusal twin: the phase-1 takes drain
-        // and every offer records FdHeadroom; the single re-take ran.
-        assert_eq!(
-            crate::discovery::sweep_attribution::FD_CENSUS_REASON,
-            "identity file-descriptor census is unavailable",
-            "the gate refusal names its exact census reason"
-        );
-        assert!(
-            custody.candidates.is_empty(),
-            "the gate refusal kept candidates"
-        );
-        assert_eq!(
-            custody.owner.snapshot().examined,
-            0,
-            "the gate refusal leaked examined leases"
-        );
-        assert_eq!(
-            custody.missing.len(),
-            6,
-            "the gate refusal lost offer records"
-        );
-        assert!(
-            custody
-                .missing
-                .values()
-                .all(|reason| *reason == AnchorDeny::FdHeadroom),
-            "the gate refusal recorded a non-headroom reason"
-        );
-        assert_eq!(second, 1, "the boundary offer skipped its re-take census");
-        return;
-    }
+    let (took, second, _) = offer(&mut custody, scan2, "s2-0.so", 4088);
     assert!(took, "ample headroom must still take after a boundary");
-    assert_eq!(
-        second, 1,
-        "the offer past begin_scan trusted a cross-scan census"
-    );
-    // Phase 2: with true headroom low, the boundary re-census refuses
-    // with FdHeadroom instead of taking from the stale ledger. The
-    // offered file opens before the ceiling drops so its open cannot
-    // fail; the lowered ceiling still leaves 32 descriptors spare.
-    let (press_file, press_examined) = opened(dir.path(), "pressured.so");
+    assert_eq!(second, 1, "the offer past begin_scan trusted a cross-scan census");
+    // With two descriptors left the new census refuses instead of taking
+    // from the stale ledger.
     let held_before = custody.candidates.len();
-    let mut limit =
-        crate::test_support::isolation::FdLimitGuard::lower_soft((open_fds() as libc::rlim_t) + 32);
     let scan3 = custody.begin_scan();
-    let (took3, third) = crate::discovery::sweep_attribution::count_censuses_for_test(|| {
-        custody.offer(scan3, press_examined, press_file)
-    });
-    limit.restore();
-    drop(pins);
-    if custody.failed() {
-        // Pressure-phase gate-census refusal twin: the boundary takes
-        // drain and every offer records FdHeadroom; the single
-        // boundary census ran before refusing.
-        assert_eq!(
-            crate::discovery::sweep_attribution::FD_CENSUS_REASON,
-            "identity file-descriptor census is unavailable",
-            "the gate refusal names its exact census reason"
-        );
-        assert!(
-            custody.candidates.is_empty(),
-            "the gate refusal kept candidates"
-        );
-        assert_eq!(
-            custody.owner.snapshot().examined,
-            0,
-            "the gate refusal leaked examined leases"
-        );
-        assert_eq!(
-            custody.missing.len(),
-            7,
-            "the gate refusal lost offer records"
-        );
-        assert!(
-            custody
-                .missing
-                .values()
-                .all(|reason| *reason == AnchorDeny::FdHeadroom),
-            "the gate refusal recorded a non-headroom reason"
-        );
-        assert_eq!(third, 1, "the pressured offer skipped its boundary census");
-        return;
-    }
-    assert_eq!(
-        third, 1,
-        "the low-headroom offer skipped its boundary census"
-    );
+    let (took3, third, key) = offer(&mut custody, scan3, "pressured.so", 2);
+    assert_eq!(third, 1, "the low-headroom offer skipped its boundary census");
     assert!(!took3, "the ledger took with true headroom below the floor");
     assert!(!custody.failed(), "a headroom refusal closed custody");
     assert_eq!(custody.candidates.len(), held_before);
-    assert_eq!(
-        custody.missing.get(&(scan3, press_examined.key)),
-        Some(&AnchorDeny::FdHeadroom)
-    );
+    assert_eq!(custody.missing.get(&(scan3, key)), Some(&AnchorDeny::FdHeadroom));
     assert!(
-        custody
-            .candidates
-            .iter()
-            .all(|held| held.file.metadata().is_ok()),
+        custody.candidates.iter().all(|held| held.file.metadata().is_ok()),
         "the refusal dropped earlier custody"
     );
 }

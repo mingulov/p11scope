@@ -310,12 +310,13 @@ impl Engine {
     ) -> Result<LiveCandidate> {
         let old_claims = std::mem::replace(&mut self.selection.selection_claims, selection_claims);
         let old_tables = std::mem::replace(&mut self.selection.selection_tables, selection_tables);
+        let others_ended = self.others_ended(selection_admission.key.view);
         let result = self.live_candidate_with_pending(
             pinned,
             raw_modules,
             Vec::new(),
             Some(&selection_admission.key),
-            &BTreeSet::new(),
+            &others_ended,
             fresh,
             retired,
             None,

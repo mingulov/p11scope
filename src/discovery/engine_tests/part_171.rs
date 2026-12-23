@@ -1,8 +1,8 @@
 /// A hook reports a table while another process has just ended and no tick has
 /// seen that yet. The report is about a living process, so its hooks are
-/// attached at once and nothing says that a call was lost. When the reporting
-/// process itself is the one that ended, only its own report is refused, with
-/// a row. When nothing proves what became of the other process, the report is
+/// attached at once and no row says that the report was refused. When the
+/// reporting process itself is the one that ended, only its own report is
+/// refused, with that row. When nothing proves what became of the other process, the report is
 /// refused and the frame adds nothing more.
 #[test]
 fn a_record_is_applied_although_another_process_just_ended() {

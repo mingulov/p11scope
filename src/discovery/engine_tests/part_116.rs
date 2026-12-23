@@ -255,6 +255,7 @@ fn candidate_carry_with_pin_loss_refuses() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };
@@ -350,6 +351,7 @@ fn preflight_passes_pinless_plan_module() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };
@@ -387,6 +389,7 @@ fn fresh_module_without_pin_still_refuses_candidate() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };

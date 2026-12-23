@@ -144,6 +144,56 @@ impl Engine {
             })
     }
 
+    /// The processes, other than `subject`, that are proven to have ended and
+    /// that no tick has retired yet. A plan that is built for `subject` keeps
+    /// what they own: without that it would also remove their hooks, and the
+    /// removal would put off what `subject` reported. Empty in a capture that
+    /// names one process.
+    pub(in crate::discovery::engine) fn others_ended(
+        &self,
+        subject: ProcessViewId,
+    ) -> BTreeSet<ProcessViewId> {
+        if matches!(self.inputs.scope(), Scope::Pid(_)) {
+            return BTreeSet::new();
+        }
+        self.view_table
+            .views()
+            .iter()
+            .filter(|view| {
+                view.id() != subject && !view.still_the_same() && view.original_exited() == Ok(true)
+            })
+            .map(ProcessView::id)
+            .collect()
+    }
+
+    /// The apply of something that a call of `subject` reported was put off
+    /// until other hooks are removed. The report is used up, so the process is
+    /// read again, and when hooks were missing (`brought`) a row says so: what
+    /// only the call knew is not found by reading.
+    pub(in crate::discovery::engine) fn name_put_off_report(
+        &mut self,
+        outcome: &ApplyOutcome,
+        brought: bool,
+        subject: ProcessViewId,
+    ) {
+        if outcome.disposition != ApplyDisposition::Deferred {
+            return;
+        }
+        let mut views = self.view_table.views().iter();
+        if let Some(pid) = views
+            .find(|view| view.id() == subject)
+            .map(ProcessView::pid)
+        {
+            self.request_refresh(pid, crate::attach::monotonic_ns());
+        }
+        if brought {
+            self.mark_live_loss(
+                "live discovery attach",
+                "functions that a call reported were not hooked, because other hooks were being removed at that moment; calls to them may be missing",
+            );
+        }
+    }
+
     /// Leaves the processes that ended out of a candidate that is about to be
     /// applied: nothing new is attached for them. A retained one keeps its
     /// rows until a tick retires it. A newcomer without a provider is not

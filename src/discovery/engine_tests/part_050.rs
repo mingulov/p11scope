@@ -766,6 +766,7 @@ fn an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };

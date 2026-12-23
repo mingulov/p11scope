@@ -148,6 +148,10 @@ pub(in crate::discovery::engine) fn place_count_only_seed(
             "a C_GetFunctionList seed had no unique candidate module owner",
         );
     }
+    candidate.asked_getters.insert(plan::AttachKey {
+        object: seed.object,
+        file_offset: seed.file_offset,
+    });
     match candidate
         .plan
         .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {

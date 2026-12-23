@@ -180,6 +180,7 @@ fn async_global_ended_pid_retire_opens_no_coverage_window() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };

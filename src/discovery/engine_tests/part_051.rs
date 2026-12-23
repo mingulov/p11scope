@@ -71,6 +71,7 @@ fn an_ended_pid_retirement_closes_over_the_disturbed_group_only() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };
@@ -160,6 +161,7 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };

@@ -365,7 +365,8 @@ impl Engine {
     /// retries them through the ordinary path; newly allocated cells are
     /// excised rather than kept, so repeated deferral ticks do not
     /// consume lifetime slot capacity. A target with any live provider —
-    /// a non-declined reconciled view contributing the exact endpoint, or
+    /// a non-declined view whose table or own report contains the exact
+    /// endpoint, a getter that a scan asked a counting hook for, or
     /// no scanned provider at all (manifest-only) — is untouched.
     pub(in crate::discovery::engine) fn withhold_declined_retry_targets(
         &mut self,
@@ -387,7 +388,17 @@ impl Engine {
                 }
             }
         }
+        // A call of a process may be the only source of a function's place.
+        for (claim, reported) in &candidate.selection_claims {
+            exact_providers
+                .entry((reported.target.object, reported.target.file_offset))
+                .or_default()
+                .insert(claim.view);
+        }
         let solely_declined = |slot: &plan::Slot| {
+            if candidate.asked_getters.contains(&plan::AttachKey::of(slot)) {
+                return false;
+            }
             exact_providers
                 .get(&(slot.object, slot.file_offset))
                 .is_some_and(|providers| {

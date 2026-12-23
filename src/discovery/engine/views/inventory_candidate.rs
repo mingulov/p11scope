@@ -177,6 +177,7 @@ impl Engine {
             loader_plan_proof: None,
             exec_preservations: Vec::new(),
             exec_completions: Vec::new(),
+            asked_getters: BTreeSet::new(),
             // The gate holds only while committed state is rebuild output,
             // so committing this candidate preserves stability.
             built_by_full_rebuild: true,

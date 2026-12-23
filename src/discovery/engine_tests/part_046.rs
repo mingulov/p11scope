@@ -59,6 +59,7 @@ fn tick_refuses_a_whole_new_module_at_capacity_without_aborting() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: true,
         modules_unchanged: false,
     };

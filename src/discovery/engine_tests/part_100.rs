@@ -692,6 +692,7 @@ fn midfinal_res3_tableless_provider_peer_does_not_authorize_retry() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };
@@ -811,6 +812,7 @@ fn midfinal_res3_exact_target_contribution_from_healthy_peer_attaches() {
         loader_plan_proof: None,
         exec_preservations: Vec::new(),
         exec_completions: Vec::new(),
+        asked_getters: BTreeSet::new(),
         built_by_full_rebuild: false,
         modules_unchanged: false,
     };

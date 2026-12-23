@@ -709,11 +709,12 @@ impl Engine {
         // and denies the latter (spec §3). No normalize runs here: the
         // rebuild snapshots its riding carriers itself.
         let fresh = BTreeSet::from([view_id]);
+        let others_ended = self.others_ended(view_id);
         let mut candidate = match self.live_candidate_with_events(
             candidate_pins,
             raw_modules,
             skipped,
-            &BTreeSet::new(),
+            &others_ended,
             &fresh,
             &BTreeSet::new(),
             None,
@@ -753,6 +754,7 @@ impl Engine {
         // additions itself names its own cause and leaves its own retry.
         let closed_on_entry = !*additions_allowed;
         let subject = self.view_table.views()[position].id();
+        let brought = candidate.brings_hooks();
         let outcome = match self.apply_candidate_for(session, candidate, additions_allowed, subject)
         {
             Ok(outcome) => outcome,
@@ -825,6 +827,10 @@ impl Engine {
             }
         } else {
             lose_unperformed_dynamic_work(&mut self.timings, &collected.dynamic);
+        }
+        // The other scans are repeated by their caller.
+        if record_path {
+            self.name_put_off_report(&outcome, brought, subject);
         }
         // Put off by a pending hook retirement: nothing was applied.
         if !record_path && outcome.disposition == ApplyDisposition::Deferred {

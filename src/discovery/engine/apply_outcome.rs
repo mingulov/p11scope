@@ -50,6 +50,9 @@ pub(super) struct LiveCandidate {
     pub(super) loader_plan_proof: Option<LoaderPlanProof>,
     pub(super) exec_preservations: Vec<PreparedPreservation>,
     pub(super) exec_completions: Vec<PreparedCompletedRearm>,
+    /// The list getters that a scan of a living process asked a counting hook
+    /// for. No table needs to contain them.
+    pub(super) asked_getters: BTreeSet<plan::AttachKey>,
     /// Whether a full rebuild produced this candidate. Committing one
     /// re-establishes rebuild stability; cached, hand-built and post-build
     /// mutated candidates do not.
@@ -79,6 +82,11 @@ impl LiveCandidate {
     /// repeats an equally cut plan: then nothing would try them again.
     pub(super) fn holds_hooks_back(&mut self) {
         self.built_by_full_rebuild = false;
+    }
+
+    /// Whether hooks are missing that this candidate would attach.
+    pub(super) fn brings_hooks(&self) -> bool {
+        !self.delta.new.is_empty() || !self.delta.replace.is_empty()
     }
 
     pub(super) fn has_exec_receipts(&self) -> bool {

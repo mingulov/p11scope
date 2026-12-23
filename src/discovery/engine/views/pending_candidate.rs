@@ -531,6 +531,7 @@ impl Engine {
             loader_plan_proof: None,
             exec_preservations: Vec::new(),
             exec_completions: Vec::new(),
+            asked_getters: BTreeSet::new(),
             built_by_full_rebuild: true,
             modules_unchanged: false,
         })

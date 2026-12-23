@@ -141,6 +141,7 @@ impl Engine {
                 loader_plan_proof: proof,
                 exec_preservations: Vec::new(),
                 exec_completions: Vec::new(),
+                asked_getters: BTreeSet::new(),
                 built_by_full_rebuild: false,
                 modules_unchanged: true,
             }
@@ -158,11 +159,12 @@ impl Engine {
             // runs here: the rebuild snapshots its riding carriers
             // itself for the post-bind prune.
             let fresh = BTreeSet::from([view]);
+            let others_ended = self.others_ended(view);
             let mut candidate = self.live_candidate_with_events(
                 candidate_pins,
                 raw_modules,
                 skipped,
-                &BTreeSet::new(),
+                &others_ended,
                 &fresh,
                 &BTreeSet::new(),
                 None,

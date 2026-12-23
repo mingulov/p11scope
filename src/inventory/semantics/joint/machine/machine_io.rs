@@ -73,6 +73,10 @@ pub(crate) trait JointMachineIo {
     fn reach_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> Option<u64> {
         None
     }
+    /// Whether `reach_skipped_hooks` has a skip to tell, by the checks so far.
+    fn stands_at_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {
+        false
+    }
     #[allow(dead_code)] // No terminal native-owner bridge is active yet.
     fn finish_discovery_domain(&self) -> Result<&DiscoveryDomain, SemanticRefusal> {
         Err(SemanticRefusal::Unavailable)

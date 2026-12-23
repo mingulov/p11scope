@@ -160,6 +160,11 @@ impl JointMachineIo for SessionMachineIo {
         Some(epoch.unwrap_or(0))
     }
 
+    fn stands_at_skipped_hooks(&mut self, lane: &mut AttestedSemanticLane) -> bool {
+        self.live_owner(lane)
+            .is_ok_and(|live| live.session.events_stand_at_skip())
+    }
+
     fn finish_discovery_domain(&self) -> Result<&DiscoveryDomain, SemanticRefusal> {
         self.discovery.as_ref().ok_or(SemanticRefusal::Unavailable)
     }

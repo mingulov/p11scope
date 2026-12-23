@@ -232,6 +232,17 @@ impl super::super::Session {
         reached().unwrap_or(false)
     }
 
+    /// Whether `events_reach_skip` would be true by what the checks so far
+    /// have found.
+    pub(crate) fn events_stand_at_skip(&self) -> bool {
+        let at = self
+            .events
+            .get()
+            .map(|drain| crate::events::event_drain_positions(drain).consumer);
+        at.and_then(|at| self.instance.checked_events(|ring| ring.stands_at_skip(at)))
+            .unwrap_or(false)
+    }
+
     pub(crate) fn events_skip_passed(&self) {
         self.instance.checked_events(|ring| ring.skip_passed());
     }

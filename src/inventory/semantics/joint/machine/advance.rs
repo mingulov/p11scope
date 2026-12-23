@@ -437,7 +437,10 @@ impl LiveJointMachine {
             Phase::Collecting(mut original) => {
                 // An empty quantum of its own ends the histories, so that the
                 // first calls behind the skip begin new ones.
-                if std::mem::take(&mut self.closing_histories) && original.attempted == 0 {
+                // One that waits for calls when hooks are skipped ends too:
+                // those calls belong behind the skip.
+                let closing = std::mem::take(&mut self.closing_histories);
+                if original.attempted == 0 && (closing || io.stands_at_skipped_hooks(lane)) {
                     budget.spend(1);
                     return (Phase::Binding(original), Ok(Step::Continue));
                 }

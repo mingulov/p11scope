@@ -73,6 +73,12 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         self.reach_skip()
     }
 
+    fn stands_at_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {
+        let at = crate::events::event_drain_positions(self.drain).consumer;
+        let script = &self.h0.0.borrow().io.script;
+        script.hooks.ring.stands_at_skip(at)
+    }
+
     fn finish_discovery_domain(&self) -> Result<&crate::events::DiscoveryDomain, SemanticRefusal> {
         Ok(self
             .finish

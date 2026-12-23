@@ -16,10 +16,12 @@ pub(crate) struct CheckedEvents {
     /// End of the newest skip whose time the reader has entered: the ring
     /// below it may still hold calls made around the skipped hooks.
     lossy_to: usize,
+    /// Where a skip begins that the reader was not told of yet.
+    unreached: Option<usize>,
     /// The next read takes nothing, see `reach_skip`.
     hold: bool,
-    /// Where the reader last closed the time before a skip.
-    held_at: Option<usize>,
+    /// Since it was told of a skip the reader has not read on.
+    held: bool,
 }
 
 /// Skipped hooks whose place in the ring the reader has not passed yet.
@@ -29,8 +31,6 @@ struct Skip {
     to: usize,
     /// No check has found the hooks clean again since.
     open: bool,
-    /// The reader was told that it stands there.
-    reached: bool,
 }
 
 impl CheckedEvents {
@@ -43,8 +43,8 @@ impl CheckedEvents {
                 from,
                 to: filled,
                 open: true,
-                reached: false,
             });
+            self.unreached.get_or_insert(from);
             return;
         }
         if let Some(skip) = self.skip.as_mut().filter(|skip| skip.open) {
@@ -61,24 +61,22 @@ impl CheckedEvents {
     }
 
     /// Whether a reader standing at `consumer` has read everything from before
-    /// the skipped hooks: what it reads next has another past. True once, and
-    /// the next read then takes nothing, so that the reader can close the
-    /// time before the skip first. A further skip found before it read on is
-    /// no reason to stop there again: skips in every check would hold it for
-    /// ever.
+    /// skipped hooks it was not told of yet: what it reads next has another
+    /// past. A further skip found before it read on has to wait: skips in
+    /// every check would hold it for ever.
+    pub(crate) fn stands_at_skip(&self, consumer: usize) -> bool {
+        !self.held && self.unreached.is_some_and(|from| consumer >= from)
+    }
+
+    /// Tell the reader that it stands at a skip, once. The next read then
+    /// takes nothing, so that the reader can close the time before the skip
+    /// first.
     pub(crate) fn reach_skip(&mut self, consumer: usize) -> bool {
-        let Some(skip) = self
-            .skip
-            .as_mut()
-            .filter(|skip| !skip.reached && consumer >= skip.from)
-        else {
-            return false;
-        };
-        skip.reached = true;
-        if self.held_at == Some(consumer) {
+        if !self.stands_at_skip(consumer) {
             return false;
         }
-        self.held_at = Some(consumer);
+        self.unreached = None;
+        self.held = true;
         self.hold = true;
         true
     }
@@ -90,6 +88,7 @@ impl CheckedEvents {
         if std::mem::take(&mut self.hold) {
             return consumer;
         }
+        self.held = false;
         let from = calls_from.unwrap_or(consumer);
         let end = match self.skip {
             _ if from < self.lossy_to => self.lossy_to,
@@ -162,6 +161,23 @@ mod tests {
             assert!(!ring.reach_skip(consumer));
             assert_eq!(ring.read_to(consumer, None), filled);
             ring.skip_passed();
+        }
+    }
+
+    #[test]
+    fn every_skip_in_a_quiet_ring_is_told_to_the_reader() {
+        let mut ring = CheckedEvents::default();
+        ring.note_check(80, false);
+        for _ in 0..2 {
+            ring.note_check(80, true);
+            ring.note_check(80, false);
+            // Whoever judges the calls may pass the skip first.
+            ring.skip_passed();
+            assert!(ring.stands_at_skip(80));
+            assert!(ring.reach_skip(80));
+            assert!(!ring.stands_at_skip(80));
+            assert_eq!(ring.read_to(80, None), 80);
+            assert_eq!(ring.read_to(80, None), 80);
         }
     }
 }

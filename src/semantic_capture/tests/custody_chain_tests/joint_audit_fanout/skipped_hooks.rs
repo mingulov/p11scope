@@ -84,13 +84,23 @@ impl SigningScene {
     }
 
     /// Publish until every call was read.
+    #[track_caller]
     fn drain(&mut self) -> usize {
-        let mut passes = 0;
-        while self.machine.scene.drain.source().pending_records() != 0 {
+        for passes in 0..32 {
+            if self.machine.scene.drain.source().pending_records() == 0 {
+                return passes;
+            }
             self.publish();
-            passes += 1;
         }
-        passes
+        panic!("the reader stands still: {:#?}", self.rows());
+    }
+
+    /// No call comes: the machine waits with an open, empty quantum.
+    fn quiet(&mut self) {
+        self.machine.reach_phase("Collecting");
+        for _ in 0..8 {
+            self.machine.service(1).unwrap();
+        }
     }
 
     /// Hooks are skipped from now on; nobody has seen it yet.
@@ -326,6 +336,26 @@ fn a_skip_before_the_first_scan_does_not_end_key_tracking() {
     for caller in ["CallerId(0)", "CallerId(1)"] {
         let named = |row: &String| row.contains(caller) && row.contains("history_loss");
         assert!(rows.iter().any(named), "{rows:#?}");
+    }
+}
+
+/// A program starts, or a browser wakes up: hooks are skipped while nobody
+/// calls, and the calls begin after a check has found it.
+#[test]
+fn a_skip_in_a_quiet_time_costs_no_later_call() {
+    // How often hooks were skipped, and whether the reader ran in between.
+    for (skips, runs) in [(1, false), (1, true), (2, false), (2, true)] {
+        let mut scene = SigningScene::settled(2);
+        scene.quiet();
+        for _ in 0..skips {
+            scene.skip(1);
+            scene.check();
+            if runs {
+                scene.quiet();
+            }
+        }
+        scene.assert_recovered();
+        scene.assert_recovered();
     }
 }
 

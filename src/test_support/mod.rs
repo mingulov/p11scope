@@ -21,6 +21,14 @@ pub(crate) mod split_sources;
 pub(crate) mod test_paths;
 pub mod typed_failure;
 
+/// Whether this process runs the ignored cells, that is the live ones with a
+/// real session. They keep the limits that the product ships with; unit tests
+/// run without them, so that their results do not depend on the clock.
+#[cfg(test)]
+pub(crate) fn runs_live_cells() -> bool {
+    std::env::args().any(|arg| arg == "--ignored" || arg == "--include-ignored")
+}
+
 #[cfg(test)]
 mod depcheck_twin_tests {
     #[cfg(p11scope_journal_roots)]

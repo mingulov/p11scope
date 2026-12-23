@@ -19,7 +19,7 @@ owned_state! {
         /// The records the running pause-owned batch was handed.
         held_records: BTreeSet<(u64, u64, u8)>,
         /// A live frame's work budget (H-1); `LIVE_FRAME_WORK_BUDGET_NS` except
-        /// in tests.
+        /// in unit tests.
         frame_work_budget_ns: u64,
         /// When the running live frame's work budget ends; `None` outside a
         /// live frame (pause cycles, terminal drains and startup run unbounded).
@@ -154,10 +154,13 @@ impl FrameState {
             frame_fresh_blocked: false,
             discovery_held_high_water: 0,
             held_records: BTreeSet::new(),
-            frame_work_budget_ns: if cfg!(test) {
-                u64::MAX
-            } else {
+            #[cfg(not(test))]
+            frame_work_budget_ns: LIVE_FRAME_WORK_BUDGET_NS,
+            #[cfg(test)]
+            frame_work_budget_ns: if crate::test_support::runs_live_cells() {
                 LIVE_FRAME_WORK_BUDGET_NS
+            } else {
+                u64::MAX
             },
             frame_deadline_ns: None,
             frame_deferred: false,

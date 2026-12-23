@@ -240,6 +240,9 @@ impl OwnedChild {
             released: false,
             release_ns: None,
             exec_confirmed: false,
+            program: None,
+            #[cfg(test)]
+            scripted_looks: Default::default(),
             reaped: false,
             reaped_exit_code: None,
             reaped_signalled: None,

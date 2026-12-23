@@ -753,7 +753,7 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
         crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
     assert!(
         owned_run.find(".start_owned_session(").unwrap()
-            < owned_run.find(".release_until(").unwrap()
+            < owned_run.find(".release_until_recorded(").unwrap()
     );
     assert!(!owned_entry.contains("child.release_until("));
     let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");

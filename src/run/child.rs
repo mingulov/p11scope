@@ -4,8 +4,11 @@
 
 use super::*;
 
+mod new_program;
 mod owned;
 mod spawn;
+use new_program::OldProgram;
+pub(in crate::run) use new_program::ProgramLook;
 pub(crate) use owned::OriginalRootExit;
 #[cfg(test)]
 pub(in crate::run) use owned::settle_owned_child;
@@ -36,18 +39,24 @@ pub(crate) struct OwnedChild {
     /// generic non-ELF reason.
     pub(super) launch_exceeds_snapshot_cap: bool,
     pub(super) released: bool,
-    /// `CLOCK_MONOTONIC` instant the barrier release completed (exec EOF
-    /// observed), bounding pre-release attach stamps for the pre-arm
+    /// `CLOCK_MONOTONIC` instant the barrier release completed (the exec was
+    /// confirmed, and its record is older), bounding pre-release attach stamps for the pre-arm
     /// exactness proof. `None` until a proven release, or when the clock
     /// read failed: unboundable, never exact. No attach runs while the
     /// release blocks, so a stamp at or before this instant predates the
-    /// child's first free userspace.
+    /// release itself.
     pub(super) release_ns: Option<u64>,
-    /// The CLOEXEC exec pipe reached EOF with no errno frame, so the child
-    /// has left this process's pre-exec image (it exec'd, or it died) and can
-    /// no longer take a release byte and start the command late. Only such a
-    /// child is ever resumed or asked to stop gracefully.
+    /// The CLOEXEC exec pipe reached EOF with no errno frame and `/proc`
+    /// shows the new program (or the child died), so the child has left this
+    /// process's pre-exec image and can no longer take a release byte and
+    /// start the command late. Only such a child is ever resumed or asked to
+    /// stop gracefully, and what `/proc` says of it is about the new program.
     pub(super) exec_confirmed: bool,
+    /// What `/proc` showed of the program when the exec was confirmed.
+    pub(super) program: Option<ProgramLook>,
+    /// What the next looks at its program show, instead of `/proc`.
+    #[cfg(test)]
+    pub(super) scripted_looks: std::collections::VecDeque<ProgramLook>,
     pub(super) reaped: bool,
     pub(super) reaped_exit_code: Option<i32>,
     /// Whether the reap observed `CLD_KILLED`/`CLD_DUMPED` (a signal
@@ -136,6 +145,7 @@ impl OwnedChild {
         self.release_until(Instant::now() + EXEC_HANDOFF_TIMEOUT, || None)
     }
 
+    #[cfg(test)]
     pub(crate) fn release_until(
         &mut self,
         deadline: Instant,
@@ -144,11 +154,33 @@ impl OwnedChild {
         self.release_until_with_pending(deadline, cancelled, || {})
     }
 
+    /// `release_until` for a capture that gets the kernel's record of the exec.
+    /// `recorded` says whether it is there; `None`: there will be none.
+    pub(crate) fn release_until_recorded(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl FnMut() -> Option<i32>,
+        recorded: impl FnMut() -> Option<bool>,
+    ) -> Result<(), ExecHandoffError> {
+        self.release_and_await(deadline, cancelled, || {}, recorded)
+    }
+
+    #[cfg(test)]
     pub(super) fn release_until_with_pending(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl FnMut() -> Option<i32>,
+        pending: impl FnMut(),
+    ) -> Result<(), ExecHandoffError> {
+        self.release_and_await(deadline, cancelled, pending, || None)
+    }
+
+    fn release_and_await(
         &mut self,
         deadline: Instant,
         mut cancelled: impl FnMut() -> Option<i32>,
         mut pending: impl FnMut(),
+        recorded: impl FnMut() -> Option<bool>,
     ) -> Result<(), ExecHandoffError> {
         if self.released {
             return Ok(());
@@ -173,6 +205,7 @@ impl OwnedChild {
         if Instant::now() >= deadline {
             return Err(ExecHandoffError::Deadline);
         }
+        let old = self.look_at_old_program()?;
         let byte = 1u8;
         write_release_with(deadline, &mut cancelled, || {
             // SAFETY: writer is live and byte is valid for one-byte write.
@@ -189,7 +222,14 @@ impl OwnedChild {
         // ends without a confirmed exec kills the child where it stands, so
         // nothing later (a resume included) lets it run the abandoned command.
         // An exec errno frame needs no kill: that child can only _exit(127).
-        let awaited = self.await_exec(&reader, deadline, &mut cancelled, &mut pending);
+        let awaited = self.await_exec(
+            &reader,
+            old,
+            deadline,
+            &mut cancelled,
+            &mut pending,
+            recorded,
+        );
         if let Err(error) = &awaited
             && !self.exec_confirmed
             && !matches!(error, ExecHandoffError::Exec(_))
@@ -200,13 +240,16 @@ impl OwnedChild {
     }
 
     /// Waits on the exec pipe after the release byte was written: EOF with no
-    /// errno frame confirms the exec, and an errno frame is an exec failure.
+    /// errno frame says that the exec succeeds, and the new program in `/proc`
+    /// that it is done. An errno frame is an exec failure.
     pub(super) fn await_exec(
         &mut self,
         reader: &OwnedFd,
+        old: OldProgram,
         deadline: Instant,
         mut cancelled: impl FnMut() -> Option<i32>,
         mut pending: impl FnMut(),
+        mut recorded: impl FnMut() -> Option<bool>,
     ) -> Result<(), ExecHandoffError> {
         let mut bytes = [0u8; std::mem::size_of::<i32>()];
         let mut used = 0;
@@ -240,6 +283,7 @@ impl OwnedChild {
                     }));
                 }
                 ExecDrain::EmptyEof => {
+                    self.await_new_program(old, deadline, &mut cancelled, &mut recorded)?;
                     self.exec_confirmed = true;
                     if let Some(signal) = cancelled() {
                         return Err(ExecHandoffError::Cancelled(signal));
@@ -301,7 +345,11 @@ impl OwnedChild {
             return Ok(false);
         }
         let metadata = std::fs::metadata(format!("/proc/{}/exe", self.pid))?;
-        Ok(FileIdentity::of(&metadata) == prepared.identity)
+        // The program may have started another one in its place since then.
+        Ok(
+            FileIdentity::of(&metadata) == prepared.identity
+                && self.runs_the_confirmed_program()?,
+        )
     }
 
     pub(crate) fn wait_for(

@@ -1,4 +1,121 @@
 
+/// The exec pipe can end while `/proc` still shows the old program, or a new
+/// memory that is not filled in (Linux 7.4). The exec is confirmed only when
+/// the new program shows.
+#[test]
+fn an_exec_is_confirmed_when_proc_shows_the_new_program() {
+    let old = ProgramLook::Shown([1, 2, 3, 4, 5]);
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let half = ProgramLook::Shown([9, 2, 3, 4, 5]);
+    child.scripted_looks = [old, old, old, ProgramLook::Empty, half, ProgramLook::Empty].into();
+    child.release().unwrap();
+    assert!(child.scripted_looks.is_empty());
+    assert!(child.exec_confirmed && child.released);
+    child.terminate_and_reap().unwrap();
+}
+
+/// The kernel writes the record of an exec after `/proc` shows the program. The
+/// start is confirmed after the record, and what is stamped then is later.
+#[test]
+fn an_exec_is_confirmed_after_its_record() {
+    let mut asked = 0;
+    let mut recorded_at = None;
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let deadline = Instant::now() + EXEC_HANDOFF_TIMEOUT;
+    let recorded = || {
+        asked += 1;
+        if asked == 4 {
+            recorded_at = crate::attach::monotonic_ns();
+        }
+        Some(asked >= 4)
+    };
+    child.release_until_recorded(deadline, || None, recorded).unwrap();
+    assert_eq!(asked, 4);
+    assert!(child.exec_confirmed && child.release_ns() >= recorded_at);
+    child.terminate_and_reap().unwrap();
+
+    // A lost record does not stop the program.
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let deadline = Instant::now() + EXEC_HANDOFF_TIMEOUT;
+    child.release_until_recorded(deadline, || None, || Some(false)).unwrap();
+    assert!(child.exec_confirmed && child.still_running());
+    child.terminate_and_reap().unwrap();
+}
+
+/// A program that never shows ends the start with its own error, and the child
+/// is killed where it stands.
+#[test]
+fn a_program_that_never_shows_is_a_named_error() {
+    let old = ProgramLook::Shown([1, 2, 3, 4, 5]);
+    let mut child = spawn("/bin/sleep", &["60"]);
+    child.scripted_looks = vec![old; 100_000].into();
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let error = child.release_until(deadline, || None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "exec handoff new program: the kernel did not show the started program in time"
+    );
+    assert!(!child.exec_confirmed && !child.released);
+    assert_eq!(child.wait_for(None, false).unwrap(), ChildOutcome::Exited(137));
+}
+
+/// The kernel hides the places in memory of a program that its user may not
+/// read. The start of one is confirmed all the same.
+#[test]
+fn a_program_that_the_observer_may_not_look_into_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let (shell, script) = (directory.path().join("sh"), directory.path().join("script"));
+    std::fs::copy("/bin/sh", &shell).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o111)).unwrap();
+    std::fs::write(&script, format!("#!{}\nsleep 60\n", shell.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = spawn(script.to_str().unwrap(), &[]);
+    child.release().unwrap();
+    // SAFETY: geteuid has no preconditions.
+    let root = unsafe { libc::geteuid() } == 0;
+    assert_eq!(matches!(child.program, Some(ProgramLook::Hidden(Some(_)))), !root);
+    child.terminate_and_reap().unwrap();
+}
+
+/// A program that starts another one in its place at once is confirmed, but
+/// what `/proc` shows then is not taken for the first one.
+#[test]
+fn a_second_program_is_not_taken_for_the_confirmed_one() {
+    let mut child = spawn("/bin/sleep", &["60"]);
+    child.release().unwrap();
+    let confirmed = child.program;
+    assert!(child.revalidate_after_exec().unwrap());
+    // Standin for the second start: the same file, another memory.
+    child.program = Some(ProgramLook::Shown([1, 2, 3, 4, 5]));
+    assert!(!child.revalidate_after_exec().unwrap());
+    child.program = confirmed;
+    child.terminate_and_reap().unwrap();
+}
+
+/// What is read of a child right after its start is about the new program, also
+/// when that runs the same file as the old one or ends at once.
+#[test]
+fn a_released_child_shows_its_own_environment_at_once() {
+    let mark = OsString::from("OWN_START_MARK");
+    let identity = || ChildIdentity::for_run_selection(None).unwrap();
+    for round in 0..10 {
+        let value = OsString::from(round.to_string());
+        let variables = vec![(mark.clone(), value)];
+        let mut child =
+            OwnedChild::spawn_for_test("/bin/sleep".into(), vec!["60".into()], identity(), variables)
+                .unwrap();
+        child.release().unwrap();
+        let shown = std::fs::read(format!("/proc/{}/environ", child.pid())).unwrap();
+        let wanted = format!("OWN_START_MARK={round}\0");
+        assert!(String::from_utf8_lossy(&shown).contains(&wanted), "round {round}: {shown:?}");
+        child.terminate_and_reap().unwrap();
+        let mut short = spawn("/bin/true", &[]);
+        short.release().unwrap();
+        assert_eq!(short.wait_for(None, false).unwrap(), ChildOutcome::Exited(0));
+    }
+}
+
 /// F-T4-1: a handoff that fails after the release byte was written kills
 /// the pre-exec child on the spot. Nothing between that failure and
 /// settlement can let it take the byte and run the abandoned command:

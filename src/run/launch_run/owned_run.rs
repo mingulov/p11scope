@@ -361,9 +361,11 @@ pub(in crate::run) fn run_owned_inner_with_host(
         .child
         .as_mut()
         .expect("owned child is present before release")
-        .release_until(Instant::now() + EXEC_HANDOFF_TIMEOUT, || {
-            stop.first_signal()
-        })
+        .release_until_recorded(
+            Instant::now() + EXEC_HANDOFF_TIMEOUT,
+            || stop.first_signal(),
+            || session.owned_exec_recorded(engine.discovery_held_len()),
+        )
         .map_err(|failure| anyhow!("run: {failure}"));
     if let Err(error) = release {
         return Err(finish_owned_handoff_error(

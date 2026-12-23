@@ -11,7 +11,7 @@ fn prearm_release_wiring_sits_between_release_and_revalidate() {
     let body =
         crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
     let released = body
-        .find(".release_until(")
+        .find(".release_until_recorded(")
         .expect("owned startup releases the child barrier");
     let wired = body
         .find("owned.prearm_release_ns = ")
@@ -26,7 +26,7 @@ fn prearm_release_wiring_sits_between_release_and_revalidate() {
     );
     assert!(
         released < wired && wired < revalidated,
-        "prearm_release_ns is wired after release_until and before revalidate_after_release"
+        "prearm_release_ns is wired after the release and before revalidate_after_release"
     );
     assert_eq!(
         body.matches("owned.prearm_release_ns = ").count(),

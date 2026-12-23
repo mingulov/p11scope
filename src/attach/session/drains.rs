@@ -206,6 +206,20 @@ impl Session {
         self.discovery.stage(quantum, shared_cap)
     }
 
+    /// Whether the record of the owned child's exec arrived, looking at what
+    /// the ring holds now. The records stay for the engine. `None`: this
+    /// session follows no child, or cannot tell.
+    pub(crate) fn owned_exec_recorded(&mut self, engine_held: usize) -> Option<bool> {
+        self.pid_lifecycle.as_ref()?;
+        self.stage_discovery(DiscoveryStage::CAPACITY, engine_held)
+            .ok()?;
+        let facts = self.pid_lifecycle.as_ref()?.facts().ok()?;
+        match facts.latest_exec {
+            Some(_) => Some(true),
+            None => (facts.fault_serial == 0).then_some(false),
+        }
+    }
+
     /// Every staged item, in ring order, leaving the FIFO empty.
     pub(crate) fn take_staged_discovery(&mut self) -> Vec<events::DiscoveryItem> {
         self.discovery.take_staged()

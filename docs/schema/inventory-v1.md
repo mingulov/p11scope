@@ -466,7 +466,11 @@ and never proves an app identity. See the app identity rows of
   `entries` the sums (`count`, `saturated` and `in_flight`
   rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding`
   split as classified at the fold, per-observation counts and the
-  coverage distribution with its instant bounds), `mapping` the
+  coverage distribution with its instant bounds: `since_min_ns`, and
+  `until_min_ns` (additive within v1) and `until_max_ns`, the earliest
+  and the latest reading that ended the count of one of these callers;
+  they have ended, so nothing of theirs is counted later, and calls that
+  could not be added have a gap with their number), `mapping` the
   state/evidence distributions with interruptions, instant bounds and
   the bounded distinct-reason set (`reasons_overflow` past 32),
   `semantics.labels` the per-label counts over folded edge rows and

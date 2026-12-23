@@ -359,6 +359,8 @@ pub(crate) struct DepartedUse {
     pub coverage_pid_exit: u64,
     pub coverage_unknown: BTreeMap<&'static str, u64>,
     pub coverage_since_min_ns: Option<u64>,
+    /// The earliest and the latest reading that ended a folded row's count.
+    pub coverage_until_min_ns: Option<u64>,
     pub coverage_until_max_ns: Option<u64>,
     pub coverage_first_min_ns: Option<u64>,
     pub mapping_mapped: u64,

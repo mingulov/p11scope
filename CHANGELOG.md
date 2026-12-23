@@ -21,7 +21,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 - Each counted row of the inventory JSON says through when its count is
   complete (`entries.coverage.until_ns`), and
-  `observation.counting_ended_ns` says when the counting ended. Removing
+  `observation.counting_ended_ns` says when the counting ended. The total
+  of the ended callers of a provider says it with `until_min_ns` and
+  `until_max_ns`. Removing
   the probes comes after that and can take seconds on a large machine;
   calls made meanwhile are not counted. The text says so when it took
   more than a second.

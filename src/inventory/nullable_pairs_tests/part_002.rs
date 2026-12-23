@@ -341,6 +341,7 @@ fn populated_departed(
     folded.entries_first_min_ns = Some(21);
     folded.entries_last_max_ns = Some(22);
     folded.coverage_since_min_ns = Some(23);
+    folded.coverage_until_min_ns = Some(24);
     folded.coverage_until_max_ns = Some(24);
     folded.coverage_first_min_ns = Some(25);
     folded.mapping_first_min_ns = Some(26);

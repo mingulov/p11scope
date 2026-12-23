@@ -759,6 +759,7 @@
             "since_min_ns": 23,
             "unknown": {},
             "until_max_ns": 24,
+            "until_min_ns": 24,
             "watched_no_use": 0,
             "witnessed": 0
           },

@@ -321,6 +321,7 @@ pub(in crate::inventory) fn departed_use_json(
                 "pid_exit": departed.coverage_pid_exit,
                 "unknown": departed.coverage_unknown.iter().map(|(code, count)| (code.to_string(), serde_json::Value::from(*count))).collect::<serde_json::Map<_, _>>(),
                 "since_min_ns": departed.coverage_since_min_ns,
+                "until_min_ns": departed.coverage_until_min_ns,
                 "until_max_ns": departed.coverage_until_max_ns,
                 "first_min_ns": departed.coverage_first_min_ns,
             },

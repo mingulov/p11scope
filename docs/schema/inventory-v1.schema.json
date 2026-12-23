@@ -1932,6 +1932,13 @@
                             ],
                             "minimum": 0
                           },
+                          "until_min_ns": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
                           "watched_no_use": {
                             "type": "integer"
                           },

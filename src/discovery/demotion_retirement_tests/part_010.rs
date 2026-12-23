@@ -575,10 +575,14 @@ fn demotion_retirement_round5_folded_edge_semantics_stay_exact() {
         departed["entries"]["coverage"]["since_min_ns"],
         coverage["since_ns"],
     );
-    assert_eq!(
-        departed["entries"]["coverage"]["until_max_ns"],
-        coverage["until_ns"],
-    );
+    // The row said nothing while the counting ran; its caller has ended now.
+    let until = &departed["entries"]["coverage"]["until_max_ns"];
+    assert_eq!(&departed["entries"]["coverage"]["until_min_ns"], until);
+    if state == "counted" {
+        assert!(until.as_u64() >= coverage["since_ns"].as_u64(), "{until}");
+    } else {
+        assert_eq!(until, &coverage["until_ns"]);
+    }
     assert_eq!(
         departed["entries"]["coverage"]["first_min_ns"],
         coverage["first_ns"],

@@ -133,6 +133,7 @@ impl CallerRegistry {
                 had_claims: false,
             };
         };
+        let counted_until_ns = self.counted_until_ns(&edge);
         self.note_edge_mapping_remove(module, edge.mapping);
         let had_claims = edge
             .semantics
@@ -189,6 +190,8 @@ impl CallerRegistry {
                     departed.coverage_pid_exit = departed.coverage_pid_exit.saturating_add(1);
                 }
                 min_opt(&mut departed.coverage_since_min_ns, Some(*since_ns));
+                min_opt(&mut departed.coverage_until_min_ns, counted_until_ns);
+                max_opt(&mut departed.coverage_until_max_ns, counted_until_ns);
             }
             UseCoverage::Witnessed { first_ns } => {
                 departed.coverage_witnessed = departed.coverage_witnessed.saturating_add(1);
@@ -198,6 +201,7 @@ impl CallerRegistry {
                 departed.coverage_watched_no_use =
                     departed.coverage_watched_no_use.saturating_add(1);
                 min_opt(&mut departed.coverage_since_min_ns, Some(*since_ns));
+                min_opt(&mut departed.coverage_until_min_ns, *until_ns);
                 max_opt(&mut departed.coverage_until_max_ns, *until_ns);
             }
             UseCoverage::Unknown(reason) => {

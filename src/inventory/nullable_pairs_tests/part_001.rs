@@ -141,6 +141,7 @@ fn departed_nulls(
         coverage_pid_exit: 0,
         coverage_unknown: Default::default(),
         coverage_since_min_ns: None,
+        coverage_until_min_ns: None,
         coverage_until_max_ns: None,
         coverage_first_min_ns: None,
         mapping_mapped: 1,

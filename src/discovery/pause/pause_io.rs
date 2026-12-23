@@ -121,7 +121,7 @@ pub(crate) trait PauseIo {
     fn note_unconfirmed_cycle(&mut self) {}
 
     /// The authorization went away without proof that no hook had used it.
-    fn note_stop_doubt(&mut self) {}
+    fn note_stop_doubt(&mut self, _why: StopDoubt) {}
 
     /// The pause arm failed before the first epoch and the run
     /// continues without pause protection: file the named gap.

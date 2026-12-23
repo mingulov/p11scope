@@ -142,7 +142,7 @@ impl PauseCoordinator {
         cause: String,
     ) -> Result<ArmResult, PauseError> {
         self.begin_attempt();
-        self.doubt_stop(io);
+        self.doubt_stop(io, StopDoubt::ArmUnknown);
         self.arm_cleanup_failed(io, cause, false)
     }
 

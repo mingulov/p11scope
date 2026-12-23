@@ -69,7 +69,7 @@
         hooks_quiet: bool,
         /// No grace period can be proven on this host.
         hooks_unproven: bool,
-        stop_doubt_notes: u64,
+        stop_doubts: Vec<StopDoubt>,
         post_resume_all_stopped: bool,
         post_resume_now: VecDeque<Result<u64, String>>,
         ring_losses: VecDeque<Result<u64, String>>,
@@ -147,7 +147,7 @@
                 child_stopped: false,
                 hooks_quiet: false,
                 hooks_unproven: false,
-                stop_doubt_notes: 0,
+                stop_doubts: Vec::new(),
                 post_resume_all_stopped: false,
                 post_resume_now: VecDeque::new(),
                 ring_losses: VecDeque::new(),
@@ -524,8 +524,8 @@
             self.unconfirmed_notes += 1;
         }
 
-        fn note_stop_doubt(&mut self) {
-            self.stop_doubt_notes += 1;
+        fn note_stop_doubt(&mut self, why: StopDoubt) {
+            self.stop_doubts.push(why);
         }
 
         fn note_arm_failed(&mut self) {

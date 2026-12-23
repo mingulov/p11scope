@@ -448,9 +448,8 @@ impl PauseIo for SessionPauseIo<'_> {
         self.engine.note_unprotected_owned(self.child.pid());
     }
 
-    fn note_stop_doubt(&mut self) {
-        self.engine
-            .note_owned_pause_gap(crate::render::PAUSE_STOP_DOUBT_REASON);
+    fn note_stop_doubt(&mut self, why: StopDoubt) {
+        self.engine.note_owned_pause_gap(why.reason());
     }
 
     fn note_arm_failed(&mut self) {

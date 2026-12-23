@@ -1668,7 +1668,8 @@ COVERAGE_RETIRED_REASONS = {
 # `capture_skipped_out` pause arm). The failed arm's count rides in
 # `evidence.pause_partial`, never in the reason. A release the failed arm
 # could not prove files the second fixed row under the same subject, and an
-# authorization withdrawn while a hook could still win it files the third.
+# authorization withdrawn while a hook could still win it files one that says
+# why there is no proof.
 PAUSE_SKIP_SUBJECT = "owned pause"
 PAUSE_ARM_FAILED_REASON = (
     "the pause arm failed before the first epoch; "
@@ -1678,14 +1679,22 @@ PAUSE_RELEASE_UNPROVEN_REASON = (
     "the release after a failed pause arm could not be proven; "
     "the owned child may have waited stopped"
 )
-PAUSE_STOP_DOUBT_REASON = (
-    "the owned pause was withdrawn without proof that no hook had used it; "
-    "the owned child may have been stopped and was resumed"
-)
+PAUSE_STOP_DOUBT_REASONS = {
+    "the owned pause was withdrawn without proof that no hook had used it "
+    f"({why}); the owned child may have been stopped and was resumed"
+    for why in (
+        "a stop was seen on the child",
+        "the state of the child could not be read",
+        "running hooks could not be waited for",
+        "the key could not be removed",
+        "the key was missing or unreadable",
+        "the result of the arm is not known",
+    )
+}
 PAUSE_ARM_FAILED_REASONS = {
     PAUSE_ARM_FAILED_REASON,
     PAUSE_RELEASE_UNPROVEN_REASON,
-    PAUSE_STOP_DOUBT_REASON,
+    *PAUSE_STOP_DOUBT_REASONS,
 }
 # Run first-map stop gaps: a run whose member-stop object (or watchdog)
 # could not start files one fixed gap row under its own subject

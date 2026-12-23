@@ -123,7 +123,7 @@ int main(void) {
             evidence
                 .skipped
                 .iter()
-                .all(|skip| skip.reason != crate::render::PAUSE_STOP_DOUBT_REASON),
+                .all(|skip| !crate::render::PAUSE_STOP_DOUBT_REASONS.contains(&&*skip.reason)),
             "a won arm is certain: {:?}",
             evidence.skipped
         );
@@ -145,7 +145,7 @@ int main(void) {
                 .skipped
                 .iter()
                 .filter(|skip| skip.name == "owned pause"
-                    && skip.reason == crate::render::PAUSE_STOP_DOUBT_REASON)
+                    && skip.reason == crate::render::PAUSE_STOP_DOUBT_SEEN_REASON)
                 .count(),
             1,
             "{:?}",

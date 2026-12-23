@@ -721,7 +721,12 @@
                   "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted",
                   "the pause arm failed before the first epoch; the owned child ran without pause protection",
                   "the release after a failed pause arm could not be proven; the owned child may have waited stopped",
-                  "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (a stop was seen on the child); the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (the state of the child could not be read); the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (running hooks could not be waited for); the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (the key could not be removed); the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (the key was missing or unreadable); the owned child may have been stopped and was resumed",
+                  "the owned pause was withdrawn without proof that no hook had used it (the result of the arm is not known); the owned child may have been stopped and was resumed",
                   "the run first-map stop was unavailable; descendants ran without first-map protection"
                 ]
               }

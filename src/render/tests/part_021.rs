@@ -516,7 +516,12 @@ fn every_internal_skip_publishes_a_documented_reason() {
             &[
                 PAUSE_ARM_FAILED_REASON,
                 PAUSE_RELEASE_UNPROVEN_REASON,
-                PAUSE_STOP_DOUBT_REASON,
+                PAUSE_STOP_DOUBT_SEEN_REASON,
+                PAUSE_STOP_DOUBT_UNREAD_REASON,
+                PAUSE_STOP_DOUBT_HOOKS_REASON,
+                PAUSE_STOP_DOUBT_REMOVAL_REASON,
+                PAUSE_STOP_DOUBT_KEY_REASON,
+                PAUSE_STOP_DOUBT_ARM_REASON,
             ],
         ),
         (MEMBER_STOP_SKIP_SUBJECT, &[MEMBER_STOP_UNAVAILABLE_REASON]),

@@ -106,14 +106,19 @@ PRODUCER_CONSTANTS = (
     # processes, under its own subject.
     "METRICS_SHORT_LIVED_REASON",
     # Counting-coverage, owned-pause and member-stop gaps: three
-    # counting reasons, three pause reasons and one member-stop reason
+    # counting reasons, eight pause reasons and one member-stop reason
     # under their own subjects.
     "COVERAGE_RETIRED_REASON",
     "REWRITTEN_FILE_REASON",
     "REWRITTEN_FILE_PAUSE_REASON",
     "PAUSE_ARM_FAILED_REASON",
     "PAUSE_RELEASE_UNPROVEN_REASON",
-    "PAUSE_STOP_DOUBT_REASON",
+    "PAUSE_STOP_DOUBT_SEEN_REASON",
+    "PAUSE_STOP_DOUBT_UNREAD_REASON",
+    "PAUSE_STOP_DOUBT_HOOKS_REASON",
+    "PAUSE_STOP_DOUBT_REMOVAL_REASON",
+    "PAUSE_STOP_DOUBT_KEY_REASON",
+    "PAUSE_STOP_DOUBT_ARM_REASON",
     "MEMBER_STOP_UNAVAILABLE_REASON",
 )
 
@@ -262,7 +267,12 @@ def producer_reasons():
     pause = {
         const["PAUSE_ARM_FAILED_REASON"],
         const["PAUSE_RELEASE_UNPROVEN_REASON"],
-        const["PAUSE_STOP_DOUBT_REASON"],
+        const["PAUSE_STOP_DOUBT_SEEN_REASON"],
+        const["PAUSE_STOP_DOUBT_UNREAD_REASON"],
+        const["PAUSE_STOP_DOUBT_HOOKS_REASON"],
+        const["PAUSE_STOP_DOUBT_REMOVAL_REASON"],
+        const["PAUSE_STOP_DOUBT_KEY_REASON"],
+        const["PAUSE_STOP_DOUBT_ARM_REASON"],
     }
     member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
     run_text = splitsources.read("src/run.rs")
@@ -278,7 +288,7 @@ def producer_reasons():
         and len(learned) == 18
         and len(metrics) == 1
         and len(coverage) == 3
-        and len(pause) == 3
+        and len(pause) == 8
         and len(member_stop) == 1
         and len(handoff) == 12
     ), (const, verdict_const, handoff_const)

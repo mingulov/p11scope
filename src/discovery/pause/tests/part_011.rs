@@ -145,7 +145,7 @@
 
                 assert!(!coordinator.is_armed(), "{case}");
                 assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
-                assert_eq!(io.stop_doubt_notes, 1, "{case}");
+                assert_eq!(io.stop_doubts.len(), 1, "{case}");
                 assert_eq!(io.authorization, None, "{case}");
                 assert_eq!(resumes(&io), 1, "{case}");
                 assert!(!io.child_stopped && !io.stop_on_its_way, "{case}");
@@ -254,7 +254,7 @@
                         continue;
                     }
                     result.unwrap();
-                    assert_eq!(io.stop_doubt_notes, 1, "{case}");
+                    assert_eq!(io.stop_doubts.len(), 1, "{case}");
                     assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
                     assert!(!coordinator.is_armed(), "{case}");
                     assert_eq!(coordinator.disarm_owed, key == "undeletable", "{case}");
@@ -298,7 +298,7 @@
 
             assert_eq!(error.messages[0], "pause coordination cancelled");
             assert!(io.events.contains(&"arm"), "the successor was armed");
-            assert_eq!(io.stop_doubt_notes, doubts, "still stopped {still_stopped}");
+            assert_eq!(io.stop_doubts.len(), doubts, "still stopped {still_stopped}");
             assert_eq!(resumes(&io), 1);
             assert!(coordinator.note_cancelled_cycle());
             assert_eq!(coordinator.counters(), PauseCounters::partial(1));
@@ -323,7 +323,7 @@
         assert!(coordinator.service(&mut io).unwrap_err().lifecycle());
         assert!(coordinator.note_cancelled_cycle());
 
-        assert_eq!(io.stop_doubt_notes, 1);
+        assert_eq!(io.stop_doubts.len(), 1);
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
     }
 
@@ -399,7 +399,7 @@
             assert_eq!(io.hidden_wins_removed, 1, "{policy:?}");
             assert!(!io.child_stopped && !io.stop_on_its_way, "{policy:?}");
             assert_eq!(resumes(&io), 1, "{policy:?}");
-            assert_eq!(io.stop_doubt_notes, 1, "{policy:?}");
+            assert_eq!(io.stop_doubts.len(), 1, "{policy:?}");
             assert_eq!(coordinator.counters().confirmed, 0, "{policy:?}");
         }
     }
@@ -418,7 +418,7 @@
             assert!(!io.child_stopped && !io.stop_on_its_way, "{case}");
             assert!(resumes(io) >= 1, "{case}");
             assert_eq!(io.authorization, None, "{case}");
-            assert_eq!(io.stop_doubt_notes, 0, "{case}: the win is certain");
+            assert_eq!(io.stop_doubts.len(), 0, "{case}: the win is certain");
             assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{case}");
         };
 
@@ -525,7 +525,7 @@
 
         assert_eq!(io.authorization, None);
         assert_eq!(resumes(&io), 0);
-        assert_eq!(io.stop_doubt_notes, 0);
+        assert_eq!(io.stop_doubts.len(), 0);
         assert_eq!(coordinator.counters(), PauseCounters::default());
     }
 
@@ -534,8 +534,11 @@
     /// that cannot be waited for, leave the doubt.
     #[test]
     fn a_cleanup_with_running_hooks_doubts_only_what_the_child_cannot_settle() {
-        for (hides_win, unproven, doubts) in [(false, false, 0), (true, false, 1), (false, true, 1)]
-        {
+        for (hides_win, unproven, doubt) in [
+            (false, false, None),
+            (true, false, Some(StopDoubt::StopSeen)),
+            (false, true, Some(StopDoubt::HooksRunning)),
+        ] {
             let case = format!("hidden win {hides_win}, hooks unproven {unproven}");
             let mut io = FakeIo {
                 removal_hides_win: hides_win,
@@ -549,8 +552,8 @@
 
             assert!(!io.child_stopped, "{case}");
             assert_eq!(resumes(&io), 1, "{case}");
-            assert_eq!(io.stop_doubt_notes, doubts, "{case}");
-            assert_eq!(coordinator.counters().partial, doubts, "{case}");
+            assert_eq!(io.stop_doubts, Vec::from_iter(doubt), "{case}");
+            assert_eq!(coordinator.counters().partial, u64::from(doubt.is_some()), "{case}");
         }
     }
 
@@ -604,5 +607,5 @@
         coordinator.cleanup(&mut io).unwrap();
 
         assert_eq!(resumes(&io), 0);
-        assert_eq!(io.stop_doubt_notes, 0);
+        assert_eq!(io.stop_doubts.len(), 0);
     }

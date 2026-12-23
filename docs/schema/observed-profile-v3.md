@@ -1616,13 +1616,19 @@ Owned-pause arm failures file under their own subject. Each record is
   The final cleanup probes liveness and resumes once for any debt
   still owed. A release against an already-gone child is moot and
   files nothing. Repeat filings dedupe to this one row.
-- `the owned pause was withdrawn without proof that no hook had used it;
-  the owned child may have been stopped and was resumed`: a pause cycle
+- `the owned pause was withdrawn without proof that no hook had used it
+  (WHY); the owned child may have been stopped and was resumed`, where
+  WHY is one of `a stop was seen on the child`,
+  `the state of the child could not be read`,
+  `running hooks could not be waited for`,
+  `the key could not be removed`,
+  `the key was missing or unreadable`
+  or `the result of the arm is not known`: a pause cycle
   failed while its authorization was live, and the authorization was
   removed, or lost, while a hook could still use it. A stop that landed
   in that instant leaves no trace, so none is claimed; the child is
   resumed in every case. Each occurrence counts in
-  `evidence.pause_partial`; the row itself is filed once.
+  `evidence.pause_partial`; the row itself is filed once for each WHY.
 
 Run first-map stop gaps file under their own subject. Each record is
 `{name: "run first-map stop", reason}` with `reason` exactly:

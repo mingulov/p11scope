@@ -432,7 +432,7 @@
 
             assert_eq!(result.is_ok(), policy == PausePolicy::Auto, "{policy:?}");
             assert_eq!(resumes(&io), 1, "{policy:?}");
-            assert_eq!(io.stop_doubt_notes, 1, "{policy:?}");
+            assert_eq!(io.stop_doubts.len(), 1, "{policy:?}");
             assert_eq!(coordinator.counters(), PauseCounters::partial(1), "{policy:?}");
         }
     }

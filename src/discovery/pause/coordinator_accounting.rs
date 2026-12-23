@@ -266,7 +266,7 @@ impl PauseCoordinator {
             }
             // Nobody else deletes the key, so a hook may have won it first.
             Authorization::Absent if self.policy != PausePolicy::Never && self.armed => {
-                self.doubt_stop(io);
+                self.doubt_stop(io, StopDoubt::KeyUnknown);
                 return Err("active pause authorization was absent".into());
             }
             Authorization::Absent => {
@@ -275,7 +275,7 @@ impl PauseCoordinator {
                 self.epoch.authorization_consumed = false;
             }
             Authorization::Unknown(_) => {
-                self.doubt_stop(io);
+                self.doubt_stop(io, StopDoubt::KeyUnknown);
                 if self.armed {
                     return Err("unknown pause authorization state".into());
                 }

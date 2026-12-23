@@ -46,7 +46,7 @@ impl PauseCoordinator {
 
     fn key_error(&mut self, io: &mut impl PauseIo, errors: &mut Vec<String>, error: String) {
         if self.policy == PausePolicy::Auto {
-            self.doubt_stop(io);
+            self.doubt_stop(io, StopDoubt::KeyUnknown);
         } else {
             errors.push(error);
         }
@@ -62,13 +62,21 @@ impl PauseCoordinator {
                 .is_ok_and(|tasks| !tasks.is_empty() && tasks.values().all(|state| *state == b'T'))
     }
 
-    /// Asked after the key is gone: whether no hook used it. A hook that won
+    /// Asked after the key is gone: whether no hook used it, or why that is
+    /// not known. A hook that won
     /// asks for its stop before it finishes. Since about Linux 6.14 the kernel
     /// may send it from an interrupt it raises on the same CPU, which normally
     /// runs at once. So once every hook that could have read the key is done,
     /// its stop shows on the child.
-    fn no_stop_was_sent(&self, io: &mut impl PauseIo) -> bool {
-        io.wait_hooks_out() && matches!(io.stop_landed(self.pid), Ok(false))
+    fn no_stop_was_sent(&self, io: &mut impl PauseIo) -> Result<(), StopDoubt> {
+        if !io.wait_hooks_out() {
+            return Err(StopDoubt::HooksRunning);
+        }
+        match io.stop_landed(self.pid) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(StopDoubt::StopSeen),
+            Err(_) => Err(StopDoubt::ChildUnread),
+        }
     }
 
     /// Removes the key and reads what it was. A failed removal is owed until
@@ -84,14 +92,14 @@ impl PauseCoordinator {
                 self.epoch.authorization_consumed |=
                     removed.state == Authorization::WonByHook && !self.epoch.rejected;
                 if removed.may_hide_win && !self.still_held(io) {
-                    if self.no_stop_was_sent(io) {
-                        self.void_hold();
-                        // The resume costs nothing and stays as a safeguard.
-                        self.release_owed |= !self.epoch.rejected;
-                    } else if counted {
-                        self.epoch.stop_doubt = true;
-                    } else {
-                        self.doubt_stop(io);
+                    match self.no_stop_was_sent(io) {
+                        Ok(()) => {
+                            self.void_hold();
+                            // The resume costs nothing and stays as a safeguard.
+                            self.release_owed |= !self.epoch.rejected;
+                        }
+                        Err(_) if counted => self.epoch.stop_doubt = true,
+                        Err(why) => self.doubt_stop(io, why),
                     }
                 }
                 Ok(removed.state)
@@ -102,7 +110,7 @@ impl PauseCoordinator {
                     self.epoch.stop_doubt = true;
                 } else {
                     self.disarm_owed = true;
-                    self.doubt_stop(io);
+                    self.doubt_stop(io, StopDoubt::RemovalFailed);
                 }
                 Err(error)
             }
@@ -123,14 +131,14 @@ impl PauseCoordinator {
     /// trace. The gap is named and counted as a partial attempt (by the open
     /// cycle when there is one), never reported as a stop that happened. A
     /// child that is gone has nothing left to doubt.
-    pub(super) fn doubt_stop(&mut self, io: &mut impl PauseIo) {
+    pub(super) fn doubt_stop(&mut self, io: &mut impl PauseIo, why: StopDoubt) {
         if self.epoch.stop_doubt || self.epoch.rejected || matches!(io.original_exited(), Ok(true))
         {
             return;
         }
         self.epoch.stop_doubt = true;
         self.void_hold();
-        io.note_stop_doubt();
+        io.note_stop_doubt(why);
         if !self.attempt_open {
             self.counters.attempts = self.counters.attempts.saturating_add(1);
             self.counters.partial = self.counters.partial.saturating_add(1);

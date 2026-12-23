@@ -198,7 +198,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         };
     }
     if s.subject == PAUSE_SKIP_SUBJECT
-        && [PAUSE_RELEASE_UNPROVEN_REASON, PAUSE_STOP_DOUBT_REASON].contains(&s.reason.as_str())
+        && (s.reason == PAUSE_RELEASE_UNPROVEN_REASON
+            || PAUSE_STOP_DOUBT_REASONS.contains(&s.reason.as_str()))
     {
         return SkippedOut {
             name: s.subject.clone(),

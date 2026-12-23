@@ -241,7 +241,21 @@ pub(crate) const RUN_TREE_MEMBERSHIP_UNKNOWN: &str = "handed-back descendants ar
 pub(crate) const PAUSE_SKIP_SUBJECT: &str = "owned pause";
 pub(crate) const PAUSE_ARM_FAILED_REASON: &str =
     "the pause arm failed before the first epoch; the owned child ran without pause protection";
-pub(crate) const PAUSE_STOP_DOUBT_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_SEEN_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (a stop was seen on the child); the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_UNREAD_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the state of the child could not be read); the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_HOOKS_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (running hooks could not be waited for); the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_REMOVAL_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the key could not be removed); the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_KEY_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the key was missing or unreadable); the owned child may have been stopped and was resumed";
+pub(crate) const PAUSE_STOP_DOUBT_ARM_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the result of the arm is not known); the owned child may have been stopped and was resumed";
+/// One reason for each way that the proof can be missing.
+pub(crate) const PAUSE_STOP_DOUBT_REASONS: [&str; 6] = [
+    PAUSE_STOP_DOUBT_SEEN_REASON,
+    PAUSE_STOP_DOUBT_UNREAD_REASON,
+    PAUSE_STOP_DOUBT_HOOKS_REASON,
+    PAUSE_STOP_DOUBT_REMOVAL_REASON,
+    PAUSE_STOP_DOUBT_KEY_REASON,
+    PAUSE_STOP_DOUBT_ARM_REASON,
+];
 pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a failed pause arm could not be proven; the owned child may have waited stopped";
 /// Run first-map stop gaps file under this subject with one finite
 /// reason (schema v3): no call count is claimed, never guessed.

@@ -621,6 +621,7 @@ fn timing_summary_wraps_to_short_prefixed_lines() {
     for token in [
         "scan=6ms",
         "cleanup=0ms",
+        "no stage=0ms",
         "unknown-clock spans: 0",
         "longest op: attach/attach_dynamic_loader@7ms",
         "2ms/2ms/2ms (6693 samples)",

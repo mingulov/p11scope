@@ -953,10 +953,11 @@ pub(crate) fn timing_summary_lines(scheduling: &render::SchedulingEvidence) -> V
             stages.scan, stages.pin, stages.bind, stages.plan, stages.merge, stages.projection,
         ),
         format!(
-            "p11scope: timing: stages attach={}ms drain={}ms cleanup={}ms (unknown-clock spans: {}); longest op: {}",
+            "p11scope: timing: stages attach={}ms drain={}ms cleanup={}ms, no stage={}ms (unknown-clock spans: {}); longest op: {}",
             stages.attach,
             stages.drain,
             stages.cleanup,
+            scheduling.stage_untimed_ms,
             scheduling.stage_unknown_clock,
             longest_text,
         ),

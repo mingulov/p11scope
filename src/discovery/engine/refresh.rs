@@ -190,6 +190,9 @@ impl Engine {
         self.tick.begin();
         let mut export_incomplete = BTreeSet::new();
         let mut tail_settled = false;
+        let whole = self
+            .stage_timings
+            .begin_whole(crate::attach::monotonic_ns());
         let result = self.refresh_inventory_inner(
             session,
             additions_allowed,
@@ -202,6 +205,8 @@ impl Engine {
             &mut export_incomplete,
             &mut tail_settled,
         );
+        self.stage_timings
+            .end_whole(whole, crate::attach::monotonic_ns());
         // The sole stride export retry, once per exit the tail did not settle.
         if !tail_settled {
             self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);

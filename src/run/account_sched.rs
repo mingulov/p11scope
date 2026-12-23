@@ -423,6 +423,7 @@ impl SchedulingAccumulator {
             stage_ms: stage_ms_of(&merged_stages),
             stage_invocations: stage_invocations_of(&merged_stages),
             stage_unknown_clock: merged_stages.unknown_clock(),
+            stage_untimed_ms: merged_stages.untimed_ns() / 1_000_000,
             longest_op: longest_op_of(&merged_stages),
             inter_drain_gap: render::InterDrainGapEvidence {
                 samples: self.gaps.samples(),

@@ -251,6 +251,10 @@ pub struct SchedulingEvidence {
     pub stage_invocations: StageInvocations,
     /// Stage spans dropped for a failed clock read (in no total).
     pub stage_unknown_clock: u64,
+    /// Time of whole discovery frames that no stage covers. Shown in the
+    /// diagnostics lines; not part of the published schema.
+    #[serde(skip)]
+    pub stage_untimed_ms: u64,
     /// The longest single recorded span.
     pub longest_op: LongestOpEvidence,
     /// The inter-drain gap distribution (bounded histogram).
@@ -287,6 +291,7 @@ impl Default for SchedulingEvidence {
             stage_ms: StageMs::default(),
             stage_invocations: StageInvocations::default(),
             stage_unknown_clock: 0,
+            stage_untimed_ms: 0,
             longest_op: LongestOpEvidence::default(),
             inter_drain_gap: InterDrainGapEvidence::default(),
             newcomer_queue: NewcomerQueueEvidence::default(),

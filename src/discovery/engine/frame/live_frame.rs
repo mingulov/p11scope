@@ -33,7 +33,12 @@ impl Engine {
             })
         }));
         self.frame.frame_deferred = false;
+        let whole = self
+            .stage_timings
+            .begin_whole(crate::attach::monotonic_ns());
         let result = work(self);
+        self.stage_timings
+            .end_whole(whole, crate::attach::monotonic_ns());
         self.frame.frame_deadline_ns = prior_deadline;
         self.frame.frame_deferred = prior_deferred;
         result

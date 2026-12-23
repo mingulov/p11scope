@@ -110,6 +110,13 @@ pub struct LongestOp {
     pub duration_ns: u64,
 }
 
+/// The begin of a whole frame, see [`StageTimings::begin_whole`].
+#[derive(Debug)]
+pub struct WholeStart {
+    start_ns: u64,
+    timed_ns: u64,
+}
+
 /// Per-stage wall-time accumulation with an injected clock.
 #[derive(Debug, Clone, Default)]
 pub struct StageTimings {
@@ -120,6 +127,9 @@ pub struct StageTimings {
     /// Per-operation totals `(op, total_ns, spans)` in first-recorded
     /// order. Bounded by the finite set of static op labels.
     ops: Vec<(&'static str, u64, u64)>,
+    /// Time of whole frames that no span above covers.
+    untimed_ns: u64,
+    whole_open: bool,
 }
 
 impl StageTimings {
@@ -181,14 +191,51 @@ impl StageTimings {
         &self.ops
     }
 
+    /// A whole frame begins at `now_ns`; its time outside all spans is
+    /// `untimed_ns` when it ends. `None` inside a frame that is already open
+    /// and after a failed clock read.
+    pub fn begin_whole(&mut self, now_ns: Option<u64>) -> Option<WholeStart> {
+        if self.whole_open {
+            return None;
+        }
+        let start_ns = now_ns?;
+        self.whole_open = true;
+        Some(WholeStart {
+            start_ns,
+            timed_ns: self.timed_ns(),
+        })
+    }
+
+    pub fn end_whole(&mut self, whole: Option<WholeStart>, now_ns: Option<u64>) {
+        let Some(whole) = whole else { return };
+        self.whole_open = false;
+        let Some(end) = now_ns else {
+            self.unknown_clock = self.unknown_clock.saturating_add(1);
+            return;
+        };
+        let timed = self.timed_ns().saturating_sub(whole.timed_ns);
+        let untimed = end.saturating_sub(whole.start_ns).saturating_sub(timed);
+        self.untimed_ns = self.untimed_ns.saturating_add(untimed);
+    }
+
+    /// Work in whole frames that belongs to no stage.
+    pub fn untimed_ns(&self) -> u64 {
+        self.untimed_ns
+    }
+
+    fn timed_ns(&self) -> u64 {
+        self.totals_ns.iter().copied().fold(0, u64::saturating_add)
+    }
+
     /// One human line of per-operation totals in milliseconds, in
     /// first-recorded order (`sweep 1.234ms, select 0.010ms, …`).
     pub fn ops_line(&self) -> String {
+        let untimed = (self.untimed_ns > 0).then_some(("untimed", self.untimed_ns));
         self.ops
             .iter()
-            .map(|(op, total, _)| {
-                format!("{op} {}.{:03}ms", total / 1_000_000, total / 1_000 % 1_000)
-            })
+            .map(|(op, total, _)| (*op, *total))
+            .chain(untimed)
+            .map(|(op, total)| format!("{op} {}.{:03}ms", total / 1_000_000, total / 1_000 % 1_000))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -202,6 +249,7 @@ impl StageTimings {
             self.invocations[slot] = self.invocations[slot].saturating_add(other.invocations[slot]);
         }
         self.unknown_clock = self.unknown_clock.saturating_add(other.unknown_clock);
+        self.untimed_ns = self.untimed_ns.saturating_add(other.untimed_ns);
         for (op, total, spans) in &other.ops {
             self.add_op(op, *total, *spans);
         }
@@ -640,6 +688,30 @@ mod tests {
                 ("project", 7, 1)
             ]
         );
+    }
+
+    #[test]
+    fn work_of_a_frame_outside_every_stage_is_shown() {
+        let mut timings = StageTimings::new();
+        timings.span(StageKind::Pin, "before", Some(0), Some(5_000_000));
+        let whole = timings.begin_whole(Some(10_000_000));
+        let nested = timings.begin_whole(Some(11_000_000));
+        timings.span(StageKind::Scan, "sweep", Some(0), Some(3_000_000));
+        timings.end_whole(nested, Some(12_000_000));
+        assert_eq!(timings.untimed_ns(), 0, "the frame is still open");
+        timings.end_whole(whole, Some(50_000_000));
+        assert_eq!(timings.untimed_ns(), 37_000_000);
+        assert_eq!(
+            timings.ops_line(),
+            "before 5.000ms, sweep 3.000ms, untimed 37.000ms"
+        );
+        let mut sum = StageTimings::new();
+        sum.merge(&timings);
+        assert_eq!(sum.untimed_ns(), 37_000_000);
+        let whole = timings.begin_whole(Some(0));
+        timings.end_whole(whole, None);
+        assert_eq!(timings.unknown_clock(), 1);
+        assert_eq!(timings.untimed_ns(), 37_000_000);
     }
 
     #[test]

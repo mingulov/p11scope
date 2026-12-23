@@ -482,7 +482,6 @@ fn stored_attach_failures_escape_target_controls_like_the_terminal() {
         scheduling,
         None,
         None,
-        None,
         0,
     );
     assert_eq!(

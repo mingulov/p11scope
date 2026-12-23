@@ -13,8 +13,6 @@
 use crate::attach::{CapturePolicy, Scope, Session};
 use crate::cli::{self, CaptureArgs, Kind, RunArgs, ScopeArg};
 use crate::discovery::attribution;
-use crate::discovery::caller_registry::OsProcessSource;
-use crate::discovery::engine::inventory_coordinator::InventoryCoordinator;
 use crate::discovery::engine::{Engine, EngineSession};
 use crate::discovery::pause::{
     ArmResult, PauseCoordinator, PauseError, PauseIo, PauseRefusal, PauseStatus, SessionPauseIo,

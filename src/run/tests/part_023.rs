@@ -33,7 +33,6 @@ fn evidence_for_appends_table_gap_backstop_row() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     assert_eq!(
@@ -74,7 +73,6 @@ fn evidence_for_metrics_excludes_hidden_selection_at_the_call_boundary() {
             None,
             false,
             render::SchedulingEvidence::default(),
-            None,
             None,
             None,
             0,
@@ -170,7 +168,6 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
             None,
             false,
             render::SchedulingEvidence::default(),
-            None,
             None,
             None,
             0,
@@ -344,7 +341,6 @@ fn evidence_for_projects_finite_pause_and_child_disposition_across_renderers() {
                 render::SchedulingEvidence::default(),
                 None,
                 None,
-                None,
                 0,
             );
             assert_eq!(evidence.pause, status);
@@ -424,7 +420,6 @@ fn evidence_for_exonerates_benign_loader_hits_from_unprotected_windows() {
             render::SchedulingEvidence::default(),
             None,
             None,
-            None,
             0,
         );
         assert_eq!(
@@ -472,7 +467,6 @@ fn evidence_for_names_the_window_of_every_accepted_manifest_getter() {
             render::SchedulingEvidence::default(),
             None,
             None,
-            None,
             0,
         );
         windows.push(evidence.unprotected_live_windows);
@@ -512,7 +506,6 @@ fn evidence_for_keeps_distinct_discovery_losses_across_all_renderers() {
         None,
         false,
         render::SchedulingEvidence::default(),
-        None,
         None,
         None,
         0,
@@ -614,7 +607,6 @@ fn evidence_for_reports_each_rings_cross_check_across_all_renderers() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     let capture = render::CaptureMeta {
@@ -679,7 +671,6 @@ fn ring_twin_evidence_for(engine: &Engine, facts: render::CaptureFacts) -> rende
         None,
         false,
         render::SchedulingEvidence::default(),
-        None,
         None,
         None,
         0,

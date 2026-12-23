@@ -379,7 +379,6 @@ fn pin_omission_notes_propagate_through_evidence_for() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     assert_eq!(ev.pin_omission_notes.len(), 1, "evidence carries the note");

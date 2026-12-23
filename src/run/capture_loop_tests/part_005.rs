@@ -642,7 +642,6 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
             crate::render::SchedulingEvidence::default(),
             None,
             handoff,
-            None,
             0,
         )
     };
@@ -743,7 +742,6 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         None,
         false,
         crate::render::SchedulingEvidence::default(),
-        None,
         None,
         None,
         0,

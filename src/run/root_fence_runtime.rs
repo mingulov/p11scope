@@ -238,7 +238,6 @@ fn document(
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         session.unpublished_mechanisms(),
     );
     evidence.mark_terminal_drain_unproven();

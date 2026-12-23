@@ -750,7 +750,7 @@ fn joint_collected_stop_report_drains_stop_disclosures_into_the_ledger() {
     // The stop's contribution lands in the ledger, not stranded.
     let coordinator = &fixture.scene.real.scene.coordinator;
     let projected = coordinator
-        .reload_not_excluded_evidence()
+        .reload_ledger_for_test()
         .expect("the stop disclosure must reach the ledger");
     assert_eq!(projected.continued_across_global, 6);
     assert_eq!(projected.joined_across_global, 1);

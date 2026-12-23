@@ -137,22 +137,9 @@ class SchemaSourceTests(unittest.TestCase):
         validators = CHECKER._boundary_setup()
         loaded = validators["v3"].store.documents[
             validators["v3"].root_key][0]
-        # The v3 node is the committed schema plus the single-table
-        # additive allowance (untyped here; overlay validators type
-        # each key). Every additive key must be absent committed.
-        live = CHECKER._LIVE_EVIDENCE_ADDITIVE_KEYS
-        self.assertTrue(live)
-        for key in live:
-            self.assertEqual(
-                loaded["properties"]["evidence"]["properties"][key],
-                True)
-            self.assertNotIn(
-                key,
-                committed["properties"]["evidence"]["properties"])
-        stripped = copy.deepcopy(loaded)
-        for key in live:
-            del stripped["properties"]["evidence"]["properties"][key]
-        self.assertEqual(stripped, committed)
+        # The v3 node is the committed schema as written: live
+        # documents get no allowance beyond it.
+        self.assertEqual(loaded, committed)
 
     def test_no_hand_written_parallel_schema(self):
         self.assertFalse(
@@ -710,17 +697,6 @@ OVERLAY_NEGATIVES = [
      lambda: _discovery_row_with(
          first_loaded_by={"exe": None,
                           "exe_unknown_reason": None})),
-    ("slot_sizing", "stats-str",
-     lambda: _sized_live(stats_bytes="x")),
-    ("slot_sizing", "missing-requested",
-     lambda: (lambda d: (d["evidence"]["slot_sizing"].pop(
-         "requested_slots"), d)[1])(_sized_live())),
-    ("slot_sizing", "requested-overflow",
-     lambda: _sized_live(requested_slots=1 << 32)),
-    ("slot_sizing", "cpus-zero",
-     lambda: _sized_live(possible_cpus=0)),
-    ("slot_sizing", "extra-key",
-     lambda: _sized_live(note="trimmed")),
     ("caller_reasons_overflow", "folded-zero",
      lambda: _folded_terminal(folded_lines=0)),
     ("caller_reasons_overflow", "missing-rows",
@@ -827,9 +803,6 @@ NULL_PRESENCE_OVERLAY_SITES = {
         "schema-owned",
         "$.evidence.discovery is schema-typed as an array before row "
         "overlays run"),
-    "slot_sizing": (
-        "presence-overlay",
-        "the evidence key presence check sends explicit null to the overlay"),
     "caller_reasons_overflow": (
         "presence-overlay",
         "the terminal evidence key presence check sends explicit null "
@@ -862,7 +835,6 @@ OVERLAY_MUTANTS = (
     "function_row",
     "capture_module",
     "discovery_row",
-    "slot_sizing",
     "caller_reasons_overflow",
     "trace",
     "manifest_replacement",
@@ -937,6 +909,26 @@ class OverlayTests(unittest.TestCase):
                                             "evidence-boundary: "):
                     CHECKER.require_typed_entry(build())
 
+    def test_slot_sizing_is_typed_by_the_schema(self):
+        def missing_requested():
+            document = _sized_live()
+            del document["evidence"]["slot_sizing"]["requested_slots"]
+            return document
+
+        for label, build in (
+            ("stats-str", lambda: _sized_live(stats_bytes="x")),
+            ("missing-requested", missing_requested),
+            ("requested-overflow",
+             lambda: _sized_live(requested_slots=1 << 32)),
+            ("stats-overflow", lambda: _sized_live(stats_bytes=1 << 64)),
+            ("cpus-zero", lambda: _sized_live(possible_cpus=0)),
+            ("extra-key", lambda: _sized_live(note="trimmed")),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(AssertionError,
+                                            "evidence-boundary: "):
+                    CHECKER.require_typed_entry(build())
+
     def test_every_overlay_field_has_a_negative(self):
         by_overlay = {}
         for overlay, label, _ in OVERLAY_NEGATIVES:
@@ -958,7 +950,6 @@ class OverlayTests(unittest.TestCase):
                               "first-attach-point",
                               "unobserved-window", "coverage-retired",
                               "first-loaded-by", "row-extra-key"},
-            "slot_sizing": {"stats", "requested", "cpus"},
             "caller_reasons_overflow": {"folded", "rows"},
             "trace": {"final-drain", "privacy-mode", "capture-aborted",
                       "counters", "truncated"},
@@ -1064,16 +1055,14 @@ class OverlayTests(unittest.TestCase):
             "discovery_row", CHECKER._DISCOVERY_ROW_OVERLAY_FIELDS)
         additive = {
             key: fragment
-            for key, _, fragment, _, _ in CHECKER._BOUNDARY_ADDITIVE
+            for key, fragment, _, _ in CHECKER._BOUNDARY_ADDITIVE
         }
-        self.assertEqual(root("slot_sizing"),
-                         additive["slot_sizing"])
         self.assertEqual(root("caller_reasons_overflow"),
                          additive["caller_reasons_overflow"])
         trace = root("trace")
         self.assertEqual(
             trace["required"],
-            [key for key, _, _, terminal_required, _
+            [key for key, _, terminal_required, _
              in CHECKER._BOUNDARY_ADDITIVE
              if terminal_required])
         self.assertEqual(
@@ -1085,15 +1074,8 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(root("uretprobe_override"),
                          CHECKER._URETPROBE_OVERRIDE_FRAGMENT)
         self.assertEqual(
-            CHECKER._LIVE_EVIDENCE_ADDITIVE_KEYS,
-            frozenset(key for key, forms, _, _, _
-                      in CHECKER._BOUNDARY_ADDITIVE
-                      if "live" in forms))
-        self.assertEqual(
             CHECKER._TERMINAL_EVIDENCE_ADDITIVE_KEYS,
-            frozenset(key for key, forms, _, _, _
-                      in CHECKER._BOUNDARY_ADDITIVE
-                      if "terminal" in forms))
+            frozenset(key for key, _, _, _ in CHECKER._BOUNDARY_ADDITIVE))
 
 
 class InternalCountBoundaryTests(unittest.TestCase):
@@ -2629,25 +2611,8 @@ class MutationTests(unittest.TestCase):
                             self.module.require_typed_entry(build())
 
     def test_allow_list_mutants_flip_their_positives(self):
-        table = self.module._BOUNDARY_ADDITIVE
-
-        def drop(row, *forms):
-            key, allowed, fragment, required, reason = row
-            return (key, tuple(f for f in allowed if f not in forms),
-                    fragment, required, reason)
-
-        without_sizing = tuple(
-            drop(row, "live", "terminal") if row[0] == "slot_sizing"
-            else row for row in table)
         with mutant_tables(self.module,
-                            _BOUNDARY_ADDITIVE=without_sizing):
-            with self.assertRaisesRegex(AssertionError,
-                                        "evidence-boundary: "):
-                self.module.require_typed_entry(_sized_live())
-        without_terminal = tuple(
-            drop(row, "terminal") for row in table)
-        with mutant_tables(self.module,
-                            _BOUNDARY_ADDITIVE=without_terminal):
+                            _TERMINAL_EVIDENCE_ADDITIVE_KEYS=frozenset()):
             with self.assertRaisesRegex(AssertionError,
                                         "evidence-boundary: "):
                 self.module.require_typed_entry(

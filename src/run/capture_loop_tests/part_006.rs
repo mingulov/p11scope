@@ -43,7 +43,6 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         crate::render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     ev.skipped.push(crate::render::SkippedOut {

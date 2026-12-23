@@ -694,7 +694,6 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     assert!(

@@ -212,7 +212,6 @@ pub(super) fn run_terminal(
                 owned.still_running.then_some(owned.pid)
             }
         }),
-        None,
         context.1.unpublished_mechanisms(),
     );
     // An unsettled child, a failed terminal snapshot (sealed stale above,

@@ -124,7 +124,7 @@ fn joint_collected_stop_report_sheds_stop_disclosures_past_a_full_ledger() {
             .real
             .scene
             .coordinator
-            .reload_not_excluded_evidence()
+            .reload_ledger_for_test()
             .expect("a full ledger projects")
             .identities
             .len(),
@@ -163,7 +163,7 @@ fn joint_collected_stop_report_sheds_stop_disclosures_past_a_full_ledger() {
     assert!(published, "the armed finish publishes within its bound");
     let coordinator = &fixture.scene.real.scene.coordinator;
     let projected = coordinator
-        .reload_not_excluded_evidence()
+        .reload_ledger_for_test()
         .expect("a full ledger still projects");
     assert_eq!(
         projected.identities.len(),

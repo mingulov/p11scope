@@ -501,51 +501,6 @@ fn profile_target_exec_hints_do_not_move_call_or_attribution_surfaces() {
         .remove("target_exec_hints");
     assert_eq!(armed, plain);
 }
-// B17 W2 RED: the v3 profile lane renders the ruled per-identity
-// disclosure key with the exact closed shape, without moving the
-// verdict: the disclosure is informational, never a PARTIAL cause.
-// The metrics lane stays blind to it (profile-only, like the hint
-// split above).
-#[test]
-fn profile_v3_reload_disclosure_renders_exact_shape_and_holds_complete() {
-    use crate::semantic_capture::ReloadNotExcludedIdentity;
-    let mut ev = evidence();
-    ev.drain_proven = true;
-    ev.instance_reload_not_excluded = Some(InstanceReloadNotExcluded {
-        continued_across_global: 1,
-        joined_across_global: 1,
-        identities: vec![ReloadNotExcludedIdentity {
-            file_slot: 0,
-            ids: vec![1],
-        }],
-    });
-    ev.verdict();
-    assert_eq!(ev.completeness, "COMPLETE");
-    assert_eq!(ev.verdict_detail, VERDICT_CLEAN_PROVEN);
-    let profile = profile_json(
-        &reports_fixture(),
-        VersionedEvidence::wrap(&ev),
-        &state_fixture(),
-        &capture_fixture(),
-        false,
-    );
-    assert_eq!(
-        profile["evidence"]["instance_reload_not_excluded"],
-        serde_json::json!({
-            "continued_across_global": 1,
-            "joined_across_global": 1,
-            "identities": [{"file_slot": 0, "ids": [1]}],
-        })
-    );
-    assert_eq!(profile["evidence"]["completeness"], "COMPLETE");
-    assert_eq!(profile["evidence"]["verdict_detail"], "clean_proven");
-    let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
-    assert!(
-        metrics["evidence"]
-            .get("instance_reload_not_excluded")
-            .is_none()
-    );
-}
 // Settled transient pin omissions publish as notes with their proof
 // (identity, window, loss counts at both ends) without moving the
 // verdict in either lane; the key is absent when none settled.
@@ -624,24 +579,6 @@ fn pin_omission_notes_render_exact_shape_and_hold_complete() {
             .get("pin_omission_notes")
             .is_none(),
         "absent when none settled"
-    );
-}
-// B17 W2 control twin: without a producer the key is absent, never
-// zero or null.
-#[test]
-fn profile_v3_reload_disclosure_absent_without_producer() {
-    let ev = evidence();
-    let profile = profile_json(
-        &reports_fixture(),
-        VersionedEvidence::wrap(&ev),
-        &state_fixture(),
-        &capture_fixture(),
-        false,
-    );
-    assert!(
-        profile["evidence"]
-            .get("instance_reload_not_excluded")
-            .is_none()
     );
 }
 #[test]

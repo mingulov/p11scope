@@ -334,7 +334,6 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
                 context.uretprobe_override.clone(),
                 context.owned.still_running.then_some(context.owned.pid),
-                None,
                 context.session.unpublished_mechanisms(),
             );
             ev.stdout_data_sink = out_file.is_none();

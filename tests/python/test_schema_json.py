@@ -1156,7 +1156,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                "pause_refused", "snapshot_failure",
                "deep_scan_selection", "discovery_retry_classes",
                "pin_omission_notes", "discovery_mode",
-               "module_unresolved_counted_slots"}
+               "module_unresolved_counted_slots", "slot_sizing"}
             | set(CHECKER["EXIT_RESCAN_KEYS"])
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)

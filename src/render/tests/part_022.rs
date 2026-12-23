@@ -59,7 +59,6 @@ fn evidence_with_every_field() -> Evidence {
     });
     ev.gap_exe_hints = Some(Default::default());
     ev.target_exec_hints = Some(Default::default());
-    ev.instance_reload_not_excluded = Some(Default::default());
     ev.p11scope_env = snapshot_env(|_| Some("1".into()));
 
     let request = selection_tuple(0, false, SelectionAuthority::None).request;
@@ -249,15 +248,5 @@ fn the_report_writes_the_fields_the_schema_names() {
         missing.is_empty(),
         "in the schema, never written: {missing:#?}"
     );
-    // Two keys the product can write and the schema does not yet name; the
-    // release checker carries `slot_sizing` itself, and no capture lane
-    // hands over a reload ledger today.
-    assert_eq!(
-        Vec::from_iter(&unnamed),
-        [
-            ".evidence.instance_reload_not_excluded",
-            ".evidence.slot_sizing"
-        ],
-        "written, not in the schema"
-    );
+    assert!(unnamed.is_empty(), "written, not in the schema: {unnamed:#?}");
 }

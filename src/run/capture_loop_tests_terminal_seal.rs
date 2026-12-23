@@ -85,7 +85,6 @@ fn terminal_seal_carries_nesting_cells_with_untracked_gap() {
         crate::render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     assert_eq!(ev.nest_suppressed, 7, "seal copies the suppressed cell");

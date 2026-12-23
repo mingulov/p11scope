@@ -1,11 +1,9 @@
 
-/// B17 W2 wire twins: the disclosure quadrant must travel from the
-/// capture report through the batch and the coordinator ledger into the
-/// v3 profile-lane evidence render. One artifact carries the churned
-/// identity's IDs plus the capture counts, with the clean control
-/// identity of the same capture absent from the key; a clean-only
-/// capture omits the key entirely (absent, never zero).
-mod b17_wire_projection {
+/// The reload disclosure quadrant must travel from the capture report
+/// through the batch into the coordinator ledger: the churned identity's
+/// IDs plus the capture counts, with the clean control identity of the
+/// same capture absent; a clean-only capture stages nothing.
+mod b17_reload_ledger {
     use super::*;
     use crate::attach::{BackendSelection, Scope};
     use crate::discovery::caller_registry::{OsProcessSource, RegistryLimits};
@@ -180,7 +178,7 @@ mod b17_wire_projection {
     }
 
     #[test]
-    fn b17_wire_projects_churned_identity_beside_clean_control() {
+    fn b17_ledger_keeps_the_churned_identity_beside_the_clean_control() {
         let (mut capture, mut io, endpoint) = fixture();
         // Churned identity: New, join, a global-only continuation that
         // discloses, a tainted join, then a silent refresh.
@@ -231,61 +229,21 @@ mod b17_wire_projection {
         ] {
             commit(&mut coordinator, &mut lane, report);
         }
-        let projected = coordinator
-            .reload_not_excluded_evidence()
-            .expect("the churned capture projects");
-        assert_eq!(projected.continued_across_global, 1);
-        assert_eq!(projected.joined_across_global, 1);
-        assert_eq!(projected.identities.len(), 1);
-        assert_eq!(projected.identities[0].file_slot, endpoint.file_slot);
-        assert_eq!(projected.identities[0].ids, vec![id_churned.get()]);
+        let ledger = coordinator
+            .reload_ledger_for_test()
+            .expect("the churned capture is staged");
+        assert_eq!(ledger.continued_across_global, 1);
+        assert_eq!(ledger.joined_across_global, 1);
+        assert_eq!(ledger.identities.len(), 1);
+        assert_eq!(ledger.identities[0].file_slot, endpoint.file_slot);
+        assert_eq!(ledger.identities[0].ids, vec![id_churned.get()]);
         assert!(
-            !projected
+            !ledger
                 .identities
                 .iter()
                 .flat_map(|entry| entry.ids.iter())
                 .any(|id| *id == id_clean.get()),
             "the clean control must have no entry"
-        );
-
-        // One artifact, both directions: the churned IDs render under the
-        // ruled key with the capture counts, and the projection carries
-        // no private image key (exact closed key sets).
-        let mut evidence = crate::render::tests::evidence();
-        evidence.instance_reload_not_excluded = Some(projected);
-        let value = crate::render::versioned_evidence(&evidence);
-        assert_eq!(
-            value["instance_reload_not_excluded"],
-            serde_json::json!({
-                "continued_across_global": 1,
-                "joined_across_global": 1,
-                "identities": [{"file_slot": endpoint.file_slot, "ids": [id_churned.get()]}],
-            }),
-        );
-        let disclosed = value["instance_reload_not_excluded"].as_object().unwrap();
-        assert_eq!(
-            disclosed
-                .keys()
-                .map(String::as_str)
-                .collect::<BTreeSet<_>>(),
-            [
-                "continued_across_global",
-                "joined_across_global",
-                "identities"
-            ]
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        );
-        let entry = disclosed["identities"].as_array().unwrap();
-        assert_eq!(entry.len(), 1);
-        assert_eq!(
-            entry[0]
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<BTreeSet<_>>(),
-            ["file_slot", "ids"].into_iter().collect::<BTreeSet<_>>(),
         );
     }
 
@@ -294,11 +252,10 @@ mod b17_wire_projection {
     // router budget through the real scan seam, so the churned
     // identity mints nothing; its global-only continuation still
     // counts (continued = 1) without queueing a disclosure, and the
-    // capture projects the ruled key with exact counts and an empty
-    // identities list. The router is the producer here, so the key
-    // must be present: absent-never-zero applies only without one.
+    // ledger holds exact counts and an empty identities list: present,
+    // because the router is the producer here.
     #[test]
-    fn b17_wire_mint_exhaustion_projects_counts_with_empty_identities() {
+    fn b17_ledger_keeps_counts_without_identities_after_mint_exhaustion() {
         use crate::discovery::instances::MAX_INSTANCES;
 
         const FILLER: ImageIdentity = ImageIdentity {
@@ -350,32 +307,19 @@ mod b17_wire_projection {
         for report in [filler, churned_new, churned_tainted] {
             commit(&mut coordinator, &mut lane, report);
         }
-        let projected = coordinator
-            .reload_not_excluded_evidence()
-            .expect("nonzero snapshots must project even with no identities");
-        assert_eq!(projected.continued_across_global, 1);
-        assert_eq!(projected.joined_across_global, 0);
+        let ledger = coordinator
+            .reload_ledger_for_test()
+            .expect("nonzero snapshots are staged even with no identities");
+        assert_eq!(ledger.continued_across_global, 1);
+        assert_eq!(ledger.joined_across_global, 0);
         assert!(
-            projected.identities.is_empty(),
+            ledger.identities.is_empty(),
             "mint exhaustion names no identity"
         );
-
-        // The ruled key renders with exact counts and an empty list.
-        let mut evidence = crate::render::tests::evidence();
-        evidence.instance_reload_not_excluded = Some(projected);
-        let value = crate::render::versioned_evidence(&evidence);
-        assert_eq!(
-            value["instance_reload_not_excluded"],
-            serde_json::json!({
-                "continued_across_global": 1,
-                "joined_across_global": 0,
-                "identities": [],
-            }),
-        );
     }
 
     #[test]
-    fn b17_wire_clean_capture_omits_the_key() {
+    fn b17_clean_capture_stages_nothing() {
         let (mut capture, mut io, endpoint) = fixture();
         let first = scan(&mut capture, &mut io, endpoint, CLEAN, 2, 0);
         assert_eq!(first.observations, vec![ObserveOutcome::New]);
@@ -390,185 +334,13 @@ mod b17_wire_projection {
             commit(&mut coordinator, &mut lane, report);
         }
         assert!(
-            coordinator.reload_not_excluded_evidence().is_none(),
-            "a clean capture projects nothing"
-        );
-        let mut evidence = crate::render::tests::evidence();
-        evidence.instance_reload_not_excluded = None;
-        let value = crate::render::versioned_evidence(&evidence);
-        assert!(
-            value.get("instance_reload_not_excluded").is_none(),
-            "absent, never zero: {value}"
-        );
-    }
-
-    /// Build terminal profile evidence through the real `evidence_for`
-    /// feed point, exactly as the capture loops do, with the staged
-    /// ledger supplied (lane-backed) or not (no producer).
-    fn evidence_through_feed(
-        engine: &crate::discovery::engine::Engine,
-        state: &crate::semantics::State,
-        ledger: Option<&InventoryCoordinator<OsProcessSource>>,
-    ) -> crate::render::Evidence {
-        let scheduling = crate::run::SchedulingAccumulator::default()
-            .snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64);
-        crate::run::evidence_for(
-            engine,
-            engine.capture_facts(),
-            0,
-            false,
-            false,
-            Default::default(),
-            crate::render::ObjectCaptureEvidence::for_build(cfg!(
-                feature = "stub-object-attributes"
-            )),
-            &[],
-            &[],
-            crate::metrics::KernelEvidence::default(),
-            crate::process::TrackingEvidence::default(),
-            0,
-            state,
-            false,
-            true,
-            Default::default(),
-            0,
-            None,
-            None,
-            false,
-            scheduling,
-            None,
-            None,
-            ledger,
-            0,
-        )
-    }
-
-    // Producer: a capture whose semantic lane carries a reload
-    // disclosure must project `Some` into the terminal evidence
-    // through the real feed point, with the churned identity's IDs
-    // plus the capture counts, the clean control absent, the ruled
-    // key rendered, and the verdict untouched.
-    #[test]
-    fn b17_producer_projects_staged_disclosure_through_evidence_for() {
-        let (mut capture, mut io, endpoint) = fixture();
-        let churned_new = scan(&mut capture, &mut io, endpoint, CHURNED, 2, 0);
-        assert_eq!(churned_new.observations, vec![ObserveOutcome::New]);
-        let id_churned = joined(route(&mut capture, CHURNED, 1, 2, 0));
-        let churned_tainted = scan(&mut capture, &mut io, endpoint, CHURNED, 2, 1);
-        assert_eq!(
-            churned_tainted.observations,
-            vec![ObserveOutcome::Continued]
-        );
-        assert_eq!(
-            churned_tainted.reload_not_excluded.len(),
-            1,
-            "the churn must disclose"
-        );
-        assert_eq!(joined(route(&mut capture, CHURNED, 2, 2, 1)), id_churned);
-        let churned_refresh = scan(&mut capture, &mut io, endpoint, CHURNED, 2, 1);
-        assert_eq!(
-            churned_refresh.observations,
-            vec![ObserveOutcome::Continued]
-        );
-        assert!(
-            churned_refresh.reload_not_excluded.is_empty(),
-            "no re-yield"
-        );
-        let clean_new = scan(&mut capture, &mut io, endpoint, CLEAN, 2, 0);
-        assert_eq!(clean_new.observations, vec![ObserveOutcome::New]);
-        let id_clean = joined(route(&mut capture, CLEAN, 3, 2, 0));
-        assert_ne!(id_clean, id_churned);
-        let clean_quiet = scan(&mut capture, &mut io, endpoint, CLEAN, 2, 0);
-        assert_eq!(clean_quiet.observations, vec![ObserveOutcome::Continued]);
-        assert!(
-            clean_quiet.reload_not_excluded.is_empty(),
-            "the clean control must stay silent"
-        );
-
-        let mut coordinator = coordinator();
-        let mut lane = shell_lane();
-        for report in [
-            churned_new,
-            churned_tainted,
-            churned_refresh,
-            clean_new,
-            clean_quiet,
-        ] {
-            commit(&mut coordinator, &mut lane, report);
-        }
-        let (engine, _) = crate::discovery::engine::tests::selection_output_engines();
-        let state = crate::semantics::State::new(engine.plan());
-        let evidence = evidence_through_feed(&engine, &state, Some(&coordinator));
-        let projected = evidence
-            .instance_reload_not_excluded
-            .as_ref()
-            .expect("a disclosing capture must project Some through evidence_for");
-        assert_eq!(projected.continued_across_global, 1);
-        assert_eq!(projected.joined_across_global, 1);
-        assert_eq!(projected.identities.len(), 1);
-        assert_eq!(projected.identities[0].file_slot, endpoint.file_slot);
-        assert_eq!(projected.identities[0].ids, vec![id_churned.get()]);
-        assert!(
-            !projected
-                .identities
-                .iter()
-                .flat_map(|entry| entry.ids.iter())
-                .any(|id| *id == id_clean.get()),
-            "the clean control must have no entry"
-        );
-        let value = crate::render::versioned_evidence(&evidence);
-        assert_eq!(
-            value["instance_reload_not_excluded"],
-            serde_json::json!({
-                "continued_across_global": 1,
-                "joined_across_global": 1,
-                "identities": [{"file_slot": endpoint.file_slot, "ids": [id_churned.get()]}],
-            }),
-        );
-        // Verdict neutrality: the same capture without the ledger
-        // reaches the identical verdict, with the key absent.
-        let control = evidence_through_feed(&engine, &state, None);
-        assert!(control.instance_reload_not_excluded.is_none());
-        assert_eq!(evidence.completeness, control.completeness);
-        assert_eq!(evidence.verdict_detail, control.verdict_detail);
-        // Cause-level equality: any future verdict wiring that reads
-        // the key must trip this even when the strings still agree.
-        assert_eq!(evidence.gap_classes, control.gap_classes);
-    }
-
-    // Producer absent-half: a staged but clean ledger projects `None`
-    // through the feed point, and the key stays absent from the render.
-    #[test]
-    fn b17_producer_clean_capture_omits_the_key_through_evidence_for() {
-        let (mut capture, mut io, endpoint) = fixture();
-        let first = scan(&mut capture, &mut io, endpoint, CLEAN, 2, 0);
-        assert_eq!(first.observations, vec![ObserveOutcome::New]);
-        let _ = joined(route(&mut capture, CLEAN, 1, 2, 0));
-        let second = scan(&mut capture, &mut io, endpoint, CLEAN, 2, 0);
-        assert_eq!(second.observations, vec![ObserveOutcome::Continued]);
-        assert!(second.reload_not_excluded.is_empty());
-
-        let mut coordinator = coordinator();
-        let mut lane = shell_lane();
-        for report in [first, second] {
-            commit(&mut coordinator, &mut lane, report);
-        }
-        let (engine, _) = crate::discovery::engine::tests::selection_output_engines();
-        let state = crate::semantics::State::new(engine.plan());
-        let evidence = evidence_through_feed(&engine, &state, Some(&coordinator));
-        assert!(
-            evidence.instance_reload_not_excluded.is_none(),
-            "a clean ledger projects nothing through the feed"
-        );
-        let value = crate::render::versioned_evidence(&evidence);
-        assert!(
-            value.get("instance_reload_not_excluded").is_none(),
-            "absent, never zero: {value}"
+            coordinator.reload_ledger_for_test().is_none(),
+            "a clean capture stages nothing"
         );
     }
 
     // Backpressure drops keep their disclosures: two disclosure
-    // batches staged without an intervening finalize both project,
+    // batches staged without an intervening finalize both reach the ledger,
     // with maxed count snapshots.
     #[test]
     fn backpressure_stages_keep_both_disclosure_quadrants() {
@@ -596,12 +368,12 @@ mod b17_wire_projection {
                 SemanticBatch::from_tick_report(lane.domain(), disclosed, Vec::new(), 130).unwrap();
             coordinator.stage_semantic_batch(batch);
         }
-        let projected = coordinator
-            .reload_not_excluded_evidence()
-            .expect("both staged quadrants project");
-        assert_eq!(projected.identities.len(), 2);
-        assert_eq!(projected.continued_across_global, 6);
-        assert_eq!(projected.joined_across_global, 2);
+        let ledger = coordinator
+            .reload_ledger_for_test()
+            .expect("both staged quadrants are in the ledger");
+        assert_eq!(ledger.identities.len(), 2);
+        assert_eq!(ledger.continued_across_global, 6);
+        assert_eq!(ledger.joined_across_global, 2);
     }
 
     // The namespace ledger caps distinct disclosed identities at the
@@ -639,12 +411,12 @@ mod b17_wire_projection {
         let batch =
             SemanticBatch::from_tick_report(lane.domain(), overflow, Vec::new(), 130).unwrap();
         coordinator.stage_semantic_batch(batch);
-        let projected = coordinator
-            .reload_not_excluded_evidence()
-            .expect("the capped ledger still projects");
-        assert_eq!(projected.identities.len(), MAX_INSTANCES);
-        assert_eq!(projected.continued_across_global, 9);
-        assert_eq!(projected.joined_across_global, 3);
+        let ledger = coordinator
+            .reload_ledger_for_test()
+            .expect("the capped ledger is still staged");
+        assert_eq!(ledger.identities.len(), MAX_INSTANCES);
+        assert_eq!(ledger.continued_across_global, 9);
+        assert_eq!(ledger.joined_across_global, 3);
         let shed = coordinator.registry().staged_aggregated_shed_for_test();
         assert!(
             shed.iter().any(|(subject, total, note)| {

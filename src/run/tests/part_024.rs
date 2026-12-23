@@ -156,7 +156,6 @@ fn lifecycle_attach_degradation_is_reported_and_forces_partial() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
 

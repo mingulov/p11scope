@@ -781,6 +781,19 @@
         "unprotected_live_windows": {"type": "integer", "minimum": 0},
         "module_unresolved_slots": {"type": "integer", "minimum": 0},
         "module_unresolved_counted_slots": {"type": "integer", "minimum": 0},
+        "slot_sizing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requested_slots", "effective_slots", "possible_cpus", "mem_total_bytes", "budget_bytes", "stats_bytes"],
+          "properties": {
+            "requested_slots": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "effective_slots": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+            "possible_cpus": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "mem_total_bytes": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "budget_bytes": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "stats_bytes": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}
+          }
+        },
         "gap_classes": {
           "type": "object",
           "additionalProperties": false,

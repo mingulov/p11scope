@@ -288,7 +288,6 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
         context.uretprobe_override.clone(),
         context.owned.still_running.then_some(context.owned.pid),
-        None,
         context.session.unpublished_mechanisms(),
     );
     // The failed step, named in the finite vocabulary; the stderr error

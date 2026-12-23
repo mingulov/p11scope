@@ -314,10 +314,7 @@ pub(super) fn report_trace_loss_with<W: Write>(
 /// session (attach failures, object-capture status), the current reports
 /// (in-flight count), and (profile mode only — always 0 in metrics mode)
 /// the ring-buffer/semantic gap counters. Calls `.verdict()` itself before
-/// returning, so callers must not call it again. `reload_ledger` hands over
-/// the capture's staged disclosure ledger for the B17 projection (`None`
-/// without a producer — the profile loops stage no semantic lane, so the
-/// key stays absent there).
+/// returning, so callers must not call it again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn evidence_for(
     engine: &Engine,
@@ -343,7 +340,6 @@ pub(crate) fn evidence_for(
     scheduling: render::SchedulingEvidence,
     uretprobe_override: Option<render::UretprobeOverride>,
     handoff_child_pid: Option<u32>,
-    reload_ledger: Option<&InventoryCoordinator<OsProcessSource>>,
     unpublished_mechanisms: u64,
 ) -> render::Evidence {
     let semantic = state.semantic_evidence();
@@ -518,7 +514,6 @@ pub(crate) fn evidence_for(
         target_exec_hints: engine.target_exec_hints(),
         // B17: the staged disclosure ledger projects post-hoc below;
         // captures without one keep the key absent, never zero.
-        instance_reload_not_excluded: None,
         // Design §5.7: a live-learned attach key is protected only inside a
         // confirmed pause owner's window. An unaccounted debug-state hit is
         // what says a live window happened at all: hits whose records
@@ -553,12 +548,6 @@ pub(crate) fn evidence_for(
         p11scope_env: render::snapshot_process_env(),
         completeness: "UNKNOWN",
     };
-    // B17 lane-backed producer: project the staged disclosure ledger
-    // the capture handed over (`None` without a producer — the
-    // profile loops stage no semantic lane, so the key stays absent
-    // there). Profile-lane only: shares and verdicts never read it.
-    ev.instance_reload_not_excluded =
-        reload_ledger.and_then(|ledger| ledger.reload_not_excluded_evidence());
     // v0.7.2 metrics disclosure (controller ruling, option B): the
     // metrics lane never arms file learning, so providers mapped
     // only by short-lived processes that exited before any scan
@@ -624,7 +613,6 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         None,
         false,
         render::SchedulingEvidence::default(),
-        None,
         None,
         None,
         0,

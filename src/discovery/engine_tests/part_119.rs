@@ -690,7 +690,6 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         render::SchedulingEvidence::default(),
         None,
         None,
-        None,
         0,
     );
     assert_eq!(ev.learned_proof_gaps, 5);

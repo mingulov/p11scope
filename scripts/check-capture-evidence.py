@@ -2594,26 +2594,9 @@ _DISCOVERY_ROW_OVERLAY_FIELDS = (
      "present on pre-attach rows; loader identity reads it"),
 )
 
-# Evidence additive overlay: keys the release oracle accepts that the
-# product schema does not model (pinned by
-# test_evidence_keys_match_oracle_closed_sets). slot_sizing rides every
-# current lane (exact_slot_sizing twin); caller_reasons_overflow is
-# terminal-only (the trace terminal's caller fold).
-_SLOT_SIZING_FRAGMENT = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["requested_slots", "effective_slots", "possible_cpus",
-                 "mem_total_bytes", "budget_bytes", "stats_bytes"],
-    "properties": {
-        "requested_slots": _U32_FRAGMENT,
-        "effective_slots": _U32_FRAGMENT,
-        "possible_cpus": {"type": "integer", "minimum": 1,
-                          "maximum": U64_MAX},
-        "mem_total_bytes": _U64_FRAGMENT,
-        "budget_bytes": _U64_FRAGMENT,
-        "stats_bytes": _U64_FRAGMENT,
-    },
-}
+# Evidence additive overlay: terminal-trace keys the release oracle
+# accepts that the product schema does not model (pinned by
+# test_evidence_keys_match_oracle_closed_sets).
 _CALLER_REASONS_OVERFLOW_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
@@ -2627,49 +2610,39 @@ _CALLER_REASONS_OVERFLOW_FRAGMENT = {
 }
 
 # Evidence additive keys: the single inventory of schema-absent
-# keys the oracle accepts (key, forms, fragment, terminal_required,
-# reason). slot_sizing rides every current lane (the exact_slot_sizing
-# twin; a real producer key absent from the committed machine schema,
-# so it lives here as one row, not a private exception);
-# caller_reasons_overflow is terminal-only (the trace terminal's
-# caller fold); the five trace keys ride terminal-trace evidence
-# (validate_canary trace lanes index them directly; the product
-# schema scopes terminal traces out, so this table is their only
-# contract). Live documents carrying a terminal-only key are refused,
-# mirroring exact_evidence_keys.
+# keys the oracle accepts (key, fragment, terminal_required, reason).
+# All of them are terminal-only: caller_reasons_overflow is the trace
+# terminal's caller fold, and the five trace keys ride terminal-trace
+# evidence (validate_canary trace lanes index them directly; the
+# product schema scopes terminal traces out, so this table is their
+# only contract). Live documents carrying one are refused, mirroring
+# exact_evidence_keys.
 _BOUNDARY_ADDITIVE = (
-    ("slot_sizing", ("live", "terminal"), _SLOT_SIZING_FRAGMENT, False,
-     "host-sized slot budgets trim the ceiling (render.rs slot_sizing)"),
-    ("caller_reasons_overflow", ("terminal",),
+    ("caller_reasons_overflow",
      _CALLER_REASONS_OVERFLOW_FRAGMENT, False,
      "the trace terminal's caller fold"),
-    ("privacy_mode", ("terminal",), {"type": "string"}, True,
+    ("privacy_mode", {"type": "string"}, True,
      "validate_canary trace lanes compare it to the lane policy"),
-    ("capture_aborted", ("terminal",), {"type": "null"}, True,
+    ("capture_aborted", {"type": "null"}, True,
      "trace-result fusion requires None beside proven drain"),
-    ("final_drain", ("terminal",), _BOOL_FRAGMENT, True,
+    ("final_drain", _BOOL_FRAGMENT, True,
      "trace-result fusion"),
-    ("counters_available", ("terminal",), _BOOL_FRAGMENT, True,
+    ("counters_available", _BOOL_FRAGMENT, True,
      "validate_canary trace lanes require True"),
-    ("trace_truncated", ("terminal",), _BOOL_FRAGMENT, True,
+    ("trace_truncated", _BOOL_FRAGMENT, True,
      "trace lanes require False"),
 )
 
 # Schema-absent additive keys the oracle accepts (test_evidence_keys_
-# match_oracle_closed_sets pins the schema side): the boundary nodes
-# allow exactly these (untyped here; the overlay validators type
+# match_oracle_closed_sets pins the schema side): the terminal evidence
+# node allows exactly these (untyped there; the overlay validators type
 # them). Derived from the single table above; the derivation is
 # pinned by the boundary suite.
-_LIVE_EVIDENCE_ADDITIVE_KEYS = frozenset(
-    key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
-    if "live" in forms
-)
 _TERMINAL_EVIDENCE_ADDITIVE_KEYS = frozenset(
-    key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
-    if "terminal" in forms
+    key for key, _, _, _ in _BOUNDARY_ADDITIVE
 )
 _TRACE_KEY_NAMES = frozenset(
-    key for key, _, _, terminal_required, _ in _BOUNDARY_ADDITIVE
+    key for key, _, terminal_required, _ in _BOUNDARY_ADDITIVE
     if terminal_required
 )
 
@@ -2938,21 +2911,8 @@ def _boundary_setup():
 
     path = product_schema_path()
     schema = json_schema.load_schema(path)
-    live_keys = [
-        key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
-        if "live" in forms
-    ]
-    terminal_keys = [
-        key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
-        if "terminal" in forms
-    ]
-    live = copy.deepcopy(schema)
-    for key in live_keys:
-        live["properties"]["evidence"]["properties"][key] = True
-    validators = {"v3": json_schema.Validator(live, path)}
+    validators = {"v3": json_schema.Validator(schema, path)}
     historical = copy.deepcopy(schema)
-    for key in live_keys:
-        historical["properties"]["evidence"]["properties"][key] = True
     historical["properties"]["schema"] = {"enum": [HISTORICAL_METRICS_SCHEMA]}
     capture = historical["properties"]["capture"]
     capture["required"] = [
@@ -2975,7 +2935,7 @@ def _boundary_setup():
     validators["historical"] = json_schema.Validator(historical, path)
     node = copy.deepcopy(schema["properties"]["evidence"])
     node["$defs"] = copy.deepcopy(schema["$defs"])
-    for key in terminal_keys:
+    for key in _TERMINAL_EVIDENCE_ADDITIVE_KEYS:
         node["properties"][key] = True
     validators["evidence"] = json_schema.Validator(node, path)
     validators["function_row"] = json_schema.Validator(
@@ -3025,11 +2985,8 @@ def _boundary_setup():
     )
     additive = {
         key: fragment
-        for key, _, fragment, _, _ in _BOUNDARY_ADDITIVE
+        for key, fragment, _, _ in _BOUNDARY_ADDITIVE
     }
-    validators["slot_sizing"] = json_schema.Validator(
-        additive["slot_sizing"], path
-    )
     validators["caller_reasons_overflow"] = json_schema.Validator(
         additive["caller_reasons_overflow"], path
     )
@@ -3037,13 +2994,13 @@ def _boundary_setup():
         {
             "type": "object",
             "required": [
-                key for key, _, _, terminal_required, _
+                key for key, _, terminal_required, _
                 in _BOUNDARY_ADDITIVE
                 if terminal_required
             ],
             "properties": {
                 key: fragment
-                for key, _, fragment, terminal_required, _
+                for key, fragment, terminal_required, _
                 in _BOUNDARY_ADDITIVE
                 if terminal_required
             },
@@ -3232,12 +3189,6 @@ def _overlay_document_errors(validators, document):
         errors += _overlay_uretprobe_errors(
             validators, evidence, "$.evidence"
         )
-        if "slot_sizing" in evidence:
-            errors += _overlay_errors(
-                validators["slot_sizing"],
-                evidence["slot_sizing"],
-                "$.evidence.slot_sizing",
-            )
     if isinstance(document, dict) and "layer_totals" in document:
         errors += _overlay_errors(
             validators["layer_totals"],
@@ -3273,12 +3224,6 @@ def require_terminal_evidence(evidence):
         errors += _overlay_manifest_replacement_errors(
             validators, evidence, "$")
         errors += _overlay_uretprobe_errors(validators, evidence, "$")
-        if "slot_sizing" in evidence:
-            errors += _overlay_errors(
-                validators["slot_sizing"],
-                evidence["slot_sizing"],
-                "$.slot_sizing",
-            )
         errors += _overlay_errors(validators["trace"], evidence, "$")
         if "caller_reasons_overflow" in evidence:
             errors += _overlay_errors(

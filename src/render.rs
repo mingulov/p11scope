@@ -12,7 +12,6 @@ use crate::kinds;
 use crate::mechanism_names::{mechanism_label, mechanism_name};
 use crate::metrics::{SlotReport, percentile_ns};
 use crate::plan::{ModuleId, TableSummary};
-use crate::semantic_capture::InstanceReloadNotExcluded;
 use crate::semantics::MechStat;
 use p11scope_ebpf_common::{ARG_NONE, CounterMode, IMAGE_IDENTITY_TICKET_LIMIT};
 use p11scope_manifest::manifest::{SelectionAuthority, SelectionRequest};
@@ -337,11 +336,6 @@ pub struct Evidence {
     /// never part of shares or verdicts.
     #[serde(skip)]
     pub target_exec_hints: Option<GapExeHints>,
-    /// B17 W2 per-identity reload disclosure, `None` without a
-    /// producer. Manually serialized beside the gap counts into the
-    /// profile lane only; never part of shares or verdicts.
-    #[serde(skip)]
-    pub instance_reload_not_excluded: Option<InstanceReloadNotExcluded>,
     /// Whether a live window (design §5.7: a first required attach key learned
     /// from a live loader or export event) went unprotected by a confirmed
     /// pause owner: 0 or 1, inferred as `loader_discovery.hits > 0` and

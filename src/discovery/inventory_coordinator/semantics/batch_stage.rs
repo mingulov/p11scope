@@ -22,6 +22,22 @@ pub(crate) struct InventoryReloadDisclosureIdentity {
     pub instances: Vec<RegistryInstanceId>,
 }
 
+/// [`InventoryCoordinator::reload_ledger_for_test`].
+#[cfg(test)]
+pub(crate) struct ReloadLedger {
+    pub(crate) continued_across_global: u64,
+    pub(crate) joined_across_global: u64,
+    pub(crate) identities: Vec<ReloadLedgerEntry>,
+}
+
+/// One tainted identity in [`ReloadLedger`].
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct ReloadLedgerEntry {
+    pub(crate) file_slot: u32,
+    pub(crate) ids: Vec<u64>,
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Borrow the actual retained classic batch without preparing or consuming it.
     #[cfg(test)]
@@ -196,20 +212,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// B17 terminal projection of the namespace reload disclosure
-    /// ledger into the profile-lane evidence: `None` only without a
-    /// producer — an empty ledger with zero count snapshots (absent,
-    /// never zero). Nonzero snapshots project even with an empty
-    /// identities list: the router is the producer then, and exact
-    /// counts with no identities is the honest mint-exhaustion shape.
-    /// Else the per-identity entries in `(file_slot, ids)` order plus
-    /// the latest count snapshots. The private image key never leaves
-    /// the ledger. `evidence_for` calls this for the staged ledger
-    /// its capture hands over; captures without one pass `None`.
-    pub(crate) fn reload_not_excluded_evidence(
-        &self,
-    ) -> Option<crate::semantic_capture::InstanceReloadNotExcluded> {
-        use crate::semantic_capture::{InstanceReloadNotExcluded, ReloadNotExcludedIdentity};
+    /// The staged reload disclosure ledger as tests read it: the count
+    /// snapshots and the `(file_slot, ids)` entries in that order. `None`
+    /// while nothing is staged.
+    #[cfg(test)]
+    pub(crate) fn reload_ledger_for_test(&self) -> Option<ReloadLedger> {
         let state = self.semantic_finalizer.as_ref()?;
         if state.reload_not_excluded.is_empty()
             && state.continued_across_global == 0
@@ -217,16 +224,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return None;
         }
-        let mut identities: Vec<ReloadNotExcludedIdentity> = state
+        let mut identities: Vec<ReloadLedgerEntry> = state
             .reload_not_excluded
             .values()
-            .map(|(file_slot, ids)| ReloadNotExcludedIdentity {
+            .map(|(file_slot, ids)| ReloadLedgerEntry {
                 file_slot: *file_slot,
                 ids: ids.clone(),
             })
             .collect();
         identities.sort_by(|a, b| (a.file_slot, &a.ids).cmp(&(b.file_slot, &b.ids)));
-        Some(InstanceReloadNotExcluded {
+        Some(ReloadLedger {
             continued_across_global: state.continued_across_global,
             joined_across_global: state.joined_across_global,
             identities,
@@ -236,8 +243,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// B17 leg-2 inventory projection of the staged disclosure ledger:
     /// the exact router count snapshots plus one entry per affected
     /// module with the sorted registered instances, or `None` when the
-    /// capture has no producer (same absent rule as
-    /// [`Self::reload_not_excluded_evidence`]). Each router ID resolves
+    /// capture has no producer: no entry staged and both counts zero
+    /// (absent, never zero). Each router ID resolves
     /// through its registered instance, so the named module is always
     /// the one conversion recorded — never a second lookup that could
     /// disagree. Unregistered IDs are omitted, identities with nothing

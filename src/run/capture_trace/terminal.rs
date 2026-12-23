@@ -197,7 +197,6 @@ pub(super) fn seal_trace_terminal(
                     owned.still_running.then_some(owned.pid)
                 }
             }),
-            None,
             context.1.unpublished_mechanisms(),
         );
     // An unsettled child, failed terminal reads (sealed with unknown

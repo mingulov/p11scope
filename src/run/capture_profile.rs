@@ -522,7 +522,6 @@ pub(super) fn capture_profile(
                 owned
                     .as_deref()
                     .and_then(|owned| owned.still_running.then_some(owned.pid)),
-                None,
                 session.unpublished_mechanisms(),
             );
             render::apply_counter_snapshot(&mut ev, &snapshot);

@@ -289,7 +289,6 @@ fn terminal_evidence_for(scheduling: render::SchedulingEvidence) -> render::Evid
         scheduling,
         None,
         None,
-        None,
         0,
     );
     evidence.mark_terminal_drain_unproven();

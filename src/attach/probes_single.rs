@@ -269,7 +269,7 @@ impl Session {
         // without another map read: the identical-entry fast path
         // above never names them, but the I3 guard must still see
         // them.
-        switched.extend(self.count_only_disputed.iter().copied());
+        switched.extend(self.count_only.disputed_slots());
         switched
     }
 

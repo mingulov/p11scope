@@ -75,7 +75,7 @@ impl Session {
                 "static attachment refused while old global native ownership is pending or uncertain"
             );
         }
-        if !targets.is_empty() && !self.deferred_group_slots.is_empty() {
+        if !targets.is_empty() && !self.deferred.is_empty() {
             bail!("static attachment refused while a collected group deferral owns removals");
         }
         // A′ attach rule: a set count-only switch refuses a semantic
@@ -129,7 +129,7 @@ impl Session {
         } else {
             switch_failed = switch_refused.iter().map(|(index, _)| *index).collect();
             let refused: BTreeSet<u32> = switch_failed.iter().copied().collect();
-            self.attach_failures.extend(switch_refused);
+            self.attach.extend(switch_refused);
             switch_targets = targets
                 .iter()
                 .filter(|slot| !refused.contains(&slot.index))
@@ -144,22 +144,23 @@ impl Session {
         // unrelated targets proceed; a global quarantine refuses the whole
         // batch, as before.
         let (admitted, quarantined) = partition_slots(
-            &self.detach_quarantine,
-            &self.quarantine_reasons,
+            self.detach.quarantine(),
+            self.detach.reasons(),
             &targets.iter().map(|slot| slot.index).collect::<Vec<_>>(),
         )?;
         let mut quarantined_failed: Vec<u32> = Vec::new();
         for index in &quarantined {
             let key = DetachQuarantine::Slot(*index);
             let reason = self
-                .quarantine_reasons
+                .detach
+                .reasons()
                 .get(&key)
                 .cloned()
                 .unwrap_or_else(|| "unknown detach failure".to_string());
-            self.attach_failures.push((
+            self.attach.push(
                 *index,
                 format!("slot {index} quarantined after detach failure: {reason}"),
-            ));
+            );
             quarantined_failed.push(*index);
         }
         if admitted.is_empty() {
@@ -234,7 +235,7 @@ impl Session {
         // entry already nests correctly. Fail-open per slot;
         // failures stay userspace-side (see `write_slot_objects`).
         let failures = write_slot_objects(&mut self.ebpf, targets, objects);
-        self.slot_object_failures = self.slot_object_failures.saturating_add(failures);
+        self.attach.add_slot_object_failures(failures);
         let scope = self.uprobe_scope;
         let roots = if self.counter_banks.is_some() {
             StaticRoots::CounterBanks
@@ -403,12 +404,7 @@ impl Session {
         // stay in `failed` (partial links still detach) but out of the
         // failure evidence (they never failed). Recorded per call, so a
         // later clean attach clears the set.
-        self.attach_exhausted = exhausted_slots;
-        self.attach_failures.extend(
-            failures
-                .into_iter()
-                .filter(|(slot, _)| !self.attach_exhausted.contains(slot)),
-        );
+        self.attach.settle_round(exhausted_slots, failures);
         reexec_diagnostic::observe!(self, |diag| {
             let sides = self.current_static_sides();
             let paired = self
@@ -434,12 +430,14 @@ impl Session {
         // 6.13, R2-D1-5): per-provider evidence reads these.
         for (slot, stamp) in &completed {
             if let Some(stamp) = stamp {
-                self.slot_attached_at.entry(*slot).or_insert(*stamp);
+                self.attached_at.slot_attached(*slot, *stamp);
                 if let Some(target) = targets.iter().find(|target| target.index == *slot) {
                     let began = slot_attach_began(&continuity_rounds, *slot, attach_began_ns);
-                    self.key_first_attach
-                        .entry(crate::plan::AttachKey::of(target))
-                        .or_insert((began, *stamp));
+                    self.attached_at.point_attached(
+                        crate::plan::AttachKey::of(target),
+                        began,
+                        *stamp,
+                    );
                 }
             }
         }
@@ -468,7 +466,7 @@ impl Session {
         // entries never read the switch, so narrowing would silently
         // disagree with userspace metadata. The caller takes today's
         // detach+replace path instead.
-        if !self.count_only_armed {
+        if !self.count_only.armed() {
             for slot in slots {
                 outcome
                     .refused
@@ -670,7 +668,7 @@ impl Session {
         // until Packet 2's detach+replace re-establishes them.
         for (index, reason) in &outcome.refused {
             if reason.disputes_attestation() {
-                self.count_only_disputed.insert(*index);
+                self.count_only.dispute(*index);
             }
         }
         outcome

@@ -40,7 +40,7 @@ impl Session {
             "selective detach refused while original native retirement owns the registry"
         );
         anyhow::ensure!(
-            self.deferred_group_slots.is_empty(),
+            self.deferred.is_empty(),
             "selective detach refused while a collected group deferral owns removals"
         );
         let requested: BTreeSet<_> = slots.iter().map(|slot| slot.index).collect();
@@ -213,8 +213,7 @@ impl Session {
                     rebuilt_groups,
                     &error.to_string(),
                 );
-                self.attach_failures
-                    .extend(report.rebuild_failures.iter().cloned());
+                self.attach.extend(report.rebuild_failures.iter().cloned());
                 return Ok(report);
             }
         };
@@ -284,8 +283,7 @@ impl Session {
         for (index, reason) in switch_refused {
             rebuild_failures.push((index, reason));
         }
-        self.attach_failures
-            .extend(rebuild_failures.iter().cloned());
+        self.attach.extend(rebuild_failures.iter().cloned());
         prune_linkless_retained(&mut self.retained_static, &self.links);
         Ok(DetachOutcome {
             pending: None,

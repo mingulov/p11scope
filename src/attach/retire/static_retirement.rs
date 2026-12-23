@@ -134,12 +134,12 @@ impl Session {
             .drain_producers()
             .context("collected retirement has no original producers")?;
         let events = self
-            .events_consumer
-            .as_ref()
+            .events
+            .get()
             .context("collected retirement needs retained EVENTS")?;
         let discovery = self
-            .discovery_consumer
-            .as_ref()
+            .discovery
+            .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
             .cleanup_worker
@@ -183,12 +183,12 @@ impl Session {
             .drain_producers()
             .context("collected retirement has no original producers")?;
         let events = self
-            .events_consumer
-            .as_ref()
+            .events
+            .get()
             .context("collected retirement needs retained EVENTS")?;
         let discovery = self
-            .discovery_consumer
-            .as_ref()
+            .discovery
+            .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
             .cleanup_worker
@@ -224,7 +224,7 @@ impl Session {
                     .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
             },
             || Ok(events::discovery_drain_positions(discovery)),
-            &self.deferred_group_slots,
+            self.deferred.slots(),
             work,
         )
     }
@@ -242,12 +242,12 @@ impl Session {
             .drain_producers()
             .context("collected retirement has no original producers")?;
         let events = self
-            .events_consumer
-            .as_ref()
+            .events
+            .get()
             .context("collected retirement needs retained EVENTS")?;
         let discovery = self
-            .discovery_consumer
-            .as_ref()
+            .discovery
+            .get()
             .context("collected retirement needs retained DISCOVERY")?;
         let worker = self
             .cleanup_worker
@@ -314,7 +314,7 @@ impl Session {
             &self.links,
             &self.retained_static,
             &self.pid_pairs,
-            &mut self.deferred_group_slots,
+            self.deferred.slots_mut(),
             reserve,
             work,
         )

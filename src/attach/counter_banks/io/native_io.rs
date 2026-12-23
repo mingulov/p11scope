@@ -557,7 +557,7 @@ impl BankIo for NativeIo<'_> {
             || slots
                 .iter()
                 .any(|slot| self.session.has_slot_link(slot.index))
-            || !self.session.detach_failures.is_empty()
+            || !self.session.detach.failures().is_empty()
         {
             return Err(BankRefusal::Links);
         }

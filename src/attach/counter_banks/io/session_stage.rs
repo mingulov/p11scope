@@ -61,7 +61,9 @@ impl Session {
                     .map_err(|_| {
                         anyhow::anyhow!("private counter backend or active registry mismatch")
                     })?;
-                session.selection = crate::attach::BackendSelection::Multi;
+                session
+                    .choice
+                    .select(crate::attach::BackendSelection::Multi);
                 *session.links = crate::attach::activate_after_preparation_with(Ok(()), || {
                     crate::attach::attach_lifecycle_with(
                         &mut session.ebpf,

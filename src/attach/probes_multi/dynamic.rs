@@ -446,9 +446,9 @@ impl Session {
             | RegisteredLink::BtfTracePoint { .. }
             | RegisteredLink::DiagnosticUProbe { .. } => (context, None),
         });
-        let failures = self.detach_failures.len();
+        let failures = self.detach.failures().len();
         let _ = self.detach_links(|link| link.context() == Some(context));
-        (snapshot, self.detach_failures.len() != failures)
+        (snapshot, self.detach.failures().len() != failures)
     }
 
     /// Admits one dynamic hook identity against the detach quarantine.
@@ -460,8 +460,8 @@ impl Session {
         cookie: u64,
     ) -> Result<()> {
         attachment_admission_for(
-            &self.detach_quarantine,
-            &self.quarantine_reasons,
+            self.detach.quarantine(),
+            self.detach.reasons(),
             &ProposedAttachment::Dynamic {
                 context,
                 object,

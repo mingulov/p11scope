@@ -571,7 +571,7 @@ impl Session {
             replace
         } else {
             let refused: BTreeSet<u32> = switch_failed.iter().map(|(index, _)| *index).collect();
-            self.attach_failures.extend(switch_failed);
+            self.attach.extend(switch_failed);
             for slot in replace {
                 if refused.contains(&slot.index) {
                     plan.deactivate(slot.index);
@@ -591,8 +591,8 @@ impl Session {
             Ok(outcome) => outcome,
             Err(error) => {
                 for slot in replace {
-                    self.attach_failures
-                        .push((slot.index, format!("replacement attach: {error:#}")));
+                    self.attach
+                        .push(slot.index, format!("replacement attach: {error:#}"));
                     plan.deactivate(slot.index);
                 }
                 return Err(error);
@@ -643,7 +643,7 @@ impl Session {
             "native registry mutation refused during original retirement preparation"
         );
         anyhow::ensure!(
-            self.deferred_group_slots.is_empty(),
+            self.deferred.is_empty(),
             "native registry mutation refused while a collected group deferral owns removals"
         );
         // Resolve singles' fallible program lookup before extracting any

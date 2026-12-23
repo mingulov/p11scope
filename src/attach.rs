@@ -133,6 +133,26 @@ mod cleanup_worker;
 pub mod identity_iter;
 
 mod apply_receipt;
+mod attach_failures;
+mod attach_times;
+mod backend_choice;
+mod count_only;
+mod deferred_slots;
+mod detach_record;
+mod discovery_cursor;
+mod events_cursor;
+mod pid_owner;
+mod tracking_gaps;
+use attach_failures::AttachFailures;
+use attach_times::AttachTimes;
+use backend_choice::BackendChoice;
+use count_only::CountOnly;
+use deferred_slots::DeferredSlots;
+use detach_record::DetachRecord;
+use discovery_cursor::DiscoveryCursor;
+use events_cursor::EventsCursor;
+use pid_owner::PidOwner;
+use tracking_gaps::TrackingGaps;
 mod clock;
 mod links;
 mod load;
@@ -438,21 +458,18 @@ pub(crate) fn classify_bpf_loop_probe(
 ///     Session {
 ///         ebpf: panic!("compile-only placeholder"),
 ///         events_domain: panic!("compile-only placeholder"),
-///         events_consumer: panic!("compile-only placeholder"),
+///         events: panic!("compile-only placeholder"),
 ///         discovery_domain: panic!("compile-only placeholder"),
-///         discovery_consumer: panic!("compile-only placeholder"),
+///         discovery: panic!("compile-only placeholder"),
 ///         root_seed: panic!("compile-only placeholder"),
-///         attach_failures: panic!("compile-only placeholder"),
-///         detach_failures: panic!("compile-only placeholder"),
-///         producers_detached: panic!("compile-only placeholder"),
-///         detach_wall_ms: panic!("compile-only placeholder"),
+///         attach: panic!("compile-only placeholder"),
+///         detach: panic!("compile-only placeholder"),
 ///         successful_static: panic!("compile-only placeholder"),
 ///         dynamic_attach_evidence: panic!("compile-only placeholder"),
 ///         policy: panic!("compile-only placeholder"),
 ///         uprobe_scope: panic!("compile-only placeholder"),
 ///         pause_cell: panic!("compile-only placeholder"),
-///         lifecycle_tracking_unavailable: panic!("compile-only placeholder"),
-///         process_creation_tracking_unavailable: panic!("compile-only placeholder"),
+///         tracking: panic!("compile-only placeholder"),
 ///         retained_static: panic!("compile-only placeholder"),
 ///         links: panic!("compile-only placeholder"),
 ///     }
@@ -487,65 +504,15 @@ pub struct Session {
     image_query: Option<image_query::ImageQueryOwner>,
     pub(crate) ebpf: Ebpf,
     events_domain: events::EventsDomain,
-    /// The session's single retained `EVENTS` consumer, built once from
-    /// the retained domain descriptor on first drain and reused by every
-    /// later poll. It owns a duplicated descriptor plus its mappings, so
-    /// it never borrows `ebpf`; `None` until the first drain keeps
-    /// metrics-mode sessions (which never drain) free of reader setup.
-    events_consumer: Option<events::OwnedDrain>,
+    events: EventsCursor,
     discovery_domain: events::DiscoveryDomain,
     trace_coverage: Option<detailed_identity::TraceCoverage>,
     trace_proof: Option<detailed_identity::ProofSession>,
-    /// One cursor over DISCOVERY for all dequeues. The owned mapping is
-    /// created lazily and then lives until this Session is dropped.
-    discovery_consumer: Option<events::OwnedDiscoveryDrain>,
-    /// Items moved off the DISCOVERY ring but not yet dequeued (RB-2).
-    discovery_staged: DiscoveryStage,
+    discovery: DiscoveryCursor,
     root_seed: Option<RootSeed>,
-    attach_failures: Vec<(u32, String)>,
-    /// Publication failures, derived into `nest_untracked` at reads.
-    slot_object_failures: u64,
-    /// Slots the latest `attach_targets` call left unfinished by fd
-    /// exhaustion (fix6 A3), overwritten per call: the engine withholds
-    /// exactly these for a next-tick retry instead of deactivating them.
-    /// They stay in the call's `failed` list (partial links still detach)
-    /// but out of `attach_failures` evidence (they never failed).
-    attach_exhausted: BTreeSet<u32>,
-    detach_failures: Vec<String>,
-    /// Attach units whose detach failed (ruling JK-22a): only these refuse
-    /// future attachment, through [`attachment_admission_for`]. Unrelated
-    /// targets keep admitting; a [`DetachQuarantine::Global`] entry refuses
-    /// everything, as before.
-    detach_quarantine: BTreeSet<DetachQuarantine>,
-    /// The first recorded detach reason per quarantined unit, for the
-    /// refusal the unit carries.
-    quarantine_reasons: BTreeMap<DetachQuarantine, String>,
-    /// Every producer detach succeeded without retained ownership uncertainty.
-    /// This permits the existing best-effort terminal poll, not callback
-    /// settlement or exact root retirement.
-    producers_detached: bool,
-    /// Wall time the producer detach took, in whole milliseconds; zero
-    /// until `detach_producers` runs.
-    detach_wall_ms: u64,
-    /// CLOCK_MONOTONIC reading when the session became fully attached
-    /// (T2, G-14): `None` until `note_attach_complete` runs at loop entry,
-    /// so a session that never reached its loop reports no attach time —
-    /// never 0, never an estimate.
-    attach_mono_ns: Option<u64>,
-    /// Per-slot attach-complete instants (packet 6.13, R2-D1-5): the first
-    /// real per-slot completion stamp per slot, retained from every
-    /// `attach_targets` call. First wins: re-attachment never rewrites the
-    /// instant coverage began. Detach never removes these: they are
-    /// historical facts, and capture-held ordering evidence reads them.
-    slot_attached_at: BTreeMap<u32, u64>,
-    /// The first real attach per attach point (object, file offset), across
-    /// every slot that ever held it: the instant that `attach_targets` call
-    /// began (no call entered before it can be counted) and its
-    /// attach-complete stamp (every call entered after it is counted). A
-    /// probe replaced mid-capture gets a new slot (and a new
-    /// `slot_attached_at` entry) but keeps this first attach. First wins;
-    /// detach never removes it.
-    key_first_attach: BTreeMap<crate::plan::AttachKey, (Option<u64>, u64)>,
+    attach: AttachFailures,
+    detach: DetachRecord,
+    attached_at: AttachTimes,
     /// Reserved once before BPF preparation, in process-local allocation order.
     /// Collection identity only; this grants no capture or lifetime authority.
     counter_collection_generation: NonZeroU64,
@@ -559,10 +526,7 @@ pub struct Session {
     /// Load-time backend: static endpoint twins load with attach type 48
     /// under multi, so the attach path must match the load decision.
     backend: AttachBackend,
-    /// The operator's `--attach-backend` and why an `auto` session runs
-    /// per-offset links (DR-CLASSIC-PID0).
-    selection: BackendSelection,
-    backend_fallback: Option<String>,
+    choice: BackendChoice,
     /// Dynamic (loader/export) probes attach through uprobe-multi links.
     /// Set at preparation from [`dynamic_multi_links`]: multi backend plus
     /// a proven kernel pid filter. The load flags and every dynamic attach
@@ -573,36 +537,17 @@ pub struct Session {
     unpublished_mechanisms: u64,
     uprobe_scope: UProbeScope,
     pause_cell: PauseCell,
-    lifecycle_tracking_unavailable: Option<String>,
-    process_creation_tracking_unavailable: Option<String>,
+    tracking: TrackingGaps,
     /// Exact reattach facts per statically attached slot, retained so a
     /// multi-group rebuild can reattach surviving siblings; pruned as the
     /// slot's last link detaches (see [`RetainedStaticTarget`]).
     retained_static: BTreeMap<u32, RetainedStaticTarget>,
-    /// In-place downgrade slots whose latest refusal may have left a
-    /// set `SLOT_COUNT_ONLY` cell under the unchanged semantic
-    /// retained entry ([`InPlaceDowngradeRefusal::disputes_attestation`]):
-    /// the identical-entry fast path in [`Session::count_only_switched`]
-    /// would otherwise hide them from the switched-semantic refusal.
-    /// Sticky and fail-closed: Packet 2's detach+replace owns clearing.
-    count_only_disputed: BTreeSet<u32>,
-    /// Whether this session armed in-place count-only narrowing at
-    /// load (`FLAG_COUNT_ONLY_ARMED` in CONFIG): only armed sessions
-    /// downgrade, and only their BPF entries read the switch cells.
-    count_only_armed: bool,
+    count_only: CountOnly,
     pid_pairs: pid_continuity::PairBook,
     global_retirements: global_retirement::Retirements,
     native_retirement: native_retirement::NativeRetirement,
-    /// Removed members of partially covered shared-Multi groups. Their
-    /// links stay in `links` until the terminal detach closes them; every
-    /// selective mutation guard refuses while this is nonempty, and the
-    /// native mint requires these slots proven terminally submitted.
-    deferred_group_slots: BTreeSet<u32>,
-    /// Slots of the links the terminal detach actually submitted. The
-    /// mint proves `deferred_group_slots` against this set.
-    submitted_terminal_slots: BTreeSet<u32>,
-    pid_health: pid_continuity::OwnerHealth,
-    prepared_owner_limit: u64,
+    deferred: DeferredSlots,
+    pid_owner: PidOwner,
     pid_lifecycle: Option<PidLifecycleTap>,
     links: RevisedLinks,
     /// Task 3 Stage A continuity witness: hook links, watched files and the

@@ -158,7 +158,7 @@ impl Session {
                             // the link: failed or empty takes prove nothing
                             // for the deferred mint gate.
                             if !links.is_empty() {
-                                self.submitted_terminal_slots.extend(slots);
+                                self.deferred.submitted(slots);
                             }
                             outcomes.extend(links.into_iter().map(|link| {
                                 Ok((
@@ -196,14 +196,10 @@ impl Session {
         second_signal: impl Fn() -> bool,
         out: &mut dyn std::io::Write,
     ) -> Result<()> {
-        let failures = self.detach_failures.len();
-        let outcome = self.producer_detach.drive(
-            &mut self.detach_failures,
-            &mut self.producers_detached,
-            &mut self.detach_wall_ms,
-            second_signal,
-            out,
-        );
+        let failures = self.detach.failures().len();
+        let outcome = self
+            .detach
+            .drive(&mut self.producer_detach, second_signal, out);
         self.quarantine_worker_failures(failures);
         outcome
     }
@@ -215,13 +211,8 @@ impl Session {
         &mut self,
         out: &mut dyn std::io::Write,
     ) -> Result<ProducerDetachProgress> {
-        let failures = self.detach_failures.len();
-        let outcome = self.producer_detach.poll(
-            &mut self.detach_failures,
-            &mut self.producers_detached,
-            &mut self.detach_wall_ms,
-            out,
-        );
+        let failures = self.detach.failures().len();
+        let outcome = self.detach.poll(&mut self.producer_detach, out);
         self.quarantine_worker_failures(failures);
         outcome
     }
@@ -230,7 +221,7 @@ impl Session {
     /// added past `before`: worker failures are unattributed, so they
     /// keep the session-wide refusal.
     pub(super) fn quarantine_worker_failures(&mut self, before: usize) {
-        if let Some(reason) = self.detach_failures.get(before).cloned() {
+        if let Some(reason) = self.detach.failures().get(before).cloned() {
             self.quarantine_units(vec![DetachQuarantine::Global], &reason);
         }
     }
@@ -271,7 +262,7 @@ impl Session {
         // the split the refusal ate. (The selected gate below already
         // refuses fail-fast the same way.)
         SessionNativeCompletion::join_gates(detach_complete, quiescent)?;
-        if !deferred_slots_proven(&self.deferred_group_slots, &self.submitted_terminal_slots) {
+        if !self.deferred.proven() {
             bail!(
                 "native completion unproved: deferred group slots were not all terminally submitted"
             );
@@ -286,8 +277,8 @@ impl Session {
         self.ensure_events_consumer()?;
         let verdict = {
             let consumer = self
-                .events_consumer
-                .as_mut()
+                .events
+                .get_mut()
                 .context("retained EVENTS consumer vanished after creation")?;
             terminal_poll_verdict(consumer)
         };
@@ -309,7 +300,7 @@ impl Session {
             verdict.terminal_events,
             verdict.terminal_malformed,
             scrubbed_objects,
-            self.detach_wall_ms,
+            self.detach.wall_ms(),
             selected_terminal,
             self.events_domain.id(),
         );
@@ -334,11 +325,11 @@ impl Session {
     pub(crate) fn revival_detached(&self, retired: &BTreeSet<usize>) -> BTreeSet<u32> {
         let blocked = self.backend != AttachBackend::Multi
             || self.native_retirement.blocking()
-            || !self.deferred_group_slots.is_empty();
+            || !self.deferred.is_empty();
         revival_detached_from(
             &self.links,
             &self.retained_static,
-            &self.detach_quarantine,
+            self.detach.quarantine(),
             blocked,
             retired,
         )
@@ -376,24 +367,13 @@ impl Session {
     /// per unit wins, so a unit's refusal names the failure that
     /// quarantined it.
     pub(super) fn quarantine_units(&mut self, keys: Vec<DetachQuarantine>, reason: &str) {
-        quarantine_units_into(
-            &mut self.detach_quarantine,
-            &mut self.quarantine_reasons,
-            keys,
-            reason,
-        );
+        self.detach.quarantine_units(keys, reason);
     }
 
     /// Records one detach failure's message and quarantines its attach
     /// units under it.
     pub(super) fn record_detach_failure(&mut self, keys: Vec<DetachQuarantine>, message: String) {
-        record_detach_quarantine(
-            &mut self.detach_quarantine,
-            &mut self.quarantine_reasons,
-            &mut self.detach_failures,
-            keys,
-            message,
-        );
+        self.detach.record(keys, message);
     }
 
     /// Records an unattributed detach failure (terminal transfer, worker

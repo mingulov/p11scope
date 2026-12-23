@@ -108,11 +108,7 @@ impl Session {
             serial,
             objects,
             loss,
-            || {
-                self.discovery_consumer
-                    .as_ref()
-                    .map(events::discovery_drain_positions)
-            },
+            || self.discovery.get().map(events::discovery_drain_positions),
         );
         reexec_diagnostic::observe!(self, |diag| {
             diag.note(
@@ -160,10 +156,9 @@ impl Session {
             objects,
             loss,
         )?;
-        let health = &mut self.pid_health;
+        let owner = &mut self.pid_owner;
         let ebpf = &self.ebpf;
-        let limit = self.prepared_owner_limit;
-        let consumer = &self.discovery_consumer;
+        let consumer = &self.discovery;
         let valid = pairs.validate_completed_rearm(
             &receipt,
             binding,
@@ -173,11 +168,8 @@ impl Session {
             serial,
             objects,
             || {
-                let loss = read_pid_health_with(ebpf, health, limit, tap).ok()?;
-                Some((
-                    loss,
-                    consumer.as_ref().map(events::discovery_drain_positions)?,
-                ))
+                let loss = owner.read(ebpf, tap).ok()?;
+                Some((loss, consumer.get().map(events::discovery_drain_positions)?))
             },
         );
         (valid && !self.mutation_stopped()).then_some(receipt)
@@ -204,10 +196,9 @@ impl Session {
             sides: &sides,
             retained: &self.retained_static,
         };
-        let health = &mut self.pid_health;
+        let owner = &mut self.pid_owner;
         let ebpf = &self.ebpf;
-        let limit = self.prepared_owner_limit;
-        let consumer = &self.discovery_consumer;
+        let consumer = &self.discovery;
         pairs.validate_completed_rearm(
             receipt,
             binding,
@@ -217,11 +208,8 @@ impl Session {
             serial,
             objects,
             || {
-                let loss = read_pid_health_with(ebpf, health, limit, tap).ok()?;
-                Some((
-                    loss,
-                    consumer.as_ref().map(events::discovery_drain_positions)?,
-                ))
+                let loss = owner.read(ebpf, tap).ok()?;
+                Some((loss, consumer.get().map(events::discovery_drain_positions)?))
             },
         ) && !self.mutation_stopped()
     }
@@ -280,11 +268,7 @@ impl Session {
             serial,
             objects,
             loss,
-            || {
-                self.discovery_consumer
-                    .as_ref()
-                    .map(events::discovery_drain_positions)
-            },
+            || self.discovery.get().map(events::discovery_drain_positions),
         );
         reexec_diagnostic::observe!(self, |diag| {
             diag.note(

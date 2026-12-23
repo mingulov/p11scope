@@ -741,12 +741,12 @@ impl Session {
     }
     pub(super) fn wire_trace_consumers(&mut self) -> Result<(), TraceProofUnknown> {
         if let Some(proof) = &self.trace_proof {
-            if let Some(drain) = &mut self.events_consumer {
+            if let Some(drain) = self.events.get_mut() {
                 drain.attach_trace_tap(ProofTap {
                     proof: proof.clone(),
                 })?;
             }
-            if let Some(drain) = &mut self.discovery_consumer {
+            if let Some(drain) = self.discovery.get_mut() {
                 drain.attach_trace_tap(ProofTap {
                     proof: proof.clone(),
                 })?;

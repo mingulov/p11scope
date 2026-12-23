@@ -241,12 +241,12 @@ impl Session {
         self.ensure_events_consumer()?;
         self.ensure_discovery_consumer()?;
         let events = self
-            .events_consumer
-            .as_ref()
+            .events
+            .get()
             .context("retained EVENTS consumer vanished during Q observation")?;
         let discovery = self
-            .discovery_consumer
-            .as_ref()
+            .discovery
+            .get()
             .context("retained DISCOVERY consumer vanished during Q observation")?;
         observe_collected_finish_q_with(
             CollectedFinishQOwner {

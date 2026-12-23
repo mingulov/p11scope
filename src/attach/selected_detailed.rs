@@ -811,17 +811,17 @@ fn start_selected(
                 original,
                 super::AttachBackend::Singles,
             )?;
-            session.backend_fallback = Some(
+            session.choice.set_fallback(Some(
                 "the uprobe-multi attach failed; its original cleanup settled before Singles"
                     .into(),
-            );
+            ));
             session
         }
         Err(failure) => return Err(failure),
     };
-    session.selection = selection;
-    if session.backend_fallback.is_none() {
-        session.backend_fallback = fallback;
+    session.choice.select(selection);
+    if session.choice.fallback().is_none() {
+        session.choice.set_fallback(fallback);
     }
     Ok(session)
 }

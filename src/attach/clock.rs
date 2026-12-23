@@ -72,17 +72,17 @@ impl Session {
     /// Called once at loop entry, when the session is fully attached; later
     /// discovery-driven attaches do not re-stamp it.
     pub(crate) fn note_attach_complete(&mut self) {
-        self.attach_mono_ns = monotonic_ns();
+        self.attached_at.note_complete(monotonic_ns());
     }
 
     /// Retained `SLOT_OBJECT` publication failures (userspace state).
     pub(crate) fn slot_object_failures(&self) -> u64 {
-        self.slot_object_failures
+        self.attach.slot_object_failures()
     }
 
     /// The attach-completion stamp, if the session reached its loop.
     pub(crate) fn attach_mono_ns(&self) -> Option<u64> {
-        self.attach_mono_ns
+        self.attached_at.complete_ns()
     }
 
     /// `p11scope: timing: startup …` load/attach split (startup T1):
@@ -109,14 +109,14 @@ impl Session {
     /// terminal callback publishes before the producers detach), so they
     /// carry pre-publication detach work only.
     pub(crate) fn detach_wall_ms(&self) -> u64 {
-        self.detach_wall_ms
+        self.detach.wall_ms()
     }
 
     /// The retained attach-complete instant for one slot, if it ever
     /// attached in this session (packet 6.13: per-provider evidence reads
     /// these, never the once-only session stamp).
     pub(crate) fn slot_attached_at(&self, slot: u32) -> Option<u64> {
-        self.slot_attached_at.get(&slot).copied()
+        self.attached_at.slot(slot)
     }
 
     /// The first attach for one attach point over every slot that ever
@@ -126,7 +126,7 @@ impl Session {
         &self,
         key: crate::plan::AttachKey,
     ) -> Option<(Option<u64>, u64)> {
-        self.key_first_attach.get(&key).copied()
+        self.attached_at.point(&key)
     }
 
     /// The owned child's generation as `PID_FILTER` holds it now. The pause

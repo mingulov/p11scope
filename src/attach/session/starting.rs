@@ -408,8 +408,8 @@ impl Session {
             Err(error) => Err(error),
         };
         let (mut session, fallback) = started?;
-        session.selection = selection;
-        session.backend_fallback = fallback;
+        session.choice.select(selection);
+        session.choice.set_fallback(fallback);
         #[cfg(feature = "h6-reexec-diagnostic")]
         {
             session.reexec_diagnostic = reexec_diagnostic::Diagnostic::selected(

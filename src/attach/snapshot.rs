@@ -438,18 +438,18 @@ impl Session {
     /// Attach points that failed — reported as an evidence gap, never
     /// silently treated as zero calls.
     pub fn attach_failures(&self) -> &[(u32, String)] {
-        &self.attach_failures
+        self.attach.list()
     }
 
     /// Slots the latest `attach_targets` call left unfinished by fd
     /// exhaustion: the engine withholds these for a next-tick retry.
     pub(crate) fn attach_exhausted_slots(&self) -> BTreeSet<u32> {
-        self.attach_exhausted.clone()
+        self.attach.exhausted_slots()
     }
 
     /// Detach failures remain available after the terminal best-effort drain.
     pub fn detach_failures(&self) -> &[String] {
-        &self.detach_failures
+        self.detach.failures()
     }
 
     /// Exact metadata retained by the current owned static attachment, never

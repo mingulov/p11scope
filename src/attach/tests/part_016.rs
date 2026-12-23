@@ -750,7 +750,7 @@ fn collected_retirement_singles_session_defers_close_to_terminal_detach_lp64() -
     anyhow::ensure!(collected_cell_released(&session) == 0);
     eprintln!("retirement-cell singles: link stays past Q");
     session.detach_producers_driven(|| false, &mut Vec::new())?;
-    anyhow::ensure!(session.producers_detached);
+    anyhow::ensure!(session.detach.producers_detached);
     anyhow::ensure!(!session.has_slot_link(0));
     session.mint_native_completion()?;
     eprintln!("retirement-cell singles: terminal detach closed it and minted");
@@ -825,9 +825,9 @@ fn collected_partial_group_real_session_guards_refuse_until_terminal_lp64() -> a
     };
     anyhow::ensure!(!split.1.registrations().is_empty());
     anyhow::ensure!(
-        session.deferred_group_slots == std::collections::BTreeSet::from([0]),
+        session.deferred.deferred_group_slots == std::collections::BTreeSet::from([0]),
         "slot 0 is deferred: {:?}",
-        session.deferred_group_slots
+        session.deferred.deferred_group_slots
     );
     anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
     // Selective mutation refuses while the slot is deferred.
@@ -848,11 +848,11 @@ fn collected_partial_group_real_session_guards_refuse_until_terminal_lp64() -> a
     // The terminal owned detach closes both members and mints: the mint
     // proves the deferred slot was terminally submitted.
     session.detach_producers_driven(|| false, &mut Vec::new())?;
-    anyhow::ensure!(session.producers_detached);
+    anyhow::ensure!(session.detach.producers_detached);
     anyhow::ensure!(
-        session.submitted_terminal_slots.contains(&0),
+        session.deferred.submitted_terminal_slots.contains(&0),
         "the deferred slot was terminally submitted: {:?}",
-        session.submitted_terminal_slots
+        session.deferred.submitted_terminal_slots
     );
     anyhow::ensure!(!session.has_slot_link(0) && !session.has_slot_link(1));
     session.mint_native_completion()?;

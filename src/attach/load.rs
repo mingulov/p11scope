@@ -213,8 +213,8 @@ impl Session {
             host_stats_slots(),
         )?;
         Ok(AttachPreflight {
-            lifecycle: session.lifecycle_tracking_unavailable.is_none(),
-            scope: session.process_creation_tracking_unavailable.is_none(),
+            lifecycle: session.tracking.lifecycle().is_none(),
+            scope: session.tracking.process_creation().is_none(),
         })
     }
 
@@ -227,8 +227,8 @@ impl Session {
         // attach; only admitted targets preflight here. A global quarantine
         // refuses the whole batch, as before.
         let (admitted, _) = partition_slots(
-            &self.detach_quarantine,
-            &self.quarantine_reasons,
+            self.detach.quarantine(),
+            self.detach.reasons(),
             &targets.iter().map(|slot| slot.index).collect::<Vec<_>>(),
         )?;
         preflight_pinned_identity(objects)?;
@@ -252,19 +252,19 @@ impl Session {
     /// The profile lane's `evidence.attach_backend` (DR-CLASSIC-PID0).
     pub(crate) fn attach_backend_evidence(&self) -> crate::render::AttachBackendEvidence {
         crate::render::AttachBackendEvidence {
-            selection: match self.selection {
+            selection: match self.choice.selection() {
                 BackendSelection::Auto => "auto",
                 BackendSelection::Multi => "multi",
                 BackendSelection::Singles => "singles",
             },
-            fallback: self.backend_fallback.clone(),
+            fallback: self.choice.fallback().map(str::to_string),
             scope_filter: self.scope_filter(),
         }
     }
 
     /// Why an `auto` session runs per-offset links, else `None`.
     pub(crate) fn backend_fallback(&self) -> Option<&str> {
-        self.backend_fallback.as_deref()
+        self.choice.fallback()
     }
 
     /// Object-attribute capture availability in the embedded bytes this

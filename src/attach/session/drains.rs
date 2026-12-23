@@ -42,8 +42,8 @@ impl Session {
     ) -> Result<(&mut events::OwnedDrain, Option<&ObjectRows>)> {
         self.ensure_events_consumer()?;
         let consumer = self
-            .events_consumer
-            .as_mut()
+            .events
+            .get_mut()
             .context("retained EVENTS consumer vanished after creation")?;
         let table = self.object_decode.as_ref().map(ObjectDecodeTable::rows);
         Ok((consumer, table))
@@ -62,8 +62,8 @@ impl Session {
     )> {
         self.ensure_events_consumer()?;
         let consumer = self
-            .events_consumer
-            .as_mut()
+            .events
+            .get_mut()
             .context("retained EVENTS consumer vanished after creation")?;
         let table = self.object_decode.as_ref().map(ObjectDecodeTable::rows);
         Ok((consumer, table, InstanceMaps { ebpf: &self.ebpf }))
@@ -80,14 +80,14 @@ impl Session {
             "foreign or no-longer-current Finish Q"
         );
         let events = self
-            .events_consumer
-            .as_ref()
+            .events
+            .get()
             .context("Finish Q lost its original EVENTS cursor")?
             .consumption_cut()
             .map_err(|reason| anyhow!("Finish EVENTS cut refused: {reason:?}"))?;
         let discovery = events::discovery_drain_positions(
-            self.discovery_consumer
-                .as_ref()
+            self.discovery
+                .get()
                 .context("Finish Q lost its original DISCOVERY cursor")?,
         );
         anyhow::ensure!(
@@ -128,19 +128,17 @@ impl Session {
 
     /// Staged DISCOVERY items currently held in the session FIFO.
     pub(crate) fn staged_discovery_len(&self) -> usize {
-        self.discovery_staged.len()
+        self.discovery.staged_len()
     }
 
     /// How far this session has read the DISCOVERY ring; `None` if it never
     /// read it. Creates no reader.
     pub(crate) fn discovery_ring_state(&self) -> Option<DiscoveryRingState> {
-        self.discovery_consumer
-            .as_ref()
-            .map(|drain| DiscoveryRingState {
-                consumed: drain.consumed(),
-                drained_at: drain.drained_at(),
-                staged: self.discovery_staged.len(),
-            })
+        self.discovery.get().map(|drain| DiscoveryRingState {
+            consumed: drain.consumed(),
+            drained_at: drain.drained_at(),
+            staged: self.discovery.staged_len(),
+        })
     }
 
     /// Userspace consumed totals per ring: what each retained drain took
@@ -149,14 +147,8 @@ impl Session {
     /// reader, so a second consumer can never desynchronize the cursor.
     pub(crate) fn ring_consumed(&self) -> crate::ring_accounting::RingConsumed {
         crate::ring_accounting::RingConsumed {
-            discovery: self
-                .discovery_consumer
-                .as_ref()
-                .map(|drain| drain.consumed()),
-            events: self
-                .events_consumer
-                .as_ref()
-                .map(|drain| drain.ring_exited()),
+            discovery: self.discovery.get().map(|drain| drain.consumed()),
+            events: self.events.get().map(|drain| drain.ring_exited()),
         }
     }
 
@@ -165,11 +157,11 @@ impl Session {
     /// [`Self::ring_consumed`] this never creates a reader.
     pub(crate) fn ring_positions(&self) -> crate::ring_accounting::RingPositions {
         crate::ring_accounting::RingPositions {
-            discovery: self.discovery_consumer.as_ref().map(|drain| {
+            discovery: self.discovery.get().map(|drain| {
                 let positions = events::discovery_drain_positions(drain);
                 (positions.producer as u64, positions.consumer as u64)
             }),
-            events: self.events_consumer.as_ref().map(|drain| {
+            events: self.events.get().map(|drain| {
                 let positions = events::event_drain_positions(drain);
                 (positions.producer as u64, positions.consumer as u64)
             }),
@@ -183,7 +175,7 @@ impl Session {
     /// creates a reader. A saturated total (`u64::MAX`) is unprovable:
     /// the true count is at least that large.
     pub(crate) fn events_decoder_malformed(&self) -> Option<u64> {
-        self.events_consumer.as_ref().map(|drain| drain.malformed())
+        self.events.get().map(|drain| drain.malformed())
     }
 
     /// The idle-wait descriptors against the shared discovery allowance:
@@ -193,7 +185,7 @@ impl Session {
     /// records cannot be staged yet.
     pub(crate) fn readiness_fds_with_held(&self, engine_held: usize) -> Vec<BorrowedFd<'_>> {
         let mut fds = vec![self.events_readiness_fd()];
-        if DiscoveryStage::poll_discovery(self.discovery_staged.len(), engine_held) {
+        if DiscoveryStage::poll_discovery(self.discovery.staged_len(), engine_held) {
             fds.push(self.discovery_readiness_fd());
         }
         fds
@@ -210,19 +202,13 @@ impl Session {
         engine_held: usize,
     ) -> Result<DiscoveryStageOutcome> {
         self.ensure_discovery_consumer()?;
-        let consumer = self
-            .discovery_consumer
-            .as_mut()
-            .context("retained DISCOVERY consumer vanished after creation")?;
         let shared_cap = DiscoveryStage::CAPACITY.saturating_sub(engine_held);
-        Ok(self
-            .discovery_staged
-            .stage(quantum, shared_cap, || consumer.dequeue()))
+        self.discovery.stage(quantum, shared_cap)
     }
 
     /// Every staged item, in ring order, leaving the FIFO empty.
     pub(crate) fn take_staged_discovery(&mut self) -> Vec<events::DiscoveryItem> {
-        self.discovery_staged.take()
+        self.discovery.take_staged()
     }
 
     /// Stage a malformed discovery marker at the head of the staged
@@ -233,25 +219,23 @@ impl Session {
     /// arrive only from the ring consumer.
     #[cfg(test)]
     pub(crate) fn stage_malformed_discovery_for_test(&mut self) {
-        self.discovery_staged
-            .items
-            .push_front(events::DiscoveryItem::Malformed);
+        self.discovery.push_staged_malformed_for_test();
     }
 
     pub(crate) fn discovery_dequeue(&mut self) -> Result<Option<events::DiscoveryItem>> {
-        if let Some(item) = self.discovery_staged.pop() {
+        if let Some(item) = self.discovery.pop_staged() {
             return Ok(Some(item));
         }
         self.ensure_discovery_consumer()?;
         Ok(self
-            .discovery_consumer
-            .as_mut()
+            .discovery
+            .get_mut()
             .context("retained DISCOVERY consumer vanished after creation")?
             .dequeue())
     }
 
     pub(in crate::attach) fn ensure_events_consumer(&mut self) -> Result<()> {
-        if self.events_consumer.is_none() {
+        if self.events.get().is_none() {
             let transport = object_transport_rows_with(
                 self.policy,
                 self.object_decode.as_ref().map(|table| &table.rows),
@@ -262,7 +246,7 @@ impl Session {
                 &self.events_domain,
                 transport,
             )?;
-            self.events_consumer = Some(consumer);
+            self.events.install(consumer);
             self.wire_trace_consumers()
                 .map_err(|reason| anyhow!("private trace proof: {reason:?}"))?;
         }
@@ -270,11 +254,9 @@ impl Session {
     }
 
     pub(in crate::attach) fn ensure_discovery_consumer(&mut self) -> Result<()> {
-        let created = ensure_pid_discovery_consumer_with(
-            &mut self.discovery_consumer,
-            self.pid_lifecycle.as_ref(),
-            || events::OwnedDiscoveryDrain::for_session(&self.ebpf, &self.discovery_domain),
-        )?;
+        let created = self.discovery.ensure(self.pid_lifecycle.as_ref(), || {
+            events::OwnedDiscoveryDrain::for_session(&self.ebpf, &self.discovery_domain)
+        })?;
         if created {
             self.wire_trace_consumers()
                 .map_err(|reason| anyhow!("private trace proof: {reason:?}"))
@@ -306,7 +288,7 @@ impl Session {
             "quiescence cannot invalidate an active collected retirement registry"
         );
         anyhow::ensure!(
-            self.deferred_group_slots.is_empty(),
+            self.deferred.is_empty(),
             "quiescence cannot invalidate while a collected group deferral owns removals"
         );
         invalidate_pid_session(&mut self.pid_pairs, self.pid_lifecycle.as_ref());
@@ -315,10 +297,10 @@ impl Session {
         }
         self.ensure_discovery_consumer()?;
         let gate = &self.stop_gate;
-        let mut events = self.events_consumer.as_mut();
+        let mut events = self.events.get_mut();
         let discovery = self
-            .discovery_consumer
-            .as_mut()
+            .discovery
+            .get_mut()
             .context("retained DISCOVERY consumer vanished after creation")?;
         let state = crate::run::quiesce_with(
             gate,
@@ -348,11 +330,9 @@ impl Session {
         &mut self,
     ) -> Result<aya::maps::ring_buf::RingBufPositions> {
         self.ensure_events_consumer()?;
-        Ok(events::event_drain_positions(
-            self.events_consumer
-                .as_ref()
-                .context("retained EVENTS consumer vanished after creation")?,
-        ))
+        Ok(events::event_drain_positions(self.events.get().context(
+            "retained EVENTS consumer vanished after creation",
+        )?))
     }
 
     /// The DISCOVERY ring's current positions, for reading the Q stop
@@ -360,8 +340,8 @@ impl Session {
     pub(crate) fn discovery_positions(&mut self) -> Result<aya::maps::ring_buf::RingBufPositions> {
         self.ensure_discovery_consumer()?;
         Ok(events::discovery_drain_positions(
-            self.discovery_consumer
-                .as_ref()
+            self.discovery
+                .get()
                 .context("retained DISCOVERY consumer vanished after creation")?,
         ))
     }
@@ -379,15 +359,11 @@ impl Session {
             "legacy discovery drain cannot invalidate an active collected retirement registry"
         );
         anyhow::ensure!(
-            self.deferred_group_slots.is_empty(),
+            self.deferred.is_empty(),
             "legacy discovery drain cannot invalidate while a collected group deferral owns removals"
         );
         invalidate_pid_session(&mut self.pid_pairs, self.pid_lifecycle.as_ref());
         self.ensure_discovery_consumer()?;
-        let consumer = self
-            .discovery_consumer
-            .as_mut()
-            .context("retained DISCOVERY consumer vanished after creation")?;
-        collect_staged_discovery_to_position(&mut self.discovery_staged, consumer, stop, quantum)
+        self.discovery.collect_to_position(stop, quantum)
     }
 }

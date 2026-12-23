@@ -331,7 +331,7 @@ fn collected_retirement_stopped_session_q_closes_original_lp64() -> anyhow::Resu
     );
     eprintln!("retirement-cell multi: closed slot 0, released {endpoint_links}");
     session.detach_producers_driven(|| false, &mut Vec::new())?;
-    anyhow::ensure!(session.producers_detached);
+    anyhow::ensure!(session.detach.producers_detached);
     session.mint_native_completion()?;
     eprintln!("retirement-cell multi: terminal detach minted");
     Ok(())

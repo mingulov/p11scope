@@ -145,20 +145,15 @@ impl Session {
             .pid_lifecycle
             .as_ref()
             .ok_or(PidContinuityRefusal::Unavailable)?;
-        read_pid_health_with(
-            &self.ebpf,
-            &mut self.pid_health,
-            self.prepared_owner_limit,
-            tap,
-        )
+        self.pid_owner.read(&self.ebpf, tap)
     }
 
     pub(crate) fn mutation_stopped(&self) -> bool {
         self.stop_gate.stop_requested()
             || self.producer_detach.started()
-            || self.producers_detached
-            || is_quarantine_stopped(&self.detach_quarantine)
-            || self.pid_health.terminal()
+            || self.detach.producers_detached()
+            || is_quarantine_stopped(self.detach.quarantine())
+            || self.pid_owner.terminal()
             || self
                 .pid_lifecycle
                 .as_ref()
@@ -192,13 +187,13 @@ impl Session {
 
     /// The bound the next `EVENTS` poll gets — see `events::poll_quantum`.
     pub fn live_poll_quantum(&self) -> Option<usize> {
-        events::poll_quantum(self.producers_detached)
+        events::poll_quantum(self.detach.producers_detached())
     }
 
     /// Whether every producer detached: live drains re-poll within the
     /// tick budget, the terminal drain takes one explicitly bounded poll.
     pub(crate) fn producers_detached(&self) -> bool {
-        self.producers_detached
+        self.detach.producers_detached()
     }
 
     pub(crate) fn diagnostic() -> Result<Self> {
@@ -288,8 +283,8 @@ impl Session {
     /// Admits a diagnostic probe: refused only under a global quarantine.
     pub(super) fn admit_diagnostic(&self) -> Result<()> {
         attachment_admission_for(
-            &self.detach_quarantine,
-            &self.quarantine_reasons,
+            self.detach.quarantine(),
+            self.detach.reasons(),
             &ProposedAttachment::Diagnostic,
         )
     }
@@ -313,11 +308,11 @@ impl Session {
     }
 
     pub(crate) fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
-        self.lifecycle_tracking_unavailable.as_deref()
+        self.tracking.lifecycle()
     }
 
     pub(crate) fn process_creation_tracking_unavailable(&self) -> Option<&str> {
-        self.process_creation_tracking_unavailable.as_deref()
+        self.tracking.process_creation()
     }
 
     /// Shed the transient startup grant once attach is complete; see

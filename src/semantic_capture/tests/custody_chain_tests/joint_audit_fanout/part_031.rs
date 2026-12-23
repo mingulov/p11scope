@@ -574,15 +574,13 @@ fn joint_machine_post_apply_refusal_rearms_and_next_quantum_publishes() {
     assert!(
         reasons
             .iter()
-            .any(|reason| reason.contains("3 assigned calls of 1 processes were discarded")),
+            .any(|reason| reason.contains("3 assigned calls at 1 provider instances were discarded")),
         "the re-arm gap counts the discarded calls: {reasons:?}"
     );
     let named = watchdog_named_losses(&fixture);
-    assert_eq!(named.len(), 1, "one row per process: {named:?}");
-    assert_eq!(named[0].0, Some(pid));
-    assert!(
-        named[0].1.starts_with("3 calls: "),
-        "{named:?}"
+    assert_eq!(
+        named,
+        [(3, "the commit that held them was given up")]
     );
     assert_eq!(
         fixture.machine.disposition_reason(),
@@ -704,10 +702,29 @@ fn calls_published_after_their_process_retired_are_named() {
         fixture.machine.diagnostic_snapshot_for_test(),
         watchdog_scope_gaps(&fixture)
     );
-    assert_eq!(named.len(), 1, "{named:?}");
-    assert_eq!(named[0].0, Some(pid));
-    assert!(
-        named[0].1.starts_with("3 calls: "),
-        "{named:?}"
+    assert_eq!(
+        named,
+        [(3, "their provider instance was already retired")]
     );
+    // The row has the process, once, however the capture ends, also when
+    // the record of the process is gone by then.
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    coordinator
+        .registry_mut()
+        .keep_pid_of_folded_caller(caller, 4711);
+    assert!(coordinator.disclose_settled_aggregates_for_final());
+    coordinator
+        .commit_batch_with_semantics(false, Some(&mut fixture.scene.real.lane))
+        .expect("the rows commit");
+    let rows: Vec<_> = coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| {
+            gap.subject == crate::discovery::caller_registry::CALLS_WITHOUT_DETAILS_SUBJECT
+        })
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].caller, rows[0].pid), (Some(caller), Some(4711)));
+    assert!(rows[0].reason.starts_with("3 calls: "), "{rows:?}");
 }

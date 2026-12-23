@@ -80,7 +80,16 @@ impl CallerRegistry {
                 // in `fallback_joint_for_order`, every Joint ending
                 // carries a cause, so the section's `authority_lost` or
                 // `proof_refused_fallback` never stands without one.
-                self.record_gap(joint_ended_gap(caller, joint_seal_reason(gap, class)));
+                if !batch.ended_without_loss() {
+                    self.record_gap(joint_ended_gap(caller, joint_seal_reason(gap, class)));
+                }
+                // The calls that waited for the refused proof are counted,
+                // and that is all: name their process. A capture that ended
+                // names them in its own row.
+                let calls = batch.delivered_units() as u64;
+                if calls != 0 && !take_failed.is_some_and(|refusal| refusal.capture_ended()) {
+                    self.note_lost_calls(id, calls, "the proof of their key history failed");
+                }
                 // A fenced void ending this feed queues one reseed birth
                 // for its image; an unfenced take-failure ending queues
                 // one bounded take reseed instead (its birth is dead,

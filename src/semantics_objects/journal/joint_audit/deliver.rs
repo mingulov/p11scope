@@ -222,6 +222,13 @@ impl IngestedJointQuantum {
             && audited.disposition() == SealFailureDisposition::Retry)
             .then_some(SealFailureDisposition::Fallback);
         let park_streak = self.consumers[index].stuck_streak;
+        let process_ended = audited.failure().take_failed
+            == Some(crate::attach::BirthObservationRefusal::CustodyLost)
+            && ports
+                .split()
+                .2
+                .get(target.caller())
+                .is_some_and(|binding| binding.pin().original_ended());
         #[cfg(test)]
         {
             let (_, owner, _, _, _) = ports.split();
@@ -231,6 +238,7 @@ impl IngestedJointQuantum {
         }
         let mut batch = FailureBatchDelivery {
             audited,
+            process_ended,
             cursor: &mut self.consumers[index].failure,
             forced_disposition,
         };
@@ -294,6 +302,7 @@ impl IngestedJointQuantum {
                 // below instead: no successor can follow an ended
                 // capture, and one loss is never named twice.
                 if ended_take.is_none()
+                    && !batch.ended_without_loss()
                     && fallback_close_destroys_proof(&applied, stuck_gap)
                     && let Some(decision) =
                         adapter.fence_destroyed_proof(&target.bootstrap().proof(), self.frontier.0)

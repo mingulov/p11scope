@@ -412,6 +412,37 @@ impl SemanticBindingSet {
         found
     }
 
+    /// The processes that ran exactly these images, also after a binding
+    /// ended, each with the calls counted for its image. One pass over the
+    /// history, however many images there are.
+    pub(crate) fn callers_of_images(
+        &self,
+        domain: NativeDomainId,
+        mut images: BTreeMap<(u64, u64), u64>,
+    ) -> Vec<(CallerId, u64)> {
+        let mut found = Vec::new();
+        images.retain(|&(task_cookie, exec_id), calls| {
+            let image = ImageIdentity {
+                task_cookie,
+                exec_id,
+            };
+            let binding = self.find_by_image(domain, image);
+            found.extend(binding.map(|binding| (binding.caller(), *calls)));
+            binding.is_none()
+        });
+        if !images.is_empty() {
+            for (caller, history) in &self.admission_images {
+                let image = (history.image.task_cookie, history.image.exec_id);
+                if history.domain == domain
+                    && let Some(calls) = images.remove(&image)
+                {
+                    found.push((*caller, calls));
+                }
+            }
+        }
+        found
+    }
+
     /// Whether an unrouted call's record proves a caller other than every
     /// bound Joint caller of its domain, so its lost position need not
     /// barrier their history. Fails closed: an unknown image (zero

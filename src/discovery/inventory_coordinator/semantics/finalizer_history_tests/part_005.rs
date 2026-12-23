@@ -378,6 +378,7 @@ fn invalidation_at(
 }
 
 const BLOCKING: &str = "semantic calls unrouted";
+const NAMED: &str = crate::discovery::caller_registry::UNROUTED_CALLER_SUBJECT;
 const OTHER: &str = "semantic calls unrouted from other callers";
 const NOTE: &str = PRE_BINDING_OTHER_CALLERS;
 
@@ -506,6 +507,48 @@ fn pre_binding_unrouted_calls_matching_the_first_binding_dispose_without_barrier
     assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 2);
     assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 0);
     assert_eq!(unrouted_subject_calls(&coordinator, NOTE), 0);
+    // The binding is of another program run of that task: no name is given.
+    assert_eq!(unrouted_subject_calls(&coordinator, NAMED), 0);
+}
+
+/// Calls of a bound process that no scan could prove are lost for its key
+/// history. The report names that process, once, with their number.
+#[test]
+fn unrouted_calls_of_a_known_process_name_it_once() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+    // The program run the calls come from.
+    let image = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 3,
+    };
+    bind_image(&mut coordinator, domain, 9, image);
+    for (first, second) in [(2, 3), (4, 5)] {
+        commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![
+                unrouted_call(domain, 41, first),
+                unrouted_call(domain, 77, second),
+            ],
+        );
+    }
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
+    let named: Vec<_> = coordinator
+        .registry()
+        .settled_gaps_for_test()
+        .iter()
+        .filter(|gap| gap.subject == NAMED)
+        .cloned()
+        .collect();
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].caller, Some(CallerId(9)));
+    assert_eq!(
+        named[0].reason,
+        "2 calls: no scan proved the provider load they used"
+    );
 }
 
 #[test]

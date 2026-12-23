@@ -149,10 +149,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         }
                         _ => code.to_string(),
                     };
+                    let caller = self
+                        .semantic_bindings
+                        .find_by_image(receipt.domain(), receipt.image())
+                        .map(|binding| binding.caller());
+                    let pid = caller
+                        .and_then(|caller| self.adapter.record(caller))
+                        .map(|record| record.pid);
                     self.registry.record_gap(RegistryGap {
-                        caller: None,
+                        caller,
                         module: None,
-                        pid: None,
+                        pid,
                         subject: "semantic receipt refused".into(),
                         reason: text,
                         budget: None,
@@ -208,6 +215,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // bound Joint caller: disclosed under their own subject,
         // aggregated lane-wide across drains.
         let mut other_shed_reasons: Vec<(&'static str, u64)> = Vec::new();
+        // The unrouted sheds by the image that made them.
+        let mut shed_images: BTreeMap<(u64, u64), u64> = BTreeMap::new();
         // JK-18: before the namespace's first binding, unrouted calls with
         // a known image are held (counted now, disclosed and disposed or
         // barriered when a binding or the stop resolves them).
@@ -353,6 +362,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             } else {
                                 &mut shed_reasons
                             };
+                            if shed_reason.is_some()
+                                && other_caller.is_none()
+                                && cookie != 0
+                                && !held
+                            {
+                                *shed_images.entry((cookie, call_image.exec_id)).or_insert(0) += 1;
+                            }
                             if let Some(label) = shed_reason {
                                 match reasons.iter_mut().find(|(known, _)| *known == label) {
                                     Some((_, count)) => *count += 1,
@@ -444,6 +460,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if bound || stopped {
                 let held = state.pre_binding.take();
                 if !held.is_empty() {
+                    for (image, calls) in &held.images {
+                        *shed_images.entry(*image).or_insert(0) += calls;
+                    }
                     // Each held cookie resolves at the first binding:
                     // the bound caller's own (a binding or admission
                     // history holds it) dispose without barrier or
@@ -456,7 +475,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     let mut any_own = false;
                     let mut other_images: Vec<(u64, u64)> = Vec::new();
                     if bound {
-                        for (cookie, exec) in &held.images {
+                        for (cookie, exec) in held.images.keys() {
                             let own = self.semantic_bindings.has_ticket(domain, *cookie)
                                 || self.semantic_bindings.admission_images.values().any(
                                     |history| {
@@ -555,6 +574,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.semantic_bindings.len(),
             );
             lane.note_shed_calls(total);
+        }
+        // The same calls once more, for each process that is known by now.
+        for (caller, calls) in self
+            .semantic_bindings
+            .callers_of_images(domain, shed_images)
+        {
+            let pid = self.adapter.record(caller).map(|record| record.pid);
+            self.registry.note_unrouted_caller(caller, pid, calls);
         }
         if !other_shed_reasons.is_empty() {
             let total: u64 = other_shed_reasons.iter().map(|(_, count)| count).sum();

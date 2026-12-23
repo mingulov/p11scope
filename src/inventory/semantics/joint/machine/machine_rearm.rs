@@ -169,11 +169,12 @@ impl LiveJointMachine {
         // for retry; without provenance every feed that staged this
         // quantum is the stuck session. An unapplied abandon staged
         // nothing, so this discards zero there.
-        let (stuck_feeds, _, _) = if proven_stuck.is_empty() {
+        let (stuck_feeds, calls, feeds) = if proven_stuck.is_empty() {
             coordinator.discard_stuck_session_staged()
         } else {
             coordinator.discard_proven_stuck_session(&proven_stuck)
         };
+        let discarded = (calls, feeds);
         // Reseeded-segment liveness: a reseed arm that stages into
         // stuck audits degrades back to S1 after a short streak
         // (with a cooldown and a counted gap) instead of spending
@@ -222,12 +223,12 @@ impl LiveJointMachine {
         self.rearm.record(now);
         // The re-arm consumed the latch; a later stop must not show its code.
         self.latch.clear_audit_refusal();
-        let discarded = match coordinator.disclose_abandoned_calls() {
-            (0, _) => "the stuck session held no assigned calls".to_string(),
-            (calls, processes) => format!(
-                "{calls} assigned calls of {processes} processes were discarded with the stuck session, see \
-                 \"{}\"",
-                crate::discovery::engine::inventory_coordinator::CALLS_WITHOUT_DETAILS_SUBJECT
+        let discarded = match discarded {
+            (0, _) => "no assigned calls waited in the stuck session".to_string(),
+            (calls, feeds) => format!(
+                "{calls} assigned calls at {feeds} provider instances were discarded with the \
+                 stuck session, see \"{}\"",
+                crate::discovery::caller_registry::CALLS_WITHOUT_DETAILS_SUBJECT
             ),
         };
         let staging_suffix = staging_cause.map_or(String::new(), |detail| {

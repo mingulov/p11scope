@@ -13,10 +13,6 @@ use super::*;
 /// case.
 pub(crate) const EXIT_STAGED_DISPOSAL_SETTLE_POLLS: usize = 4096;
 
-/// Subject of the row that names one process and the calls that are counted
-/// for it, but whose key details are gone.
-pub(crate) const CALLS_WITHOUT_DETAILS_SUBJECT: &str = "calls counted without key details";
-
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Start the resumable stranded staged disposal after a void sweep:
     /// snapshot retained feeds; the machine drives
@@ -37,34 +33,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// published quantum is sealed history, never abandoned).
     pub(crate) fn reset_quantum_touched_feeds(&mut self) {
         self.registry.reset_quantum_touched_feeds();
-        self.disclose_lost_calls("their provider instance was already retired");
-    }
-
-    /// Name every process whose calls went with an abandoned commit.
-    /// Returns the calls and the processes.
-    pub(crate) fn disclose_abandoned_calls(&mut self) -> (u64, usize) {
-        self.disclose_lost_calls("the commit that held them was given up")
-    }
-
-    /// One row for each process whose assigned calls lost their details.
-    fn disclose_lost_calls(&mut self, why: &str) -> (u64, usize) {
-        let mut calls = 0u64;
-        let mut callers = std::collections::BTreeSet::new();
-        for lost in self.registry.take_lost_calls() {
-            calls = calls.saturating_add(lost.calls);
-            callers.insert(lost.caller);
-            let pid = self.adapter.record(lost.caller).map(|record| record.pid);
-            self.registry.record_gap(RegistryGap {
-                caller: Some(lost.caller),
-                module: Some(lost.module),
-                pid,
-                subject: CALLS_WITHOUT_DETAILS_SUBJECT.into(),
-                reason: format!("{} calls: {why}", lost.calls),
-                budget: None,
-                units: None,
-            });
-        }
-        (calls, callers.len())
     }
 
     /// Discard the abandoned quantum's stranded staged calls as

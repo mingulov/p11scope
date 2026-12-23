@@ -505,7 +505,7 @@ impl CallerRegistry {
             state.reasons.insert(reason);
             state.lossy = true;
             if retired {
-                self.note_lost_calls(id, 1);
+                self.note_lost_calls(id, 1, "their provider instance was already retired");
             }
             return;
         }

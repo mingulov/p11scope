@@ -516,6 +516,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 if let Some(metadata) = self.caller_metadata.as_mut() {
                     metadata.forget(id);
                 }
+                self.registry.keep_pid_of_folded_caller(id, record.pid);
                 self.registry.compact_folded_caller(id);
                 self.leader_exit.caller_folded(id);
                 self.fold.staged_retirements.remove(&id);

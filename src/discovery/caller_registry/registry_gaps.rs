@@ -4,6 +4,22 @@
 
 use super::*;
 
+/// Subject of the row that names one process with unrouted calls.
+pub(crate) const UNROUTED_CALLER_SUBJECT: &str = "calls without a proven provider load";
+
+/// Processes with unrouted calls that get a row of their own.
+const MAX_UNROUTED_CALLERS: usize = 4096;
+
+/// Subject of the row that names one process and the calls that are counted
+/// for it, but whose key details are gone.
+pub(crate) const CALLS_WITHOUT_DETAILS_SUBJECT: &str = "calls counted without key details";
+
+/// Rows of the subject above; the calls past them share one row.
+const MAX_CALLS_WITHOUT_DETAILS_ROWS: usize = 4096;
+
+/// Whose calls lost their key details, at which provider, and why.
+type CallsWithoutDetails = (CallerId, Option<ModuleId>, &'static str);
+
 owned_state! {
     /// The run's retained gap rows and their aggregates.
     pub(crate) struct GapLog {
@@ -43,6 +59,15 @@ owned_state! {
         /// unrouted subjects, one exhaustion condition, few modules, one
         /// lane condition).
         unrouted_aggregates: BTreeMap<(String, usize), UnroutedAggregate>,
+        /// The unrouted calls above whose process is known: its pid and how
+        /// many they are, for one row per process beside the total.
+        unrouted_callers: BTreeMap<CallerId, (Option<u32>, u64)>,
+        /// Calls that were assigned to a process and then lost their key
+        /// details. Kept here from the moment of the loss, so no way out of
+        /// a commit can leave them untold.
+        calls_without_details: BTreeMap<CallsWithoutDetails, (Option<u32>, u64)>,
+        /// The same, past the bound above.
+        calls_without_details_unnamed: u64,
         /// Shed-disclosure aggregates by (subject, note-kind): repeated
         /// per-stage filings sum here across the run and the settle
         /// disclosure retains one immutable row per key instead of one
@@ -95,6 +120,9 @@ impl GapLog {
             suppressed_hasher: std::hash::RandomState::new(),
             gaps_suppressed: 0,
             unrouted_aggregates: BTreeMap::new(),
+            unrouted_callers: BTreeMap::new(),
+            calls_without_details: BTreeMap::new(),
+            calls_without_details_unnamed: 0,
             shed_aggregates: BTreeMap::new(),
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
@@ -256,6 +284,64 @@ impl CallerRegistry {
         });
     }
 
+    /// Calls of a known process that are part of the unrouted total: which
+    /// load of the provider they used was not proven. Past the bound they
+    /// stay in the total alone.
+    pub(crate) fn note_unrouted_caller(&mut self, caller: CallerId, pid: Option<u32>, calls: u64) {
+        let named = &mut self.gap_log.unrouted_callers;
+        if named.len() < MAX_UNROUTED_CALLERS || named.contains_key(&caller) {
+            let row = named.entry(caller).or_insert((pid, 0));
+            row.1 = row.1.saturating_add(calls);
+        }
+    }
+
+    /// Calls of a process that are counted, but whose key details are gone.
+    pub(crate) fn note_calls_without_details(
+        &mut self,
+        caller: CallerId,
+        module: Option<ModuleId>,
+        calls: u64,
+        why: &'static str,
+    ) {
+        if calls == 0 {
+            return;
+        }
+        let key = (caller, module, why);
+        let named = &mut self.gap_log.calls_without_details;
+        let total = if named.len() < MAX_CALLS_WITHOUT_DETAILS_ROWS || named.contains_key(&key) {
+            &mut named.entry(key).or_insert((None, 0)).1
+        } else {
+            &mut self.gap_log.calls_without_details_unnamed
+        };
+        *total = total.saturating_add(calls);
+    }
+
+    /// The rows above as they stand: caller, calls and why.
+    #[cfg(test)]
+    pub(crate) fn calls_without_details_for_test(&self) -> Vec<(CallerId, u64, &'static str)> {
+        let rows = self.gap_log.calls_without_details.iter();
+        rows.map(|((caller, _, why), (_, calls))| (*caller, *calls, *why))
+            .collect()
+    }
+
+    /// Fill in the pids of the rows above before they are written.
+    pub(crate) fn name_calls_without_details(&mut self, pid_of: impl Fn(CallerId) -> Option<u32>) {
+        for ((caller, _, _), (pid, _)) in &mut self.gap_log.calls_without_details {
+            *pid = pid.or_else(|| pid_of(*caller));
+        }
+    }
+
+    /// The caller's record goes: its rows above keep the pid.
+    pub(crate) fn keep_pid_of_folded_caller(&mut self, caller: CallerId, pid: u32) {
+        let rows = &mut self.gap_log.calls_without_details;
+        for (_, (named, _)) in rows
+            .range_mut((caller, None, "")..)
+            .take_while(|((of, _, _), _)| *of == caller)
+        {
+            *named = Some(pid);
+        }
+    }
+
     /// Stage one staging's holder-scan pool refusals for the
     /// lane-wide exhaustion aggregate: stagings sharing the condition
     /// sum into the accumulator at apply time (nothing retains
@@ -317,6 +403,7 @@ impl CallerRegistry {
             .filter(|(_, note)| note.is_none())
             .count() as u64
             + self.gap_log.unrouted_aggregates.len() as u64
+            + self.gap_log.calls_without_details.len() as u64
             + u64::from(self.gap_log.exhaustion_aggregate.is_some())
             + self.gap_log.demoted_placed_aggregates.len() as u64
             + self.gap_log.unproven_seed_excluded_aggregates.len() as u64
@@ -675,6 +762,45 @@ impl CallerRegistry {
                     &aggregate.labels,
                     bindings,
                 ),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
+        }
+        for (caller, (pid, calls)) in std::mem::take(&mut self.gap_log.unrouted_callers) {
+            let gap = RegistryGap {
+                caller: Some(caller),
+                module: None,
+                pid,
+                subject: UNROUTED_CALLER_SUBJECT.into(),
+                reason: format!("{calls} calls: no scan proved the provider load they used"),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
+        }
+        for ((caller, module, why), (pid, calls)) in
+            std::mem::take(&mut self.gap_log.calls_without_details)
+        {
+            let gap = RegistryGap {
+                caller: Some(caller),
+                module,
+                pid,
+                subject: CALLS_WITHOUT_DETAILS_SUBJECT.into(),
+                reason: format!("{calls} calls: {why}"),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
+        }
+        let unnamed = std::mem::take(&mut self.gap_log.calls_without_details_unnamed);
+        if unnamed != 0 {
+            let gap = RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: CALLS_WITHOUT_DETAILS_SUBJECT.into(),
+                reason: format!("{unnamed} calls of further processes"),
                 budget: None,
                 units: None,
             };

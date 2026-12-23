@@ -284,6 +284,8 @@ pub(crate) struct FailureBatchDelivery<'q> {
     /// loss) instead of retrying, so the cursor advances past it.
     /// `None` delivers the failure's own disposition.
     pub(super) forced_disposition: Option<SealFailureDisposition>,
+    /// The proof could not be read because its process has ended.
+    pub(super) process_ended: bool,
 }
 
 /// Completion metadata minted from the SAME borrowed originals and cursor.
@@ -395,6 +397,11 @@ impl<'q> FailureBatchDelivery<'q> {
     /// Heads replayed or disposed across all this delivery's slices.
     pub(crate) fn delivered_units(&self) -> usize {
         self.cursor.counted_units()
+    }
+    /// The process ended and none of its calls waited for this proof: its
+    /// key history ends here, complete. There is no loss to tell.
+    pub(crate) fn ended_without_loss(&self) -> bool {
+        self.process_ended && self.delivered_units() == 0
     }
 }
 

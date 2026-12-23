@@ -158,17 +158,10 @@ fn watchdog_scope_gaps(fixture: &MachineScene) -> Vec<(String, String)> {
 }
 
 /// The rows that name a process and the calls it lost.
-fn watchdog_named_losses(fixture: &MachineScene) -> Vec<(Option<u32>, String)> {
+fn watchdog_named_losses(fixture: &MachineScene) -> Vec<(u64, &'static str)> {
     let registry = fixture.scene.real.scene.coordinator.registry();
-    let mut gaps = registry.staged_gaps_for_test();
-    gaps.extend(registry.gaps().iter().cloned());
-    gaps.into_iter()
-        .filter(|gap| {
-            gap.subject
-                == crate::discovery::engine::inventory_coordinator::CALLS_WITHOUT_DETAILS_SUBJECT
-        })
-        .map(|gap| (gap.pid, gap.reason))
-        .collect()
+    let rows = registry.calls_without_details_for_test().into_iter();
+    rows.map(|(_, calls, why)| (calls, why)).collect()
 }
 
 /// The re-arm gap reasons on the scene (`QUANTUM_ABANDONED` subject):

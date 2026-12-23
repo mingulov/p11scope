@@ -121,7 +121,8 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
 /// (any match, overflow, or a stop before any binding) barriers at the
 /// lowest held position. Bounded by distinct images.
 pub(in crate::discovery::engine::inventory_coordinator) struct PreBindingHold {
-    pub(super) images: BTreeSet<(u64, u64)>,
+    /// The held calls of each image.
+    pub(super) images: BTreeMap<(u64, u64), u64>,
     pub(super) min: u64,
     pub(super) labels: Vec<(&'static str, u64)>,
     pub(super) pid: Option<Option<u32>>,
@@ -131,7 +132,7 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PreBindingHold {
 impl PreBindingHold {
     fn new() -> Self {
         Self {
-            images: BTreeSet::new(),
+            images: BTreeMap::new(),
             min: u64::MAX,
             labels: Vec::new(),
             pid: None,
@@ -154,12 +155,10 @@ impl PreBindingHold {
         label: &'static str,
         pid: u32,
     ) -> bool {
-        if !self.images.contains(&image) {
-            if self.images.len() >= self.limit {
-                return false;
-            }
-            self.images.insert(image);
+        if !self.images.contains_key(&image) && self.images.len() >= self.limit {
+            return false;
         }
+        *self.images.entry(image).or_insert(0) += 1;
         self.min = self.min.min(position);
         match self.labels.iter_mut().find(|(known, _)| *known == label) {
             Some((_, count)) => *count += 1,

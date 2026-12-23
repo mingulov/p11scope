@@ -57,6 +57,9 @@ mod registry_apply_edges;
 mod registry_basics;
 mod registry_coverage;
 mod registry_gaps;
+pub(crate) use registry_gaps::CALLS_WITHOUT_DETAILS_SUBJECT;
+#[cfg(test)]
+pub(crate) use registry_gaps::UNROUTED_CALLER_SUBJECT;
 mod registry_intake;
 mod registry_publish;
 mod registry_records;

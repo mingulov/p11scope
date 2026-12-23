@@ -60,6 +60,12 @@ mod overload;
 pub(crate) use overload::*;
 #[path = "machine/advance.rs"]
 mod advance;
+#[path = "machine/latch.rs"]
+mod latch;
+use latch::Latch;
+#[path = "machine/tallies.rs"]
+mod tallies;
+use tallies::Tallies;
 #[path = "machine/finish_stop_advance.rs"]
 mod finish_stop_advance;
 #[path = "machine/machine_finish.rs"]
@@ -87,25 +93,9 @@ pub(crate) struct LiveJointMachine {
     producers: SessionDrainProducers,
     ledger: Option<CollectedLedgerBinding>,
     phase: Option<Phase>,
-    state: RunState,
-    /// Whether the standing latch came from stepping the retained
-    /// phase through an advance wrapper (finish or running). Only then
-    /// does the phase name the refusal for the terminal fold's overload
-    /// cause: early and structural latches (discovery reads, finish
-    /// gates, missing phases) leave the predating phase behind, which
-    /// must never type the refusal. Set only at the two advance
-    /// wrappers; every other latch fires where no latch stands, so it
-    /// inherits the clear value from init or the re-arm (the only
-    /// unlatch). PendingQ resolve/merge latches step their phase too,
-    /// but PendingQ never arms an overload cause, so they leave this
-    /// clear; any future PendingQ cause must set it there.
-    latched_at_step: bool,
+    /// Whether the machine stands stopped, and on what.
+    latch: Latch,
     grant: Option<SessionDrainGrant>,
-    /// Staging diagnosis. Set only on the cold refusal path; a
-    /// refused machine retains Staging, so no later success can make
-    /// it stale. Read by tests only.
-    #[cfg_attr(not(test), allow(dead_code))]
-    staging_detail: Option<StagingDetail>,
     births: RetainedJointBirths,
     // Index-only idle selection; no copied image/candidate table. Every
     // inspected pair/query spends an action before collection can begin.
@@ -136,10 +126,6 @@ pub(crate) struct LiveJointMachine {
     unpaid_void_yields: u32,
     demand: Option<Demand>,
     prepared_base: u64,
-    /// Diagnostic close-reason counts for pre-grant linked quanta
-    /// (F4). Read by tests and the debug taint line.
-    #[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
-    pregrant_close_counts: PregrantCloseCounts,
     // A request-attempt latch only; it proves no Q, Stop or publication.
     // Its inline bytes are included in the existing size_of::<Self>() lease.
     finish: Option<FinishControl>,
@@ -147,10 +133,6 @@ pub(crate) struct LiveJointMachine {
     finish_disposed: Option<DisposedJointQuantum>,
     finish_completed: Option<CompletedJointFinish>,
     finish_receipt: Option<BatchReceipt>,
-    /// Retryable `ProviderStorage` refusals seen inside this Finish. Never
-    /// reset: retryable refusals occur only in the Finish tail, so the cap
-    /// bounds the tail. The 100th latches the disposition.
-    finish_storage_retries: u16,
     /// Consecutive no-progress Audited polls inside this Finish: a
     /// diagnostic count for the gap text and the recorded trip. Any
     /// spending, publication or running visit resets it; the
@@ -184,18 +166,9 @@ pub(crate) struct LiveJointMachine {
     /// (void check, then collection on the honest remainder)
     /// instead of restarting the scan. Taken at Idle entry.
     skip_absence_once: bool,
-    /// Set when the running service latched an audit-step refusal (at
-    /// Auditing, or at Audited with its retained frame) the exit
-    /// abandon can dispose in full; cleared by the re-arm. Every other
-    /// latch leaves it false.
-    rearm_eligible: bool,
     /// Running quanta abandoned and re-armed past in this run: the
     /// stop gap's count. The rate window bounds, not this total.
     running_rearms: u32,
-    /// Diagnostic-only birth-funnel drops: birth-bearing receipts in
-    /// collected batches refused at the accumulator merge. Saturating;
-    /// instrumentation only, never authority.
-    birth_merge_refused: u64,
     /// Stamps of the re-arms inside the current [`RUNNING_REARM_WINDOW`],
     /// in boot-clock nanoseconds: a fixed ring, so the window costs no
     /// heap past the machine's own pool reservation. `None` slots are
@@ -210,22 +183,6 @@ pub(crate) struct LiveJointMachine {
     /// stop gap. A success clears it; a call with no latched
     /// disposition attempts nothing and leaves it alone.
     rearm_refusal: Option<RunningRearmRefusal>,
-    /// The audit step's internal preflight refusal code, if the
-    /// latched refusal came from the audit itself refusing before it
-    /// ran (`Resource`, `H3Undisposed`, ...). Retained for the
-    /// verbose-only diagnostic line, so a soak can tell a full pool
-    /// from an undisposed slot; never a captured field and never in
-    /// the default output. Set only on the audit-refused path; a
-    /// later audit success or re-arm clears it, so no later stop can
-    /// show a stale code.
-    audit_refusal: Option<&'static str>,
-    /// Which audit conjunct disagreed with a mark when the latched
-    /// refusal is the subject check (`DispositionMismatch`): the
-    /// first failing check's frozen label (`ledger`, `claim`,
-    /// `origin_frontier`, ...), re-read at the refused quantum's
-    /// frontier. `None` for every other code. Cleared with
-    /// [`Self::audit_refusal`]; diagnostic only, never in reports.
-    audit_refusal_detail: Option<&'static str>,
     #[cfg(test)]
     refuse_finish_q_merge_once: bool,
     #[cfg(test)]
@@ -243,6 +200,8 @@ pub(crate) struct LiveJointMachine {
     // waiting it out. Production never sets this.
     #[cfg(test)]
     pose_pregrant_close_timeout: bool,
+    /// Diagnostic counts.
+    tallies: Tallies,
     // All original phase buffers and birth leases drop before inline storage.
     _storage: ResourceLease,
 }

@@ -55,7 +55,7 @@ impl LiveJointMachine {
         if lane.test_gated {
             return Err(SemanticRefusal::Unavailable);
         }
-        if let RunState::DispositionRequired(reason) = self.state {
+        if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
         if stage_events_ahead(io, lane, coordinator, budget, None) > 0 {
@@ -80,7 +80,7 @@ impl LiveJointMachine {
                     }
                 }
                 _ => {
-                    self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                    self.latch.refuse(SemanticRefusal::Unavailable);
                     return Err(SemanticRefusal::Unavailable);
                 }
             }
@@ -116,8 +116,9 @@ impl LiveJointMachine {
                             })
                         )
                     {
-                        self.latch_step(reason);
-                        self.rearm_eligible = self.running_rearm_shape(reason);
+                        self.latch.refuse_step(reason);
+                        let eligible = self.running_rearm_shape(reason);
+                        self.latch.set_rearm_eligible(eligible);
                     }
                     return Err(reason);
                 }
@@ -144,28 +145,5 @@ impl LiveJointMachine {
             return Err(SemanticRefusal::Unavailable);
         }
         Ok(())
-    }
-
-    /// Count one pre-grant linked close under its reason. Callers
-    /// gate on pre-grant + linked; the only production effect is the
-    /// increment.
-    pub(super) fn note_pregrant_close(&mut self, reason: PregrantCloseReason) {
-        let counts = &mut self.pregrant_close_counts;
-        match reason {
-            PregrantCloseReason::Timeout => counts.timeout = counts.timeout.saturating_add(1),
-            PregrantCloseReason::RawCapacity => {
-                counts.raw_capacity = counts.raw_capacity.saturating_add(1);
-            }
-            PregrantCloseReason::MaxPending => {
-                counts.max_pending = counts.max_pending.saturating_add(1);
-            }
-            PregrantCloseReason::Q => counts.q = counts.q.saturating_add(1),
-            PregrantCloseReason::Request => counts.request = counts.request.saturating_add(1),
-            PregrantCloseReason::Custody => counts.custody = counts.custody.saturating_add(1),
-            PregrantCloseReason::BeginTable => {
-                counts.begin_table = counts.begin_table.saturating_add(1);
-            }
-            PregrantCloseReason::NoHold => counts.no_hold = counts.no_hold.saturating_add(1),
-        }
     }
 }

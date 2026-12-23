@@ -25,7 +25,7 @@ impl LiveJointMachine {
         // latch (set only beside a step latch, cleared only beside an
         // unlatch), so it implies latchedness; early latches inherit
         // the clear value.
-        if !self.latched_at_step {
+        if !self.latch.latched_at_step() {
             return None;
         }
         if self.finish_no_progress_trip.is_some() {
@@ -44,7 +44,7 @@ impl LiveJointMachine {
             // retains one) fails closed to no cause.
             Some(Phase::Staging { .. })
                 if matches!(
-                    self.staging_detail,
+                    self.latch.staging_detail(),
                     Some(StagingDetail::StageNext { reason, .. })
                         if reason.is_overload_shaped()
                 ) =>
@@ -55,7 +55,7 @@ impl LiveJointMachine {
             // commit refused, or an Auditing latch the subject check did
             // not cause. An audit subject-check refusal stays internal.
             Some(Phase::Audited { frame: Some(_), .. }) | Some(Phase::Auditing { .. })
-                if self.audit_refusal.is_none() =>
+                if self.latch.audit_refusal().is_none() =>
             {
                 Some(JointOverloadCause::Rearm)
             }
@@ -67,14 +67,14 @@ impl LiveJointMachine {
     /// machine latched on the audit itself refusing before it ran.
     /// The driver discloses it on the verbose-only diagnostic line.
     pub(crate) fn audit_refusal(&self) -> Option<&'static str> {
-        self.audit_refusal
+        self.latch.audit_refusal()
     }
 
     /// Which audit conjunct disagreed with a mark, when the latched
     /// refusal is the subject check. The driver discloses it beside
     /// the code on the verbose-only diagnostic line.
     pub(crate) fn audit_refusal_detail(&self) -> Option<&'static str> {
-        self.audit_refusal_detail
+        self.latch.audit_refusal_detail()
     }
 
     /// Whether a Finish began and still owns its control.
@@ -98,7 +98,7 @@ impl LiveJointMachine {
             && !finished_before
             && !duplicate
         {
-            self.latch_finish(*reason);
+            self.latch.refuse_finish(*reason);
         }
         result
     }
@@ -114,7 +114,7 @@ impl LiveJointMachine {
             return Err(SemanticRefusal::Unavailable);
         }
         self.validate_owner(lane, coordinator, io)?;
-        if let RunState::DispositionRequired(reason) = self.state {
+        if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
         if self.finish.is_some() {
@@ -137,7 +137,7 @@ impl LiveJointMachine {
         {
             Ok(storage) => storage,
             Err(_) => {
-                self.state = RunState::DispositionRequired(SemanticRefusal::ProviderStorage);
+                self.latch.refuse(SemanticRefusal::ProviderStorage);
                 return Err(SemanticRefusal::ProviderStorage);
             }
         };
@@ -152,7 +152,7 @@ impl LiveJointMachine {
         match io.request_finish_stop(lane) {
             Ok(()) => Ok(()),
             Err(reason) => {
-                self.state = RunState::DispositionRequired(reason);
+                self.latch.refuse(reason);
                 Err(reason)
             }
         }
@@ -172,7 +172,7 @@ impl LiveJointMachine {
         if let Err(reason) = &result
             && !finished_before
         {
-            self.latch_finish(*reason);
+            self.latch.refuse_finish(*reason);
         }
         result
     }
@@ -189,7 +189,7 @@ impl LiveJointMachine {
             return Err(SemanticRefusal::Unavailable);
         }
         self.validate_owner(lane, coordinator, io)?;
-        if let RunState::DispositionRequired(reason) = self.state {
+        if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
         let mut finish = self.finish.take().ok_or(SemanticRefusal::Unavailable)?;
@@ -214,7 +214,7 @@ impl LiveJointMachine {
             match io.observe_finish_q(lane, self.grant.as_ref()) {
                 Ok(q) => finish.q = q.map(Box::new),
                 Err(reason) => {
-                    self.state = RunState::DispositionRequired(reason);
+                    self.latch.refuse(reason);
                     return Err(reason);
                 }
             }
@@ -246,12 +246,12 @@ impl LiveJointMachine {
                 let progress = match io.service_finish_discovery(lane, coordinator, q, 1) {
                     Ok(progress) => progress,
                     Err(reason) => {
-                        self.state = RunState::DispositionRequired(reason);
+                        self.latch.refuse(reason);
                         return Err(reason);
                     }
                 };
                 if progress.failed || progress.post_q {
-                    self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                    self.latch.refuse(SemanticRefusal::Unavailable);
                     return Err(SemanticRefusal::Unavailable);
                 }
                 if !progress.backlog {
@@ -343,7 +343,7 @@ impl LiveJointMachine {
                                 })
                         );
                     if !retryable {
-                        self.latch_step(reason);
+                        self.latch.refuse_step(reason);
                     }
                     return Err(reason);
                 }

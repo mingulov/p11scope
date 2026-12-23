@@ -102,21 +102,7 @@ impl LiveJointMachine {
     /// Diagnostic-only birth-funnel drops: birth-bearing receipts in
     /// collected batches refused at the accumulator merge.
     pub(crate) fn birth_merge_refused(&self) -> u64 {
-        self.birth_merge_refused
-    }
-
-    /// Count one merge-refused batch's birth-bearing receipts into
-    /// the funnel. The refused batch is never retried, so this counts
-    /// exactly once.
-    pub(super) fn note_merge_refused_births(&mut self, original: &Collected) {
-        let births = original
-            .reports
-            .as_ref()
-            .and_then(|reports| reports.refused.as_ref())
-            .map_or(0, |refused| {
-                crate::semantic_capture::count_birth_receipts(refused.current_receipts())
-            });
-        self.birth_merge_refused = self.birth_merge_refused.saturating_add(births);
+        self.tallies.birth_merge_refused()
     }
 
     /// Why the last attempted running re-arm was refused (`None`

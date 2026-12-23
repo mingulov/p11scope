@@ -22,7 +22,7 @@ impl LiveJointMachine {
             return Ok(JointServiceProgress::Pending);
         }
         self.validate_owner(lane, coordinator, io)?;
-        if let RunState::DispositionRequired(reason) = self.state {
+        if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
         if !q.matches_owner(&self.producers, discovery)
@@ -59,7 +59,7 @@ impl LiveJointMachine {
         if matches!(self.phase, Some(Phase::PendingQ { .. })) {
             #[cfg(test)]
             if self.take_inject(FinishSite::PendingReport) {
-                self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             }
             let Some(Phase::PendingQ { original, .. }) = self.phase.as_ref() else {
@@ -75,23 +75,23 @@ impl LiveJointMachine {
                 )
                 .is_err()
             {
-                self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             }
             #[cfg(test)]
             if self.take_inject(FinishSite::PendingPhase) {
-                self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             }
             let Some(phase) = self.phase.take() else {
-                self.state = RunState::DispositionRequired(SemanticRefusal::Unavailable);
+                self.latch.refuse(SemanticRefusal::Unavailable);
                 return Err(SemanticRefusal::Unavailable);
             };
             let (phase, result) = self.merge_pending_q_phase(phase, lane, coordinator, budget);
             self.phase = Some(phase);
             if let Err(reason) = result {
                 if reason != SemanticRefusal::ProviderStorage {
-                    self.state = RunState::DispositionRequired(reason);
+                    self.latch.refuse(reason);
                 }
                 return Err(reason);
             }
@@ -168,7 +168,7 @@ impl LiveJointMachine {
         // never be silently dropped or cause another expiry attempt.
         self.phase = Some(Phase::PendingQ { original, pending });
         if let Err(reason) = result {
-            self.state = RunState::DispositionRequired(reason);
+            self.latch.refuse(reason);
             return Err(reason);
         }
         if budget.available() {
@@ -177,7 +177,7 @@ impl LiveJointMachine {
             self.phase = Some(phase);
             if let Err(reason) = result {
                 if reason != SemanticRefusal::ProviderStorage {
-                    self.state = RunState::DispositionRequired(reason);
+                    self.latch.refuse(reason);
                 }
                 return Err(reason);
             }

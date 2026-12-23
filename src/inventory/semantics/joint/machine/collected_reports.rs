@@ -15,13 +15,6 @@ pub(super) enum Demand {
     Published(BatchReceipt),
 }
 
-pub(super) enum RunState {
-    Runnable,
-    // Blocks callbacks; it grants no disposal or replay permission. The
-    // original phase and the coordinator's completion context remain owned.
-    DispositionRequired(SemanticRefusal),
-}
-
 /// Scalar failure, H3 and active-result tags; no proof payload is copied.
 #[cfg(test)]
 pub(super) type JointAuditDiagnostic = (

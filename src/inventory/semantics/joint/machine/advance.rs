@@ -544,7 +544,7 @@ impl LiveJointMachine {
                                         }
                                     }
                                 };
-                                self.note_pregrant_close(reason);
+                                self.tallies.note_pregrant_close(reason);
                             }
                             budget.spend(1);
                             return (Phase::Binding(original), Ok(Step::Continue));
@@ -658,7 +658,7 @@ impl LiveJointMachine {
                 {
                     Ok(complete) => complete,
                     Err(reason) => {
-                        self.note_merge_refused_births(&original);
+                        self.tallies.note_merge_refused_births(&original);
                         return (Phase::AwaitH0(original), Err(reason));
                     }
                 };
@@ -680,7 +680,7 @@ impl LiveJointMachine {
                         {
                             Ok(complete) => complete,
                             Err(reason) => {
-                                self.note_merge_refused_births(&original);
+                                self.tallies.note_merge_refused_births(&original);
                                 return (Phase::AwaitH0(original), Err(reason));
                             }
                         };
@@ -933,7 +933,7 @@ impl LiveJointMachine {
                                 eprintln!(
                                 "p11scope: pre-grant disposal released open calls as loss: \
                                  reason={reason:?} closes={:?} images={}",
-                                self.pregrant_close_counts,
+                                self.tallies.pregrant_close_counts(),
                                 disposed.pregrant_losses().len(),
                             );
                             }
@@ -1101,7 +1101,8 @@ impl LiveJointMachine {
                         let stage = coordinator
                             .prepared_staging_progress(lane)
                             .map_or(0, |(_, stage, _, _)| stage);
-                        self.staging_detail = Some(StagingDetail::StageNext { reason, stage });
+                        self.latch
+                            .note_staging_refusal(StagingDetail::StageNext { reason, stage });
                         return (
                             Phase::Staging {
                                 original,
@@ -1126,7 +1127,7 @@ impl LiveJointMachine {
                     let (claim, stage, len, domain) = coordinator
                         .prepared_staging_progress(lane)
                         .unwrap_or((0, 0, 0, false));
-                    self.staging_detail = Some(StagingDetail::Finish {
+                    self.latch.note_staging_refusal(StagingDetail::Finish {
                         claim,
                         stage,
                         len,
@@ -1169,8 +1170,7 @@ impl LiveJointMachine {
                 });
                 match result {
                     Ok(Ok(frame)) => {
-                        self.audit_refusal = None;
-                        self.audit_refusal_detail = None;
+                        self.latch.clear_audit_refusal();
                         (
                             Phase::Audited {
                                 frame: Some(frame),
@@ -1181,16 +1181,15 @@ impl LiveJointMachine {
                         )
                     }
                     Ok(Err((ingested, reason))) => {
-                        self.audit_refusal = Some(reason.code());
                         // Name which subject check disagreed with the
                         // mark, re-read at the refused quantum's
                         // frontier; other codes carry no subject.
-                        self.audit_refusal_detail =
-                            if reason == RawQuantumRefusal::DispositionMismatch {
-                                coordinator.joint_s1only_mismatch_detail(ingested.frontier())
-                            } else {
-                                None
-                            };
+                        let detail = if reason == RawQuantumRefusal::DispositionMismatch {
+                            coordinator.joint_s1only_mismatch_detail(ingested.frontier())
+                        } else {
+                            None
+                        };
+                        self.latch.note_audit_refusal(reason.code(), detail);
                         (
                             Phase::Auditing {
                                 original: ingested,

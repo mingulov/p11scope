@@ -8,7 +8,7 @@ impl LiveJointMachine {
     /// The diagnostic pre-grant close-reason counts (F4).
     #[cfg(test)]
     pub(crate) fn pregrant_close_counts_for_test(&self) -> PregrantCloseCounts {
-        self.pregrant_close_counts
+        self.tallies.pregrant_close_counts()
     }
 
     #[cfg(test)]
@@ -147,7 +147,7 @@ impl LiveJointMachine {
     /// The phase a latched machine holds, as a finite label for the
     /// stop gap (no identities or payloads). `None` while runnable.
     pub(crate) fn latched_phase_label(&self) -> Option<&'static str> {
-        if !matches!(self.state, RunState::DispositionRequired(_)) {
+        if !self.latch.is_latched() {
             return None;
         }
         Some(match self.phase.as_ref()? {
@@ -224,7 +224,7 @@ impl LiveJointMachine {
     /// Staging diagnosis, if Staging refused.
     #[cfg(test)]
     pub(crate) fn staging_detail_for_test(&self) -> Option<StagingDetail> {
-        self.staging_detail
+        self.latch.staging_detail()
     }
 
     /// The no-progress guard trip cause for the current transaction, if the

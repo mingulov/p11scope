@@ -81,12 +81,10 @@ impl LiveJointMachine {
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         reason: &str,
     ) -> Option<bool> {
-        let RunState::DispositionRequired(latched) = self.state else {
-            return None;
-        };
+        let latched = self.latch.reason()?;
         // Every refusal below records its cause for the stop gap;
         // the gate order is unchanged, only named.
-        if !self.rearm_eligible {
+        if !self.latch.rearm_eligible() {
             // The latch-time shape failed, a previous attempt spent
             // the flag, or the refusal came from outside the audited
             // pass (the unlinked discovery reader stops the lane
@@ -135,7 +133,7 @@ impl LiveJointMachine {
             self.rearm_refusal = Some(RunningRearmRefusal::CannotResync);
             return None;
         }
-        self.rearm_eligible = false;
+        self.latch.spend_rearm_eligibility();
         // Preserve the retained frame's stuck provenance before the
         // abandon consumes the frame: proven-stuck consumers (streak,
         // park or failure) narrow the discard — and the void scope
@@ -153,7 +151,7 @@ impl LiveJointMachine {
         // cause (a stale detail from an older Staging pass must
         // never leak into another phase's re-arm).
         let staging_cause = match self.phase {
-            Some(Phase::Staging { .. }) => self.staging_detail,
+            Some(Phase::Staging { .. }) => self.latch.staging_detail(),
             _ => None,
         };
         let frame = self.take_abandoned_frame();
@@ -217,8 +215,7 @@ impl LiveJointMachine {
             self.demand = None;
         }
         self.phase = Some(Phase::Idle);
-        self.state = RunState::Runnable;
-        self.latched_at_step = false;
+        self.latch.release_for_rearm();
         // A re-armed Idle episode re-scans absence from scratch (the
         // refusal discarded stuck feeds and recorded a break; covers the
         // latch-at-Idle case where no non-Idle poll cleared the flag).
@@ -243,8 +240,7 @@ impl LiveJointMachine {
         *slot = Some(now);
         self.rearm_refusal = None;
         // The re-arm consumed the latch; a later stop must not show its code.
-        self.audit_refusal = None;
-        self.audit_refusal_detail = None;
+        self.latch.clear_audit_refusal();
         let call_word = if discarded_calls == 1 {
             "call"
         } else {
@@ -285,7 +281,7 @@ impl LiveJointMachine {
         if self.finish.is_some() {
             return Err(JointCommitRefusal::OutstandingRequest);
         }
-        if matches!(self.state, RunState::DispositionRequired(_)) {
+        if self.latch.is_latched() {
             return Err(JointCommitRefusal::DispositionRequired);
         }
         if self.demand.is_some() {
@@ -295,45 +291,15 @@ impl LiveJointMachine {
         Ok(())
     }
 
-    /// Latch a refusal from stepping the retained phase through an
-    /// advance wrapper (finish or running): the phase names the refusal
-    /// for the terminal fold's overload cause. Both wrappers share this
-    /// one arming; PendingQ resolve/merge latches assign state directly
-    /// (PendingQ never arms a cause), as do all early latches.
-    pub(super) fn latch_step(&mut self, reason: SemanticRefusal) {
-        self.state = RunState::DispositionRequired(reason);
-        self.latched_at_step = true;
-    }
-
-    /// Keep the first Finish refusal. A state already latched at its site
-    /// keeps its reason; a retryable `ProviderStorage` refusal counts
-    /// toward the per-Finish bound instead of latching at once.
-    pub(super) fn latch_finish(&mut self, reason: SemanticRefusal) {
-        if matches!(self.state, RunState::DispositionRequired(_)) {
-            return;
-        }
-        if reason == SemanticRefusal::ProviderStorage {
-            self.finish_storage_retries = self.finish_storage_retries.saturating_add(1);
-            if self.finish_storage_retries < JOINT_FINISH_STORAGE_RETRIES {
-                return;
-            }
-        }
-        self.state = RunState::DispositionRequired(reason);
-    }
-
     /// Whether this Finish latched a disposition refusal.
     pub(crate) fn finish_disposition_required(&self) -> bool {
-        matches!(self.state, RunState::DispositionRequired(_))
+        self.latch.is_latched()
     }
 
     /// The latched disposition refusal, if the machine latched one.
     /// The commit-path hold names it in its stop gap so the trigger
     /// stays diagnosable without a diagnostic build.
     pub(crate) fn disposition_reason(&self) -> Option<SemanticRefusal> {
-        if let RunState::DispositionRequired(reason) = self.state {
-            Some(reason)
-        } else {
-            None
-        }
+        self.latch.reason()
     }
 }

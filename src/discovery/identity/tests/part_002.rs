@@ -541,8 +541,8 @@
             object_path: PATH.into(),
             file_offset: OFFSET,
         }];
-        let binds = |file: &std::path::Path, export: &str| {
-            let mut pinned = view_pin(&scanned, 1, SHA, 1, false);
+        let bound_as = |scanned: &ScannedModule, file: &std::path::Path, export: &str| {
+            let mut pinned = view_pin(scanned, 1, SHA, 1, false);
             let mut dependency_module = scanned.clone();
             dependency_module.key = dependency;
             assert!(
@@ -551,9 +551,14 @@
                     .is_empty()
             );
             own_all_raws(&mut pinned);
+            let holder = if scanned.tables[0].entries[0].object == dependency {
+                &dependency_module
+            } else {
+                scanned
+            };
             let target = pinned
-                .id_for_scanned(&dependency_module, dependency, &dependency_module.path)
-                .expect("the dependency is pinned");
+                .id_for_scanned(holder, holder.key, &holder.path)
+                .expect("the entry's file is pinned");
             let entry = pinned.by_id.get_mut(&target).unwrap();
             entry.file = TableHandle::for_test(Arc::new(std::fs::File::open(file).unwrap()));
             entry.function_starts = Arc::from(vec![OFFSET]);
@@ -561,6 +566,7 @@
             let (bound, _) = bind_scanned_modules_strict(&[scanned.clone()], &mut pinned);
             bound[0].scanned.tables[0].entries.len()
         };
+        let binds = |file: &std::path::Path, export: &str| bound_as(&scanned, file, export);
         let program = std::env::current_exe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("lib.so");
@@ -573,6 +579,16 @@
         assert_eq!(binds(&library, "C_Logout"), 1);
         assert_eq!(binds(&program, "C_Logout"), 0);
         assert_eq!(binds(&program, "C_Login"), 1);
+        // A program that hands out its own table through a getter need not
+        // export its functions: the getter's return proves the table.
+        let mut returned = scanned.clone();
+        returned.tables[0].live_return = true;
+        assert_eq!(bound_as(&returned, &program, "C_Logout"), 1);
+        // Nor need one with the provider linked into it: the table and its
+        // functions are then in the same file.
+        let mut linked = scanned.clone();
+        linked.tables[0].entries[0].object = provider;
+        assert_eq!(bound_as(&linked, &program, "C_Logout"), 1);
     }
 
     #[test]

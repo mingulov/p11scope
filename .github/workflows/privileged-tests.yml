@@ -1141,6 +1141,8 @@ jobs:
             /var/tmp/p11scope-ws-tmp/system-scale/matrix.json
             /var/tmp/p11scope-ws-tmp/system-scale/*/summary.txt
             /var/tmp/p11scope-ws-tmp/system-scale/*/stderr.txt
+            /var/tmp/p11scope-ws-tmp/p11kit-pid-startup/observed.json
+            /var/tmp/p11scope-ws-tmp/p11kit-pid-startup/*.log
           if-no-files-found: warn
           retention-days: 7
   # The public CLI cells (doctor, profile/metrics/trace --pid, a

@@ -8,9 +8,9 @@
 # yet must START (exit 0, PARTIAL) with the closure named as an unpublished
 # gap, then attach the three providers the holder loads after attach and
 # count exactly the holder's calls: 5 C_GetInfo plus 1 C_Finalize per
-# backend, 18 calls over 242 slots (opensc additionally admits its proven
+# backend, 18 calls over 242 slots (each backend additionally admits its proven
 # load-time suffixes when live attach wins the race against p11-kit's
-# load-time calls, for 19-21 calls total). The pre-fix observer refuses to start
+# load-time calls, for up to 24 calls). The pre-fix observer refuses to start
 # here ("every module discovery found was refused at the 512 attach-slot
 # ceiling"), so this cell is the live guard for that startup rule.
 #
@@ -19,9 +19,9 @@
 # line, loads three managed modules (p11-kit-trust, softhsm2, opensc) from a
 # private XDG_CONFIG_HOME, then drives 5 C_GetInfo calls through each.
 # Oracle: exit 0, PARTIAL, 242 slots, per-backend tables [68] / [68] /
-# [68, 92, 104], 18 calls (6 per backend; softhsm names C_GetInfo x5
-# plus C_Finalize x1; opensc that or one proven load-time suffix),
-# and the closure gap text with no capacity sentence. Per-module
+# [68, 92, 104], 18 calls (6 per backend: C_GetInfo x5 and C_Finalize x1)
+# plus the load-time calls that were hooked in time; where one is missing
+# the report names an unprotected window. And the closure gap text with no capacity sentence. Per-module
 # function-row counts are recorded, not pinned.
 #
 # Needs root for the observer (sudo -n), plus gcc, the p11-kit trust and
@@ -108,13 +108,21 @@ CALLS = 5
 # observed entry is dropped (BPF return path), so the observer
 # legally sees the post-load shape or one entry-observed suffix of
 # the load-time prefix. Every other shape is still rejected.
+# A call opensc makes to itself is not one of the application's calls:
+# it is only counted in evidence.nest_suppressed. That needs the outer
+# C_Initialize to be observed; when its entry was missed, the inner
+# C_Finalize looks like an outer call. Each shape names both.
 OPENSC_ACCEPTED = (
-    {"C_GetInfo": CALLS, "C_Finalize": 1},
-    {"C_GetInterface": 1, "C_Initialize": 1, "C_Finalize": 2,
-     "C_GetInfo": CALLS},
-    {"C_Initialize": 1, "C_Finalize": 2, "C_GetInfo": CALLS},
-    {"C_Finalize": 2, "C_GetInfo": CALLS},
+    ({"C_GetInfo": CALLS, "C_Finalize": 1}, 0),
+    ({"C_GetInterface": 1, "C_Initialize": 1, "C_Finalize": 1,
+      "C_GetInfo": CALLS}, 1),
+    ({"C_Initialize": 1, "C_Finalize": 1, "C_GetInfo": CALLS}, 1),
+    ({"C_Finalize": 2, "C_GetInfo": CALLS}, 0),
 )
+# The same race for the other two. softhsm's export is hooked before its
+# table is read, so each of its two load-time calls can be seen alone.
+SOFTHSM_LOAD_CALLS = ("C_GetFunctionList", "C_Initialize")
+TRUST_LOAD_CALLS = 2
 EXPECTED_SLOTS = 242
 EXPECTED_TABLES = {
     "p11-kit-trust.so": [68],
@@ -217,20 +225,29 @@ def check_calls(doc):
     agg = {}
     for names, calls in per.get("libsofthsm2.so", []):
         agg[names] = agg.get(names, 0) + calls
+    softhsm = agg
     want = {"C_GetInfo": CALLS, "C_Finalize": 1}
+    want.update((name, 1) for name in SOFTHSM_LOAD_CALLS if name in agg)
     require(agg == want, "libsofthsm2.so calls %r, want %r" % (agg, want))
     agg = {}
     for names, calls in per.get("opensc-pkcs11.so", []):
         agg[names] = agg.get(names, 0) + calls
-    require(agg in OPENSC_ACCEPTED,
-            "opensc-pkcs11.so calls %r, want one of %r"
-            % (agg, list(OPENSC_ACCEPTED)))
-    opensc_total = sum(agg.values())
+    inner = doc["evidence"].get("nest_suppressed", 0)
+    require((agg, inner) in OPENSC_ACCEPTED,
+            "opensc-pkcs11.so calls %r with %r inner calls, want one of %r"
+            % (agg, inner, list(OPENSC_ACCEPTED)))
     trust_total = sum(calls for _, calls in per.get("p11-kit-trust.so", []))
-    require(trust_total == CALLS + 1,
-            "trust calls %d, want %d" % (trust_total, CALLS + 1))
-    require(total == 2 * (CALLS + 1) + opensc_total,
-            "total %d calls, want %d" % (total, 2 * (CALLS + 1) + opensc_total))
+    trust_early = trust_total - (CALLS + 1)
+    require(0 <= trust_early <= TRUST_LOAD_CALLS,
+            "trust calls %d, want %d to %d"
+            % (trust_total, CALLS + 1, CALLS + 1 + TRUST_LOAD_CALLS))
+    backends = trust_total + sum(softhsm.values()) + sum(agg.values())
+    require(total == backends,
+            "total %d calls, want %d" % (total, backends))
+    all_seen = ("C_GetInterface" in agg and trust_early == TRUST_LOAD_CALLS
+                and all(name in softhsm for name in SOFTHSM_LOAD_CALLS))
+    require(all_seen or doc["evidence"].get("unprotected_live_windows"),
+            "load-time calls are missing and no unprotected window names it")
     return per
 
 
@@ -248,6 +265,7 @@ def fixture_doc():
         "evidence": {
             "completeness": "PARTIAL",
             "slots": 242,
+            "unprotected_live_windows": 1,
             "discovery": [
                 {"ino": 1, "path": "/x/libsofthsm2.so",
                  "tables": [{"entries": 68}]},
@@ -289,8 +307,9 @@ def self_test():
     print("self-test: positive fixture passes "
           "(PARTIAL, 242 slots, exact tables and calls)")
 
-    for shape in OPENSC_ACCEPTED[1:]:
+    for shape, inner in OPENSC_ACCEPTED[1:]:
         led = copy.deepcopy(doc)
+        led["evidence"]["nest_suppressed"] = inner
         led["functions"] = [row for row in led["functions"]
                             if row["module"]["ino"] != 2]
         for names, calls in sorted(shape.items()):
@@ -301,6 +320,15 @@ def self_test():
         check_calls(led)
     print("self-test: %d proven opensc load-time suffixes pass"
           % (len(OPENSC_ACCEPTED) - 1))
+    for names in (SOFTHSM_LOAD_CALLS, SOFTHSM_LOAD_CALLS[:1]):
+        led = copy.deepcopy(doc)
+        for name in names:
+            led["functions"].append(
+                {"module": {"ino": 1}, "names": [name], "calls": 1})
+        led["functions"].append(
+            {"module": {"ino": 3}, "names": ["unknown"], "calls": 1})
+        check_calls(led)
+    print("self-test: early calls of the other two providers pass")
 
     def tweak_slots(doc):
         doc["evidence"]["slots"] = 241
@@ -344,6 +372,16 @@ def self_test():
     def tweak_softhsm_missing(doc):
         doc["evidence"]["discovery"] = doc["evidence"]["discovery"][1:]
 
+    def tweak_softhsm_twice(doc):
+        doc["functions"].append(
+            {"module": {"ino": 1}, "names": ["C_Initialize"], "calls": 2})
+
+    def tweak_window_unnamed(doc):
+        doc["evidence"]["unprotected_live_windows"] = 0
+
+    def tweak_trust_many(doc):
+        doc["functions"][4]["calls"] = CALLS + TRUST_LOAD_CALLS + 1
+
     def tweak_softhsm_calls(doc):
         doc["functions"][0]["calls"] = 4
 
@@ -353,14 +391,26 @@ def self_test():
     def tweak_opensc_suffix_short(doc):
         doc["functions"] = [row for row in doc["functions"]
                             if row["module"]["ino"] != 2]
+        doc["evidence"]["nest_suppressed"] = 1
         for names, calls in (("C_GetInterface", 1), ("C_Initialize", 1),
-                             ("C_Finalize", 2), ("C_GetInfo", CALLS - 1)):
+                             ("C_Finalize", 1), ("C_GetInfo", CALLS - 1)):
             doc["functions"].append(
                 {"module": {"ino": 2}, "names": [names], "calls": calls})
 
     def tweak_opensc_suffix_extra(doc):
         doc["functions"].append(
             {"module": {"ino": 2}, "names": ["C_Encrypt"], "calls": 1})
+
+    def tweak_opensc_inner_lost(doc):
+        # C_Initialize observed, its inner C_Finalize neither counted nor named.
+        doc["functions"].append(
+            {"module": {"ino": 2}, "names": ["C_Initialize"], "calls": 1})
+
+    def tweak_opensc_inner_counted(doc):
+        tweak_opensc_inner_lost(doc)
+        doc["evidence"]["nest_suppressed"] = 1
+        doc["functions"].append(
+            {"module": {"ino": 2}, "names": ["C_Finalize"], "calls": 1})
 
     def tweak_opensc_suffix_fini3(doc):
         doc["functions"] = [row for row in doc["functions"]
@@ -391,9 +441,14 @@ def self_test():
         ("opensc-shape", tweak_opensc_shape, check_tables),
         ("softhsm-missing", tweak_softhsm_missing, check_tables),
         ("softhsm-calls", tweak_softhsm_calls, check_calls),
+        ("softhsm-twice", tweak_softhsm_twice, check_calls),
+        ("window-unnamed", tweak_window_unnamed, check_calls),
+        ("trust-many", tweak_trust_many, check_calls),
         ("opensc-names", tweak_opensc_names, check_calls),
         ("opensc-suffix-short", tweak_opensc_suffix_short, check_calls),
         ("opensc-suffix-extra", tweak_opensc_suffix_extra, check_calls),
+        ("opensc-inner-lost", tweak_opensc_inner_lost, check_calls),
+        ("opensc-inner-counted", tweak_opensc_inner_counted, check_calls),
         ("opensc-suffix-fini3", tweak_opensc_suffix_fini3, check_calls),
         ("trust-short", tweak_trust_short, check_calls),
         ("extra-module", tweak_extra_module, check_calls),

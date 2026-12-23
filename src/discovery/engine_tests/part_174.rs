@@ -166,6 +166,67 @@ fn a_changed_file_does_not_block_new_hooks_in_another_one() {
     }
 }
 
+/// A hook that is due for replacement when its file changes is taken off. Its
+/// old link must not go on counting for a slot that nobody owns any more, and
+/// the slot is not given to another function while a link lives.
+#[test]
+fn a_replacement_in_a_changed_file_leaves_no_link_behind() {
+    let (fixture, views) = two_provider_files();
+    let files = &fixture.raw[..2];
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    engine.view_table.views = views;
+    let mut session = ScriptedSession::default();
+    session.preflight_checks_pins = true;
+    session.stamp_attached_slots = Some(1);
+    let mut additions = true;
+    let mut apply = |engine: &mut Engine, session: &mut ScriptedSession| {
+        let candidate = engine
+            .live_candidate(fixture.provider_pins.clone(), files.to_vec(), Vec::new())
+            .unwrap();
+        let replaced: Vec<_> = candidate.delta.replace.iter().map(|slot| slot.index).collect();
+        let outcome = engine
+            .apply_candidate(session, candidate, &mut additions, false, &[])
+            .unwrap();
+        assert!(outcome.accepted(), "{:?}", engine.publish.counters.object_skips);
+        replaced
+    };
+    apply(&mut engine, &mut session);
+
+    // The next scan proves less for this hook than the one before.
+    let slot = engine
+        .publish
+        .plan
+        .slots
+        .iter()
+        .position(|slot| engine.publish.pinned.summary(slot.object).unwrap().path == files[0].path)
+        .unwrap();
+    let descriptor = crate::kinds::function_id("C_Sign").unwrap() + 1;
+    let hooked = &mut engine.publish.plan.slots[slot];
+    hooked.descriptor_index = descriptor;
+    hooked.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
+    hooked.semantic_authorized = true;
+    hooked.semantic_ambiguous = false;
+    let target = plan::AttachKey::of(hooked);
+    change_file(&files[0]);
+
+    assert_eq!(apply(&mut engine, &mut session), [slot as u32]);
+    for _ in 0..2 {
+        assert!(session.replaced_slot_indices.concat().is_empty());
+        assert!(
+            session.detached_slot_indices.concat().contains(&(slot as u32)),
+            "the old link is gone"
+        );
+        assert!(!engine.publish.plan.is_active(slot as u32));
+        assert_eq!(plan::AttachKey::of(&engine.publish.plan.slots[slot]), target);
+        let off = session.detached_slot_indices.concat();
+        for linked in session.scripted_links.iter().filter(|link| !off.contains(link)) {
+            assert!(engine.publish.plan.is_active(*linked), "slot {linked}");
+        }
+        assert!(apply(&mut engine, &mut session).is_empty());
+    }
+}
+
 /// Two processes may have the same named file, one of them before and one
 /// after it was replaced. The file is lost only when both have the old one.
 #[test]

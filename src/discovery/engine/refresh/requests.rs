@@ -423,7 +423,9 @@ impl Engine {
         );
     }
 
-    /// Takes the named slots out of what the candidate attaches.
+    /// Takes the named slots out of what the candidate attaches. One that was
+    /// to be replaced has a live link, which a slot that is no longer active
+    /// must not keep: it is retired, and its calls are not counted from there.
     pub(in crate::discovery::engine) fn withhold_targets(
         &mut self,
         candidate: &mut LiveCandidate,
@@ -437,17 +439,25 @@ impl Engine {
             .delta
             .new
             .retain(|slot| !withheld.contains(&slot.index));
-        candidate
+        let linked = candidate
             .delta
             .replace
-            .retain(|slot| !withheld.contains(&slot.index));
+            .extract_if(.., |slot| withheld.contains(&slot.index));
+        let accepted = &self.publish.plan().slots;
+        candidate
+            .delta
+            .retire
+            .extend(linked.map(|slot| match accepted.get(slot.index as usize) {
+                Some(accepted) => accepted.clone(),
+                None => slot,
+            }));
         for index in withheld {
             candidate.plan.deactivate(*index);
         }
         // A withheld `delta.new` cell was allocated by this candidate and
         // never linked: excise it so repeated deferral ticks do not burn
         // the capture-lifetime slot budget. Pre-existing (`replace`)
-        // cells stay deactivated in place; every withheld endpoint retries
+        // cells stay deactivated in place without a link; every withheld endpoint retries
         // through the ordinary path on the next proven tick.
         let old_to_new = candidate
             .plan

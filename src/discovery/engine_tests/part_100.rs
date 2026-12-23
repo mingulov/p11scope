@@ -84,6 +84,9 @@ fn midfinal_res2_declined_inventory_keeps_selection_derived_slots() {
         !engine.view_table.views[0].still_the_same(),
         "precondition: the pin reads stale while the child lives"
     );
+    // The scan quantum is wall time: a busy machine can use it up, and then
+    // the request rightly waits for the next tick.
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert!(
         engine.request_refresh(pid, None),
         "the refresh request is accepted"

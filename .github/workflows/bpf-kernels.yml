@@ -7,9 +7,8 @@ name: bpf-kernels
 #
 # A separate file from ci.yml on purpose: ci.yml's dedupe/archive-log job
 # lists are pinned by hosted_pipeline_* contract tests that read ci.yml
-# only, and any scripts/ lane named outside its scripts job fails
-# hosted_pipeline_names_every_unrun_privileged_lane. This trial keeps those
-# lists untouched; promote it (or delete it) without touching ci.yml.
+# only. This trial keeps those lists untouched; promote it (or delete it)
+# without touching ci.yml.
 #
 # How it works: bpf-load-build compiles the default observer (release
 # features, no P11SCOPE_SMALL_*), the verifier-stats probe and the

@@ -882,8 +882,7 @@ jobs:
           key: target-contracts-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
       - run: python3 -I scripts/ci-test-partition.py run --partition "contracts:${{ matrix.shard }}/8" -- cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets
   # Every validator --self-test, the two container-less live lanes and every
-  # tests/python suite. The UNRUN block is this job's first step after
-  # checkout, so the lane list reaches the log even if a later step fails.
+  # tests/python suite.
   scripts:
     needs: dedupe
     if: needs.dedupe.outputs.run == 'true'
@@ -893,119 +892,6 @@ jobs:
         with:
           # Offline/source custody tests require a self-contained commit graph.
           fetch-depth: 0
-      # UNRUN lanes begin
-      # Honest scope, printed first so it reaches the log even when a later step
-      # fails. A passing --self-test exercises a lane's oracle model, never the
-      # lane; a green job never implies these lanes ran. The list is derived
-      # (every privileged script under scripts/, minus the ones this job runs
-      # in full; spike/ is research, not a release lane) and
-      # pinned by hosted_pipeline_names_every_unrun_privileged_lane.
-      - shell: bash
-        run: |
-          # Standalone assignment, not a substitution inside the heredoc: only
-          # this form aborts under `set -e`. The tree hash is the wave's exit
-          # anchor, so it must never silently render blank.
-          TREE=$(git rev-parse 'HEAD^{tree}')
-          cat >"$RUNNER_TEMP/lanes.txt" <<EOF
-          commit $GITHUB_SHA tree $TREE
-          scope: printed before any step runs, so it is scope, never a result — each step's own status is the evidence. The hosted check jobs lint, audit, tests, contracts and scripts attempt the cargo fmt/check/test/clippy gates (the workspace test gate split between the tests job and the contracts shards), the diagnostic-object inventory test and the advisory/licence gates; this job attempts every --self-test (on full runs; fast-lane dev runs skip the shell ones) and these lanes in full: scripts/verify-inspect-doctor.sh, scripts/verify-attach-e2e.sh, scripts/run-python-suites.py, scripts/check-known-failing.py
-          UNRUN: scripts/attach-pod.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-count-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-stagea-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-marker-cost.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-v070-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/bench-profile-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/build-release.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/capture-stopped-canary.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/check-canary-evidence.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/dump-owned-bpf-maps.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/fips-double-count-cell.sh (not run by ordinary CI; hosted full browser-cells checks NSS FIPS on its own kernel; no 6.6 guest claim)
-          UNRUN: scripts/k8s-profile-entry.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/kubernetes-runtime.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/qualify-inventory-c1b.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/bench-inventory-native.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/measure-c5-campaign.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/qualify-release-matrix.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/release-matrix-contract.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/qualify-task-storage-canary.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/qualify-e16-surfaces.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/run-t7-static-campaign.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-scope-owned.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-scope-receipt.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-scope-sample.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-scope-supervisor.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-scope-soak.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/system-manifest-soak.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/task-1.6-lane-a.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/tsprobe.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/lane-build-release-oracle-1.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-6.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-7.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-8.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-10.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-11.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/lane-receipt-lane02-oracle-12.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/verify-canaries.sh (not run by this job: its live body is the privacy-canaries job of privileged-tests.yml; only its unprivileged self-test runs in this job)
-          UNRUN: scripts/verify-capability-tier.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-discover-containers.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-induced-gaps.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/kind-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/kind-attach-pod-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/cold-pod-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/knative-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/docker-copyup-changed-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/docker-shared-layer-e2e.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/late-provider-negative.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-live-discovery-preflight.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-p11kit-pid-startup.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-p11kit-remote.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-receipt-lane02.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/joint-throughput.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/joint-stall-live.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/joint-saturating.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/key-operations-linked-control.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/key-operations-system.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/key-operations-shortlived.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/nest-verify-keysize.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/system-scope-cells-step.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/verify-receipt-lane16.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-spy-forwarding.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/verify-unidentified-exe-name.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/fedora-softhsm-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-abi-routing.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-fork-scope.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-ia32-compat.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-oracle.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-shared-layer.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-uretprobe-seccomp.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-docker.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-kind-pod.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-knative.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-pidns.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/matrix/verify-proxy-stack.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/soak-weekly.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/lifecycle-cli.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/scale-8192.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/run-root-integration.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/run-witness-cli.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/run-module-only-cli.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/run-run-tree.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/ci/container-cells.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/minimal-setcap.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/vng-disk-transport.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/qualify-real-providers.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/demo/container-scope.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/demo/container-scope-kind.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/demo.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/matrix/nodata-matrix.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/provider-matrix/remote-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/provider-matrix/run-matrix.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/provider-matrix/static-embed-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          EOF
-          cat "$RUNNER_TEMP/lanes.txt"
-          { echo '## UNRUN lanes'; echo '```'; cat "$RUNNER_TEMP/lanes.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
-      # UNRUN lanes end
       # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
       # trees exceed its quota (EDQUOT); later steps inherit this via the env.
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"

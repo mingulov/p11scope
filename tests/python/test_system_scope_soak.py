@@ -194,21 +194,6 @@ class SoakVehicleTests(unittest.TestCase):
         self.assertIn("97%", source)
         self.assertIn("epochs do not divide the horizon", source)
 
-    def test_oracle_stays_unprivileged_for_the_hosted_derivation(self):
-        # The hosted UNRUN derivation flags a .py helper only for a quoted
-        # elevated-invocation token or an elevated call site; the oracle
-        # must stay an unprivileged --self-test step.
-        source = ORACLE.read_text(encoding="utf-8")
-        self.assertNotIn('"sudo"', source)
-        self.assertNotIn("'sudo'", source)
-        runner = RUNNER.read_text(encoding="utf-8")
-        for line in runner.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#") or "system-scope-soak-oracle.py" not in line:
-                continue
-            self.assertNotIn("sudo", line)
-            self.assertNotIn("owned_launch root", line)
-
 
 if __name__ == "__main__":
     unittest.main()

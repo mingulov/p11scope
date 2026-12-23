@@ -32,7 +32,7 @@ other outcome writes no qualifying receipt. A dry-run shape receipt
 being consumable by the verifier.
 
 Stdlib only. Unprivileged: this module never launches the observer and
-names no elevated invocation, so it stays out of the hosted UNRUN set.
+names no elevated invocation.
 """
 import argparse
 import hashlib

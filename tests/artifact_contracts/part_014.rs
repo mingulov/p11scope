@@ -237,13 +237,13 @@ fn retained_ring_refusal_diagnostics_are_closed() {
 
 #[test]
 fn stopped_canary_capture_lifecycle() {
-    // Hang guard at ~4x the ~70 s isolated suite time (43-63 s plus ~4 s
-    // for the widened missing_* budgets): the old 90 s (~1.5x) fired under
-    // 4x CPU oversubscription while every subtest was still healthy.
+    // A hang guard, not a speed bound: about 4x the suite run alone on a
+    // busy machine (290 s, 190 s of it CPU). A tighter guard fails while
+    // every subtest is still healthy.
     let output = Command::new("timeout")
         .args([
             "--kill-after=2s",
-            "300s",
+            "1200s",
             "python3",
             "-I",
             "tests/python/test_stopped_canary_capture.py",

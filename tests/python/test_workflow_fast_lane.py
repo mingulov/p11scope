@@ -269,11 +269,10 @@ def early_source_check_problems(steps):
     if len(found) != 1:
         return ["expected exactly one early release-input check"]
     index = found[0]
-    if (index != 3 or not steps[0].get("uses", "").startswith("actions/checkout@")
-            or "## UNRUN lanes" not in steps[1].get("run", "")
-            or '>>"$GITHUB_ENV"' not in steps[2].get("run", "")
-            or 'TMPDIR=$RUNNER_TEMP/private-tmp' not in steps[2].get("run", "")):
-        return ["early release-input check must immediately follow checkout, scope and private TMPDIR"]
+    if (index != 2 or not steps[0].get("uses", "").startswith("actions/checkout@")
+            or '>>"$GITHUB_ENV"' not in steps[1].get("run", "")
+            or 'TMPDIR=$RUNNER_TEMP/private-tmp' not in steps[1].get("run", "")):
+        return ["early release-input check must immediately follow checkout and private TMPDIR"]
     step = steps[index]
     if step.get("shell") != "bash" or "if" in step or "continue-on-error" in step:
         return ["early release-input check must fail on both FAST and FULL with bash"]
@@ -372,7 +371,7 @@ class FastLaneTests(unittest.TestCase):
     def test_scripts_preflight_refuses_missing_late_or_empty_checks(self):
         steps = load("ci.yml")["jobs"]["scripts"]["steps"]
         self.assertEqual(early_source_check_problems(steps), [])
-        index = 3
+        index = 2
         step = steps[index]
         first, second = step["run"].strip().splitlines()
         for name, mutant, reason in (

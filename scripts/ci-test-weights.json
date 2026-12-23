@@ -9,7 +9,7 @@
     "export_source_contracts_hold": 405.1,
     "frozen_policy_inventory_matches_embedded_object": 1.0,
     "group_runner_ends_and_reports_leaked_members_and_expired_runs": 6.1,
-    "hosted_pipeline_names_every_unrun_privileged_lane": 4.1,
+    "hosted_pipeline_keeps_the_release_and_offline_gates": 0.1,
     "ia32_lifecycle_native_cases_preserve_owned_launch_and_cleanup": 33.0,
     "image_identity_native_core_fixture_is_independent": 364.2,
     "immutable_policy_maps": 0.5,

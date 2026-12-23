@@ -221,10 +221,8 @@ fn hosted_pipeline_requires_exact_default_bpf_comparison() {
     }
 }
 
-/// The `scripts` check job: it prints the UNRUN block and runs every
-/// validator `--self-test` and every lane this pipeline runs in full, so the
-/// UNRUN labels' "in this job" means this block. Bounded by its own header
-/// rather than by whatever happens to follow it.
+/// The `scripts` check job: it runs every validator `--self-test`. Bounded by
+/// its own header rather than by whatever happens to follow it.
 fn checks_job(ci: &str) -> &str {
     block_under(ci, "  scripts:")
 }

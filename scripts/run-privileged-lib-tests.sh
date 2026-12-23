@@ -39,10 +39,8 @@
 #     (cross-device scan test), P11SCOPE_ROOT_RUNTIME_STAGE (root fence): each
 #     belongs to a test on the static SKIP list below, which the script cannot
 #     provide a fixture for, so they are never set here.
-#   P11SCOPE_T3A_RELOADS (reload race, default 100), P11SCOPE_T3A_SECONDS
-#     and P11SCOPE_T3A_RATE (SoftHSM continuity experiment, defaults 60 s and
-#     0 unrelated mapping ops/s): optional Task 3 Stage A sizing knobs with
-#     defaults; the runner leaves them unset.
+#   P11SCOPE_T3A_RELOADS (reload race, default 100): an optional sizing knob;
+#     the runner leaves it unset.
 #   P11SCOPE_COUNTER_BANK_FIXTURE_PROVIDER / _WORKLOAD and
 #     P11SCOPE_COUNTER_GROWTH_FIXTURE_PROVIDER / _WORKLOAD: the runner
 #     builds tests/fixtures/counter-banks.c and counter-bank-growth.c

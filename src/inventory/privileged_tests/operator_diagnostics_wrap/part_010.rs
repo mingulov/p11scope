@@ -1,5 +1,180 @@
 
 #[test]
+fn operator_diagnostics_wrap_genuine_ordinary_a_lineage() -> Result<()> {
+    use crate::discovery::engine::inventory_coordinator::{
+        G21CountDiagnosticFixture, genuine_g21_count_diagnostics,
+    };
+    let actual: G21CountDiagnosticFixture = genuine_g21_count_diagnostics(false);
+    let by_seq = actual
+        .records
+        .iter()
+        .filter_map(|row| row["seq"].as_u64().map(|seq| (seq, row)))
+        .collect();
+    let (pair, reads) = check_a_count_lineage(
+        &actual.records,
+        &by_seq,
+        &actual.caller,
+        &actual.module_a,
+        &actual.issued_a,
+        &actual.committed_a,
+    )?;
+    ensure!(
+        reads.len() == 4
+            && !pair.is_empty()
+            && actual.module_b.is_none()
+            && actual.issued_after_a.is_empty()
+            && actual.committed_b.is_empty()
+    );
+    for mutation in [
+        "staging_pair",
+        "staging_read",
+        "direct_pair",
+        "direct_total",
+        "missing_direct",
+    ] {
+        let mut changed = actual.records.clone();
+        let stage = changed
+            .iter()
+            .position(|row| row["decision"] == "staged" && row["absolute"] == 6)
+            .unwrap();
+        let direct = changed
+            .iter()
+            .position(|row| row["kind"] == "publication" && row["edge_total"] == 6)
+            .unwrap();
+        match mutation {
+            "staging_pair" => changed[stage]["pair"] = "foreign".into(),
+            "staging_read" => changed[stage]["pre"] = 1.into(),
+            "direct_pair" => changed[direct]["pair"] = pair.clone().into(),
+            "direct_total" => changed[direct]["edge_total"] = 7.into(),
+            "missing_direct" => {
+                changed.remove(direct);
+            }
+            _ => unreachable!(),
+        }
+        let by_seq = changed
+            .iter()
+            .filter_map(|row| row["seq"].as_u64().map(|seq| (seq, row)))
+            .collect();
+        ensure!(
+            check_a_count_lineage(
+                &changed,
+                &by_seq,
+                &actual.caller,
+                &actual.module_a,
+                &actual.issued_a,
+                &actual.committed_a
+            )
+            .is_err(),
+            "accepted genuine A mutation {mutation}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn operator_diagnostics_wrap_genuine_recovered_a_lineage() -> Result<()> {
+    use crate::discovery::engine::inventory_coordinator::genuine_g21_count_diagnostics;
+    let actual = genuine_g21_count_diagnostics(true);
+    let by_seq = actual
+        .records
+        .iter()
+        .filter_map(|row| row["seq"].as_u64().map(|seq| (seq, row)))
+        .collect();
+    let (pair, _) = check_a_count_lineage(
+        &actual.records,
+        &by_seq,
+        &actual.caller,
+        &actual.module_a,
+        &actual.issued_a,
+        &actual.committed_a,
+    )?;
+    ensure!(actual.issued_after_a == [6, 7, 8] && actual.committed_b == [(6, 0), (7, 0), (8, 1)]);
+    let proof = actual
+        .records
+        .iter()
+        .find(|row| row["decision"] == "placed" && row["absolute"] == 8)
+        .context("genuine B proof")?;
+    ensure!(
+        proof["pair"] == pair
+            && proof["module_id"] == actual.module_b.as_deref().context("B module")?
+            && proof["edge_total"] == 1
+            && proof["base"] == 7
+            && proof["staged"] == 1
+    );
+    original_diagnostic_read(&by_seq, proof, &actual.caller, true)?;
+    Ok(())
+}
+
+#[test]
+fn operator_diagnostics_wrap_twin_startup_mixed_edges_fail() -> Result<()> {
+    // Mixed milestones wait out in the driver, so anything non-unanimous
+    // here is a genuine divergence and must FAIL — as must a short vector.
+    let gaps: Vec<GapEvidence> = Vec::new();
+    let mut mixed = twin_edge_counts(2);
+    mixed[7] = 1;
+    ensure!(check_startup_round_as(2, &mixed, &gaps, "c0", Some(0), COUNTED).is_err());
+    ensure!(check_startup_round_as(2, &twin_edge_counts(2)[..31], &gaps, "c0", Some(0), COUNTED).is_err());
+    ensure!(check_startup_round_as(2, &[], &gaps, "c0", Some(0), COUNTED).is_err());
+    Ok(())
+}
+
+#[test]
+fn operator_diagnostics_wrap_twin_startup_missing_gap_fail() -> Result<()> {
+    // A short round-2 count with no gap evidence must FAIL (never inferred).
+    let gaps: Vec<GapEvidence> = Vec::new();
+    ensure!(startup_fence_repeats(&gaps, "c0") == 0);
+    ensure!(check_startup_round_as(2, &twin_edge_counts(1), &gaps, "c0", Some(0), COUNTED).is_err());
+    ensure!(check_startup_round_as(2, &twin_edge_counts(2), &gaps, "c0", Some(0), COUNTED)? == 0);
+    Ok(())
+}
+
+#[test]
+fn operator_diagnostics_wrap_twin_startup_misbound_gap_fail() -> Result<()> {
+    // A (1, 2] gap bound to another caller, or to no caller, is not this
+    // caller's fence evidence and must FAIL alongside the short count.
+    let foreign = vec![twin_startup_gap("c9", 32)];
+    ensure!(startup_fence_repeats(&foreign, "c0") == 0);
+    ensure!(check_startup_round_as(2, &twin_edge_counts(1), &foreign, "c0", Some(0), COUNTED).is_err());
+    let mut unbound = twin_startup_gap("c0", 32);
+    unbound.caller = None;
+    ensure!(startup_fence_repeats(&[unbound], "c0") == 0);
+    ensure!(
+        check_startup_round_as(
+            2,
+            &twin_edge_counts(1),
+            &[twin_startup_gap("c9", 32)],
+            "c0",
+            Some(0),
+            COUNTED
+        )
+        .is_err()
+    );
+    // A gap with the wrong subject is not fence evidence either.
+    let mut wrong_subject = twin_startup_gap("c0", 32);
+    wrong_subject.subject = "native witness without mapping evidence".to_owned();
+    ensure!(startup_fence_repeats(&[wrong_subject], "c0") == 0);
+    Ok(())
+}
+
+#[test]
+fn operator_diagnostics_wrap_twin_startup_wrong_range_fail() -> Result<()> {
+    // Only the exact (1, 2] startup range counts; other ranges and partial
+    // repeats must FAIL.
+    let mut wrong_range = twin_startup_gap("c0", 32);
+    wrong_range.reason = wrong_range.reason.replace("(1, 2]", "(0, 2]");
+    ensure!(startup_fence_repeats(&[wrong_range.clone()], "c0") == 0);
+    ensure!(check_startup_round_as(2, &twin_edge_counts(1), &[wrong_range], "c0", Some(0), COUNTED).is_err());
+    let partial = vec![twin_startup_gap("c0", 16)];
+    ensure!(check_startup_round_as(2, &twin_edge_counts(1), &partial, "c0", Some(0), COUNTED).is_err());
+    ensure!(check_startup_round_as(2, &twin_edge_counts(2), &partial, "c0", Some(0), COUNTED).is_err());
+    // Unstable fence count between rounds must FAIL.
+    let full = vec![twin_startup_gap("c0", 32)];
+    ensure!(check_startup_round_as(3, &twin_edge_counts(2), &full, "c0", Some(0), COUNTED).is_err());
+    ensure!(check_startup_round_as(3, &twin_edge_counts(3), &full, "c0", Some(32), COUNTED).is_err());
+    Ok(())
+}
+
+#[test]
 fn operator_diagnostics_wrap_twin_pilot_primary_schedule() -> Result<()> {
     for k in [0, TARGETS] {
         let mut document = primary_validator_fixture_k(123, 0, k);

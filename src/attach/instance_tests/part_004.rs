@@ -373,7 +373,15 @@ fn privileged_instance_routing_separates_reload_sibling_and_mutation() -> Result
     let directory = tempfile::tempdir()?;
     let provider = compile(directory.path(), true)?;
     let driver = compile(directory.path(), false)?;
-    let mut target = Target::spawn(&driver, &["cmd".as_ref(), provider.as_os_str()], &[])?;
+    let churn_file = directory.path().join("unrelated.bin");
+    std::fs::write(&churn_file, [0u8; 4096])?;
+    let churn_so = directory.path().join("unrelated.so");
+    std::fs::copy(&provider, &churn_so)?;
+    let mut target = Target::spawn(
+        &driver,
+        &["cmd".as_ref(), provider.as_os_str()],
+        &[("CHURN_FILE", &churn_file), ("CHURN_SO", &churn_so)],
+    )?;
     let ready = target.line(Duration::from_secs(10))?;
     ensure!(ready.starts_with("READY"), "{ready}");
     let (_view, pins, plan, _key) = pin_and_plan(target.pid(), &provider, &["C_GetSlotInfo"])?;
@@ -411,6 +419,28 @@ fn privileged_instance_routing_separates_reload_sibling_and_mutation() -> Result
         harness.session.instance_maps().counters()?.local_bumps == local_before,
         "unrelated mapping bumped a watched epoch"
     );
+    // Memory changes that are not the provider's never renew its instance:
+    // each of the seven once, and no watched epoch moves.
+    let epochs = |harness: &Harness, target: &Target| -> Result<_> {
+        harness.session.instance_maps().complete_epochs(
+            target.pin.pidfd().map_err(anyhow::Error::msg)?,
+            harness.file_slot,
+        )
+    };
+    let before = epochs(&harness, &target)?;
+    let churned = target.command(b'N')?;
+    ensure!(
+        churned == "CHURNED anon=1 mremap=1 fixed=1 mprotect=1 file=1 dl=1 ptext=1 errors=0",
+        "{churned}"
+    );
+    let after = epochs(&harness, &target)?;
+    ensure!(
+        before == after,
+        "an unrelated change moved a watched epoch: {before:?} -> {after:?}"
+    );
+    target.command(b'c')?;
+    let after_churn = single_join(&pump_until(&mut harness, &target, 1)?)?;
+    ensure!(after_churn == a, "unrelated changes renewed the instance");
     // Same-address reload: a new instance, never the old one.
     let reload = target.command(b'r')?;
     let fields: Vec<_> = reload.split_whitespace().collect();

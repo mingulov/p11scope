@@ -70,6 +70,10 @@ name; it does not select every long test:
 
 - `attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64`
 
+The private static campaign (`scripts/run-t7-static-campaign.py`) runs that
+cell with 8,192 descriptors, which it must refuse, so that campaign covers at
+most 1,024 functions. Coverage at 8,192 comes from this long gate.
+
 Registration does not record execution or qualification for any cell.
 
 D4 btrfs, overlay and ext4 kernel/userspace parity selectors remain

@@ -336,23 +336,6 @@ int main(int argc, char **argv) {
             printf("HAMMER_DONE %u %u %lu\n", threads, percalls, total);
             continue;
         }
-        if (!strcmp(command, "FANOUT")) {
-            unsigned threads, percalls;
-            if (scanf("%u %u", &threads, &percalls) != 2 || threads < 1 || threads > 64 || threads > 576 || percalls < 1 || percalls > 1000000) return 2;
-            printf("FANOUT_START %u %u\n", threads, percalls);
-            struct thread_work works[64]; pthread_t workers[64];
-            for (unsigned t = 0; t < threads; t++) {
-                works[t].id = t; works[t].calls = percalls; works[t].sum = 0; works[t].tid = 0; works[t].action = 0;
-                if (pthread_create(&workers[t], NULL, thread_call, &works[t])) return 6;
-            }
-            unsigned long total = 0;
-            for (unsigned t = 0; t < threads; t++) {
-                if (pthread_join(workers[t], NULL)) return 7;
-                total += works[t].sum;
-            }
-            printf("FANOUT_DONE %u %u %lu\n", threads, percalls, total);
-            continue;
-        }
         int thread = !strcmp(command, "THREAD");
         if (!thread && strcmp(command, "CALL")) return 2;
         if (scanf("%u %u", &id, &calls) != 2 || id >= 576 || calls > 1000000) return 2;

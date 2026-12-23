@@ -575,6 +575,89 @@ static void *racer(void *unused)
     return NULL;
 }
 
+static const char *churn_file;
+static const char *churn_so;
+static uintptr_t text_start, text_end;
+static unsigned long op_counts[7];
+static unsigned long op_errors;
+
+static int find_text(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    if (!info->dlpi_name || !strstr(info->dlpi_name, (const char *)data))
+        return 0;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *phdr = &info->dlpi_phdr[i];
+        if (phdr->p_type == PT_LOAD && (phdr->p_flags & PF_X)) {
+            uintptr_t start = info->dlpi_addr + phdr->p_vaddr;
+            uintptr_t end = start + phdr->p_memsz;
+            text_start = start & ~(uintptr_t)4095;
+            text_end = (end + 4095) & ~(uintptr_t)4095;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void churn_op(unsigned index)
+{
+    void *p;
+    switch (index % 7) {
+    case 0:
+        p = mmap(NULL, 256 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { op_errors++; return; }
+        ((volatile char *)p)[0] = 1;
+        munmap(p, 256 * 1024);
+        break;
+    case 1: {
+        char *q = malloc(1 << 20);
+        if (!q) { op_errors++; return; }
+        q[0] = 1;
+        char *r = realloc(q, 3 << 20); /* mmapped chunk: grows through mremap */
+        if (!r) { free(q); op_errors++; return; }
+        r[(3 << 20) - 1] = 1;
+        free(r);
+        break;
+    }
+    case 2:
+        p = mmap(NULL, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { op_errors++; return; }
+        if (mmap(p, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                 -1, 0) == MAP_FAILED)
+            op_errors++;
+        munmap(p, 64 * 1024);
+        break;
+    case 3:
+        p = mmap(NULL, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { op_errors++; return; }
+        if (mprotect(p, 64 * 1024, PROT_READ) != 0)
+            op_errors++;
+        munmap(p, 64 * 1024);
+        break;
+    case 4: {
+        int fd = open(churn_file, O_RDONLY);
+        if (fd < 0) { op_errors++; return; }
+        p = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+        close(fd);
+        if (p == MAP_FAILED) { op_errors++; return; }
+        munmap(p, 4096);
+        break;
+    }
+    case 5: {
+        void *h = dlopen(churn_so, RTLD_NOW | RTLD_LOCAL);
+        if (!h) { op_errors++; return; }
+        dlclose(h);
+        break;
+    }
+    case 6:
+        if (!text_start || mprotect((void *)text_start, text_end - text_start,
+                                    PROT_READ | PROT_EXEC) != 0)
+            op_errors++;
+        break;
+    }
+    op_counts[index % 7]++;
+}
+
 static int cmd_mode(const char *provider)
 {
     pthread_t race_thread;
@@ -774,6 +857,23 @@ static int cmd_mode(const char *provider)
                 die("dlmopen");
             printf("SIBLING %lx\n", (unsigned long)base_of(sibling));
             break;
+        case 'N': {
+            /* Changes that are not the provider's: each of the seven once. */
+            const char *slash = strrchr(provider, '/');
+            churn_file = getenv("CHURN_FILE");
+            churn_so = getenv("CHURN_SO");
+            if (!churn_file || !churn_so)
+                die("churn paths");
+            dl_iterate_phdr(find_text, (void *)(slash ? slash + 1 : provider));
+            memset(op_counts, 0, sizeof(op_counts));
+            op_errors = 0;
+            for (unsigned i = 0; i < 7; i++)
+                churn_op(i);
+            printf("CHURNED anon=%lu mremap=%lu fixed=%lu mprotect=%lu file=%lu dl=%lu ptext=%lu errors=%lu\n",
+                   op_counts[0], op_counts[1], op_counts[2], op_counts[3], op_counts[4],
+                   op_counts[5], op_counts[6], op_errors);
+            break;
+        }
         case 'm':
             unrelated = open(path, O_RDONLY);
             if (unrelated < 0)
@@ -1076,216 +1176,6 @@ static int cmd_mode(const char *provider)
     }
 }
 
-/* ---- churn mode: SoftHSM2 long-lived key workload under unrelated churn ---- */
-
-typedef struct {
-    CK_ULONG type;
-    void *value;
-    CK_ULONG len;
-} attribute;
-typedef struct {
-    CK_ULONG mechanism;
-    void *parameter;
-    CK_ULONG len;
-} mechanism;
-typedef CK_ULONG (*initialize_fn)(void *);
-typedef CK_ULONG (*slot_list_fn)(unsigned char, CK_ULONG *, CK_ULONG *);
-typedef CK_ULONG (*open_session_fn)(CK_ULONG, CK_ULONG, void *, void *, CK_ULONG *);
-typedef CK_ULONG (*login_fn)(CK_ULONG, CK_ULONG, const char *, CK_ULONG);
-typedef CK_ULONG (*generate_key_fn)(CK_ULONG, mechanism *, attribute *, CK_ULONG, CK_ULONG *);
-typedef CK_ULONG (*encrypt_init_fn)(CK_ULONG, mechanism *, CK_ULONG);
-typedef CK_ULONG (*encrypt_fn)(CK_ULONG, unsigned char *, CK_ULONG, unsigned char *, CK_ULONG *);
-typedef CK_ULONG (*finalize_fn)(void *);
-
-static atomic_int stop_churn;
-static const char *churn_file;
-static const char *churn_so;
-static int churn_rate;
-static uintptr_t text_start, text_end;
-static unsigned long op_counts[7];
-static unsigned long op_errors;
-
-static int find_text(struct dl_phdr_info *info, size_t size, void *data)
-{
-    (void)size;
-    if (!info->dlpi_name || !strstr(info->dlpi_name, (const char *)data))
-        return 0;
-    for (int i = 0; i < info->dlpi_phnum; i++) {
-        const ElfW(Phdr) *phdr = &info->dlpi_phdr[i];
-        if (phdr->p_type == PT_LOAD && (phdr->p_flags & PF_X)) {
-            uintptr_t start = info->dlpi_addr + phdr->p_vaddr;
-            uintptr_t end = start + phdr->p_memsz;
-            text_start = start & ~(uintptr_t)4095;
-            text_end = (end + 4095) & ~(uintptr_t)4095;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void churn_op(unsigned index)
-{
-    void *p;
-    switch (index % 7) {
-    case 0:
-        p = mmap(NULL, 256 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED) { op_errors++; return; }
-        ((volatile char *)p)[0] = 1;
-        munmap(p, 256 * 1024);
-        break;
-    case 1: {
-        char *q = malloc(1 << 20);
-        if (!q) { op_errors++; return; }
-        q[0] = 1;
-        char *r = realloc(q, 3 << 20); /* mmapped chunk: grows through mremap */
-        if (!r) { free(q); op_errors++; return; }
-        r[(3 << 20) - 1] = 1;
-        free(r);
-        break;
-    }
-    case 2:
-        p = mmap(NULL, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED) { op_errors++; return; }
-        if (mmap(p, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
-                 -1, 0) == MAP_FAILED)
-            op_errors++;
-        munmap(p, 64 * 1024);
-        break;
-    case 3:
-        p = mmap(NULL, 64 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED) { op_errors++; return; }
-        if (mprotect(p, 64 * 1024, PROT_READ) != 0)
-            op_errors++;
-        munmap(p, 64 * 1024);
-        break;
-    case 4: {
-        int fd = open(churn_file, O_RDONLY);
-        if (fd < 0) { op_errors++; return; }
-        p = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
-        close(fd);
-        if (p == MAP_FAILED) { op_errors++; return; }
-        munmap(p, 4096);
-        break;
-    }
-    case 5: {
-        void *h = dlopen(churn_so, RTLD_NOW | RTLD_LOCAL);
-        if (!h) { op_errors++; return; }
-        dlclose(h);
-        break;
-    }
-    case 6:
-        if (!text_start || mprotect((void *)text_start, text_end - text_start,
-                                    PROT_READ | PROT_EXEC) != 0)
-            op_errors++;
-        break;
-    }
-    op_counts[index % 7]++;
-}
-
-static void *churn_thread(void *unused)
-{
-    (void)unused;
-    if (churn_rate <= 0)
-        return NULL;
-    uint64_t period = 1000000000ULL / (uint64_t)churn_rate;
-    uint64_t next = now_ns();
-    for (unsigned i = 0; !atomic_load(&stop_churn); i++) {
-        churn_op(i);
-        next += period;
-        uint64_t now = now_ns();
-        if (next > now) {
-            struct timespec ts = { (time_t)((next - now) / 1000000000ULL),
-                                   (long)((next - now) % 1000000000ULL) };
-            nanosleep(&ts, NULL);
-        }
-    }
-    return NULL;
-}
-
-#define SYM(type, name) type name = (type)dlsym(handle, #name); if (!name) die(#name)
-
-static int churn_mode(int argc, char **argv)
-{
-    if (argc != 7) {
-        fprintf(stderr, "usage: churn PROVIDER UNRELATED_FILE UNRELATED_SO SECONDS RATE\n");
-        return 64;
-    }
-    const char *provider = argv[2];
-    churn_file = argv[3];
-    churn_so = argv[4];
-    int seconds = atoi(argv[5]);
-    churn_rate = atoi(argv[6]);
-    void *handle = dlopen(provider, RTLD_NOW | RTLD_LOCAL);
-    if (!handle)
-        die("dlopen provider");
-    SYM(initialize_fn, C_Initialize);
-    SYM(slot_list_fn, C_GetSlotList);
-    SYM(open_session_fn, C_OpenSession);
-    SYM(login_fn, C_Login);
-    SYM(generate_key_fn, C_GenerateKey);
-    SYM(encrypt_init_fn, C_EncryptInit);
-    SYM(encrypt_fn, C_Encrypt);
-    SYM(slot_info_fn, C_GetSlotInfo);
-    SYM(finalize_fn, C_Finalize);
-    const char *leaf = strrchr(provider, '/');
-    dl_iterate_phdr(find_text, (void *)(leaf ? leaf + 1 : provider));
-    CK_ULONG slots[8], count = 8, session = 0, key = 0, rv;
-    if ((rv = C_Initialize(NULL)) != 0) { printf("FAIL C_Initialize %lu\n", rv); return 2; }
-    if ((rv = C_GetSlotList(1, slots, &count)) != 0 || count == 0) {
-        printf("FAIL C_GetSlotList %lu %lu\n", rv, count); return 2;
-    }
-    if ((rv = C_OpenSession(slots[0], 0x4 | 0x2, NULL, NULL, &session)) != 0) {
-        printf("FAIL C_OpenSession %lu\n", rv); return 2;
-    }
-    if ((rv = C_Login(session, 1, "1234", 4)) != 0) { printf("FAIL C_Login %lu\n", rv); return 2; }
-    CK_ULONG value_len = 32;
-    unsigned char yes = 1, no = 0;
-    attribute tmpl[] = { { 0x161, &value_len, sizeof(value_len) },
-                         { 0x104, &yes, 1 }, { 0x1, &no, 1 } };
-    mechanism keygen = { 0x1080, NULL, 0 }, ecb = { 0x1081, NULL, 0 };
-    if ((rv = C_GenerateKey(session, &keygen, tmpl, 3, &key)) != 0) {
-        printf("FAIL C_GenerateKey %lu\n", rv); return 2;
-    }
-    uintptr_t base = base_of(handle);
-    printf("READY %d %lx %lx %lx\n", getpid(), (unsigned long)base,
-           (unsigned long)text_start, (unsigned long)text_end);
-    printf("KEY session=%lu key=%lu\n", session, key);
-    fflush(stdout);
-    /* Wait for the observer to finish attaching. */
-    if (getchar() != 'g')
-        return 3;
-    pthread_t churner;
-    if (pthread_create(&churner, NULL, churn_thread, NULL) != 0)
-        die("pthread_create");
-    uint64_t deadline = now_ns() + (uint64_t)seconds * 1000000000ULL;
-    unsigned long calls = 0, encrypts = 0, bad = 0;
-    char info[256];
-    unsigned char in[16] = { 0 }, out[64];
-    while (now_ns() < deadline) {
-        C_GetSlotInfo(0x70000000UL, info);
-        calls++;
-        CK_ULONG out_len = sizeof(out);
-        if (C_EncryptInit(session, &ecb, key) != 0 || C_Encrypt(session, in, 16, out, &out_len) != 0)
-            bad++;
-        encrypts++;
-        struct timespec ts = { 0, 1000000 };
-        nanosleep(&ts, NULL);
-    }
-    atomic_store(&stop_churn, 1);
-    pthread_join(churner, NULL);
-    printf("LEDGER calls=%lu encrypts=%lu bad=%lu key=%lu base_start=%lx base_end=%lx\n", calls,
-           encrypts, bad, key, (unsigned long)base, (unsigned long)base_of(handle));
-    printf("OPS anon=%lu mremap=%lu fixed=%lu mprotect=%lu file=%lu dl=%lu ptext=%lu errors=%lu\n",
-           op_counts[0], op_counts[1], op_counts[2], op_counts[3], op_counts[4], op_counts[5],
-           op_counts[6], op_errors);
-    fflush(stdout);
-    /* Hold until the observer has drained, then finish. */
-    if (getchar() != 'x')
-        return 4;
-    C_Finalize(NULL);
-    return 0;
-}
-
 /* Nine-file overflow workload: argv[2 + n] is provider file n, all loaded
  * before any attach (unwatched, so unclaimed). Commands '0'-'8' reload
  * one file each, 'c' calls through file 8's handle. */
@@ -1334,9 +1224,7 @@ int main(int argc, char **argv)
         return cmd_mode(argv[2]);
     if (argc == 11 && strcmp(argv[1], "ovf") == 0)
         return ovf_mode(argc, argv);
-    if (argc >= 2 && strcmp(argv[1], "churn") == 0)
-        return churn_mode(argc, argv);
-    fprintf(stderr, "usage: instance-continuity cmd PROVIDER | ovf P0..P8 | churn ...\n");
+    fprintf(stderr, "usage: instance-continuity cmd PROVIDER | ovf P0..P8\n");
     return 64;
 }
 #endif

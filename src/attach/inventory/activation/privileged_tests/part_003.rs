@@ -235,36 +235,6 @@ impl OwnedCaller {
         Ok(())
     }
 
-    fn fanout_calls(&mut self, threads: u32, percalls: u32) -> Result<()> {
-        self.start_fanout(threads, percalls)?;
-        self.finish_fanout(threads, percalls)
-    }
-
-    fn start_fanout(&mut self, threads: u32, percalls: u32) -> Result<()> {
-        writeln!(self.input, "FANOUT {threads} {percalls}")?;
-        self.input.flush()?;
-        ensure!(
-            self.line()? == format!("FANOUT_START {threads} {percalls}"),
-            "fanout start receipt differs"
-        );
-        Ok(())
-    }
-
-    fn finish_fanout(&mut self, threads: u32, percalls: u32) -> Result<()> {
-        let mut total = 0u64;
-        for t in 0..threads {
-            total += u64::from(percalls) * u64::from(t)
-                + u64::from(percalls) * u64::from(percalls.saturating_sub(1)) / 2;
-        }
-        let ledger = self.line()?;
-        ensure!(
-            ledger == format!("FANOUT_DONE {threads} {percalls} {total}"),
-            "independent fanout ledger differs: {ledger}"
-        );
-        eprintln!("OWNED_FANOUT pid={} {ledger}", self.child.id());
-        Ok(())
-    }
-
     pub(in crate::attach::inventory) fn exec_self(&mut self) -> Result<()> {
         writeln!(self.input, "EXEC")?;
         self.input.flush()?;

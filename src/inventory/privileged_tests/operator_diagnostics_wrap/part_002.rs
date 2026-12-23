@@ -190,6 +190,151 @@ fn original_diagnostic_read(
     Ok((pre, post))
 }
 
+type ACountLineage = (String, BTreeMap<u64, (u64, u64)>);
+
+/// Pair-bound staging establishes lineage and original reads. Ordinary Bound
+/// staging commits through a null-pair direct publication; pending staging
+/// commits through its actual placed/pending result. Neither shape supplies
+/// the expected count: issued absolutes and committed milestones do.
+fn check_a_count_lineage(
+    records: &[serde_json::Value],
+    by_seq: &BTreeMap<u64, &serde_json::Value>,
+    caller: &str,
+    module: &str,
+    issued: &[u64],
+    milestones: &[(u64, u64)],
+) -> Result<ACountLineage> {
+    let mut expected = BTreeMap::new();
+    let mut base = 0u64;
+    let mut total = 0u64;
+    for absolute in issued.iter().copied() {
+        ensure!(absolute > base, "issued A absolutes must advance");
+        let committed: Vec<_> = milestones
+            .iter()
+            .filter(|milestone| milestone.0 == absolute)
+            .collect();
+        ensure!(committed.len() <= 1, "duplicate committed A milestone");
+        let next_total = committed
+            .first()
+            .map_or(total + absolute - base, |milestone| milestone.1);
+        ensure!(next_total >= total, "committed A history regressed");
+        if next_total > total {
+            ensure!(
+                next_total - total == absolute - base,
+                "A milestone contradicts issued growth"
+            );
+            expected.insert(absolute, (base, absolute - base, next_total));
+        }
+        base = absolute;
+        total = next_total;
+    }
+    ensure!(
+        milestones.contains(&(base, total)),
+        "final A milestone must be independently sampled"
+    );
+    ensure!(
+        milestones
+            .iter()
+            .filter(|milestone| milestone.0 > base)
+            .all(|milestone| milestone.1 == total),
+        "A history changed after its issued phase"
+    );
+    let mut pair = None;
+    let mut stages = BTreeMap::new();
+    for row in records.iter().filter(|row| {
+        row["kind"] == "count_decision" && row["decision"] == "staged" && row["module_id"] == module
+    }) {
+        let absolute = row["absolute"].as_u64().context("A staged absolute")?;
+        let (base, growth, _) = expected.get(&absolute).context("unissued A stage")?;
+        let actual_pair = row["pair"].as_str().context("A staged pair")?;
+        let known = pair.get_or_insert_with(|| actual_pair.to_owned());
+        ensure!(
+            known.as_str() == actual_pair,
+            "one A module spans physical pairs"
+        );
+        ensure!(
+            row["base"] == *base
+                && row["staged"] == *growth
+                && row["after"] == *base
+                && row["through"] == absolute
+                && matches!(
+                    row["reason"].as_str(),
+                    Some("sole_owner" | "pending_publication")
+                ),
+            "A stage differs from issued growth: {row}"
+        );
+        original_diagnostic_read(by_seq, row, caller, false)?;
+        ensure!(stages.insert(absolute, row).is_none(), "duplicate A stage");
+    }
+    ensure!(stages.len() == expected.len(), "missing A stage");
+    let pair = pair.context("initial A pair lineage missing")?;
+    let mut finals = BTreeSet::new();
+    let mut intervals = BTreeMap::new();
+    for (absolute, (base, growth, total)) in &expected {
+        let stage = stages[absolute];
+        let seq = stage["seq"].as_u64().context("A stage seq")?;
+        let next_stage = stages
+            .range(absolute + 1..)
+            .next()
+            .and_then(|(_, row)| row["seq"].as_u64())
+            .unwrap_or(u64::MAX);
+        let direct = stage["reason"] == "sole_owner";
+        let commits: Vec<_> = records
+            .iter()
+            .filter(|row| {
+                row["kind"] == "publication"
+                    && row["caller"] == caller
+                    && row["module_id"] == module
+                    && row["base"] == *base
+                    && row["staged"] == *growth
+                    && row["edge_total"] == *total
+                    && row["seq"]
+                        .as_u64()
+                        .is_some_and(|at| seq < at && at < next_stage)
+                    && if direct {
+                        row["pair"].is_null()
+                            && row["decision"].is_null()
+                            && row["absolute"].is_null()
+                            && row["observation_ref"].is_null()
+                            && row["pre"].is_null()
+                            && row["post"].is_null()
+                            && row["reason"] == "context_unavailable"
+                            && row["context_unavailable"] == true
+                    } else {
+                        row["decision"] == "placed"
+                            && row["pair"] == pair
+                            && row["absolute"] == *absolute
+                            && !stage["pending"].is_null()
+                            && row["pending"] == stage["pending"]
+                            && row["observation_ref"] == stage["observation_ref"]
+                    }
+            })
+            .collect();
+        ensure!(
+            commits.len() == 1,
+            "A unit {absolute} needs exactly one genuine publication shape"
+        );
+        if !direct {
+            original_diagnostic_read(by_seq, commits[0], caller, false)?;
+        }
+        finals.insert(commits[0]["seq"].as_u64().context("A publication seq")?);
+        intervals.insert(
+            *absolute,
+            original_diagnostic_read(by_seq, stage, caller, false)?,
+        );
+    }
+    for row in records
+        .iter()
+        .filter(|row| row["kind"] == "publication" && row["module_id"] == module)
+    {
+        ensure!(
+            row["seq"].as_u64().is_some_and(|seq| finals.contains(&seq)),
+            "extra A publication: {row}"
+        );
+    }
+    Ok((pair, intervals))
+}
+
 /// Validate the 32 native targets against 32 genuinely distinct physical
 /// objects: slot `4+i` must live in `libdemotion-common-{i:02}.so` under
 /// `dir`, each file distinct by kernel maps key with the offset in range.

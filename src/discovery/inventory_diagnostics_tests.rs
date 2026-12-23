@@ -85,8 +85,11 @@ fn snapshot(scene: &Scene) -> RegistrySnapshot {
 /// unit rounds. The live G21 fixture separately requires its32 unit trajectories.
 pub(crate) struct G21CountDiagnosticFixture {
     pub(crate) records: Vec<Value>,
+    pub(crate) caller: String,
     pub(crate) module_a: String,
     pub(crate) module_b: Option<String>,
+    pub(crate) issued_a: Vec<u64>,
+    pub(crate) issued_after_a: Vec<u64>,
     pub(crate) committed_a: Vec<(u64, u64)>,
     pub(crate) committed_b: Vec<(u64, u64)>,
 }
@@ -136,8 +139,15 @@ pub(crate) fn genuine_g21_count_diagnostics(recovered: bool) -> G21CountDiagnost
     let mut scene = Scene::placed_with_diagnostics(Some(DiagnosticConfig::default()));
     let (committed_a, committed_b) = g21_drive_count_diagnostics(&mut scene, recovered);
     G21CountDiagnosticFixture {
+        caller: scene.caller.label(),
         module_a: g21_committed_edge(&scene, "a.so").unwrap().0,
         module_b: g21_committed_edge(&scene, "b.so").map(|edge| edge.0),
+        issued_a: if recovered {
+            vec![1, 5]
+        } else {
+            vec![1, 5, 6, 7]
+        },
+        issued_after_a: if recovered { vec![6, 7, 8] } else { Vec::new() },
         committed_a,
         committed_b,
         records: export(&mut scene),

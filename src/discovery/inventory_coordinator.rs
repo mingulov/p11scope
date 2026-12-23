@@ -294,6 +294,11 @@ mod cgroup_native_owner_tests;
 mod inventory_diagnostics_tests;
 
 #[cfg(test)]
+pub(crate) use inventory_diagnostics_tests::{
+    G21CountDiagnosticFixture, genuine_g21_count_diagnostics,
+};
+
+#[cfg(test)]
 #[path = "inventory_coordinator/tests/successor_seed_tests.rs"]
 mod successor_seed_tests;
 

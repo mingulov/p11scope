@@ -8,6 +8,7 @@ can ask about your own programs, with the command that answers it.
 - [Does the program use an algorithm I did not expect?](#an-old-algorithm-nobody-asked-for-firefox)
 - [Did the approved operation really happen?](#the-approved-operation-that-never-happened-a-tool-in-fips-mode)
 - [Does a provider do more than it was asked to?](#a-call-the-program-never-made-opensc)
+- [Do my programs keep to our crypto policy?](#check-your-own-programs-against-a-policy)
 
 ## An old algorithm nobody asked for: Firefox
 
@@ -100,6 +101,37 @@ It matters when you count or compare:
 
 **What to look for:** a number in the `INTERNAL` column when a function seems to
 be called more often than your program calls it.
+
+## Check your own programs against a policy
+
+**Question:** do the programs on this machine keep to FIPS rules, to a company
+policy, or to a plan for post-quantum cryptography?
+
+Settings and certificates say what *should* be used. p11scope shows which
+operations your programs *really* ran through PKCS#11, by program, mechanism and
+key size:
+
+```sh
+# 1. Record the whole machine while the programs do their normal work.
+sudo p11scope inventory --system --key-operations --key-sizes \
+  --duration 5m -o before.json
+# 2. A list of the cryptography in use, in CycloneDX 1.6 format, for other tools.
+p11scope inventory cbom before.json -o crypto.cdx.json
+# 3. After an update: record again as after.json. Which programs and provider
+#    files are different?
+p11scope inventory diff before.json after.json
+```
+
+Step 3 does not compare mechanisms. For those, put the lists from step 2 side by
+side.
+
+Then compare the mechanisms with your own list: is there one that is not allowed,
+such as Triple DES, SHA-1 signatures or short RSA keys? Is an operation missing
+that your policy requires?
+
+p11scope gives you evidence, not a verdict. It does not know your policy, it sees
+only what ran while it was watching, and only calls through PKCS#11. It does not
+replace a certification or an audit.
 
 ## Read the coverage line first
 

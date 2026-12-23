@@ -111,6 +111,14 @@ impl Newcomers {
         }
     }
 
+    /// A caller now stands for `pid`, so the report shows its program:
+    /// it is no longer a start that no pass has named.
+    pub(crate) fn shown_as_caller(&mut self, pid: u32) {
+        self.pending_exec_newcomers.remove(&pid);
+        self.post_pass_exec_newcomers
+            .retain(|(known, _), _| *known != pid);
+    }
+
     pub(crate) fn pass_completed(&mut self) {
         self.completed_scan_pass = true;
     }

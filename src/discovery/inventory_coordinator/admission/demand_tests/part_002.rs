@@ -307,9 +307,11 @@ fn preedge_caller_for_demand(
 
 /// T6: a demand admission leaves every pass-owned field
 /// identical: pass clock, priors, freshness inputs and
-/// accumulators. The caller record, edge and filed gaps are
-/// demand's own and do change. One field is
-/// pre-populated so clearing reads as a change too. Runs on a
+/// accumulators. The one exception is the newcomer record of the
+/// process demand shows as a caller, which leaves. The caller
+/// record, edge and filed gaps are demand's own and do change.
+/// One other newcomer is pre-populated so clearing reads as a
+/// change too. Runs on a
 /// pre-proven edge (unprivileged); the maps confirm reads no
 /// pass state by construction. Mutation: advance the pass clock
 /// (or clear a prior) in the demand step and this fails.
@@ -322,8 +324,9 @@ fn demand_t6_pass_state_untouched_by_admission() {
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
     preedge_caller_for_demand(&mut coordinator, &lane, pid, object, now);
     coordinator.track_exec_newcomer(4242);
-    let before = coordinator.pass_state_snapshot_for_test();
-    assert_eq!(before.pending_exec_newcomers.len(), 1);
+    coordinator.track_exec_newcomer(pid);
+    let mut before = coordinator.pass_state_snapshot_for_test();
+    assert_eq!(before.pending_exec_newcomers.len(), 2);
     let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
         pid, 11, 1, SLOT, now,
     )]);
@@ -335,7 +338,42 @@ fn demand_t6_pass_state_untouched_by_admission() {
         &mut allowance(4),
     );
     assert_eq!(admission.attempted.len(), 1);
+    before.pending_exec_newcomers.remove(&pid);
     assert_eq!(coordinator.pass_state_snapshot_for_test(), before);
+}
+
+/// A program that starts and ends between two passes, admitted by its
+/// calls in between, was shown: neither terminal disclosure may then
+/// count it as never scanned.
+#[test]
+fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
+    let mut coordinator = coordinator_for_demand();
+    let provider = self_mapped_shared_object();
+    let (lane, _) = lane_over_file(&provider, "demand-t6b-test");
+    let pid = std::process::id();
+    let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    // What the hook intake does for a process no pass has admitted.
+    for start in [pid, 4242] {
+        coordinator.newcomers.started_after_pass(start, None);
+        coordinator.track_exec_newcomer(start);
+    }
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, now,
+    )]);
+    coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    assert!(
+        coordinator.adapter.live_id(pid).is_some(),
+        "demand admitted the caller"
+    );
+    let state = coordinator.pass_state_snapshot_for_test();
+    assert_eq!(
+        state.pending_exec_newcomers.into_keys().collect::<Vec<_>>(),
+        [4242]
+    );
+    assert_eq!(
+        state.post_pass_exec_newcomers.into_iter().collect::<Vec<_>>(),
+        [(4242, None)]
+    );
 }
 
 /// T5: the catalog funnel carries the collection stamp to the

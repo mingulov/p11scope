@@ -108,6 +108,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 calls: entry.calls,
             });
         };
+        self.newcomers.shown_as_caller(entry.pid);
         if self.exec_moved_after_call(&entry) {
             self.note_demand_moved(&entry, deadline);
             return DemandAttempt::Outcome(DemandOutcome::ImageMoved {

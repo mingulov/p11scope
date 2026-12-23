@@ -6,6 +6,7 @@ Real cases found by watching unmodified programs. Each one is a question you
 can ask about your own programs, with the command that answers it.
 
 - [Does the program use an algorithm I did not expect?](#an-old-algorithm-nobody-asked-for-firefox)
+- [Did the approved operation really happen?](#the-approved-operation-that-never-happened-a-tool-in-fips-mode)
 - [Does a provider do more than it was asked to?](#a-call-the-program-never-made-opensc)
 
 ## An old algorithm nobody asked for: Firefox
@@ -35,6 +36,32 @@ first in its list and AES comes later.
 
 **What to look for:** a mechanism in the table that your policy does not allow,
 or that you cannot explain.
+
+## The approved operation that never happened: a tool in FIPS mode
+
+**Question:** the system runs in FIPS mode and the command succeeded. Was an
+approved operation really used?
+
+```sh
+sudo p11scope run --trace -- TOOL ARGS...
+```
+
+One command-line tool, on a system installed in FIPS mode, encrypts a message
+without a warning and exits with 0. The trace shows what it really did:
+
+- The message itself was encrypted with AES. That is fine.
+- The message key was sent with `C_WrapKey` and `CKM_RSA_PKCS`, the old RSA
+  PKCS#1 v1.5 method. The provider does not list it as approved, but it returned
+  `CKR_OK` all the same.
+- **No approved operation for that step appears anywhere in the trace**, and the
+  tool said nothing about it.
+
+The same tool also gave a good example of the opposite. Asked for a signature
+with SHA-1, it refused, and the trace shows no `C_SignInit` at all: the request
+was stopped before it reached the provider.
+
+**What to look for:** the operation you expect, and whether it is missing. "FIPS
+mode is on" and "it worked" do not say which operation was used.
 
 ## A call the program never made: OpenSC
 

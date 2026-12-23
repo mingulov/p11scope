@@ -4,17 +4,6 @@
 
 use super::*;
 
-pub(super) enum Demand {
-    Requested {
-        engine_changed: bool,
-    },
-    Bound {
-        original: RawQuantumIdentity,
-        base_revision: u64,
-    },
-    Published(BatchReceipt),
-}
-
 /// Scalar failure, H3 and active-result tags; no proof payload is copied.
 #[cfg(test)]
 pub(super) type JointAuditDiagnostic = (

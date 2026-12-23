@@ -121,8 +121,7 @@ impl AttestedSemanticLane {
         let discovery = live
             .joint_machine
             .as_ref()
-            .and_then(|machine| machine.finish.as_ref())
-            .and_then(|finish| finish.q.as_deref())
+            .and_then(|machine| machine.finish.observed_q())
             .map(|q| live.session.collected_finish_discovery_domain(q).cloned())
             .transpose()
             .map_err(|_| SemanticRefusal::Unavailable)?;

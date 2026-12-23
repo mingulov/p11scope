@@ -45,7 +45,7 @@ impl LiveJointMachine {
         mut acquisition: Option<&mut dyn ImageAcquisition>,
     ) -> Result<JointServiceProgress, SemanticRefusal> {
         self.validate_owner(lane, coordinator, io)?;
-        if self.finish.is_some()
+        if self.finish.begun()
             || lane.exit_retained
             || lane.live.as_ref().is_some_and(|live| live.gated)
         {
@@ -137,10 +137,7 @@ impl LiveJointMachine {
             || lane.domain() != self.producers.native_domain()
             || !lane.is_live()
             || lane.is_finished()
-            || self
-                .ledger
-                .as_ref()
-                .is_some_and(|ledger| !ledger.matches_owner(coordinator.joint_capture()))
+            || self.binding.ledger_is_foreign(coordinator.joint_capture())
         {
             return Err(SemanticRefusal::Unavailable);
         }

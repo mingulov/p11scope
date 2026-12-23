@@ -66,6 +66,15 @@ use absence_scan::AbsenceScan;
 #[path = "machine/progress_watch.rs"]
 mod progress_watch;
 use progress_watch::ProgressWatch;
+#[path = "machine/capture_binding.rs"]
+mod capture_binding;
+use capture_binding::CaptureBinding;
+#[path = "machine/commit_demand.rs"]
+mod commit_demand;
+use commit_demand::CommitDemand;
+#[path = "machine/finish_custody.rs"]
+mod finish_custody;
+use finish_custody::FinishCustody;
 #[path = "machine/latch.rs"]
 mod latch;
 use latch::Latch;
@@ -97,25 +106,20 @@ mod lane_joint;
 /// Scheduling state over the original owner, not an alternate capture/model.
 pub(crate) struct LiveJointMachine {
     producers: SessionDrainProducers,
-    ledger: Option<CollectedLedgerBinding>,
+    /// The capture this machine is tied to.
+    binding: CaptureBinding,
     phase: Option<Phase>,
     /// Whether the machine stands stopped, and on what.
     latch: Latch,
-    grant: Option<SessionDrainGrant>,
     births: RetainedJointBirths,
     /// Where the Idle absence scan stands.
     absence: AbsenceScan,
     /// The bounds on steps that make no progress.
     watch: ProgressWatch,
-    demand: Option<Demand>,
-    prepared_base: u64,
-    // A request-attempt latch only; it proves no Q, Stop or publication.
-    // Its inline bytes are included in the existing size_of::<Self>() lease.
-    finish: Option<FinishControl>,
-    finish_original: Option<RawQuantumIdentity>,
-    finish_disposed: Option<DisposedJointQuantum>,
-    finish_completed: Option<CompletedJointFinish>,
-    finish_receipt: Option<BatchReceipt>,
+    /// The driver's outstanding commit request.
+    demand: CommitDemand,
+    /// What a begun Finish owns.
+    finish: FinishCustody,
     /// Running quanta abandoned and re-armed past in this run: the
     /// stop gap's count. The rate window bounds, not this total.
     running_rearms: u32,

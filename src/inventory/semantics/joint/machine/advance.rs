@@ -66,8 +66,10 @@ impl LiveJointMachine {
                 let skip_absence = self.absence.take_skip() && !inputs_moved;
                 // An Idle episode whose absence scan already completed
                 // skips the re-scan and runs the void every poll.
-                let scan_open =
-                    !skip_absence && q.is_none() && self.grant.is_some() && !self.absence.is_done();
+                let scan_open = !skip_absence
+                    && q.is_none()
+                    && self.binding.grant().is_some()
+                    && !self.absence.is_done();
                 if scan_open
                     && let Some((binding, adapter)) =
                         coordinator.joint_absence_parts(self.absence.binding_index())
@@ -318,7 +320,7 @@ impl LiveJointMachine {
                         Err(SemanticRefusal::Unavailable),
                     );
                 };
-                self.ledger = Some(ledger);
+                self.binding.note_ledger(ledger);
                 (
                     Phase::Collecting(Collected {
                         raw,
@@ -447,12 +449,11 @@ impl LiveJointMachine {
                         original.raw.h0_input(lane.domain(), MAX_PENDING)
                     )
                     .1;
-                    let requested =
-                        q.is_some() || matches!(self.demand, Some(Demand::Requested { .. }));
+                    let requested = q.is_some() || self.demand.requested();
                     let unrequested_empty = original.attempted == 0 && !requested;
                     let needs_first_end = original.attempted != 0
                         && original.raw.pending_h0_records() == 0
-                        && self.grant.is_none()
+                        && self.binding.grant().is_none()
                         && !failed
                         && !requested
                         && original.attempted < RAW_CAPACITY
@@ -479,7 +480,7 @@ impl LiveJointMachine {
                     // unlinked, post-grant, failed and requested lanes
                     // pay nothing here. The inputs are retained for
                     // the close-reason counter below.
-                    let pre_grant = self.grant.is_none();
+                    let pre_grant = self.binding.grant().is_none();
                     let journal_linked = self.producers.journal_linked();
                     let cheap_open = pre_grant && journal_linked && !failed && !requested;
                     let pregrant_inputs = cheap_open.then(|| PregrantExtendInputs {
@@ -693,18 +694,9 @@ impl LiveJointMachine {
             }
             Phase::Preparing(mut original) => {
                 let identity = original.raw.h0_identity();
-                self.prepared_base = coordinator.registry().published_revision();
-                let changed = match self.demand {
-                    Some(Demand::Requested { engine_changed }) => {
-                        // Attempt recorded before the engine/cgroup callback.
-                        self.demand = Some(Demand::Bound {
-                            original: identity,
-                            base_revision: self.prepared_base,
-                        });
-                        engine_changed
-                    }
-                    _ => false,
-                };
+                let changed = self
+                    .demand
+                    .bind(identity, coordinator.registry().published_revision());
                 budget.spend(1);
                 let prepared = match q {
                     Some(q) => io.prepare_publication_at_q_with_acquisition(
@@ -767,7 +759,7 @@ impl LiveJointMachine {
                     return (Phase::Ingesting(original), Ok(Step::Continue));
                 }
                 if let Some(input) = prepared.admission_at(cursor) {
-                    if self.grant.is_none()
+                    if self.binding.grant().is_none()
                         && let Some(q) = q
                     {
                         let discovery = retain_on_refusal!(
@@ -789,7 +781,8 @@ impl LiveJointMachine {
                                 .validate_collected_q(&self.producers, discovery, q)
                         );
                     }
-                    if owner.adapter_mut().bind_admitted_key(input).is_ok() && self.grant.is_none()
+                    if owner.adapter_mut().bind_admitted_key(input).is_ok()
+                        && self.binding.grant().is_none()
                     {
                         let grant = retain_on_refusal!(
                             Phase::BindingKeys { original, cursor },
@@ -799,7 +792,7 @@ impl LiveJointMachine {
                             Phase::BindingKeys { original, cursor },
                             owner.adapter_mut().bind_session_drain(&grant)
                         );
-                        self.grant = Some(grant);
+                        self.binding.keep_grant(grant);
                     }
                     if crate::kinds::function_id(&input.s1_facts().function)
                         .and_then(crate::semantics_objects::journal::endpoint_class)
@@ -821,7 +814,7 @@ impl LiveJointMachine {
                 // Retained COMPLETE/claims need actual ingestion even when
                 // no new wire arrived. A canonically quiet original may use
                 // the existing negative-only path and its mandatory audit.
-                let empty_disposition = if self.grant.is_some() {
+                let empty_disposition = if self.binding.grant().is_some() {
                     retain_on_refusal!(
                         Phase::Ingesting(original),
                         original.raw.can_dispose_empty(
@@ -832,8 +825,8 @@ impl LiveJointMachine {
                 } else {
                     false
                 };
-                if self.grant.is_none() || empty_disposition {
-                    let cause = if self.grant.is_none() {
+                if self.binding.grant().is_none() || empty_disposition {
+                    let cause = if self.binding.grant().is_none() {
                         crate::discovery::engine::inventory_coordinator::semantics::BirthDisposeCause::SkippedNoGrant
                     } else {
                         crate::discovery::engine::inventory_coordinator::semantics::BirthDisposeCause::SkippedEmpty
@@ -844,14 +837,14 @@ impl LiveJointMachine {
                 let result = original.raw.ingest(
                     coordinator.joint_capture_mut().adapter_mut(),
                     &self.producers,
-                    self.grant.as_ref().expect("real retained admission grant"),
+                    self.binding.grant().expect("real retained admission grant"),
                 );
                 match result {
                     Ok(ingested) => (
                         Phase::Claiming {
                             original: ingested,
                             identity,
-                            base: self.prepared_base,
+                            base: self.demand.prepared_base(),
                         },
                         Ok(Step::Continue),
                     ),
@@ -864,7 +857,7 @@ impl LiveJointMachine {
             Phase::StagingNegative(original) => {
                 budget.spend(1);
                 if coordinator.stage_next_prepared_admission(
-                    self.grant.is_none(),
+                    self.binding.grant().is_none(),
                     self.producers.journal_linked(),
                 ) {
                     return (Phase::StagingNegative(original), Ok(Step::Continue));
@@ -876,7 +869,7 @@ impl LiveJointMachine {
                     );
                 }
                 let identity = original.raw.h0_identity();
-                let reason = if self.finish_original == Some(identity) {
+                let reason = if self.finish.is_final_original(identity) {
                     RawDisposeReason::TerminalLoss
                 } else if original.attempted == 0 {
                     RawDisposeReason::Empty
@@ -924,7 +917,7 @@ impl LiveJointMachine {
                             Phase::Negative {
                                 original: disposed,
                                 identity,
-                                base: self.prepared_base,
+                                base: self.demand.prepared_base(),
                             },
                             Ok(Step::Continue),
                         )
@@ -1243,7 +1236,7 @@ impl LiveJointMachine {
                 base,
             } => {
                 let before = budget.remaining_actions;
-                let final_original = self.finish_original == Some(identity);
+                let final_original = self.finish.is_final_original(identity);
                 #[cfg(test)]
                 let wedged = self.pose_no_progress_poll;
                 #[cfg(not(test))]
@@ -1253,12 +1246,13 @@ impl LiveJointMachine {
                 } else {
                     native_for_phase(io, lane, &self.births, q, |io| {
                         if final_original {
+                            let (disposed, completed) = self.finish.commit_outputs();
                             coordinator.commit_joint_finish_batch_with_io(
                                 io,
                                 &self.producers,
                                 &mut frame,
-                                &mut self.finish_disposed,
-                                &mut self.finish_completed,
+                                disposed,
+                                completed,
                                 &mut budget.remaining_actions,
                             )
                         } else {
@@ -1601,20 +1595,13 @@ impl LiveJointMachine {
                     stash_mismatch_delta,
                 );
                 if final_original {
-                    self.finish_receipt = Some(receipt);
+                    self.finish.keep_receipt(receipt);
                 }
                 // The polls ran before the demand check below can
                 // return early, so a publish that outruns its
                 // demand still discloses.
-                if let Some(Demand::Bound {
-                    original,
-                    base_revision,
-                }) = self.demand
-                {
-                    if original != identity || base_revision != base {
-                        return (Phase::Idle, Err(SemanticRefusal::Unavailable));
-                    }
-                    self.demand = Some(Demand::Published(receipt));
+                if !self.demand.publish(identity, base, receipt) {
+                    return (Phase::Idle, Err(SemanticRefusal::Unavailable));
                 }
                 // A published quantum is sealed history, never
                 // abandoned: its feeds leave the stuck-session

@@ -13,7 +13,7 @@ impl LiveJointMachine {
 
     #[cfg(test)]
     pub(crate) fn retained_drain_grant_for_test(&self) -> Option<&SessionDrainGrant> {
-        self.grant.as_ref()
+        self.binding.grant()
     }
 
     /// Arm a one-shot fault at a real Finish `Err` site (latch tests).
@@ -47,7 +47,7 @@ impl LiveJointMachine {
 
     #[cfg(test)]
     pub(crate) fn retained_finish_q_for_test(&self) -> Option<&CollectedFinishQ> {
-        self.finish.as_ref()?.q.as_deref()
+        self.finish.observed_q()
     }
 
     #[cfg(test)]
@@ -60,14 +60,14 @@ impl LiveJointMachine {
 
     #[cfg(test)]
     pub(crate) fn retained_finish_disposition_for_test(&self) -> Option<&DisposedJointQuantum> {
-        self.finish_disposed.as_ref()
+        self.finish.disposed_for_test()
     }
 
     /// Borrow the retained genuine completion, if the Finish published
     /// one (a CompleteFinish-injection test presents it to another lane).
     #[cfg(test)]
     pub(crate) fn retained_finish_completed_for_test(&self) -> Option<&CompletedJointFinish> {
-        self.finish_completed.as_ref()
+        self.finish.completion()
     }
 
     /// Refusal-only hook has no receiver to affect until real output exists.
@@ -207,17 +207,12 @@ impl LiveJointMachine {
             Some(Phase::Audited { .. }) => ("Audited", None),
             Some(Phase::PublishedLossPoll { .. }) => ("PublishedLossPoll", None),
         };
-        let demand = match self.demand {
-            None => "None",
-            Some(Demand::Requested { .. }) => "Requested",
-            Some(Demand::Bound { .. }) => "Bound",
-            Some(Demand::Published(_)) => "Published",
-        };
+        let demand = self.demand.label_for_test();
         (
             phase,
             demand,
             original.map(|value| (value.attempted, value.raw.pending_h0_records())),
-            self.prepared_base,
+            self.demand.prepared_base(),
         )
     }
 

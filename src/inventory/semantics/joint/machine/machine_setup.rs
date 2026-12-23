@@ -14,20 +14,14 @@ impl LiveJointMachine {
             .map_err(|_| SemanticRefusal::ProviderStorage)?;
         Ok(Self {
             producers: producers.clone(),
-            ledger: None,
+            binding: CaptureBinding::default(),
             phase: Some(Phase::Idle),
             latch: Latch::default(),
-            grant: None,
             births: RetainedJointBirths::new(),
             absence: AbsenceScan::default(),
             watch: ProgressWatch::default(),
-            demand: None,
-            prepared_base: 0,
-            finish: None,
-            finish_original: None,
-            finish_disposed: None,
-            finish_completed: None,
-            finish_receipt: None,
+            demand: CommitDemand::default(),
+            finish: FinishCustody::default(),
             running_rearms: 0,
             rearm_window: [None; RUNNING_REARM_LIMIT as usize],
             #[cfg(test)]

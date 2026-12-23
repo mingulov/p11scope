@@ -27,8 +27,8 @@ impl LiveJointMachine {
         }
         if !q.matches_owner(&self.producers, discovery)
             || self
-                .grant
-                .as_ref()
+                .binding
+                .grant()
                 .is_some_and(|grant| !q.matches_retained_grant(grant))
         {
             return Err(SemanticRefusal::Unavailable);
@@ -286,10 +286,10 @@ impl LiveJointMachine {
         acquisition: Option<&mut dyn ImageAcquisition>,
     ) -> Result<JointCommitProgress, SemanticRefusal> {
         self.validate_owner(lane, coordinator, io)?;
-        if matches!(self.demand, Some(Demand::Published(_))) {
-            return Ok(self.take_published());
+        if self.demand.published() {
+            return Ok(self.demand.take_published());
         }
-        if self.demand.is_none() {
+        if !self.demand.outstanding() {
             return Ok(JointCommitProgress::Pending);
         }
         self.service_with_io_and_acquisition(
@@ -300,17 +300,7 @@ impl LiveJointMachine {
             budget,
             acquisition,
         )?;
-        Ok(self.take_published())
-    }
-
-    pub(super) fn take_published(&mut self) -> JointCommitProgress {
-        if !matches!(self.demand, Some(Demand::Published(_))) {
-            return JointCommitProgress::Pending;
-        }
-        let Some(Demand::Published(receipt)) = self.demand.take() else {
-            unreachable!()
-        };
-        JointCommitProgress::Published(receipt)
+        Ok(self.demand.take_published())
     }
 
     pub(crate) fn service_with_io<I: JointMachineIo>(

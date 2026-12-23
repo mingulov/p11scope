@@ -118,11 +118,7 @@ impl LiveJointMachine {
     /// finish twin poses the re-arm denial directly.
     #[cfg(test)]
     pub(crate) fn pose_finish_for_test(&mut self) {
-        self.finish = Some(FinishControl {
-            q: None,
-            q_storage: None,
-            discovery: FinishDiscovery::Pending,
-        });
+        self.finish.pose_begun_for_test();
     }
 
     /// Pose the latched quantum as a finish original: the realistic
@@ -132,7 +128,7 @@ impl LiveJointMachine {
         let Some(Phase::Audited { identity, .. }) = self.phase.as_ref() else {
             panic!("the finish-original pose needs the latched Audited phase");
         };
-        self.finish_original = Some(*identity);
+        self.finish.mark_final_original(*identity);
     }
 
     /// Pose a finish no-progress trip on a latched machine (the twin

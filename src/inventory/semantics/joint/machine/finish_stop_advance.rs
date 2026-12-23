@@ -118,7 +118,7 @@ impl LiveJointMachine {
         {
             return (Phase::FinishStopReport { original, pending }, Err(reason));
         }
-        self.finish_original = Some(original.raw.h0_identity());
+        self.finish.mark_final_original(original.raw.h0_identity());
         drop(pending); // Both incoming buffers have dropped before the allowance refunds.
         (Phase::PreparingAdmissions(original), Ok(Step::Continue))
     }

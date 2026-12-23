@@ -79,7 +79,7 @@ impl LiveJointMachine {
 
     /// Whether a Finish began and still owns its control.
     pub(crate) fn finish_begun(&self) -> bool {
-        self.finish.is_some()
+        self.finish.begun()
     }
 
     /// Latch the request before invoking the existing immediate admission
@@ -92,7 +92,7 @@ impl LiveJointMachine {
         io: &mut I,
     ) -> Result<(), SemanticRefusal> {
         let finished_before = lane.is_finished();
-        let duplicate = self.finish.is_some();
+        let duplicate = self.finish.begun();
         let result = self.begin_finish_inner(lane, coordinator, io);
         if let Err(reason) = &result
             && !finished_before
@@ -117,7 +117,7 @@ impl LiveJointMachine {
         if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
-        if self.finish.is_some() {
+        if self.finish.begun() {
             return Err(SemanticRefusal::Unavailable);
         }
         // A requested Running pull may have set the pulled flag and yielded
@@ -143,11 +143,7 @@ impl LiveJointMachine {
         };
         // Preserve an attempted error instead of automatically repeating the
         // native gate callback. This is not a successful Finish disposition.
-        self.finish = Some(FinishControl {
-            q: None,
-            q_storage: Some(q_storage),
-            discovery: FinishDiscovery::Pending,
-        });
+        self.finish.begin(q_storage);
         lane.mark_collected_finish_requested();
         match io.request_finish_stop(lane) {
             Ok(()) => Ok(()),
@@ -192,9 +188,12 @@ impl LiveJointMachine {
         if let Some(reason) = self.latch.reason() {
             return Err(reason);
         }
-        let mut finish = self.finish.take().ok_or(SemanticRefusal::Unavailable)?;
+        let mut finish = self
+            .finish
+            .take_control()
+            .ok_or(SemanticRefusal::Unavailable)?;
         let result = self.drive_finish(lane, coordinator, io, &mut finish, budget);
-        self.finish = Some(finish); // Every result retains this SAME owned Q.
+        self.finish.restore(finish); // Every result retains this SAME owned Q.
         result
     }
 
@@ -211,7 +210,7 @@ impl LiveJointMachine {
         }
         if finish.q.is_none() {
             budget.spend(1);
-            match io.observe_finish_q(lane, self.grant.as_ref()) {
+            match io.observe_finish_q(lane, self.binding.grant()) {
                 Ok(q) => finish.q = q.map(Box::new),
                 Err(reason) => {
                     self.latch.refuse(reason);
@@ -228,8 +227,8 @@ impl LiveJointMachine {
         let discovery = io.finish_discovery_domain()?.clone();
         if !q.matches_owner(&self.producers, &discovery)
             || self
-                .grant
-                .as_ref()
+                .binding
+                .grant()
                 .is_some_and(|grant| !finish_grant_admissible(q, grant, &self.producers))
         {
             return Err(SemanticRefusal::Unavailable);
@@ -300,21 +299,21 @@ impl LiveJointMachine {
             self.phase = Some(phase);
             match progress {
                 Ok(Step::Published) => {
-                    if self.finish_completed.is_some() {
+                    if self.finish.completion().is_some() {
                         #[cfg(test)]
                         if self.take_inject(FinishSite::CompleteFinish) {
                             return Err(SemanticRefusal::Unavailable);
                         }
-                        let completed = self.finish_completed.as_ref().expect("checked just above");
+                        let completed = self.finish.completion().expect("checked just above");
                         lane.complete_collected_finish(completed, q)?;
-                        drop(self.finish_completed.take());
+                        self.finish.drop_completion();
                         #[cfg(test)]
                         if self.take_inject(FinishSite::MissingReceipt) {
                             return Err(SemanticRefusal::Unavailable);
                         }
                         return self
-                            .finish_receipt
-                            .take()
+                            .finish
+                            .take_receipt()
                             .map(JointCommitProgress::Published)
                             .ok_or(SemanticRefusal::Unavailable);
                     }

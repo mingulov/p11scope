@@ -36,7 +36,7 @@ impl LiveJointMachine {
         if reason != SemanticRefusal::Unavailable {
             return Some(RunningRearmRefusal::NotTransient);
         }
-        if self.finish.is_some() || self.finish_original.is_some() {
+        if self.finish.active() {
             return Some(RunningRearmRefusal::FinishActive);
         }
         if self.watch.finish_trip().is_some() {
@@ -210,10 +210,7 @@ impl LiveJointMachine {
         if self.producers.journal_linked() {
             coordinator.record_scoped_watchdog_break(&stuck_feeds);
         }
-        let published = matches!(self.demand, Some(Demand::Bound { .. }));
-        if published {
-            self.demand = None;
-        }
+        let published = self.demand.drop_bound();
         self.phase = Some(Phase::Idle);
         self.latch.release_for_rearm();
         // A re-armed Idle episode re-scans absence from scratch (the
@@ -271,16 +268,16 @@ impl LiveJointMachine {
     }
 
     pub(crate) fn begin_commit(&mut self, engine_changed: bool) -> Result<(), JointCommitRefusal> {
-        if self.finish.is_some() {
+        if self.finish.begun() {
             return Err(JointCommitRefusal::OutstandingRequest);
         }
         if self.latch.is_latched() {
             return Err(JointCommitRefusal::DispositionRequired);
         }
-        if self.demand.is_some() {
+        if self.demand.outstanding() {
             return Err(JointCommitRefusal::OutstandingRequest);
         }
-        self.demand = Some(Demand::Requested { engine_changed });
+        self.demand.request(engine_changed);
         Ok(())
     }
 

@@ -132,11 +132,11 @@ fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
 fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Named {
-        ByNobodyElse,
-        ByReport,
-        ByGetter,
+        Nowhere,
+        InReport,
+        AsGetter,
     }
-    for case in [Named::ByNobodyElse, Named::ByReport, Named::ByGetter] {
+    for case in [Named::Nowhere, Named::InReport, Named::AsGetter] {
         let dir = tempfile::tempdir().expect("a fixture directory");
         let driver = system_scope_build_driver(dir.path());
         let provider = system_scope_build_fixture(dir.path(), "shared");
@@ -156,8 +156,8 @@ fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
         let slot = candidate.delta.new.first().expect("a hook that waits").clone();
         let key = plan::AttachKey::of(&slot);
         match case {
-            Named::ByNobodyElse => {}
-            Named::ByReport => {
+            Named::Nowhere => {}
+            Named::InReport => {
                 candidate.selection_claims.insert(
                     SelectionClaimKey {
                         binding_id: 1,
@@ -178,7 +178,7 @@ fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
                     },
                 );
             }
-            Named::ByGetter => {
+            Named::AsGetter => {
                 place_count_only_seed(
                     &mut candidate,
                     &CountOnlySeedWork {
@@ -191,6 +191,6 @@ fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
         }
         engine.withhold_declined_retry_targets(&mut candidate, &BTreeSet::from([ended]));
         let kept = candidate.delta.new.iter().any(|new| plan::AttachKey::of(new) == key);
-        assert_eq!(kept, case != Named::ByNobodyElse, "{case:?}");
+        assert_eq!(kept, case != Named::Nowhere, "{case:?}");
     }
 }

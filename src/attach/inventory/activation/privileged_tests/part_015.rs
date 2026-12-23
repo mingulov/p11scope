@@ -217,8 +217,10 @@ fn await_lifecycle(active: &mut ActiveInventory, pid: u32, kind: u8) -> Result<(
 }
 
 fn await_lifecycle_record(active: &mut ActiveInventory, pid: u32, kind: u8) -> Result<()> {
+    // Only the deadline bounds the wait: the ring also carries every other
+    // process on the machine, and a long attach leaves thousands queued.
     let deadline = Instant::now() + Duration::from_secs(3);
-    for _ in 0..4096 {
+    loop {
         ensure!(
             Instant::now() < deadline,
             "owned lifecycle deadline kind={kind} pid={pid}"
@@ -231,7 +233,6 @@ fn await_lifecycle_record(active: &mut ActiveInventory, pid: u32, kind: u8) -> R
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    bail!("owned lifecycle dequeue limit")
 }
 
 fn finish_owned_retirement(mut retiring: RetiringInventory) -> Result<RetiredInventory> {

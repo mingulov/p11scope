@@ -144,7 +144,6 @@ mod detach_record;
 mod discovery_cursor;
 mod events_cursor;
 mod pid_owner;
-mod tracking_gaps;
 use attach_failures::AttachFailures;
 use attach_times::AttachTimes;
 use backend_choice::BackendChoice;
@@ -154,7 +153,6 @@ use detach_record::DetachRecord;
 use discovery_cursor::DiscoveryCursor;
 use events_cursor::EventsCursor;
 use pid_owner::PidOwner;
-use tracking_gaps::TrackingGaps;
 mod clock;
 mod links;
 mod load;
@@ -471,7 +469,6 @@ pub(crate) fn classify_bpf_loop_probe(
 ///         policy: panic!("compile-only placeholder"),
 ///         uprobe_scope: panic!("compile-only placeholder"),
 ///         pause_cell: panic!("compile-only placeholder"),
-///         tracking: panic!("compile-only placeholder"),
 ///         retained_static: panic!("compile-only placeholder"),
 ///         links: panic!("compile-only placeholder"),
 ///     }
@@ -539,7 +536,6 @@ pub struct Session {
     unpublished_mechanisms: u64,
     uprobe_scope: UProbeScope,
     pause_cell: PauseCell,
-    tracking: TrackingGaps,
     /// Exact reattach facts per statically attached slot, retained so a
     /// multi-group rebuild can reattach surviving siblings; pruned as the
     /// slot's last link detaches (see [`RetainedStaticTarget`]).

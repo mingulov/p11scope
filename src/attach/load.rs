@@ -213,8 +213,8 @@ impl Session {
             host_stats_slots(),
         )?;
         Ok(AttachPreflight {
-            lifecycle: session.tracking.lifecycle().is_none(),
-            scope: session.tracking.process_creation().is_none(),
+            lifecycle: session.lifecycle_tracking_unavailable().is_none(),
+            scope: session.process_creation_tracking_unavailable().is_none(),
         })
     }
 

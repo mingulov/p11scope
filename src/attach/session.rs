@@ -308,11 +308,13 @@ impl Session {
     }
 
     pub(crate) fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
-        self.tracking.lifecycle()
+        // A session whose lifecycle hooks do not attach fails to start, so
+        // a running one never lacks them.
+        None
     }
 
     pub(crate) fn process_creation_tracking_unavailable(&self) -> Option<&str> {
-        self.tracking.process_creation()
+        None
     }
 
     /// Shed the transient startup grant once attach is complete; see

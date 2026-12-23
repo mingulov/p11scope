@@ -521,7 +521,6 @@ impl Session {
                 unpublished_mechanisms,
                 uprobe_scope,
                 pause_cell,
-                tracking: TrackingGaps::default(),
                 retained_static: BTreeMap::new(),
                 count_only: CountOnly::new(count_only_armed),
                 pid_pairs: pid_continuity::PairBook::default(),

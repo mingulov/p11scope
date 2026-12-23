@@ -172,20 +172,21 @@ fn identity_loader_unprivileged_smoke() {
 }
 
 /// The unverified path must never yield loaded programs: with `None` BTF
-/// a privileged load creates maps but loads nothing, and an unprivileged
-/// load fails at map creation. Either way no program verifies here.
+/// a privileged load creates maps but loads nothing. It needs root: an
+/// unprivileged load fails at map creation and leaves nothing to check.
 #[test]
+#[ignore = "privileged: creates the identity maps without BTF"]
 fn none_btf_load_never_verifies_programs() {
-    if let Ok(ebpf) = ii::load_identity_object_unverified(None) {
-        for name in [ii::ANCHOR_PROGRAM, ii::TARGET_PROGRAM] {
-            let program = ebpf
-                .program(name)
-                .unwrap_or_else(|| panic!("{name} missing from loaded object"));
-            assert!(
-                program.fd().is_err(),
-                "{name} must stay unloaded without BTF-backed verification"
-            );
-        }
+    let ebpf = ii::load_identity_object_unverified(None)
+        .expect("a root load without BTF creates the maps");
+    for name in [ii::ANCHOR_PROGRAM, ii::TARGET_PROGRAM] {
+        let program = ebpf
+            .program(name)
+            .unwrap_or_else(|| panic!("{name} missing from loaded object"));
+        assert!(
+            program.fd().is_err(),
+            "{name} must stay unloaded without BTF-backed verification"
+        );
     }
 }
 

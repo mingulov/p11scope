@@ -766,6 +766,32 @@ jobs:
             exit 1
           fi
           test "$rc" -eq 0
+      # A cell listed as an expected failure must still fail with its
+      # named signature: an unexpected pass or a different failure is red.
+      - name: Run the expected-failure cells as root
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/privileged-inputs"
+          awk '/^expected-failures \(/{f=1;next} /^verify:/{f=0} f' "$in/list.txt" \
+            | sed 's/ :: .*//' | grep -v '^$' >"$RUNNER_TEMP/xfail-cells.txt"
+          count=$(wc -l <"$RUNNER_TEMP/xfail-cells.txt")
+          declared=$(sed -n 's/^expected-failures (\([0-9][0-9]*\)[,)].*/\1/p' "$in/list.txt")
+          echo "expected-failure cells: $count (declared $declared)"
+          test "$count" -gt 0
+          test "$count" -eq "$declared"
+          out="$RUNNER_TEMP/privileged-xfail-out"
+          mkdir -m 700 "$out"
+          rc=0
+          mapfile -t cells <"$RUNNER_TEMP/xfail-cells.txt"
+          sudo -n env P11SCOPE_KNOWN_FAILING_RESULTS="$out/run/known-failing-results.json" \
+            P11SCOPE_KNOWN_FAILING_HOST=github \
+            scripts/run-privileged-lib-tests.sh "$in/lib-tests" "$out/run" --include-btrfs --include-expected-failures --exact-selectors "${cells[@]}" || rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          cat "$out/run/results.txt"
+          echo "runner rc=$rc"
+          test "$rc" -eq 0
       - name: Run the discover btrfs-subvolume cell as the runner user
         shell: bash
         run: |
@@ -805,6 +831,8 @@ jobs:
             ${{ runner.temp }}/privileged-btrfs-out/run/logs/
             ${{ runner.temp }}/privileged-btrfs-out/run/evidence/
             ${{ runner.temp }}/privileged-btrfs-out/discover-cell/
+            ${{ runner.temp }}/privileged-xfail-out/run/results.txt
+            ${{ runner.temp }}/privileged-xfail-out/run/logs/
           if-no-files-found: warn
           retention-days: 7
       - name: Clean up the btrfs mount
@@ -1698,7 +1726,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y btrfs-progs clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -1806,6 +1834,40 @@ jobs:
           if problems:
               raise SystemExit("\n".join(problems))
           PY
+      # Ignored integration cells that need root, the identity pair also a
+      # btrfs TMPDIR. Each selector must run exactly one test, so a
+      # renamed cell fails here.
+      - name: Run the ignored integration cells as root
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          toolchain=$(cat .release-rust-version)
+          img="$RUNNER_TEMP/identity-btrfs.img"
+          mnt="$RUNNER_TEMP/identity-btrfs-mnt"
+          test "$(sudo -n scripts/ci/prepare-btrfs-tmpdir.sh "$img" "$mnt")" = "$mnt"
+          trap 'sudo -n scripts/ci/prepare-btrfs-tmpdir.sh --teardown "$img" "$mnt" || true' EXIT
+          failed=0
+          for cell in \
+              trace_pid_target:privileged_trace_pid_names_target_on_stderr \
+              identity_iter_standalone:identity_loader_strict_gate_requires_btf_and_both_programs \
+              identity_iter_standalone:none_btf_load_never_verifies_programs \
+              exec_task_continuity:exec_task_core_shapes_kernel_load_without_attachment \
+              object_producer_activation:counter_bank_btf_maps_and_programs_load \
+              inventory_identity:kernel_identity_positive_cell_rejects_refusal \
+              inventory_identity:d4_btrfs_scan_backends_match_exact_fixture_population; do
+            target=${cell%%:*}
+            name=${cell#*:}
+            cargo +"$toolchain" test --locked --offline --no-run --test "$target" --message-format=json >"$RUNNER_TEMP/$target.jsonl"
+            exe=$(jq -r --arg t "$target" 'select(.reason == "compiler-artifact" and .target.name == $t and (.target.kind | any(. == "test"))) | .executable' "$RUNNER_TEMP/$target.jsonl" | grep -v '^null$' | tail -1)
+            test -x "$exe"
+            log="$RUNNER_TEMP/$name.log"
+            tmp=$TMPDIR
+            if [ "$target" = inventory_identity ]; then tmp=$mnt; fi
+            sudo -n env TMPDIR="$tmp" "$exe" "$name" --exact --ignored --test-threads=1 --nocapture 2>&1 | tee "$log" || failed=1
+            grep -q '^test result: ok\. 1 passed' "$log" || failed=1
+          done
+          test "$failed" -eq 0
       - name: Upload the root-integration results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

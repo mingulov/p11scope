@@ -1992,6 +1992,12 @@
       "cell": "live-kernel"
     },
     {
+      "file": "tests/identity_iter_standalone.rs",
+      "path": "none_btf_load_never_verifies_programs",
+      "reason": "privileged: creates the identity maps without BTF",
+      "cell": "live-kernel"
+    },
+    {
       "file": "tests/inventory_identity.rs",
       "path": "d4_btrfs_scan_backends_match_exact_fixture_population",
       "reason": "development-host Btrfs/privileged lane; gcc-builds fixtures and rejects every refusal",

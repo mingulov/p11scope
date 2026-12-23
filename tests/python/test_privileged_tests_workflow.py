@@ -1091,8 +1091,8 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         runs = [line for line in self.yml.splitlines()
                 if 'run-privileged-lib-tests.sh "$in/lib-tests"' in line
                 and '"$out/run"' in line]
-        self.assertEqual(len(runs), 5,
-                         f"expected 5 runner invocations, got {len(runs)}")
+        self.assertEqual(len(runs), 6,
+                         f"expected 6 runner invocations, got {len(runs)}")
         for line in runs:
             with self.subTest(line=line.strip()[:80]):
                 self.assertIn("--exact-selectors", line)

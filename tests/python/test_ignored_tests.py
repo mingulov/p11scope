@@ -124,6 +124,7 @@ INTEGRATION_EXPECTED = [
     "tests/entry_object_paired.rs:paired_default_and_unsafe_objects_satisfy_the_entry_contract",
     "tests/exec_task_continuity.rs:exec_task_core_shapes_kernel_load_without_attachment",
     "tests/identity_iter_standalone.rs:identity_loader_strict_gate_requires_btf_and_both_programs",
+    "tests/identity_iter_standalone.rs:none_btf_load_never_verifies_programs",
     "tests/inventory_identity.rs:d4_btrfs_scan_backends_match_exact_fixture_population",
     "tests/inventory_identity.rs:kernel_identity_positive_cell_rejects_refusal",
     "tests/object_producer_activation.rs:counter_bank_btf_maps_and_programs_load",
@@ -2305,7 +2306,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
-            "INTEGRATION_TESTS=36",
+            "INTEGRATION_TESTS=37",
         ):
             with self.subTest(pin=pin):
                 self.assertIn(pin, result.stdout)
@@ -2440,7 +2441,8 @@ class IgnoredTestsTests(unittest.TestCase):
                  "noise::t_other"])
             write_fake_integration_binary(
                 deps, "identity_iter_standalone",
-                ["identity_loader_strict_gate_requires_btf_and_both_programs"])
+                ["identity_loader_strict_gate_requires_btf_and_both_programs",
+                 "none_btf_load_never_verifies_programs"])
             write_fake_integration_binary(
                 deps, "inventory_identity",
                 ["d4_btrfs_scan_backends_match_exact_fixture_population",
@@ -2487,11 +2489,11 @@ class IgnoredTestsTests(unittest.TestCase):
             result = run_runner("--list-integration", str(deps))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        self.assertIn("integration (36)", result.stdout)
+        self.assertIn("integration (37)", result.stdout)
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (36 entries)", result.stdout)
+                      "test per entry (37 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two
@@ -2504,7 +2506,8 @@ class IgnoredTestsTests(unittest.TestCase):
                 ["exec_task_core_shapes_kernel_load_without_attachment"])
             write_fake_integration_binary(
                 deps, "identity_iter_standalone",
-                ["identity_loader_strict_gate_requires_btf_and_both_programs"])
+                ["identity_loader_strict_gate_requires_btf_and_both_programs",
+                 "none_btf_load_never_verifies_programs"])
             write_fake_integration_binary(
                 deps, "inventory_identity",
                 ["kernel_identity_positive_cell_rejects_refusal"])
@@ -2546,7 +2549,8 @@ class IgnoredTestsTests(unittest.TestCase):
                 ["exec_task_core_shapes_kernel_load_without_attachment"])
             write_fake_integration_binary(
                 deps, "identity_iter_standalone",
-                ["identity_loader_strict_gate_requires_btf_and_both_programs"])
+                ["identity_loader_strict_gate_requires_btf_and_both_programs",
+                 "none_btf_load_never_verifies_programs"])
             write_fake_integration_binary(
                 deps, "inventory_identity",
                 ["d4_btrfs_scan_backends_match_exact_fixture_population",
@@ -2576,7 +2580,8 @@ class IgnoredTestsTests(unittest.TestCase):
             write_fake_binary(extra, ["exec_task_core_shapes_kernel_load_without_attachment"])
             write_fake_integration_binary(
                 deps, "identity_iter_standalone",
-                ["identity_loader_strict_gate_requires_btf_and_both_programs"])
+                ["identity_loader_strict_gate_requires_btf_and_both_programs",
+                 "none_btf_load_never_verifies_programs"])
             write_fake_integration_binary(
                 deps, "inventory_identity",
                 ["d4_btrfs_scan_backends_match_exact_fixture_population",

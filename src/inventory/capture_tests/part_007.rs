@@ -318,6 +318,7 @@ struct ContinuationHost {
     owed_always: bool,
     finishes: usize,
     refresh_losses: Vec<String>,
+    scope_gaps: Vec<String>,
 }
 
 impl ContinuationHost {
@@ -331,6 +332,7 @@ impl ContinuationHost {
             owed_always: false,
             finishes: 0,
             refresh_losses: Vec::new(),
+            scope_gaps: Vec::new(),
         }
     }
 
@@ -380,7 +382,9 @@ impl LaneHost<Pin> for ContinuationHost {
         self.stopped = true;
     }
     fn note_native_lane(&mut self) {}
-    fn note_scope_gap(&mut self, _subject: String, _reason: String) {}
+    fn note_scope_gap(&mut self, subject: String, _reason: String) {
+        self.scope_gaps.push(subject);
+    }
     fn note_refresh_loss(&mut self, reason: String) {
         self.note("refresh-loss");
         self.refresh_losses.push(reason);
@@ -860,4 +864,64 @@ fn a_phased_stop_with_both_traversals_inexact_reports_the_loss() {
         "a both-inexact sweep reports its loss exactly once: {:?}",
         host.refresh_losses
     );
+}
+
+/// A lane whose ring still holds records after the last witness read: the
+/// retirement drain cannot finish before the stop budget ends.
+fn lane_with_an_endless_retirement_drain(log: &Log) -> (ScriptedLane, LaneWindows) {
+    let mut lane = ScriptedLane::new(log);
+    // One read in the pass and the terminal one precede the retirement drain.
+    lane.undrained_after_reads = Some((2, usize::MAX));
+    let bounded = LaneWindows {
+        retirement_base: Duration::from_millis(20),
+        retirement_per_link: Duration::ZERO,
+        ..windows()
+    };
+    (lane, bounded)
+}
+
+/// The blocking stop names a retirement drain its deadline cut.
+#[test]
+fn a_stop_names_a_lifecycle_drain_cut_by_its_deadline() {
+    let log = Log::default();
+    let mut host = ContinuationHost::new(&log, Vec::new());
+    let (lane, bounded) = lane_with_an_endless_retirement_drain(&log);
+    let mut started = NativeLane::start(lane, &mut host, bounded, None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    started.after_pass(&mut host);
+    let _ = started.stop(&mut host);
+    assert_eq!(host.scope_gaps, [TERMINAL_DRAIN_CUT_SUBJECT]);
+}
+
+/// The phased stop names the same cut.
+#[test]
+fn a_phased_stop_names_a_lifecycle_drain_cut_by_its_deadline() {
+    let log = Log::default();
+    let mut host = ContinuationHost::new(&log, Vec::new());
+    let (lane, bounded) = lane_with_an_endless_retirement_drain(&log);
+    let mut started = NativeLane::start(lane, &mut host, bounded, None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    started.after_pass(&mut host);
+    let mut stop = started
+        .into_finite_stop(NativeStopDisposition::Completed, None)
+        .ok()
+        .expect("a completed pass admits the phased stop");
+    let clock = LoopClock {
+        deadline: None,
+        stop: &|| false,
+        now: &Instant::now,
+        interval: Duration::ZERO,
+        tick: Duration::from_millis(1),
+        collection_tick: Duration::ZERO,
+    };
+    loop {
+        let now = Instant::now();
+        match stop.step(&mut host, now, now + Duration::from_secs(60), &clock) {
+            NativeStopProgress::Pending(next) => stop = next,
+            NativeStopProgress::Stopped(_) => break,
+        }
+    }
+    assert_eq!(host.scope_gaps, [TERMINAL_DRAIN_CUT_SUBJECT]);
 }

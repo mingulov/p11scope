@@ -44,6 +44,8 @@ pub(super) enum NativeAfterStage {
     },
     RetirementDrain {
         drained: bool,
+        /// A failed read is its own counted loss, not a cut.
+        failed: bool,
     },
     PostWitness {
         witness_exact: bool,
@@ -124,6 +126,19 @@ pub(crate) fn terminal_batch_exact(batch: &WitnessBatch) -> bool {
     terminal_pair_exact(
         batch.sweep_completed && !batch.sweep_gaps,
         batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
+    )
+}
+
+/// The subject of the gap for a retirement drain the stop deadline cut.
+pub(crate) const TERMINAL_DRAIN_CUT_SUBJECT: &str =
+    "lifecycle terminal drain cut at the stop deadline";
+
+/// Both stop drivers report a cut drain with these words.
+pub(crate) fn terminal_drain_cut_reason(budget: Duration) -> String {
+    format!(
+        "the stop budget of {} ms ended while the ring still held records; the remainder \
+         never drained, so the lifecycle tally is a lower bound",
+        budget.as_millis()
     )
 }
 
@@ -340,10 +355,15 @@ impl<L> NativeStop<L> {
                             now,
                         );
                     }
-                    NativeAfterStage::RetirementDrain { drained } => {
-                        if ((self.retired || self.poll_error.is_some()) && drained)
-                            || now >= self.retirement_deadline.unwrap()
-                        {
+                    NativeAfterStage::RetirementDrain { drained, failed } => {
+                        let expired = now >= self.retirement_deadline.unwrap();
+                        if ((self.retired || self.poll_error.is_some()) && drained) || expired {
+                            if !drained && !failed {
+                                host.note_scope_gap(
+                                    TERMINAL_DRAIN_CUT_SUBJECT.into(),
+                                    terminal_drain_cut_reason(self.retirement_budget),
+                                );
+                            }
                             self.enter(NativeStopPhase::PostWitness, now);
                         } else {
                             self.phase = NativeStopPhase::RetirementPoll;
@@ -473,6 +493,7 @@ impl<L> NativeStop<L> {
                 ));
                 self.after_stage = NativeAfterStage::RetirementDrain {
                     drained: batch.drained(),
+                    failed: batch.failure.is_some(),
                 };
                 self.pending = Some(NativeBatch::Lifecycle(batch));
                 self.phase = NativeStopPhase::Stage;

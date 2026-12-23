@@ -169,12 +169,20 @@ impl<L> NativeLane<L> {
             }
             let batch = self.drain_one();
             let drained = batch.drained();
+            let failed = batch.failure.is_some();
             events.extend(
                 host.stage_native(NativeBatch::Lifecycle(batch), &mut self.capture, now_ns())
                     .events,
             );
             let settled_poll = retired || poll_error.is_some();
-            if (settled_poll && drained) || Instant::now() >= deadline {
+            let expired = Instant::now() >= deadline;
+            if (settled_poll && drained) || expired {
+                if !drained && !failed {
+                    host.note_scope_gap(
+                        TERMINAL_DRAIN_CUT_SUBJECT.into(),
+                        terminal_drain_cut_reason(budget),
+                    );
+                }
                 break;
             }
             if drained {

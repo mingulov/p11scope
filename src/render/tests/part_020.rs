@@ -522,3 +522,42 @@ fn internal_calls_text_preserves_an_explicit_zero_column() {
         );
     }
 }
+
+/// A system-wide metrics capture says how late a first provider may be found,
+/// and "no provider files found" never stands alone there.
+#[test]
+fn a_system_metrics_capture_names_the_late_first_provider() {
+    use crate::cli::TextVerbosity::{Concise, Quiet, Verbose};
+    let mut without = evidence();
+    without.discovery.modules.clear();
+    without.slots = 0;
+    without.active_slots = 0;
+    without.verdict();
+    let with = evidence();
+    assert!(!with.discovery.modules.is_empty());
+    let says = |ev: &Evidence, mode, scope, verbosity| {
+        live_scoped_with_verbosity(
+            &[],
+            ev,
+            Duration::ZERO,
+            "/opt/p11.so",
+            mode,
+            CapturePolicy::Allowlisted,
+            scope,
+            &BTreeMap::new(),
+            verbosity,
+        )
+        .lines()
+        .any(|line| line == LATE_FIRST_PROVIDER_LINE)
+    };
+    let mut listed = evidence();
+    listed.discovery.modules.clear();
+    listed.discovery.discovery_mode = Some("module-only".into());
+    for verbosity in [Quiet, Concise, Verbose] {
+        assert!(!says(&listed, "metrics", "system", verbosity));
+        assert!(says(&without, "metrics", "system", verbosity));
+        assert_eq!(says(&with, "metrics", "system", verbosity), verbosity != Quiet);
+        assert!(!says(&without, "profile", "system", verbosity));
+        assert!(!says(&without, "metrics", "pid", verbosity));
+    }
+}

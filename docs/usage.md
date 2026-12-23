@@ -1001,6 +1001,11 @@ process was scanned at admission; its pre-admission life stays
 unobserved (PARTIAL)). For short-lived providers under `--system`,
 capture in profile mode instead, or pass `--prearm-module PATH` for
 each provider file so metrics watches it from before it loads.
+The same limit reaches running programs: under `--system`, a program
+that was already running without a provider and loads its first one is
+found only when a periodic scan comes round to it, which can take
+minutes. The text report says so on a line of its own; `profile` finds
+such a provider sooner.
 Any admission after the initial sweep, and any unmatched leader exit, keeps
 the observation lossy by design: the process could have used an unattached
 provider before admission left no trace (see the

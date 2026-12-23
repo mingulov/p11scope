@@ -548,6 +548,27 @@ pub fn live_scoped_with_caller_and_internal(
     }
 }
 
+pub(super) const LATE_FIRST_PROVIDER_LINE: &str = "In metrics mode with --system, a running program that loads its first provider may stay unseen for minutes; profile mode finds it sooner.";
+
+/// A metrics capture learns no files, so a system-wide one says how late a
+/// program's first provider may be found. Quiet text says it only where the
+/// coverage line would claim that there are no provider files.
+fn late_first_provider_line(
+    ev: &Evidence,
+    mode: &str,
+    scope: &str,
+    verbosity: crate::cli::TextVerbosity,
+) -> Option<&'static str> {
+    let quiet = verbosity == crate::cli::TextVerbosity::Quiet;
+    // Listed files are looked at in every new process, not found by a scan.
+    let listed = ev.discovery.discovery_mode.as_deref() == Some("module-only");
+    (mode == "metrics"
+        && scope == "system"
+        && !listed
+        && (!quiet || ev.discovery.modules.is_empty()))
+    .then_some(LATE_FIRST_PROVIDER_LINE)
+}
+
 /// One plain line naming a refused pause and why. `None` unless a
 /// lifecycle failure ended the run; an unrecognized reason still
 /// surfaces verbatim rather than vanishing.
@@ -731,6 +752,10 @@ pub fn live_scoped_with_internal(
         verbosity,
         count_internal,
     ));
+    if let Some(late) = late_first_provider_line(ev, mode, scope, verbosity) {
+        s.push_str(late);
+        s.push('\n');
+    }
     if let Some(refusal) = pause_refusal_line(ev) {
         s.push_str(&refusal);
         s.push('\n');

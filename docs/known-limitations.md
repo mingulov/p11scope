@@ -651,6 +651,8 @@ Since: 0.2.0 behaves the same, up to and including v0.8.1.
 
 On a busy host, a `profile --mode metrics --system` capture and a `--cgroup` capture that miss short-lived processes read PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.
 
+For the same reason, a program that was already running without a provider when a `--system` metrics capture started, and then loads its first one, is found only by a periodic scan. In one test with 243 processes it was found only after about 200 seconds. The text report says that this can happen; the JSON report has no field for it. `profile` finds such a provider sooner.
+
 Since: new in v0.7.2; v0.7.1 read COMPLETE. Fix: planned.
 
 <a id="ki-46"></a>

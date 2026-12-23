@@ -176,6 +176,20 @@ fn looks_without_library_handles_wait_longer_and_take_turns() {
     assert_eq!(first, [0, 1, 2, 0, 1, 2, 0]);
 }
 
+/// Processes that the start had no allowance for wait for the first tick, so
+/// a quiet frame before it is not skipped.
+#[test]
+fn processes_the_start_put_off_keep_a_quiet_frame_from_being_skipped() {
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    engine.turnover.max_scan_pids = 0;
+    assert!(engine.discovery_shallow_idle());
+    engine.defer_startup_scans(&[std::process::id()]);
+    assert!(!engine.discovery_shallow_idle());
+    engine.tick.advance_serial();
+    assert!(engine.discovery_shallow_idle());
+}
+
 /// The start scans every process first and hooks them one by one after that,
 /// which takes long on a busy host. A provider mapped in between is found by
 /// the look that follows, not only by the process's next load.

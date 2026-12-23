@@ -69,6 +69,9 @@ owned_state! {
         cut_scans: BTreeMap<u32, u8>,
         /// A process was cut short too often: what was left out stays out.
         cut_given_up: bool,
+        /// Processes wait for the first tick, because the start had no
+        /// allowance left to scan them.
+        startup_deferred: bool,
         unread: UnreadProcesses,
         /// Test-only seam: skip the tick-tail loader-arm phase, simulating
         /// the production tick whose tail never runs (additions blocked,
@@ -101,9 +104,11 @@ impl TickState {
         self.inventory_tick_serial
     }
 
-    /// The next tick begins its numbered part.
+    /// The next tick begins its numbered part. It also takes the processes the
+    /// start left to it.
     pub(in crate::discovery::engine) fn advance_serial(&mut self) {
         self.inventory_tick_serial = self.inventory_tick_serial.wrapping_add(1);
+        self.startup_deferred = false;
     }
 
     /// The last tick deferred the arm of `view` for its parent.
@@ -189,6 +194,14 @@ impl TickState {
             && self.quantum_deferred_views.is_empty()
     }
 
+    pub(in crate::discovery::engine) fn note_startup_deferral(&mut self) {
+        self.startup_deferred = true;
+    }
+
+    pub(in crate::discovery::engine) fn startup_deferral_waits(&self) -> bool {
+        self.startup_deferred
+    }
+
     /// The scan of `pid` was not cut short.
     pub(in crate::discovery::engine) fn note_uncut_scan(&mut self, pid: u32) {
         self.cut_scans.remove(&pid);
@@ -233,6 +246,7 @@ impl TickState {
             quantum_deferral_records: Vec::new(),
             cut_scans: BTreeMap::new(),
             cut_given_up: false,
+            startup_deferred: false,
             unread: UnreadProcesses::default(),
             #[cfg(test)]
             skip_tick_arm_for_test: false,

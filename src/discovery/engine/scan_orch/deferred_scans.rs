@@ -40,6 +40,7 @@ impl Engine {
         for pid in waiting {
             self.mark_newcomer_arrival(*pid, now);
         }
+        self.tick.note_startup_deferral();
         let skipped = new_processes_deferred(NEW_PROCESSES_DEFERRED[0]);
         attribution::note(&skipped);
         self.cgroup.note_base_skip(skipped);

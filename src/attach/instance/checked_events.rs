@@ -84,7 +84,6 @@ impl CheckedEvents {
         let last = self.unreached.map(|(_, last)| (last, last));
         self.unreached = last.filter(|(last, _)| *last > consumer);
         self.hold = self.held < HELD_READS;
-        self.held += u8::from(self.hold);
         true
     }
 
@@ -93,6 +92,7 @@ impl CheckedEvents {
     /// (`calls_from`, where they began) stay on their side of the skip.
     pub(crate) fn read_to(&mut self, consumer: usize, calls_from: Option<usize>) -> usize {
         if std::mem::take(&mut self.hold) {
+            self.held += 1;
             return consumer;
         }
         self.held = 0;

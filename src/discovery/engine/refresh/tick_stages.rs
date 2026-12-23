@@ -463,7 +463,7 @@ impl Engine {
             // `refreshed` below and are served same-tick. The zero cap
             // short-circuits above and never polls. `scope_pids` guarantees
             // pid order for the poll cursor, and the filter preserves it.
-            if self.scheduler.begin_under_cap_tick() {
+            if self.scheduler.begin_under_cap_tick() && self.tick.polls_processes() {
                 self.queue_polling_rescans(desired_pids);
             }
             (desired_pids.iter().copied().collect(), false)

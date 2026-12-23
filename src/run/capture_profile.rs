@@ -211,6 +211,7 @@ pub(super) fn capture_profile(
             owned.is_some(),
         ));
     }
+    engine.capture_ends_in(duration.map(|limit| limit.saturating_sub(clock.elapsed())));
     engine.complete_initial_arming(&mut *session, &|| {
         interrupted.interrupted() || duration.is_some_and(|limit| clock.elapsed() >= limit)
     })?;

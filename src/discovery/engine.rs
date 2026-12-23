@@ -282,7 +282,7 @@ use self::frame::FrameState;
 use self::handles::HandleState;
 use self::inputs::CaptureInputs;
 use self::intake::DiscoveryIntake;
-use self::inv_tick::{NEW_PROCESSES_DEFERRED, TickState, new_processes_deferred};
+use self::inv_tick::{FinalDrain, NEW_PROCESSES_DEFERRED, TickState, new_processes_deferred};
 use self::losses::LossTallies;
 use self::owned_run::OwnedRunState;
 use self::prearm_watch::EnginePrearmState;

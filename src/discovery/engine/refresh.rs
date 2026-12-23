@@ -161,6 +161,11 @@ impl Engine {
             // the batch gate, and this tick is their second line.
             return Ok(false);
         }
+        // Waiting requests need the walk now: the next records may bring more
+        // than their queue has room for.
+        if self.tick.leaves_the_scope_walk_to_the_last_part() && self.refresh_queue.is_empty() {
+            return Ok(false);
+        }
         #[cfg(feature = "h6-reexec-diagnostic")]
         let diagnostic_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
             d.begin(

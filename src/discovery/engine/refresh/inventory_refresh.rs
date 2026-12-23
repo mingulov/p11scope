@@ -75,6 +75,7 @@ impl Engine {
             collect,
             closure,
         )? {
+            self.tick.note_final_look();
             return Ok(stride_changed);
         }
         let enumerate_start = crate::attach::monotonic_ns();
@@ -119,6 +120,7 @@ impl Engine {
         // map never outgrows the live scope.
         self.handles.prune_deferred(&live);
         self.note_scope_walk(&live, enumerate_start, enumerate_end);
+        self.tick.note_final_look();
         let (desired, reconcile_evicted) = self.desired_tick_pids(&desired_pids, max_scan_pids);
         // The absence proof's selection arm: any enumerated member left
         // outside the desired set is unscanned with no arrival mark and no

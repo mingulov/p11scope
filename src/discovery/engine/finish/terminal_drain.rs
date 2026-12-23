@@ -4,7 +4,38 @@
 
 use super::*;
 
+const NO_FINAL_LOOK: &str = "the terminal drain ended without its look at all processes; a process that started or ended shortly before may be missing from the report";
+
 impl Engine {
+    /// The capture was asked to run for `rest` from now on. A tick that is
+    /// under way then begins no further scan and names what it left out.
+    pub(crate) fn capture_ends_in(&mut self, rest: Option<std::time::Duration>) {
+        let end = rest.zip(crate::attach::monotonic_ns()).map(|(rest, now)| {
+            now.saturating_add(u64::try_from(rest.as_nanos()).unwrap_or(u64::MAX))
+        });
+        self.scheduler.end_capture_at(end);
+    }
+
+    /// The capture is over. Only the last part of its records is followed by a
+    /// look at all processes, the one that the report is made from.
+    fn begin_final_part(&mut self, more_follows: bool) {
+        self.scheduler.end_capture_at(None);
+        self.tick.note_final_drain(if more_follows {
+            FinalDrain::MoreFollows
+        } else {
+            FinalDrain::LastPart
+        });
+    }
+
+    /// The terminal drain ended, in whatever way. A report without the look
+    /// at all processes says so: one that started or ended since the last
+    /// live tick may be missing. Module-only never looks at processes.
+    fn name_missing_final_look(&mut self) {
+        if self.tick.missed_final_look() && !self.module_only_active() {
+            self.mark_partial("terminal discovery drain", NO_FINAL_LOOK);
+        }
+    }
+
     /// Drains the detached discovery ring to an observed empty read. Every
     /// quantum is applied before collecting the next one, so each exact prefix
     /// remains accounted for and producer counters are refreshed per batch.
@@ -97,6 +128,7 @@ impl Engine {
         self.note_graph_inputs_mutated();
         let wall_start = crate::attach::monotonic_ns();
         let totals_before = self.stage_timings.totals_ns();
+        self.tick.owe_final_look();
         let result = self.drain_discovery_terminal_to_position_inner(
             session,
             stop,
@@ -104,6 +136,7 @@ impl Engine {
             &mut observe_record,
             &mut observe_malformed,
         );
+        self.name_missing_final_look();
         self.span_terminal_overhead("terminal_q_overhead", wall_start, &totals_before);
         result
     }
@@ -162,6 +195,7 @@ impl Engine {
                     observe_malformed,
                 )
             };
+            self.begin_final_part(backlog);
             let outcome = self.apply_discovery_batch_with(
                 &mut *session,
                 records,
@@ -186,7 +220,9 @@ impl Engine {
         self.note_graph_inputs_mutated();
         let wall_start = crate::attach::monotonic_ns();
         let totals_before = self.stage_timings.totals_ns();
+        self.tick.owe_final_look();
         let result = self.drain_discovery_terminal_from_inner(session);
+        self.name_missing_final_look();
         self.span_terminal_overhead("terminal_overhead", wall_start, &totals_before);
         result
     }
@@ -229,6 +265,7 @@ impl Engine {
             }
             let mut collect =
                 |session: &mut dyn EngineSession| Self::nested_pull_capped(session, &nested_budget);
+            self.begin_final_part(!complete);
             let outcome = self.apply_discovery_batch_with(
                 session,
                 records,

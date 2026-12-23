@@ -26,6 +26,9 @@ pub(super) struct ScanShare {
     other_work_ns: u64,
     /// Scan deadline of the running tick.
     deadline_ns: Option<u64>,
+    /// The end of the time that the capture was asked to run: no tick begins
+    /// another scan after it.
+    capture_end_ns: Option<u64>,
     #[cfg(test)]
     fixed: bool,
 }
@@ -36,6 +39,7 @@ impl ScanShare {
             least_ns: TICK_DEEP_SCAN_QUANTUM_NS,
             other_work_ns: 0,
             deadline_ns: None,
+            capture_end_ns: None,
             #[cfg(test)]
             fixed: false,
         }
@@ -50,18 +54,28 @@ impl ScanShare {
             .max(self.other_work_ns.min(MAX_TICK_DEEP_SCAN_NS))
     }
 
+    /// Sets the end of the capture time; `None` lifts it for the final tick.
+    pub(super) fn end_capture_at(&mut self, end_ns: Option<u64>) {
+        self.capture_end_ns = end_ns;
+    }
+
+    fn within_capture(&self, deadline_ns: u64) -> u64 {
+        self.capture_end_ns
+            .map_or(deadline_ns, |end| deadline_ns.min(end))
+    }
+
     /// Deadline of a tick whose first phase starts now.
     pub(super) fn begin(&mut self, now_ns: u64) -> u64 {
-        *self
-            .deadline_ns
-            .insert(now_ns.saturating_add(self.quantum_ns()))
+        let deadline = now_ns.saturating_add(self.quantum_ns());
+        self.deadline_ns = Some(deadline);
+        self.within_capture(deadline)
     }
 
     /// Deadline of the second phase of the tick that started at `start_ns`.
     pub(super) fn extend(&mut self, start_ns: u64) -> u64 {
-        *self
-            .deadline_ns
-            .insert(start_ns.saturating_add(self.quantum_ns().saturating_mul(2)))
+        let deadline = start_ns.saturating_add(self.quantum_ns().saturating_mul(2));
+        self.deadline_ns = Some(deadline);
+        self.within_capture(deadline)
     }
 
     /// The tick is over. A tick that began no scan phase changes nothing.
@@ -98,6 +112,18 @@ mod tests {
         assert_eq!(share.begin(0), MAX_TICK_DEEP_SCAN_NS);
         share.end(Some(5));
         assert_eq!(share.begin(0), least, "a quick tick returns to the least");
+    }
+
+    #[test]
+    fn no_phase_goes_past_the_end_of_the_capture_time() {
+        let least = TICK_DEEP_SCAN_QUANTUM_NS;
+        let mut share = ScanShare::new();
+        share.end_capture_at(Some(least / 2));
+        assert_eq!(share.begin(0), least / 2);
+        assert_eq!(share.extend(0), least / 2);
+        assert!(share.begin(least) < least, "over before it begins");
+        share.end_capture_at(None);
+        assert_eq!(share.begin(least), 2 * least, "the final tick");
     }
 
     #[test]

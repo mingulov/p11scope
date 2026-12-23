@@ -750,6 +750,11 @@ impl DiscoveryScheduler {
         self.scan_share.end(now_ns);
     }
 
+    /// See `ScanShare::end_capture_at`.
+    pub(crate) fn end_capture_at(&mut self, end_ns: Option<u64>) {
+        self.scan_share.end_capture_at(end_ns);
+    }
+
     /// The previous tick's deep-scan-phase start (`None` before the second
     /// tick, or after a failed clock): a pending pid requested strictly
     /// after it is a newcomer on a scarce tick. See

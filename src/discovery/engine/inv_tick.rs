@@ -50,6 +50,10 @@ owned_state! {
         /// dispatch normally; only live-batch dispatch parks a pressure head, so
         /// a service pass can never nest inside the tick it is servicing.
         in_refresh_tick: bool,
+        /// The part of the terminal drain that is being applied, if any.
+        final_drain: Option<FinalDrain>,
+        /// The terminal drain runs and has not looked at all processes yet.
+        owes_final_look: bool,
         /// Refreshed views a spent tick deep-scan quantum deferred, still owed
         /// their rescan, and the deferral records announced for them. A
         /// deferral postpones a rescan with its request retained; it is a gap
@@ -83,7 +87,47 @@ owned_state! {
     }
 }
 
+/// What the terminal drain has left to apply after the current records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::discovery::engine) enum FinalDrain {
+    MoreFollows,
+    LastPart,
+}
+
 impl TickState {
+    /// The terminal drain applies its next records.
+    pub(in crate::discovery::engine) fn note_final_drain(&mut self, part: FinalDrain) {
+        self.final_drain = Some(part);
+    }
+
+    /// The capture is over and more of its records follow: the report needs
+    /// one look at all processes, and that is after the last record.
+    pub(in crate::discovery::engine) fn leaves_the_scope_walk_to_the_last_part(&self) -> bool {
+        self.final_drain == Some(FinalDrain::MoreFollows)
+    }
+
+    /// The terminal drain begins and owes one look at all processes.
+    pub(in crate::discovery::engine) fn owe_final_look(&mut self) {
+        self.owes_final_look = true;
+    }
+
+    /// All processes were looked at. Before the last part more records
+    /// follow, so that look is not the last one.
+    pub(in crate::discovery::engine) fn note_final_look(&mut self) {
+        self.owes_final_look &= self.final_drain == Some(FinalDrain::MoreFollows);
+    }
+
+    /// The terminal drain is over. Whether it ended without its look.
+    pub(in crate::discovery::engine) fn missed_final_look(&mut self) -> bool {
+        std::mem::take(&mut self.owes_final_look)
+    }
+
+    /// The capture is over, so nothing is gained by looking again at a process
+    /// that had no provider and asked for nothing.
+    pub(in crate::discovery::engine) fn polls_processes(&self) -> bool {
+        self.final_drain.is_none()
+    }
+
     /// An inventory tick runs.
     pub(in crate::discovery::engine) fn is_running(&self) -> bool {
         self.in_refresh_tick
@@ -241,6 +285,8 @@ impl TickState {
             #[cfg(test)]
             latch_pinned_changed_between_builds_for_test: false,
             in_refresh_tick: false,
+            final_drain: None,
+            owes_final_look: false,
             quantum_deferred_views: Vec::new(),
             quantum_deferral_unsettled: false,
             quantum_deferral_records: Vec::new(),

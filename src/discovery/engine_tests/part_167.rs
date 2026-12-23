@@ -112,3 +112,45 @@ fn each_newcomer_of_a_tick_with_a_loss_is_judged_alone() {
         }
     }
 }
+
+/// Leaving an ended process out of a plan moves the hooks of the others to
+/// other cells. A newcomer that misses a hook in its new cell is not whole,
+/// and the next tick hooks it.
+#[test]
+fn a_newcomer_whose_hooks_moved_is_judged_by_its_new_cells() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let driver = system_scope_build_driver(dir.path());
+    let gone = system_scope_build_fixture(dir.path(), "moved-a");
+    let stays = system_scope_build_fixture(dir.path(), "moved-b");
+    let ends = system_scope_spawn_loaded(&driver, &gone);
+    let (mut engine, scope) = u07_engine(&[ends.pid()], &[gone, stays.clone()]);
+    let mut session = ScriptedSession::default();
+    // It is held, but no descriptor was free for any of its hooks.
+    session.fail_target_slots(0..4096);
+    session.exhaust_target_slots(0..4096);
+    u07_tick(&mut engine, &mut session, &mut true);
+    assert_eq!(engine.view_table.views.len(), 1, "it is held");
+    assert!(engine.publish.plan.slots.is_empty(), "its cells were given back");
+
+    let newcomer = system_scope_spawn_loaded(&driver, &stays);
+    // Only after a loss during the attach is each newcomer judged alone.
+    let plain = spawn_execed_sleep();
+    session.lose_generation_at_attach(plain.pid());
+    u07_name_members(scope.path(), &[ends.pid(), newcomer.pid(), plain.pid()]);
+    engine.apply_knobs.end_pid_at_next_apply_for_test = Some(ends.pid());
+    session.exhaust_target_slots([]);
+    session.fail_target_slots([0]);
+    let before = session.attached_requests.len();
+    u07_tick(&mut engine, &mut session, &mut true);
+    let asked = &session.attached_requests[before];
+    let cells: Vec<u32> = asked.iter().map(|(cell, _, _)| *cell).collect();
+    assert_eq!(cells, (0..cells.len() as u32).collect::<Vec<_>>(), "the hooks moved down");
+    let held = |engine: &Engine| engine.view_table.views.iter().any(|v| v.pid() == newcomer.pid());
+    assert!(!held(&engine), "a hook is missing: it is not published");
+
+    session.fail_target_slots([]);
+    u07_name_members(scope.path(), &[newcomer.pid()]);
+    u07_tick(&mut engine, &mut session, &mut true);
+    assert!(held(&engine), "the next tick takes it");
+    assert_eq!(u07_provider_slots(&engine, "moved-b.so").0.len(), cells.len(), "every hook");
+}

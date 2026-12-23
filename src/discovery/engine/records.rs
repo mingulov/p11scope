@@ -189,11 +189,9 @@ impl Engine {
         if preflighted {
             outcome.left_newcomers =
                 self.leave_ended_out(&mut candidate, &mut admission, None, extra_views);
+            // Hooks that stay may have moved to other cells.
             let delta = &candidate.delta;
-            targets.retain(|slot| {
-                let mut kept = delta.new.iter().chain(&delta.replace);
-                kept.any(|kept| kept.index == slot.index)
-            });
+            targets = delta.new.iter().chain(&delta.replace).cloned().collect();
         }
         if !candidate.has_exec_receipts() {
             outcome.changed |= self.latch_candidate_ambiguity(&candidate.plan);

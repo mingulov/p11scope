@@ -63,8 +63,10 @@ impl PauseCoordinator {
     }
 
     /// Asked after the key is gone: whether no hook used it. A hook that won
-    /// sends its stop before it finishes, so once every hook that could have
-    /// read the key is done, its stop shows on the child.
+    /// asks for its stop before it finishes. Since about Linux 6.14 the kernel
+    /// may send it from an interrupt it raises on the same CPU, which normally
+    /// runs at once. So once every hook that could have read the key is done,
+    /// its stop shows on the child.
     fn no_stop_was_sent(&self, io: &mut impl PauseIo) -> bool {
         io.wait_hooks_out() && matches!(io.stop_landed(self.pid), Ok(false))
     }

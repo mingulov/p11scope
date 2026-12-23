@@ -580,6 +580,17 @@
         assert!(read_stop_landed(pid).is_err());
     }
 
+    /// A tracer can hide a stop, so only a child that says it has none is
+    /// believed.
+    #[test]
+    fn a_child_that_may_be_traced_does_not_rule_a_stop_out() {
+        use crate::discovery::pause::task_states::parse_untraced;
+        assert!(parse_untraced("Name:\tsleep\nTracerPid:\t0\nUid:\t0\n"));
+        for status in ["TracerPid:\t812\n", "TracerPid:\t\n", "Name:\tsleep\n", ""] {
+            assert!(!parse_untraced(status), "{status:?}");
+        }
+    }
+
     /// A child that is gone cannot be stopped: nothing to doubt.
     #[test]
     fn an_exited_child_leaves_no_stop_doubt() {

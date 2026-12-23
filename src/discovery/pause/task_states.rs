@@ -37,13 +37,17 @@ pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
 /// Whether a SIGSTOP sent to the whole process `pid`, as the hook sends it,
 /// waits to be delivered or has stopped a task. The task that takes the signal
 /// becomes stopped in the same locked step, so the pending set is read first
-/// and a stop cannot slip between the two reads. A task that exits meanwhile
-/// is not a stopped one.
+/// and a stop cannot slip between the two reads. A tracer splits that step: it
+/// may hold the task between the two, so nothing is known about a traced
+/// child. A task that exits meanwhile is not a stopped one.
 pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .map_err(|error| format!("cannot read the signals of pid {pid}: {error}"))?;
     if parse_stop_pending(&status).ok_or_else(|| format!("cannot parse signals of pid {pid}"))? {
         return Ok(true);
+    }
+    if !parse_untraced(&status) {
+        return Err(format!("pid {pid} may be traced"));
     }
     let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))
         .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
@@ -66,6 +70,14 @@ pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
         }
     }
     Ok(false)
+}
+
+pub(super) fn parse_untraced(status: &str) -> bool {
+    let mut lines = status.lines();
+    lines
+        .find_map(|line| line.strip_prefix("TracerPid:"))
+        .map(str::trim)
+        == Some("0")
 }
 
 fn parse_stop_pending(status: &str) -> Option<bool> {

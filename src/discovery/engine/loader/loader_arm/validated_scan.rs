@@ -825,6 +825,10 @@ impl Engine {
         } else {
             lose_unperformed_dynamic_work(&mut self.timings, &collected.dynamic);
         }
+        // Put off by a pending hook retirement: nothing was applied.
+        if !record_path && outcome.disposition == ApplyDisposition::Deferred {
+            return Ok(DiscoveryRecordOutcome::LoaderScanCut);
+        }
         Ok(DiscoveryRecordOutcome::applied(changed, required_complete))
     }
 }

@@ -262,7 +262,11 @@ fn a_starved_tick_arms_a_view_whose_records_wait() {
             .unwrap();
         engine.frame.end_starvation_tick(deadline);
         let served = engine.arm_outcomes().len() - before;
-        assert_eq!(served > 0, !with_context, "with a context: {with_context}, retired: {retired}");
+        assert_eq!(
+            served > 0,
+            !with_context,
+            "with a context: {with_context}, retired: {retired}"
+        );
         assert_eq!(engine.resume_arm.is_queued(view), with_context);
     }
 }

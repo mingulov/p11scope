@@ -131,6 +131,34 @@ fn a_look_is_applied_or_still_owed_wherever_the_allowance_ends() {
     assert!(shows_provider(&engine, key.view, &library));
 }
 
+/// No attach is applied while hooks are being retired. A look before or during
+/// that time stays owed, and shows the provider when it is over.
+#[test]
+fn a_look_during_a_hook_retirement_stays_owed() {
+    fn retire(engine: &mut Engine) {
+        engine.retire.begin_barrier(RetirementTicket::detached_for_test());
+    }
+    for during_the_look in [false, true] {
+        let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+        let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+        let _pipes = map();
+        if during_the_look {
+            engine.loader.loader_arm_scan_after_scan = Some(retire);
+        } else {
+            retire(&mut engine);
+        }
+        let outcome = service_arm_catchup_only(&mut engine, &mut session, true, false);
+        assert!(!outcome.required_complete());
+        assert!(!shows_provider(&engine, key.view, &library));
+        assert!(engine.loader.pending_loader_arm_scans.contains(&key));
+
+        engine.retire.pending_global_retirement = None;
+        service_arm_catchup_only(&mut engine, &mut session, true, false);
+        assert!(shows_provider(&engine, key.view, &library));
+        assert!(engine.loader.pending_loader_arm_scans.is_empty());
+    }
+}
+
 /// A look that no allowance is large enough for ends with a row. It is not
 /// owed for ever.
 #[test]

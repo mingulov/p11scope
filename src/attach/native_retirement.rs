@@ -40,6 +40,18 @@ impl PartialEq for RetirementTicket {
 impl Eq for RetirementTicket {}
 
 impl RetirementTicket {
+    /// A retirement of no slot that no Session drives.
+    #[cfg(test)]
+    pub(crate) fn detached_for_test() -> Self {
+        Self {
+            identity: Arc::new(TicketIdentity {
+                allocation: Arc::new(()),
+                batch: None,
+                retired_slots: BTreeSet::new(),
+            }),
+        }
+    }
+
     pub(crate) fn retired_slots(&self) -> &BTreeSet<u32> {
         &self.identity.retired_slots
     }

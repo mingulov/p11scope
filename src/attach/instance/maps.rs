@@ -59,8 +59,7 @@ impl InstanceMaps<'_> {
         &self,
     ) -> Result<p11scope_ebpf_common::JournalAdmissionControl> {
         let map: Array<&MapData, p11scope_ebpf_common::JournalAdmissionControl> = Array::try_from(
-            self.ebpf
-                .map("JOURNAL_MARKER_CTL")
+            crate::bpf_maps::instance::journal_marker::map(self.ebpf)
                 .context("JOURNAL_MARKER_CTL map")?,
         )?;
         Ok(map.get(&0, 0)?)
@@ -81,7 +80,9 @@ impl InstanceMaps<'_> {
     /// [`Self::raise_fault`] reporting whether this raise moved the cell
     /// itself (won its compare-and-swap).
     pub(crate) fn raise_fault_won(&self) -> Result<(u64, bool)> {
-        let data = match self.ebpf.map("INSTANCE_GEN").context("INSTANCE_GEN map")? {
+        let data = match crate::bpf_maps::instance::generation::map(self.ebpf)
+            .context("INSTANCE_GEN map")?
+        {
             aya::maps::Map::Array(data) => data,
             other => bail!("unexpected INSTANCE_GEN variant {other:?}"),
         };
@@ -94,7 +95,9 @@ impl InstanceMaps<'_> {
     /// access stays out of tests; the CAS core and the mmapable
     /// wrapper are pinned over local atomics and file-backed pages.
     pub(crate) fn mint_attach_generation(&self) -> Result<u64> {
-        let data = match self.ebpf.map("INSTANCE_GEN").context("INSTANCE_GEN map")? {
+        let data = match crate::bpf_maps::instance::generation::map(self.ebpf)
+            .context("INSTANCE_GEN map")?
+        {
             aya::maps::Map::Array(data) => data,
             other => bail!("unexpected INSTANCE_GEN variant {other:?}"),
         };

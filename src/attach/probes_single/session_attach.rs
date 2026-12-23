@@ -93,9 +93,7 @@ impl Session {
         // too: the BPF cell read fails open (unset, so the probes run
         // the cookie descriptor) and skipping keeps userspace coherent
         // with what the probes run. Packet 2 owns this gate.
-        let gate: Option<Array<_, u32>> = self
-            .ebpf
-            .map("SLOT_COUNT_ONLY")
+        let gate: Option<Array<_, u32>> = crate::bpf_maps::count_only::switches::map(&self.ebpf)
             .and_then(|map| Array::try_from(map).ok());
         if let Some(gate) = gate {
             for slot in targets {
@@ -588,28 +586,29 @@ impl Session {
         if eligible.is_empty() {
             return outcome;
         }
-        let mut switch: Array<_, u32> = match self.ebpf.map_mut("SLOT_COUNT_ONLY") {
-            Some(map) => match Array::try_from(map) {
-                Ok(switch) => switch,
-                Err(error) => {
+        let mut switch: Array<_, u32> =
+            match crate::bpf_maps::count_only::switches::map_mut(&mut self.ebpf) {
+                Some(map) => match Array::try_from(map) {
+                    Ok(switch) => switch,
+                    Err(error) => {
+                        for slot in &eligible {
+                            outcome.refused.push((
+                                slot.index,
+                                InPlaceDowngradeRefusal::SwitchMapShape(format!("{error:#}")),
+                            ));
+                        }
+                        return outcome;
+                    }
+                },
+                None => {
                     for slot in &eligible {
-                        outcome.refused.push((
-                            slot.index,
-                            InPlaceDowngradeRefusal::SwitchMapShape(format!("{error:#}")),
-                        ));
+                        outcome
+                            .refused
+                            .push((slot.index, InPlaceDowngradeRefusal::NoSwitchMap));
                     }
                     return outcome;
                 }
-            },
-            None => {
-                for slot in &eligible {
-                    outcome
-                        .refused
-                        .push((slot.index, InPlaceDowngradeRefusal::NoSwitchMap));
-                }
-                return outcome;
-            }
-        };
+            };
         for slot in &eligible {
             let current: u32 = match switch.get(&slot.index, 0) {
                 Ok(current) => current,

@@ -118,7 +118,7 @@ impl CoverageControl {
         use anyhow::{Context as _, ensure};
         let map = super::super::policy_map_data(
             "INSTANCE_GEN",
-            ebpf.map("INSTANCE_GEN").context("INSTANCE_GEN")?,
+            crate::bpf_maps::instance::generation::map(ebpf).context("INSTANCE_GEN")?,
         )?;
         // SAFETY: exact mmapable array checked before construction; one page
         // contains all four aligned u64 cells and lives until this owner drops.

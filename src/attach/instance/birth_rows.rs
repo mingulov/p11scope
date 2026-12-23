@@ -569,7 +569,7 @@ pub(in crate::attach) fn prepare_marker_control(
 ) -> Result<()> {
     const NAME: &str = "JOURNAL_MARKER_CTL";
     let expected = cfg!(p11scope_birth_marker);
-    let map = ebpf.map(NAME);
+    let map = crate::bpf_maps::instance::journal_marker::map(ebpf);
     if roots == StaticRoots::CounterBanks || !expected {
         return marker_control_verdict(map.is_some(), roots, expected, None);
     }

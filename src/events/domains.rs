@@ -15,7 +15,8 @@ pub(super) struct RetainedEvents {
 
 impl EventsDomain {
     pub(crate) fn from_events(ebpf: &Ebpf) -> Result<Self> {
-        let Map::RingBuf(map) = ebpf.map("EVENTS").context("EVENTS map")? else {
+        let Map::RingBuf(map) = crate::bpf_maps::rings::events::map(ebpf).context("EVENTS map")?
+        else {
             anyhow::bail!("EVENTS is not a ring buffer");
         };
         let id = NonZeroU64::new(u64::from(map.info()?.id())).context("EVENTS map ID is zero")?;
@@ -45,7 +46,9 @@ pub(super) struct RetainedDiscovery {
 
 impl DiscoveryDomain {
     pub(crate) fn from_discovery(ebpf: &Ebpf) -> Result<Self> {
-        let Map::RingBuf(map) = ebpf.map("DISCOVERY").context("DISCOVERY map")? else {
+        let Map::RingBuf(map) =
+            crate::bpf_maps::rings::discovery::map(ebpf).context("DISCOVERY map")?
+        else {
             anyhow::bail!("DISCOVERY is not a ring buffer");
         };
         let id =

@@ -93,8 +93,9 @@ impl OwnedInfoDrain {
 /// Keymeta Task 7 (spec §17.4): submitted INFO records from the
 /// `PRODUCED` map — the kernel half of the INFO cross-check.
 pub(in crate::attach::inventory) fn read_info_produced(ebpf: &Ebpf) -> Result<u64> {
-    let map: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(ebpf.map("PRODUCED").context("PRODUCED map")?)?;
+    let map: PerCpuArray<_, u64> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::produced::map(ebpf).context("PRODUCED map")?,
+    )?;
     Ok(map
         .get(&p11scope_ebpf_common::PRODUCED_INFO, 0)?
         .iter()

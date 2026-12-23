@@ -253,7 +253,7 @@ impl CallerHealthIo for &Ebpf {
 
     fn identity_control(&mut self) -> Result<ImageIdentityControl> {
         let map: Array<_, ImageIdentityControl> = Array::try_from(
-            self.map("COOKIE_CTL")
+            crate::bpf_maps::identity_controls::cookie::map(self)
                 .ok_or_else(|| anyhow::anyhow!("COOKIE_CTL map missing"))?,
         )?;
         Ok(map.get(&0, 0)?)

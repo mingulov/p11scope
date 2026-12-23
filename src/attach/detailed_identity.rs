@@ -777,9 +777,7 @@ impl Session {
     ) -> Result<(), TraceWorkError> {
         let proof = self.trace_proof().ok_or(TraceProofUnknown::Unreadable)?;
         proof.health_from(work, || {
-            let map = self
-                .ebpf
-                .map("COUNTERS")
+            let map = crate::bpf_maps::counters::discovery::map(&self.ebpf)
                 .ok_or(TraceProofUnknown::Unreadable)?;
             let counters: aya::maps::PerCpuArray<_, u64> =
                 aya::maps::PerCpuArray::try_from(map).map_err(|_| TraceProofUnknown::Unreadable)?;

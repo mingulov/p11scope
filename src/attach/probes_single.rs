@@ -241,9 +241,7 @@ impl Session {
     /// strict equality check.
     pub(super) fn count_only_switched(&self, attached: &AttachedSemanticSet) -> BTreeSet<u32> {
         let mut switched = BTreeSet::new();
-        let gate: Option<Array<_, u32>> = self
-            .ebpf
-            .map("SLOT_COUNT_ONLY")
+        let gate: Option<Array<_, u32>> = crate::bpf_maps::count_only::switches::map(&self.ebpf)
             .and_then(|map| Array::try_from(map).ok());
         let Some(gate) = gate else {
             return switched;

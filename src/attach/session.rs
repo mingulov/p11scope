@@ -54,14 +54,16 @@ pub(super) fn read_pid_health_with(
     tap: &PidLifecycleTap,
 ) -> std::result::Result<u64, PidContinuityRefusal> {
     let owner = (|| -> Result<ThreadOwnerControl> {
-        let control: Array<_, ThreadOwnerControl> =
-            Array::try_from(ebpf.map("OWNER_CTL").context("OWNER_CTL map")?)?;
+        let control: Array<_, ThreadOwnerControl> = Array::try_from(
+            crate::bpf_maps::identity_controls::thread_owner::map(ebpf).context("OWNER_CTL map")?,
+        )?;
         Ok(control.get(&0, 0)?)
     })()
     .map_err(|_| PidContinuityRefusal::Unavailable);
     let loss = (|| -> Result<u64> {
-        let counters: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(ebpf.map("COUNTERS").context("COUNTERS map")?)?;
+        let counters: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::discovery::map(ebpf).context("COUNTERS map")?,
+        )?;
         pid_continuity::checked_discovery_loss(
             counters
                 .get(&DISCOVERY_COUNTER_RING_LOSS, 0)?

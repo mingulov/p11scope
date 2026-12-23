@@ -23,7 +23,9 @@ pub(super) fn scrub_after_quiescence(ebpf: &mut Ebpf, gate: &StopGate) -> Result
     if !gate.quiescent() {
         bail!("OBJECT_START scrub requires proven native quiescence");
     }
-    let start_max = match ebpf.map("START").context("START map for object scrub")? {
+    let start_max = match crate::bpf_maps::call_starts::start::map(ebpf)
+        .context("START map for object scrub")?
+    {
         Map::HashMap(data) => read_map_metadata("START", data)?.max_entries,
         _ => bail!("unexpected START map variant for object scrub"),
     };

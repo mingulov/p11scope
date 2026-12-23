@@ -438,8 +438,9 @@ fn strict_internal_calls(
 }
 
 pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
-    let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS map")?)?;
+    let stats: PerCpuArray<_, SlotStats> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::slot_stats::map(&session.ebpf).context("STATS map")?,
+    )?;
     let rvs: PerCpuHashMap<_, RvKey, u64> =
         PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
     let internal: Option<PerCpuArray<_, u64>> = session
@@ -642,8 +643,9 @@ impl KernelEvidence {
 /// and project with [`ring_loss_from_evidence`] instead.
 pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
     let control = kernel_control(session)?;
-    let evidence: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE map")?)?;
+    let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
+    )?;
     let read =
         |index| -> Result<u64> { Ok(saturating_total(evidence.get(&index, 0)?.iter().copied())) };
     Ok(KernelEvidence {
@@ -710,8 +712,9 @@ pub(crate) fn read_with_gaps(
     session: &Session,
     plan: &AttachPlan,
 ) -> Result<(Vec<SlotReport>, LegacySlotGaps)> {
-    let stats: PerCpuArray<_, SlotStats> =
-        PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS map")?)?;
+    let stats: PerCpuArray<_, SlotStats> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::slot_stats::map(&session.ebpf).context("STATS map")?,
+    )?;
     let rvs: PerCpuHashMap<_, RvKey, u64> =
         PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
     let internal: Option<PerCpuArray<_, u64>> = session
@@ -755,8 +758,9 @@ pub(crate) fn read_with_gaps(
 /// EVIDENCE map remains fatal; missing control maps (Inventory flavors)
 /// contribute nothing without a gap bit.
 pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvidence> {
-    let evidence: PerCpuArray<_, u64> =
-        PerCpuArray::try_from(session.ebpf.map("EVIDENCE").context("EVIDENCE map")?)?;
+    let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
+    )?;
     let read = |index: u32, bit: u64| -> (u64, u64) {
         let value = evidence
             .get(&index, 0)

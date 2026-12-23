@@ -214,10 +214,11 @@ impl ScopeBitmap {
             write_permissive_cleared(ebpf)?;
             self.permissive = false;
         }
-        let map = ebpf.map_mut("scope_bitmap").ok_or_else(|| ProbeError {
-            stage: "scope-map",
-            detail: "scope_bitmap map missing from the loaded object".into(),
-        })?;
+        let map =
+            crate::bpf_maps::scope_bitmap::words::map_mut(ebpf).ok_or_else(|| ProbeError {
+                stage: "scope-map",
+                detail: "scope_bitmap map missing from the loaded object".into(),
+            })?;
         let mut array = aya::maps::Array::<_, u64>::try_from(map).map_err(|error| ProbeError {
             stage: "scope-cast",
             detail: error.to_string(),

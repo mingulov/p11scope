@@ -263,8 +263,9 @@ impl Session {
     }
 
     pub(super) fn semantic_descriptors(&self) -> Result<Vec<SlotSemantics>> {
-        let descriptors: Array<_, SlotSemantics> =
-            Array::try_from(self.ebpf.map("DESCRIPTORS").context("DESCRIPTORS map")?)?;
+        let descriptors: Array<_, SlotSemantics> = Array::try_from(
+            crate::bpf_maps::descriptors::slots::map(&self.ebpf).context("DESCRIPTORS map")?,
+        )?;
         descriptors
             .iter()
             .collect::<Result<Vec<_>, _>>()
@@ -276,8 +277,9 @@ impl Session {
     /// full. The inventory lane polls this every commit; rises are
     /// disclosed, never silent.
     pub(crate) fn events_ring_loss(&self) -> Result<u64> {
-        let evidence: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(self.ebpf.map("EVIDENCE").context("EVIDENCE map")?)?;
+        let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
+        )?;
         Ok(evidence
             .get(&EVIDENCE_RING_LOSS, 0)?
             .iter()
@@ -289,8 +291,9 @@ impl Session {
     /// lookup. The machine charges and deadline-checks each lookup
     /// separately; the plain path reads both back to back.
     pub(super) fn length_stash_counter(&self, index: &u32) -> Result<u64> {
-        let evidence: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(self.ebpf.map("EVIDENCE").context("EVIDENCE map")?)?;
+        let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
+        )?;
         Ok(evidence
             .get(index, 0)?
             .iter()
@@ -336,8 +339,9 @@ impl Session {
     }
 
     pub(crate) fn counter_snapshot(&self) -> Result<CounterSnapshot> {
-        let counters: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(self.ebpf.map("COUNTERS").context("COUNTERS map")?)?;
+        let counters: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::discovery::map(&self.ebpf).context("COUNTERS map")?,
+        )?;
         let read = |index| -> Result<u64> {
             Ok(counters
                 .get(&index, 0)?
@@ -345,8 +349,9 @@ impl Session {
                 .copied()
                 .fold(0u64, u64::saturating_add))
         };
-        let evidence: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(self.ebpf.map("EVIDENCE").context("EVIDENCE map")?)?;
+        let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::evidence::map(&self.ebpf).context("EVIDENCE map")?,
+        )?;
         let abi_refusals = evidence
             .get(&EVIDENCE_ABI_REFUSALS, 0)?
             .iter()
@@ -359,8 +364,9 @@ impl Session {
     /// half of the ring cross-check. Read beside [`Self::counter_snapshot`];
     /// a missing or malformed map errors like every other control read.
     pub(crate) fn produced_snapshot(&self) -> Result<ProducedSnapshot> {
-        let produced: PerCpuArray<_, u64> =
-            PerCpuArray::try_from(self.ebpf.map("PRODUCED").context("PRODUCED map")?)?;
+        let produced: PerCpuArray<_, u64> = PerCpuArray::try_from(
+            crate::bpf_maps::counters::produced::map(&self.ebpf).context("PRODUCED map")?,
+        )?;
         produced_snapshot_with(|index| {
             Ok(produced
                 .get(&index, 0)?
@@ -504,7 +510,8 @@ impl Session {
         deadline: Option<std::time::Instant>,
     ) -> std::result::Result<u32, crate::semantic_capture::CurrentReceiptRefusal> {
         use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
-        let map = self.ebpf.map("DESCRIPTORS").ok_or(Refusal::Attachment)?;
+        let map =
+            crate::bpf_maps::descriptors::slots::map(&self.ebpf).ok_or(Refusal::Attachment)?;
         let descriptors: Array<_, SlotSemantics> =
             Array::try_from(map).map_err(|_| Refusal::Attachment)?;
         semantic_receipt_readback_range(

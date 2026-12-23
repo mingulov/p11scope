@@ -245,7 +245,7 @@ impl Session {
                         // read against a PID reused during the object load.
                         let pid_start = if crate::scope::reads_pid_witness(
                             scope,
-                            ebpf.map("PID_START_TICK").is_some(),
+                            crate::bpf_maps::scope_filter::starts::map(&ebpf).is_some(),
                         ) {
                             let pin = selected.or_else(|| owned_child.map(|child| child.pin()));
                             crate::scope::pid_start_tick_of(scope, pin)
@@ -271,8 +271,10 @@ impl Session {
                         // downgrade in place, and only their BPF
                         // entries read the switch cells.
                         if count_only_armed {
-                            let mut config: Array<_, u64> =
-                                Array::try_from(ebpf.map_mut("CONFIG").context("CONFIG map")?)?;
+                            let mut config: Array<_, u64> = Array::try_from(
+                                crate::bpf_maps::config::flags::map_mut(&mut ebpf)
+                                    .context("CONFIG map")?,
+                            )?;
                             let flags = config.get(&CFG_FLAGS, 0).context("CONFIG flags")?
                                 | FLAG_COUNT_ONLY_ARMED;
                             anyhow::ensure!(
@@ -295,7 +297,8 @@ impl Session {
                     }
                     SessionPreparation::PublishDescriptors => {
                         let mut semantics: Array<_, SlotSemantics> = Array::try_from(
-                            ebpf.map_mut("DESCRIPTORS").context("DESCRIPTORS map")?,
+                            crate::bpf_maps::descriptors::slots::map_mut(&mut ebpf)
+                                .context("DESCRIPTORS map")?,
                         )?;
                         publish_descriptors(
                             &mut semantics,
@@ -367,7 +370,8 @@ impl Session {
                         if roots == StaticRoots::Detailed
                             && pid_witness_expected(journal, cfg!(p11scope_birth_marker))
                         {
-                            let map = ebpf.map("PID_START_TICK").context("PID_START_TICK map")?;
+                            let map = crate::bpf_maps::scope_filter::starts::map(&ebpf)
+                                .context("PID_START_TICK map")?;
                             freeze_map("PID_START_TICK", map)?;
                         }
                     }

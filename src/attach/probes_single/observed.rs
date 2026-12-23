@@ -293,7 +293,7 @@ pub(in crate::attach) fn clear_count_only_switches(
     ebpf: &mut Ebpf,
     slots: &[Slot],
 ) -> Vec<(u32, String)> {
-    let Some(map) = ebpf.map_mut("SLOT_COUNT_ONLY") else {
+    let Some(map) = crate::bpf_maps::count_only::switches::map_mut(ebpf) else {
         return Vec::new();
     };
     let Ok(mut switch) = Array::<_, u32>::try_from(map) else {

@@ -58,6 +58,7 @@ mod owned_state;
 pub mod allocator;
 pub(crate) mod app_hint;
 pub mod attach;
+pub(crate) mod bpf_maps;
 // DR04's private parser/acquisition packet is staged; the opt-in coordinator
 // must validate image/sample authority before these values can be published.
 #[allow(dead_code)]

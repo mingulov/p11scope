@@ -279,9 +279,7 @@ impl BankIo for NativeIo<'_> {
             return Err(BankRefusal::Quarantined);
         }
         let mut outer: HashOfMaps<_, u32> = HashOfMaps::try_from(
-            self.session
-                .ebpf
-                .map_mut("COUNTER_BANKS")
+            crate::bpf_maps::counter_banks::banks::map_mut(&mut self.session.ebpf)
                 .ok_or(BankRefusal::Shape(BankShapeCause::InsertInnerOuterMissing))?,
         )
         .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertInnerOuterView))?;
@@ -545,9 +543,7 @@ impl BankIo for NativeIo<'_> {
             return Err(BankRefusal::Ownership);
         }
         let mut outer: HashOfMaps<_, u32> = HashOfMaps::try_from(
-            self.session
-                .ebpf
-                .map_mut("COUNTER_BANKS")
+            crate::bpf_maps::counter_banks::banks::map_mut(&mut self.session.ebpf)
                 .ok_or(BankRefusal::Shape(BankShapeCause::RemoveBankOuterMissing))?,
         )
         .map_err(|_| BankRefusal::Shape(BankShapeCause::RemoveBankOuterView))?;

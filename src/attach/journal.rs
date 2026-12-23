@@ -384,7 +384,7 @@ pub(crate) fn validate_journal_maps(ebpf: &Ebpf, key_sizes: bool) -> Result<()> 
 /// the map, so presence is required unconditionally.
 pub(crate) fn prepare_journal_marker_control(ebpf: &Ebpf) -> Result<()> {
     const NAME: &str = "JOURNAL_MARKER_CTL";
-    let map = ebpf.map(NAME);
+    let map = crate::bpf_maps::instance::journal_marker::map(ebpf);
     let Some(map) = map else {
         return journal_marker_control_verdict(false, None);
     };

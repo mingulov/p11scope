@@ -242,7 +242,7 @@ pub(in crate::attach) fn validate_pid_start_tick_map(
 ) -> Result<()> {
     const NAME: &str = "PID_START_TICK";
     let expected = pid_witness_expected(journal, cfg!(p11scope_birth_marker));
-    let map = ebpf.map(NAME);
+    let map = crate::bpf_maps::scope_filter::starts::map(ebpf);
     pid_start_tick_verdict(map.is_some(), roots, expected)?;
     if let Some(map) = map {
         validate_map_metadata(

@@ -753,14 +753,15 @@ trait ScopePublicationIo {
 struct EbpfScopeIo<'a>(&'a mut Ebpf);
 impl ScopePublicationIo for EbpfScopeIo<'_> {
     fn insert_pid(&mut self, pid: u32, token: u64) -> Result<()> {
-        let mut map: HashMap<_, u32, u64> =
-            HashMap::try_from(self.0.map_mut("PID_FILTER").context("PID_FILTER map")?)?;
+        let mut map: HashMap<_, u32, u64> = HashMap::try_from(
+            crate::bpf_maps::scope_filter::pids::map_mut(self.0).context("PID_FILTER map")?,
+        )?;
         map.insert(pid, token, 0)?;
         Ok(())
     }
 
     fn insert_pid_start(&mut self, pid: u32, tick: u64) -> Result<bool> {
-        let Some(map) = self.0.map_mut("PID_START_TICK") else {
+        let Some(map) = crate::bpf_maps::scope_filter::starts::map_mut(self.0) else {
             return Ok(false);
         };
         let mut starts: HashMap<_, u32, u64> =
@@ -780,13 +781,14 @@ impl ScopePublicationIo for EbpfScopeIo<'_> {
     }
 
     fn read_pids(&mut self) -> Result<BTreeMap<u32, u64>> {
-        let map: HashMap<_, u32, u64> =
-            HashMap::try_from(self.0.map("PID_FILTER").context("PID_FILTER map")?)?;
+        let map: HashMap<_, u32, u64> = HashMap::try_from(
+            crate::bpf_maps::scope_filter::pids::map(self.0).context("PID_FILTER map")?,
+        )?;
         Ok(map.iter().collect::<Result<_, _>>()?)
     }
 
     fn read_pid_starts(&mut self) -> Result<BTreeMap<u32, u64>> {
-        let Some(map) = self.0.map("PID_START_TICK") else {
+        let Some(map) = crate::bpf_maps::scope_filter::starts::map(self.0) else {
             return Ok(BTreeMap::new());
         };
         let starts: HashMap<_, u32, u64> = HashMap::try_from(map).context("PID_START_TICK map")?;
@@ -794,14 +796,16 @@ impl ScopePublicationIo for EbpfScopeIo<'_> {
     }
 
     fn write_config(&mut self, index: u32, value: u64) -> Result<()> {
-        let mut map: Array<_, u64> =
-            Array::try_from(self.0.map_mut("CONFIG").context("CONFIG map")?)?;
+        let mut map: Array<_, u64> = Array::try_from(
+            crate::bpf_maps::config::flags::map_mut(self.0).context("CONFIG map")?,
+        )?;
         map.set(index, value, 0)?;
         Ok(())
     }
 
     fn read_config(&mut self, index: u32) -> Result<u64> {
-        let map: Array<_, u64> = Array::try_from(self.0.map("CONFIG").context("CONFIG map")?)?;
+        let map: Array<_, u64> =
+            Array::try_from(crate::bpf_maps::config::flags::map(self.0).context("CONFIG map")?)?;
         Ok(map.get(&index, 0)?)
     }
 }

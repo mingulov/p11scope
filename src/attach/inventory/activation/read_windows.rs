@@ -186,8 +186,10 @@ pub(super) fn read_inventory_health_flavor(
                 Instant::now() < deadline,
                 "Inventory health deadline before OWNER_CTL"
             );
-            let map: Array<_, ThreadOwnerControl> =
-                Array::try_from(ebpf.map("OWNER_CTL").context("OWNER_CTL map")?)?;
+            let map: Array<_, ThreadOwnerControl> = Array::try_from(
+                crate::bpf_maps::identity_controls::thread_owner::map(ebpf)
+                    .context("OWNER_CTL map")?,
+            )?;
             Ok(map.get(&0, 0)?)
         })(),
         &mut health.failures,

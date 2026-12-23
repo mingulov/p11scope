@@ -333,7 +333,8 @@ impl CaptureIo for SessionIo<'_> {
     fn call_losses(&mut self) -> Option<u64> {
         // A process can leave a cgroup and call uncounted from outside.
         let config: aya::maps::Array<_, u64> =
-            aya::maps::Array::try_from(self.session.ebpf.map("CONFIG")?).ok()?;
+            aya::maps::Array::try_from(crate::bpf_maps::config::flags::map(&self.session.ebpf)?)
+                .ok()?;
         let flags = config.get(&p11scope_ebpf_common::CFG_FLAGS, 0).ok()?;
         if flags & p11scope_ebpf_common::FLAG_CGROUP_FILTER != 0 {
             return None;

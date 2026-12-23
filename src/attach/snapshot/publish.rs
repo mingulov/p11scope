@@ -127,13 +127,13 @@ pub(in crate::attach) fn publish_object_custody_maps(ebpf: &mut Ebpf) -> Result<
         bail!("OBJECT_ZERO row 0 is not clean");
     }
     let start_max = {
-        let map = ebpf.map("START").context("START map")?;
+        let map = crate::bpf_maps::call_starts::start::map(ebpf).context("START map")?;
         let Map::HashMap(data) = map else {
             bail!("unexpected START map variant");
         };
         read_map_metadata("START", data)?.max_entries
     };
-    let map = ebpf.map("OBJECT_START").context("OBJECT_START map")?;
+    let map = crate::bpf_maps::call_starts::object_start::map(ebpf).context("OBJECT_START map")?;
     let Map::HashMap(data) = map else {
         bail!("unexpected OBJECT_START map variant");
     };

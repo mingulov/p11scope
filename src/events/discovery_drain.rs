@@ -27,7 +27,9 @@ pub(crate) struct DiscoveryDrain<S> {
 
 impl OwnedDiscoveryDrain {
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &DiscoveryDomain) -> Result<Self> {
-        let Map::RingBuf(data) = ebpf.map("DISCOVERY").context("DISCOVERY map")? else {
+        let Map::RingBuf(data) =
+            crate::bpf_maps::rings::discovery::map(ebpf).context("DISCOVERY map")?
+        else {
             anyhow::bail!("DISCOVERY is not a ring buffer");
         };
         anyhow::ensure!(

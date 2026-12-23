@@ -121,7 +121,8 @@ impl OwnedDrain {
     /// exactly once per session: the ring has one consumer cursor, and a
     /// second reader would desynchronize this value's in-memory position.
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &EventsDomain) -> Result<Self> {
-        let Map::RingBuf(data) = ebpf.map("EVENTS").context("EVENTS map")? else {
+        let Map::RingBuf(data) = crate::bpf_maps::rings::events::map(ebpf).context("EVENTS map")?
+        else {
             anyhow::bail!("EVENTS is not a ring buffer");
         };
         anyhow::ensure!(

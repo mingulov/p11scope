@@ -189,8 +189,9 @@ impl InventoryState {
                     pin_error.get_or_insert_with(|| format!("{error:#}"));
                 }
             }
-            let map: Array<_, u64> =
-                Array::try_from(self.prepared.ebpf.map("USAGE").context("USAGE map")?)?;
+            let map: Array<_, u64> = Array::try_from(
+                crate::bpf_maps::counters::usage::map(&self.prepared.ebpf).context("USAGE map")?,
+            )?;
             Ok(map.get(&id, 0)?)
         });
         InventoryUsageSnapshot {

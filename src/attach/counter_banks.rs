@@ -133,7 +133,7 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
         geometry.banks,
         128,
     )?;
-    let Some(Map::HashOfMaps(data)) = ebpf.map("COUNTER_BANKS") else {
+    let Some(Map::HashOfMaps(data)) = crate::bpf_maps::counter_banks::banks::map(ebpf) else {
         return Err(BankRefusal::Shape(BankShapeCause::OuterNotHashOfMaps));
     };
     let mut value = 0u32;

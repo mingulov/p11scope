@@ -377,13 +377,14 @@ impl Session {
     /// START or OBJECT_START row names it. Any map failure reads as
     /// unfinalized: finality needs proof, not absence of evidence.
     pub(crate) fn revival_finalized(&self, slot: u32) -> bool {
-        let stats: PerCpuArray<_, p11scope_ebpf_common::SlotStats> = match self.ebpf.map("STATS") {
-            Some(map) => match PerCpuArray::try_from(map) {
-                Ok(stats) => stats,
-                Err(_) => return false,
-            },
-            None => return false,
-        };
+        let stats: PerCpuArray<_, p11scope_ebpf_common::SlotStats> =
+            match crate::bpf_maps::counters::slot_stats::map(&self.ebpf) {
+                Some(map) => match PerCpuArray::try_from(map) {
+                    Ok(stats) => stats,
+                    Err(_) => return false,
+                },
+                None => return false,
+            };
         let per_cpu = match stats.get(&slot, 0) {
             Ok(per_cpu) => per_cpu,
             Err(_) => return false,

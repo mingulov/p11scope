@@ -227,6 +227,7 @@ def owned_metrics_document(bits, calls=30):
     document["layer_totals"] = {
         "logical": {"calls": calls, "errors": 0, "in_flight": 0},
         "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "made_by_recorded": False,
     }
     return subject, document
 

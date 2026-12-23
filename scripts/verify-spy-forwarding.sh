@@ -7,17 +7,11 @@
 # The application loads pkcs11-spy.so, which loads the real provider and
 # forwards every call. Oracle: exit 0 everywhere; the direct run against
 # SoftHSM sets the baseline; the spy run with --prearm-module (full
-# attach) plus --forwarding-module counts each application call ONCE
-# (logical == baseline, forwarding layer named with its own counts);
-# the same run WITHOUT the declaration keeps honest per-layer counts
-# (no silent split, no drop) instead of silently doubling; a spy whose
-# backend fails to load names the failed call and never crashes the
-# observer. Provider paths are probed (Debian and Fedora layouts).
-# (`-L` never earns the `Possible forwarding` hint: its bootstrap pair
-# is genuinely per-layer — C_GetInterface at the spy, C_GetFunctionList
-# at the backend — so the vectors contain each other in neither
-# direction. The hint itself is pinned by unit tests and fires live for
-# coincident holder workloads.)
+# attach) counts every provider's calls, so the total is twice the
+# baseline and no row is marked; --forwarding-module changes nothing and
+# prints its note; a spy whose backend fails to load names the failed
+# call and never crashes the observer. Provider paths are probed (Debian
+# and Fedora layouts).
 #
 # Needs root for the observer (sudo -n), plus pkcs11-tool, softhsm2 and
 # the opensc pkcs11-spy module (the workflow job installs `opensc` for
@@ -50,15 +44,16 @@ lt = doc.get("layer_totals", {})
 logical = lt.get("logical", {}).get("calls", -1)
 forwarding = lt.get("forwarding", {}).get("calls", -1)
 rows = doc.get("functions", [])
-if want == "split":
+assert forwarding == 0, f"nothing is set aside: {lt}"
+assert not any(r.get("forwarding_layer") for r in rows), "a marked row"
+total = sum(r.get("calls", 0) for r in rows)
+assert logical == total, f"logical {logical} != rows {total}"
+if want == "chain":
     base = int(sys.argv[3])
-    assert logical == base, f"logical {logical} != baseline {base}"
-    assert forwarding == base, f"forwarding {forwarding} != baseline {base}"
-    assert any(r.get("forwarding_layer") for r in rows), "no forwarding_layer row"
-    fwd = sum(r.get("calls", 0) for r in rows if r.get("forwarding_layer"))
-    assert fwd == forwarding, f"forwarding rows sum {fwd} != total {forwarding}"
+    assert logical == 2 * base, f"logical {logical} != twice the baseline {base}"
+    assert lt.get("made_by_recorded") is False, lt
 elif want == "baseline":
-    assert logical > 0 and forwarding == 0, f"direct run must be all logical: {lt}"
+    assert logical > 0, f"the direct run counted nothing: {lt}"
 else:
     raise AssertionError("unknown oracle want: " + want)
 print(f"oracle {want} ok: logical={logical} forwarding={forwarding}")
@@ -70,12 +65,11 @@ if [ "$MODE" = self ]; then
     }
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    cat >"$tmp/split.json" <<'JSON'
+    cat >"$tmp/chain.json" <<'JSON'
 {"schema": "p11scope/observed-profile/v3",
- "layer_totals": {"logical": {"calls": 9}, "forwarding": {"calls": 9}},
- "functions": [{"names": ["C_Sign"], "calls": 8, "forwarding_layer": true},
-               {"names": ["C_Verify"], "calls": 1, "forwarding_layer": true},
-               {"names": ["C_GetInfo"], "calls": 0, "forwarding_layer": true},
+ "layer_totals": {"logical": {"calls": 18}, "forwarding": {"calls": 0},
+                  "made_by_recorded": false},
+ "functions": [{"names": ["C_Sign"], "calls": 9, "forwarding_layer": false},
                {"names": ["C_Sign"], "calls": 9, "forwarding_layer": false}]}
 JSON
     cat >"$tmp/plain.json" <<'JSON'
@@ -83,10 +77,10 @@ JSON
  "layer_totals": {"logical": {"calls": 9}, "forwarding": {"calls": 0}},
  "functions": [{"names": ["C_Sign"], "calls": 9, "forwarding_layer": false}]}
 JSON
-    python3 -I -c "$ORACLE" "$tmp/split.json" split 9
+    python3 -I -c "$ORACLE" "$tmp/chain.json" chain 9
     python3 -I -c "$ORACLE" "$tmp/plain.json" baseline
-    if python3 -I -c "$ORACLE" "$tmp/plain.json" split 9 2>/dev/null; then
-        echo "self-test: oracle accepted an unsplit document" >&2; exit 1
+    if python3 -I -c "$ORACLE" "$tmp/plain.json" chain 9 2>/dev/null; then
+        echo "self-test: oracle accepted a total without the spy" >&2; exit 1
     fi
     echo "self-test ok"
     exit 0
@@ -135,19 +129,13 @@ python3 -I -c "$ORACLE" "$WORK/direct.json" baseline
 BASELINE=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["layer_totals"]["logical"]["calls"])' "$WORK/direct.json")
 
 MOD=$SPY
-cell spy_declared --prearm-module "$SPY" --forwarding-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy.log" -- -L
-python3 -I -c "$ORACLE" "$WORK/spy_declared.json" split "$BASELINE"
+cell spy --prearm-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy.log" -- -L
+python3 -I -c "$ORACLE" "$WORK/spy.json" chain "$BASELINE"
 
-cell spy_undeclared --prearm-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy2.log" -- -L
-python3 -I - "$WORK/spy_undeclared.json" "$BASELINE" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1]))
-base = int(sys.argv[2])
-lt = doc["layer_totals"]
-assert lt["logical"]["calls"] == 2 * base, lt
-assert lt["forwarding"]["calls"] == 0, lt
-print(f"undeclared per-layer ok: logical={2 * base} forwarding=0")
-PY
+cell spy_declared --prearm-module "$SPY" --forwarding-module "$SPY" -- PKCS11SPY="$SOFTHSM" PKCS11SPY_OUTPUT="$WORK/logs/spy2.log" -- -L
+python3 -I -c "$ORACLE" "$WORK/spy_declared.json" chain "$BASELINE"
+grep -q -- '--forwarding-module has no effect' "$WORK/spy_declared.stderr" || {
+    echo "the accepted option printed no note" >&2; exit 1; }
 
 cell spy_bad_backend -- -- PKCS11SPY=/nonexistent/libfoo.so PKCS11SPY_OUTPUT="$WORK/logs/spy-bad.log" -- -L || true
 python3 -I - "$WORK/spy_bad_backend.json" <<'PY'

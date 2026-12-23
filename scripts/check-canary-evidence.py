@@ -632,11 +632,11 @@ def _assert_aggregate_metrics(doc, expected_calls):
     assert "secret_selection_payload" not in doc["evidence"], doc["evidence"]
     profile_terminal(doc, "p11scope/observed-profile/v3-metrics")
     assert sum(item["calls"] for item in doc["functions"]) == expected_calls, doc["functions"]
-    # Single-layer canary captures never forward: logical carries the
-    # whole ledger, forwarding stays zero.
+    # logical carries the whole ledger; forwarding stays zero.
     assert doc["layer_totals"] == {
         "logical": {"calls": expected_calls, "errors": 0, "in_flight": 0},
         "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "made_by_recorded": False,
     }, doc["layer_totals"]
 
 
@@ -2872,6 +2872,7 @@ def main(argv=None):
             "layer_totals": {
                 "logical": {"calls": 28, "errors": 0, "in_flight": 0},
                 "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+                "made_by_recorded": False,
             },
         }
         assert_aggregate_metrics(aggregate)

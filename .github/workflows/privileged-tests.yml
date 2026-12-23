@@ -1062,11 +1062,10 @@ jobs:
           scripts/verify-p11kit-pid-startup.sh \
             --binary "$RUNNER_TEMP/release-inputs/p11scope" \
             --work "$TMPDIR/p11kit-pid-startup"
-      # pkcs11-spy in front of SoftHSM: a declared run must count each
-      # application call once (logical == direct baseline), an undeclared
-      # run must keep honest per-layer counts with no silent split, and a
-      # spy with a dead backend must name the failure (error rows) or the
-      # miss (PARTIAL coverage), never crash.
+      # pkcs11-spy in front of SoftHSM: every provider keeps its calls, so
+      # the total is twice the direct baseline, with or without the accepted
+      # --forwarding-module, and a spy with a dead backend must name the
+      # failure (error rows) or the miss (PARTIAL coverage), never crash.
       - name: Run pkcs11-spy forwarding cell
         shell: bash
         run: |

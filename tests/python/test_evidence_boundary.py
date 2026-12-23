@@ -1084,7 +1084,10 @@ class InternalCountBoundaryTests(unittest.TestCase):
         self.assertEqual(fragment["required"], ["logical", "forwarding"])
         self.assertEqual(
             set(fragment["properties"]),
-            {"logical", "forwarding", "internal"})
+            {"logical", "forwarding", "made_by_recorded", "internal"})
+        # Who made each call is not recorded: only that can be said.
+        self.assertEqual(
+            fragment["properties"]["made_by_recorded"], {"const": False})
         self.assertFalse(fragment["additionalProperties"])
         calls = {
             "type": "integer",

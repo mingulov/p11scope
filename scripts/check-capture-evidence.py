@@ -2495,6 +2495,9 @@ _LAYER_TOTALS_FRAGMENT = {
         "logical": _LAYER_TOTAL_FRAGMENT,
         "forwarding": _LAYER_TOTAL_FRAGMENT,
         "internal": _LAYER_INTERNAL_TOTAL_FRAGMENT,
+        # Who made each call is not recorded: nothing is set aside.
+        # Absent in documents written before the field.
+        "made_by_recorded": {"const": False},
     },
 }
 

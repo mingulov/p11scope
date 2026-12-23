@@ -239,26 +239,12 @@ match the mechanism before calling a rerun green.
   `src/render.rs`) to the public `discovery subject / process
   exited mid-flight` skip. The folded record does not identify
   which pair fired; diagnostics would.
-- Cause (ruling 2026-11-25 17:02): a dead run member's
-  pending stop is recorded as a gap instead of withdrawn as a
-  proven-dead member. The fix is parked for v0.7.2
-  (`member_died_with_row_pending` withdrawal `23c1b22a9` plus
-  `6eec85591`, `5f371f4e4`, `676316901`; 3 review findings
-  still block it) and merges after the tag.
-  The link-loss half of that lane (the `task_uprobe_link_losses`
-  qualification) is already in dev and passed on this run.
-- Disposition: intermittent known-failing row (target 0.7.3;
-  the KI id is assigned once the typed known-issues block lands):
-  path `tests/python/test_browser_cells.py`,
-  test `BrowserCells.test_ff_nomod_observes_nothing`, cell
-  `FF-NOMOD`, runner `python-suite`, mode `intermittent`, signature
-  `{"cell": "FF-NOMOD", "branch": "mid_flight_skip"}`,
-  reason `dead run member's pending stop recorded as a gap
-  instead of withdrawn (mid-flight discovery skip trips the
-  structural-skips check while zero rows/probes hold)`,
-  last_green_sha
-  `ae9081058e59cc14ccf46c676ea0be309faf2fd2`
-  (run 45626348152, 2026-11-25).
+- Cause: a dead run member's pending stop is recorded as a gap
+  instead of being withdrawn as a proven-dead member.
+- Disposition: tracked as
+  [KI-25](../known-limitations.md#ki-25), with an intermittent row
+  in `tests/known-failing.json` that holds the current signature and
+  reason. The fix is planned.
 
 ### `browser-cr-run-sign-softokn-undiscovered` (CR-RUN-SIGN; branch run 45548719334)
 

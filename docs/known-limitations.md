@@ -7,6 +7,8 @@ its known limits in the 0.8.1 section below. The 0.7.3 and older
 sections still apply wherever an entry is not marked fixed. v0.8.0
 listed no new limitation.
 
+Entries marked "not yet released" describe changes made after v0.8.1.
+
 v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.
 
 New to p11scope? Start here:
@@ -48,7 +50,8 @@ machine with 8 CPU-burning processes. The deferred work is named in
 the report, so the miss is never silent.
 
 Since: earlier releases fail the same test; 0.8.1 makes `run` faster
-here, but not fast enough under this load. Planned fix: 0.8.2.
+here, but not fast enough under this load. Fix: planned. Not measured
+again since v0.8.1.
 
 <a id="ki-51"></a>
 ### KI-51: A very short-lived child process on a busy host can be left unattributed
@@ -58,19 +61,23 @@ occasionally counted for the provider but not attributed to that
 process. The report shows them as unbound use with the reason that
 the caller exited. This was seen intermittently in a stress test.
 
-Since: v0.8.0 behaves the same. Planned fix: a later release.
+Since: v0.8.0 behaves the same. Fix: planned.
 
 <a id="ki-52"></a>
-### KI-52: A provider's internal calls to its own functions are counted as application calls
+### KI-52: A provider's internal calls to its own functions are counted as application calls (fixed for call counts of `profile`, `trace` and `run`; not yet released)
 
-Providers that call their own PKCS#11 functions internally are counted
-as if the application had made those calls. NSS in FIPS mode counts
-about twice the real number; plain NSS single-shot signs also count
-the inner update and final calls; kryoptic's `C_GetInterface` and
-`C_GetFunctionList` count twice. Compare counts between runs of the
-same provider, not with the application's own call count.
+Changed after v0.8.1, not yet released: a call that a provider makes to
+another of its own probed functions on the same thread counts once, at
+the function the application called, in `profile`, `trace`, `run` and
+key-operation rows. `--count-internal-calls` (`profile` and `run`) shows
+the internal calls as a separate count. Calls through another table or
+provider still count separately.
 
-Since: earlier releases behave the same. Planned fix: 0.8.2.
+Still true: `inventory` call counts count every probed entry, internal
+ones included, because its probes see entries only.
+
+v0.8.1 and earlier count the internal calls as application calls: NSS in
+FIPS mode reads about twice the real number.
 
 <a id="ki-53"></a>
 ### KI-53: A function table split across two memory mappings can be missed without a gap
@@ -83,7 +90,7 @@ names the miss. Calls through the missed table or interface are not
 counted. A provider's data rarely crosses a mapping boundary, so this
 is rare in practice.
 
-Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
+Since: v0.8.0 behaves the same. Fix: planned.
 
 <a id="ki-54"></a>
 ### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked
@@ -95,13 +102,16 @@ that loads no further library keeps them unhooked for the rest of the
 capture, and calls through them are not counted. This is usually
 reported as a partial pause, but not always.
 
-p11scope 0.8.2 remembers every function it left unhooked this way, tries each again
+Changed after v0.8.1, not yet released: p11scope remembers every function it
+left unhooked this way, tries each again
 once the search is open, and forgets it only when its hook is attached. What is still
 unhooked when p11scope stops following the process, or when the capture ends, is
 recorded as an unresolved coverage gap. A process that exits first is recorded too.
 Terminal output names it `live export hook`; version-3 JSON keeps the generic
 `discovery subject` / `discovery unavailable` row. Neither gives a missed-call count.
 A retry that fails also reports its own cause.
+
+Since: v0.8.0.
 
 <a id="ki-55"></a>
 ### KI-55: `run` can miss a provider's table calls and show calls that never happened
@@ -118,8 +128,6 @@ calls of one of the program's own functions, not provider calls. `--manifest`
 the false row.
 
 Since: v0.8.0 behaves the same. Planned fix: not scheduled.
-
-Since: v0.8.0. Retry and reporting changes target v0.8.2.
 
 ## Known limitations in 0.7.3
 
@@ -155,8 +163,8 @@ scans, or named as pending if tracking starts before that.
 Start p11scope after the program has loaded its provider, and keep it
 running for a little while, to get its per-key rows.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0 (providers join
-one by one as they appear).
+Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery: providers join
+one by one as they appear.
 
 <a id="ki-49"></a>
 ### KI-49: Chromium signing runs report `discovery_truncated` and read PARTIAL, idle or loaded; some loaded Firefox runs do too
@@ -174,7 +182,7 @@ slots. It counts the overflow and marks the run partial instead of
 guessing. In the observed cases no calls were lost or miscounted, and
 tracking resumes as processes exit.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 
 ## Known limitations in 0.7.2
 
@@ -197,7 +205,7 @@ then lists the proxy as skipped and reads PARTIAL. To count every call,
 point the tool at the real provider instead of the proxy, for example
 `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
 
-Since: v0.7.1 in some runs. Planned fix: 0.9.0.
+Since: v0.7.1 in some runs. Fix: planned with the rework of discovery.
 
 <a id="ki-02"></a>
 ### KI-02: A wrapper module loaded at run time can show zero calls
@@ -207,7 +215,7 @@ already made its calls. The wrapper then shows zero calls with a
 late-discovery note and no gap row. Calls on the provider behind it are
 exact. Name the wrapper with `--prearm-module` when its first use matters.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 
 <a id="ki-03"></a>
 ### KI-03: A call can show as still running after a mid-call detach
@@ -217,7 +225,7 @@ although every call returned. This can happen when p11scope detaches
 a module during that call; no gap is filed. It has been seen with
 OpenSC without a reader and with the p11-kit proxy.
 
-Since: v0.7.1 behaves the same. Planned fix: a later release.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-04"></a>
 ### KI-04: Firefox client certificates under `run`
@@ -230,7 +238,7 @@ because mechanism rows are not linked to functions. `run` with
 see KI-24 for default flags. Treat missing Firefox rows as unknown, not
 as proof that no certificate use happened.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-05"></a>
 ### KI-05: Mechanism rows can be empty or incomplete
@@ -239,7 +247,7 @@ A run whose function counts are exact can show no mechanism rows. HMAC
 used through `C_Sign` never gets a mechanism row. Function counts are not
 affected.
 
-Since: v0.7.1 behaves the same or worse. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same or worse. Fix: planned.
 
 <a id="ki-06"></a>
 ### KI-06: `inventory --system` undercounts a slow, long-running caller
@@ -249,7 +257,7 @@ undercounted, and the report does not always name the loss. Short-lived
 tools, bursts, and `profile --system` totals are exact in the measured
 shapes. `profile --system` totals stay exact.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-07"></a>
 ### KI-07: Signatures per caller need `--key-operations`
@@ -269,8 +277,8 @@ name. A browser that exits before the observer first attaches to it can
 be missed with no row of its own. The capture reads PARTIAL. Start the
 capture first and keep the browser open.
 
-Since: v0.7.1 behaves the same or worse. Planned fix: 0.9.0 for the
-program-name gap.
+Since: v0.7.1 behaves the same or worse. Fix for the
+program-name gap: planned.
 
 <a id="ki-09"></a>
 ### KI-09: `sudo` does not work inside `run`
@@ -291,7 +299,7 @@ covered; `run` with `--module` naming the browser's provider was exact
 in our tests. See KI-24 for default flags. Keep the browser open when
 those rows matter.
 
-Since: v0.7.0 at least. Planned fix: 0.9.0.
+Since: v0.7.0 at least. Fix: planned.
 
 <a id="ki-12"></a>
 ### KI-12: Heavily threaded callers on a small host lose events
@@ -299,7 +307,7 @@ Since: v0.7.0 at least. Planned fix: 0.9.0.
 On a small host, a program hammering its token from many threads can lose
 a substantial share of events. Workaround: none; the loss is counted and named.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-13"></a>
 ### KI-13: Slow virtual machines can miss many overlapping short-lived children
@@ -316,7 +324,7 @@ descendants kept their first-map stop under `--pause never`. Workaround:
 none; the loss is counted and named.
 
 Since: measured in a new test shape; v0.7.1 was not tested in that shape.
-Planned fix: 0.9.0.
+Fix: planned with the rework of discovery.
 
 <a id="ki-14"></a>
 ### KI-14: Firefox RSA client-certificate rows can be lost
@@ -327,7 +335,7 @@ audit void (see KI-15), which may recover post-void rows, but this shape
 is unconfirmed. Treat the missing rows as unknown, not as proof that no
 signature happened.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-15"></a>
 ### KI-15: Low per-key coverage on busy hosts after an audit void
@@ -342,8 +350,8 @@ keeps staging into stuck audits, the feed degrades after the bounded streak
 under a `joint_reentry_stuck_degraded` gap. Call counts stay exact throughout.
 Rerun the capture when coverage matters; the report names the voided window and the recovered feeds.
 
-Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
-further coverage work in 0.9.0.
+Since: improved in 0.7.2; v0.7.1 never resumed after a void. Further
+coverage work is planned.
 
 <a id="ki-16"></a>
 ### KI-16: Inventory memory still grows slowly
@@ -353,7 +361,7 @@ callers fold into per-module `departed_use` aggregates. The growth rate
 depends on the host and workload. The growth shows in the observer's
 peak memory.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-17"></a>
 ### KI-17: A provider first loaded after capture start can attach late under churn
@@ -364,7 +372,7 @@ at all in a short capture. The calls before it attaches are not counted,
 and the report names them. Use `--prearm-module PATH`
 when first-use coverage matters.
 
-Since: v0.7.0. Planned fix: 0.9.0.
+Since: v0.7.0. Fix: planned with the rework of discovery.
 
 <a id="ki-18"></a>
 ### KI-18: A key row can be lost when a process exits mid-call
@@ -373,7 +381,7 @@ With `--key-operations`, a per-key row can be lost when the process exits
 between the PKCS#11 call's return and the observer reading its result.
 The loss is named.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-19"></a>
 ### KI-19: Getter-only manifests can show extra skips
@@ -381,7 +389,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 Getter-only manifests stay PARTIAL. On a small host an extra
 `discovery unavailable` skip can appear. Counts stay exact.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-20"></a>
 ### KI-20: A late record can be credited to the wrong process after pid reuse
@@ -396,8 +404,8 @@ never reuses an id whose generation still has a committed carried
 row. Separately, when a gone member's pid is reused, a queue-full consumed refresh used to be filed as unfinished instead of the dropped-work row; fixed in 0.8.0, it now files the dropped-work row. The run still reads PARTIAL with a named row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
-pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.9.0
-for the attribution half.
+pruning and carried-row id holding are new in 0.7.2. Fix for the
+attribution half: planned.
 
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host (fixed in 0.8.1)
@@ -419,7 +427,7 @@ counted as calls. The window is short. Since 0.8.1 each such call is
 counted as a lost call start under its named cause, so the miss is no
 longer silent.
 
-Since: v0.7.1 behaves the same; named since 0.8.1. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same; named since 0.8.1. Fix: planned.
 
 <a id="ki-23"></a>
 ### KI-23: `--provider-info` can drop unreadable facts without naming them (fixed in 0.8.1)
@@ -443,21 +451,21 @@ own provider is discovered, and a browser started with no delay can make
 its first calls before the observer is ready. The browser's signatures are
 then not counted; the report shows the refusals.
 
-Since: v0.7.0 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.0 behaves the same. Fix: planned with the rework of discovery.
 
 <a id="ki-25"></a>
 ### KI-25: A no-module Firefox run sometimes reports a first-use gap for an exited child
 
 A Firefox `run` with no PKCS#11 module sometimes reports a first-use gap for a browser child that exited before the observer finished checking its files. No provider calls are missed; the function rows stay empty as expected. The report carries the gap row for the exited child.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-26"></a>
 ### KI-26: A no-delay Chromium run sometimes reports an unreadable post-scan
 
 A Chromium `run` started with no delay sometimes reports a `scan_unavailable` gap when a child process's memory cannot be read during discovery. The child may have exited. The report carries the gap row; counts for examined processes stay exact.
 
-Since: found in v0.7.2 testing. Planned fix: 0.9.0.
+Since: found in v0.7.2 testing. Fix: planned.
 
 <a id="ki-27"></a>
 ### KI-27: A folded key operation can lose its provider/application join
@@ -469,7 +477,7 @@ count survives: CBOM reports `keys_unjoinable` and concise text can read
 as an unidentified provider. Treat the join as unknown, not as proof of
 a different provider.
 
-Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.9.0.
+Since: new with the departed-caller fold in v0.7.2. Fix: planned.
 
 <a id="key-sizes-canary-lp64-only"></a>
 Assurance limit: the live `--key-sizes` sentinel canary covers LP64
@@ -480,9 +488,9 @@ limit, not as evidence of an ia32 live-canary pass.
 ### KI-28: With the p11-kit proxy, some `run` captures can show zero calls
 
 With the p11-kit proxy, some `run` captures can show zero calls.
-v0.7.1 behaves the same. A fix is planned in 0.9.0.
+v0.7.1 behaves the same. A fix is planned with the rework of discovery.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 
 <a id="ki-30"></a>
 ### KI-30: A client exit can turn `profile`/`trace` PARTIAL with exact counts
@@ -492,7 +500,7 @@ On `profile --system` and `trace --system` (and `--cgroup`, and
 PARTIAL with `counting probes were retired mid-capture; calls in the retire window were not observed`, although no call was possible after
 the exit and the counts are exact. v0.7.1 reported COMPLETE.
 
-Since: new in v0.7.2. Planned fix: 0.9.0.
+Since: new in v0.7.2. Fix: planned.
 
 <a id="ki-31"></a>
 ### KI-31: Captures under provider-file churn can show zero calls
@@ -504,7 +512,7 @@ rejected as changed and the provider never attaches. (Measured shape:
 continuous replacement during attach.) v0.7.2 attached in 31 of 60 runs
 against 16 of 60 for v0.7.1, but pauses the program longer.
 
-Since: v0.7.1 behaves the same or worse. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same or worse. Fix: planned.
 
 <a id="ki-32"></a>
 ### KI-32: `departed_callers` can read children+1
@@ -516,7 +524,7 @@ that execs while the observer collects its evidence is retired and
 re-minted for the same program image, so one child folds as two caller
 identities. The split usually shows beside the gap `exec successor minted without a held predecessor`.
 
-Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.9.0.
+Since: new with the departed-caller fold in v0.7.2. Fix: planned.
 
 <a id="ki-33"></a>
 ### KI-33: `profile`/`trace` under `--cgroup` can show lossy observation gaps
@@ -526,7 +534,7 @@ their calls are missed; on `trace --cgroup`, observation can read
 lossy or unknown. The gap class is named but the missed calls are not
 counted.
 
-Since: found in v0.7.2 testing. Planned fix: 0.9.0.
+Since: found in v0.7.2 testing. Fix: planned.
 
 <a id="ki-34"></a>
 ### KI-34: A clean process exit can leave a counted discovery truncation
@@ -535,7 +543,7 @@ After a process exits, a benign provider-free exit looks the same as a
 sparse-provider exit with the same metadata, so the report always
 carries a counted truncation for the exit instead of settling it clean.
 
-Since: found in v0.7.2 testing. Planned fix: 0.9.0.
+Since: found in v0.7.2 testing. Fix: planned.
 
 <a id="ki-35"></a>
 ### KI-35: Firefox without a PKCS#11 module can read PARTIAL under `run`
@@ -545,7 +553,7 @@ finishes a discovery check. The report can then show a `process exited mid-fligh
 Treat that shape as a reporting artifact when no provider rows are
 expected.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-36"></a>
 ### KI-36: A stop can drop the last inventory calls without counting them
@@ -557,7 +565,7 @@ open at stop now dispose as counted stop-loss in the gap instead of
 abandoning the finish.
 
 Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss
-counting is new in 0.7.2. Planned fix: 0.9.0 for the inventory half.
+counting is new in 0.7.2. Fix for the inventory half: planned.
 
 <a id="ki-37"></a>
 ### KI-37: `inventory diff` marks every user of a module changed when one caller folds
@@ -568,7 +576,7 @@ When one application sharing a provider folds into that module's
 changed — not only the folded one. Read the module's `departed_use`
 rows to see which callers actually folded.
 
-Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.9.0.
+Since: new with the departed-caller fold in v0.7.2. Fix: planned.
 
 <a id="ki-38"></a>
 ### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks
@@ -583,7 +591,7 @@ the new process used no other provider before it was first examined.
 This applies to `profile` and to `profile --mode metrics`; metrics
 reports show the gap since 0.7.2.
 
-Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.9.0.
+Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Fix: planned.
 
 <a id="ki-39"></a>
 ### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes
@@ -592,14 +600,14 @@ A short `inventory --system` capture can read PARTIAL when processes exit before
 
 Other `--system` PARTIAL rows lose no calls either: non-ELF mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same. Fix: planned.
 
 <a id="ki-40"></a>
 ### KI-40: Pin-omission checks do uncharged work that grows with the capture
 
 After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. The run's elapsed time shows the delay; the budget counters stay exact.
 
-Since: new in v0.7.2. Planned fix: 0.9.0.
+Since: new in v0.7.2. Fix: planned.
 
 <a id="ki-41"></a>
 ### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused (fixed in 0.8.0)
@@ -620,35 +628,37 @@ Since: new in v0.7.2. Fixed in 0.8.0.
 
 In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.
 
-Since: 0.1.0 behaves the same. Planned fix: 0.9.0.
+Since: 0.1.0 behaves the same. Fix: planned.
 
 <a id="ki-44"></a>
-### KI-44: A late process that reuses a freed slot is missing from the late-arrival count
+### KI-44: A late process that reuses a freed slot is missing from the late-arrival count (fixed; not yet released)
 
-In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+Fixed after v0.8.1, not yet released: a reused slot counts as a new arrival.
 
-Since: 0.2.0 behaves the same. Planned fix: 0.9.0.
+Before that, in a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+
+Since: 0.2.0 behaves the same, up to and including v0.8.1.
 
 <a id="ki-45"></a>
 ### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host
 
 On a busy host, a `profile --mode metrics --system` capture and a `--cgroup` capture that miss short-lived processes read PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.
 
-Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.9.0.
+Since: new in v0.7.2; v0.7.1 read COMPLETE. Fix: planned.
 
 <a id="ki-46"></a>
 ### KI-46: The prearm witness can keep its verdict and withhold the proof under heavy host load
 
 Under heavy host load, rarely (about 1-3 runs in 100 in our loaded tests; v0.7.1 behaves the same) the prearm witness keeps its verdict and withholds the proof that no windows went unobserved for a run; call counts are still exact and the run is not reported as proven.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0 (the report will name why the proof was withheld).
+Since: v0.7.1 behaves the same. Fix: planned (the report will name why the proof was withheld).
 
 <a id="ki-47"></a>
 ### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts for observed processes
 
 On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; calls those processes made before p11scope saw them may be missing; the report names them as gaps and marks the capture PARTIAL; counts for observed processes are exact.
 
-Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same but did not publish the count. Fix: planned.
 
 ### Retired-owner omission gap in multi-view runs
 
@@ -1335,7 +1345,7 @@ joined. If the event ring itself overflows, the overflowed records
 are counted and named as event loss; the affected calls are not
 silently dropped. Sustained rates above 6,250 key operations per
 second with exact per-call rows need the independent event reader,
-planned for 0.9.
+which is planned.
 
 ### System key operations without a manifest show no per-key rows
 
@@ -1586,7 +1596,7 @@ and `evidence.deep_scan_selection` name what was not examined.
 
 In v0.7.0, diagnostics on stderr can be lost silently in three
 cases. Capture data and the report file are not affected in any of
-these cases, and fixes are planned for 0.9:
+these cases, and fixes are planned:
 
 - p11scope runs as a different user than the owner of the terminal or
   pipe it writes to (for example `su bob -c 'p11scope ...'` on alice's
@@ -2556,7 +2566,7 @@ and HKDF and Edwards/Montgomery keys label without a query).
   within one pass only — a plain side admitted in an earlier pass
   still leaves a later pre side refused.
 - An independent event reader for sustained 10,000 key
-  operations per second with exact per-call rows (0.9).
+  operations per second with exact per-call rows.
 - Broader creation-template curves and parameter sets beyond the finite
   cases shipped in 0.7.2 (planned for a later release).
 - Narrower count-only windows at high key-operation rates (a later release).

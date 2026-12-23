@@ -270,4 +270,5 @@ sidecar-carrying cell deletes the cell's sidecar first.
   The post-tag FF-NOMOD row (KI-25) is the first stream-scoped row.
   CR-RUN-NODELAY (KI-26) is prose-only: the record cannot yet prove
   the exact scan-reason set (per-view reasons merge first-wins), so
-  the cell stays strict until v0.8.0 records reason multiplicity.
+  the cell stays strict until the record carries how often each reason
+  occurred.

@@ -875,3 +875,36 @@ fn a_process_that_ended_after_the_last_pass_is_retired_in_the_final_view() {
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(driver.commit_calls, 1);
 }
+
+#[test]
+fn a_failed_identity_gap_commit_is_published_by_the_final_dispatcher() {
+    // The identity gap commits ahead of the dispatcher. A stopped run
+    // gives the dispatcher nothing else to commit, so the failed commit
+    // must be made again or the report lacks the gap.
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::inspect_system::IdentityRunShared::new(
+            crate::cli::IdentityBackendSelection::Auto,
+            Box::new(crate::inspect_system::LiveIdentityChecks),
+        ),
+    ));
+    let held = shared.lock().unwrap();
+    fail_next_classic_commit_for_test("scripted identity commit failure");
+    assert!(
+        driver
+            .snapshot_identity_summary_for_final(Some(&shared))
+            .is_none()
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    drop(held);
+    // Read what is published, without publishing here.
+    let published = driver.coordinator.registry().gaps();
+    assert!(
+        published
+            .iter()
+            .any(|gap| gap.subject == crate::inspect_system::IDENTITY_SUMMARY_UNAVAILABLE_SUBJECT),
+        "{published:?}"
+    );
+}

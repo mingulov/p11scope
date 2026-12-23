@@ -37,6 +37,10 @@ impl ClassicDriver<'_> {
         if let Err(error) = self.commit(false) {
             self.coordinator
                 .note_scope_gap(subject.to_string(), format!("{error:#}"));
+            // No later commit may follow to publish that gap.
+            self.warn(&format!(
+                "warning: {subject}; the report may be missing its last gaps"
+            ));
         }
     }
 
@@ -49,8 +53,8 @@ impl ClassicDriver<'_> {
         shared: Option<&crate::inspect_system::IdentityShared>,
     ) -> Option<crate::inspect_system::IdentitySummary> {
         let snapshot = shared.and_then(|shared| self.coordinator.snapshot_identity_summary(shared));
-        if snapshot.is_none() && shared.is_some() {
-            let _ = self.commit(false);
+        if snapshot.is_none() && shared.is_some() && self.commit(false).is_err() {
+            self.coordinator.owe_tail_commit();
         }
         snapshot
     }
@@ -119,6 +123,9 @@ impl ClassicDriver<'_> {
         }
         if !stopped {
             self.commit_scan_terminal_disclosures(capture_failed);
+        }
+        if self.coordinator.take_owed_tail_commit() {
+            self.commit_tail_disclosure("final disclosure commit failed");
         }
         self.commit_reclaim_stall_disclosure();
         self.commit_retry_unarmed_disclosure();

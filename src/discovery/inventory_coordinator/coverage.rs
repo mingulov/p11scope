@@ -27,6 +27,9 @@ owned_state! {
         /// Bounded by the edge count; drained at stop.
         stop_reprojection: BTreeMap<(CallerId, ModuleKey), (AttachModuleKey, Option<AttachVerdict>)>,
         diagnostic_refresh_loss: bool,
+        /// A commit ahead of the final dispatcher failed: the dispatcher
+        /// commits what stayed staged.
+        tail_commit_owed: bool,
         /// A capture failure was staged (`inventory capture failed` gap): the
         /// pre-arm terminal cause reads `Stop` (6.13 maps errors to stop), never
         /// a deadline `ScopeEnd`. Set by `note_scope_gap` on that pinned subject.
@@ -43,6 +46,7 @@ impl CoverageState {
             capture: None,
             stop_reprojection: BTreeMap::new(),
             diagnostic_refresh_loss: false,
+            tail_commit_owed: false,
             capture_failed: false,
             scan_only_identity_said: false,
         }
@@ -202,6 +206,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
+    }
+
+    /// Record a failed commit that has no later commit of its own.
+    pub(crate) fn owe_tail_commit(&mut self) {
+        self.coverage.tail_commit_owed = true;
+    }
+
+    pub(crate) fn take_owed_tail_commit(&mut self) -> bool {
+        std::mem::take(&mut self.coverage.tail_commit_owed)
     }
 
     /// Stages one pass-wide count-refresh loss boundary from the lane

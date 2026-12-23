@@ -172,6 +172,9 @@ pub(crate) trait LaneHost<Pin> {
     /// before its lane can stage the INFO cut and Finish, matching the
     /// classic stop's `on_stop_requested` order. Default: ignore.
     fn enter_terminal_phase(&mut self) {}
+    /// A commit ahead of the final dispatcher failed: record that the
+    /// dispatcher must commit again. Default: ignore (test hosts).
+    fn owe_tail_commit(&mut self) {}
 }
 
 impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
@@ -234,6 +237,10 @@ impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
 
     fn note_native_lane(&mut self) {
         self.set_uncovered_reason(UnknownReason::NotAttached);
+    }
+
+    fn owe_tail_commit(&mut self) {
+        InventoryCoordinator::owe_tail_commit(self);
     }
 
     fn note_scope_gap(&mut self, subject: String, reason: String) {

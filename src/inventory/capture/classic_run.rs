@@ -839,8 +839,11 @@ where
         // abandonment gap) without repeating the failed scan/pass. A failed
         // publication commit must not turn the informational diagnostic
         // into a run failure: exit 0 is preserved.
-        if error.is_some() || zero_pass.is_some() || settle_owed || abandoned_collection {
-            let _ = driver.commit(false);
+        if (error.is_some() || zero_pass.is_some() || settle_owed || abandoned_collection)
+            && driver.commit(false).is_err()
+        {
+            // The final dispatcher commits it again, or names the loss.
+            driver.host().owe_tail_commit();
         }
         if zero_pass.is_some() || abandoned_collection {
             // Terminal accounting for the diagnostic gap: it streams

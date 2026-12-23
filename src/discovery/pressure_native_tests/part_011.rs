@@ -770,6 +770,18 @@ fn pressure_257_provider_loads_name_the_view_capacity_gap() {
         "{WHAT}: no loader arm refused"
     );
     assert_arms_are_whole(&engine, WHAT);
+    let failed: Vec<_> = engine
+        .arm_outcomes()
+        .iter()
+        .filter(|arm| {
+            use crate::discovery::engine::ArmOutcomeKind::{Changed, Deferred, NotArmable};
+            !matches!(arm.kind, Changed | Deferred { .. } | NotArmable)
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{WHAT}: an arm may only be put off: {failed:?}"
+    );
     // Non-vacuity: the wave really flowed through views into arms.
     assert!(
         engine.loader.loader_arms > 0,

@@ -118,6 +118,8 @@ fn a_report_is_not_put_off_by_the_hook_of_a_process_that_just_ended() {
         let now = hooked(&engine);
         assert_eq!(named, removal_under_way, "{what}: the row");
         assert_eq!(now > before, !removal_under_way, "{what}: {before} hooks, then {now}");
+        let read_again = engine.refresh_queue.contains_key(&holder.pid());
+        assert_eq!(read_again, removal_under_way, "{what}: the process is read again");
         if !removal_under_way {
             assert!(engine.publish.plan.is_active(owned), "a tick removes this hook, not a report");
         }

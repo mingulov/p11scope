@@ -15,6 +15,9 @@ versioned separately and are opaque, exact dispatch keys.
   hook runs the kernel skipped, and `continued_across_misses`, the
   observations of a load kept across them. Both are in
   `observation.semantic_capture`.
+- A profile report whose unresolved rows partly counted nothing gives
+  `module_unresolved_counted_slots`, the rows that did count. Names are
+  reported as unconfirmed only for those.
 
 ### Changed
 
@@ -22,33 +25,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
-- A file that is being appended to while p11scope looks at it, such as a
-  log, is no longer reported as a provider file that could not be
-  examined. It still is when it is or was a possible provider, or when its
-  start could not be judged.
-- A process that maps memory while its list of mappings is read is
-  examined all the same: a torn list is read again, up to eight times,
-  before it is reported as a gap.
-- Calls made just before a process runs another program no longer hold up
-  the calls of other processes. Those waited two seconds and then lost
-  their mechanisms and results.
-- **Calls made just before a process runs another program name their
-  process.** They were counted without one. The row now carries the caller
-  that made them when the exec records prove it, or else the program file.
-- On a busy machine a process that ends during a look-up is
-  recognised as ending when p11scope itself loses the CPU: the proof
-  counts its own CPU time and no longer only the time that passes.
-- Looking at a provider file in a container no longer adds the note that
-  a library reload cannot be excluded: a private or read-only mapping
-  p11scope itself makes of a watched file leaves the calls in flight in
-  other processes with their load.
-- Functions of a library that loaded while p11scope was closing its
-  search for new code are hooked again once the search reopens, and
-  each one that is never hooked again is reported as a coverage gap
-  (KI-54).
-- On a busy machine the record of finished processes no longer fills
-  up and reports lost ordering: entries no waiting event can ask about
-  are dropped once the kernel queue is known to be empty.
+#### Wrong data
+
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts
@@ -77,12 +55,98 @@ versioned separately and are opaque, exact dispatch keys.
   the `inventory` family. Inventory key operations also fold
   same-object nesting, counting once at the outer entry, but the
   inventory family has no separate internal-call count to label.
+- With a forwarding proxy such as p11-kit, `run` no longer adds the
+  proxy's own calls to the total a second time; they are shown apart.
+- A key's history no longer reads as complete after calls were dropped.
 
-- Discovery retries hook work skipped while additions were closed. If the
-  retry is still owed at capture end for a retained view not known to be
-  exiting, terminal output names the `live export hook` gap. Version-3
-  JSON keeps its generic discovery row; neither form gives a missed-call
-  count. See [KI-54](docs/known-limitations.md#ki-54).
+#### Missing calls
+
+- **Calls made just before a process runs another program name their
+  process.** They were counted without one. The row now carries the caller
+  that made them when the exec records prove it, or else the program file.
+  They also no longer hold up the calls of other processes, which waited
+  two seconds and then lost their mechanisms and results.
+- A program that starts, calls its provider and exits between two scans
+  is tied to the provider by its first call.
+- Calls made before a process exits are kept, also when the capture
+  stops, and keep their key details when the process ends while they are
+  being processed.
+- On a machine that keeps starting and ending processes, one that ends
+  while p11scope adds hooks no longer discards the whole update, which
+  could leave every new program without hooks.
+- A library that loads between a process's scan and its loader hook is
+  looked for again, in every capture scope.
+- After a pause that p11scope gave up, libraries the program loads later
+  are hooked again.
+- Hooks held back because no file descriptor was free are attached once
+  one is.
+- A scan cut short is done again at the next update, and processes whose
+  records are still waiting get their hooks on a busy machine.
+- A file rewritten in place into a provider is read again.
+- p11scope no longer maps a provider file to identify it, where doing so
+  could drop the calls then in flight.
+- Functions of a library that loaded while p11scope was closing its
+  search for new code are hooked again once the search reopens. What is
+  still unhooked when p11scope stops following the process, or when the
+  capture ends, is reported as the `live export hook` gap, without a
+  missed-call count. See [KI-54](docs/known-limitations.md#ki-54).
+
+#### Crashes, stalls and pauses
+
+- A thread that cannot be created (a process limit) no longer ends the
+  run with a panic: the feature that needed it is refused.
+- Key tracking no longer asks the filesystem to open a provider a second
+  time, which could block on a hung network filesystem.
+- A pause no longer leaves the program stopped when a hook wins it, and a
+  hook using the pause at any moment no longer ends the capture.
+- Under `--pause auto`, a failing pause costs that pause, not the capture.
+
+#### Speed
+
+- Names for programs not seen by a scan are found without holding up the
+  capture: the system program directories are indexed in small steps and
+  only when they change.
+- The set of hooks is rebuilt much less often and in one pass, and a
+  scan does not reopen files already found to be no provider. A busy
+  machine spends less of the capture in this, at the start, while
+  running and at the stop.
+
+#### Reports
+
+- A file that is being appended to while p11scope looks at it, such as a
+  log, is no longer reported as a provider file that could not be
+  examined. It still is when it is or was a possible provider, or when its
+  start could not be judged. A program or library that exports nothing is
+  no longer refused either.
+- A process that maps memory while its list of mappings is read is
+  examined all the same: a torn list is read again, up to eight times,
+  before it is reported as a gap.
+- On a busy machine a process that ends during a look-up is
+  recognised as ending when p11scope itself loses the CPU: the proof
+  counts its own CPU time and no longer only the time that passes.
+- On a busy machine the record of finished processes no longer fills
+  up and reports lost ordering: entries no waiting event can ask about
+  are dropped once the kernel queue is known to be empty.
+- Processes and provider files that end without a missed call no longer
+  leave coverage gaps behind.
+- Looking at a provider file in a container no longer adds the note that
+  a library reload cannot be excluded: a private or read-only mapping
+  p11scope itself makes of a watched file leaves the calls in flight in
+  other processes with their load.
+- Calls that cannot be tied to a process keep the provider on their row
+  where it is known.
+- A process that ended after the last scan is reported as ended, and a
+  late arrival in a cgroup that reuses a freed internal slot is counted.
+- What is lost at the stop is named: a lifecycle drain cut by the time
+  limit, and a last publication that failed.
+- With `-v`, a discovery step that was unavailable, or a provider that
+  could not be examined, says why.
+
+#### Kernels and filesystems
+
+- Programs running from an overlay or a mounted file are named.
+- Paths that are not UTF-8 are read, and process names that are not
+  UTF-8 no longer hide a process.
 
 ## [0.8.1] - 2026-12-18
 

@@ -290,11 +290,9 @@ live `C_GetFunctionList` / `C_GetInterface(List)` return, interface linkage,
 a manifest, or export agreement) — in every scope and arrival order.
 Unpublished templates take no slots, so the layer can never crowd out a real
 provider; a layer with nothing published yet stays a named gap while the
-capture continues. Any calls it forwards to them are counted in the
-attached backend providers' totals, named with counts on the gap line;
-calls the layer answered
-itself, including its errors, appear only on the separate forwarding line,
-and one layer call that reaches several providers counts at each (below).
+capture continues. The gap line says what has no hooks and is therefore not
+counted; each provider below counts the calls it receives (see
+[Totals with more than one provider](#totals-with-more-than-one-provider)).
 Under inventory, counter and broad admission a closure array that does not
 fit whole is refused whole with its demand stated. The terminal report names
 each refused or partially covered module with its reason: with `-v`, `run`
@@ -311,59 +309,32 @@ reserve-capped leading-templates prefix instead of published-only
 admission, because a remote client's tables are handed out before any
 export probe can observe the return.
 
-When a forwarding layer attaches beside any active attributed non-layer
-row — one with a non-null module that counted a call, an error, or an
-in-flight entry in the same capture (any caller flips the render gate
-capture-wide; per caller in `inventory`) — and no non-layer provider is
-refused, every call-count headline total counts one logical call once, at
-its provider; the forwarding layer's own calls print on a separate
-`Forwarding layers counted separately` line (per layer) and never sum into
-the totals, and `inventory` prints the same split as `Forwarding-layer
-entries counted separately`. In JSON, every `functions[]` row carries
-`forwarding_layer` (true at the layer, false at providers) with top-level
-`layer_totals` (`logical`/`forwarding`); `inventory` carries `layer_totals`
-(`logical_entries`/`forwarding_entries`). Consumers that sum `calls` must
-skip `forwarding_layer` rows. With no active attributed row — a lone remote
-client, providers attached but quiet, providers observed only through
-unattributed rows, or any refused backend — the layer's calls stay in the
-totals and no forwarding line prints. In live views the headline drops when
-the gate flips (a newly active provider moves the layer's calls to the
-forwarding line). Calls the layer answers itself, including its errors,
-appear only in the forwarding line, and one layer call that reaches several
-providers counts at each; per-mechanism, per-session and per-login sections
-still observe both layers. Known limitation: a whole-admitted layer's own
-named rows plus its unknown stub rows can total ~2x the logical calls in the
-separate forwarding count; that intra-layer fan-out is shown, not
-deduplicated. Residual: render rows carry no caller in any scope, so the
-render gate applies capture-wide, and a misclassified provider beside another
-active provider would still split out.
+#### Totals with more than one provider
 
-Single-table forwarding shims — interposing modules such as OpenSC
-`pkcs11-spy`, which the application loads in front of the real provider
-and which forwards every call — are corroborated providers, never
-closure arrays, so the split above does not apply to them on its own.
-Most also build their function table at run time (heap), so without a
-manifest or pre-arm the observer attaches them late or never: their
-calls then appear only at the backend below (totals stay correct; the
-shim is named with its zero rows). With `--manifest <shim.json>` or
-`--prearm-module <shim.so>` both layers attach fully and every
-forwarded call would count twice — declare the shim with repeatable
-`--forwarding-module <path-or-name>` (a full path matches by host-view
-path and inode, a bare name by basename) to split its calls out of the
-headline totals exactly like a closure layer under the same gates. No
-declaration, no split: the observer never guesses a forwarding role
-from coincident counts. When every per-function count of one attached
-non-layer module is contained in another's, the report instead prints
-a `Possible forwarding` hint naming both modules and the flag; like the
-`--manifest` hints it is advisory text only and changes no count. A
-`--forwarding-module` input that matched no mapped file is named as an
-unmatched declaration. A full-path match is inode-corroborated, not a
-held-FD proof, and devices are never compared: an inode recycled for
-different bytes at the same path, or the same spelling naming a
-different file in another mount namespace with a coincidentally equal
-inode number, can still match. Prefer bare names for container targets.
-`--forwarding-module` is refused beside a matching `--exclude-module`,
-and is not accepted by scan-only `inspect`.
+Every provider counts its own calls. A proxy or a wrapper (the p11-kit proxy,
+a remote client module, OpenSC `pkcs11-spy`) is a provider like any other: it
+keeps all its calls, and a total is the sum over all providers. When more than
+one provider has calls, a sentence beside the total says that a call which is
+passed on from one provider to another counts at each of them, so the total is
+not the number of calls the programs made. For a program that calls p11-kit,
+which calls SoftHSM, each passed-on call is counted at both. `inventory` does
+the same with entries (`Entries at all providers: N.`), and key operations are
+counted at each provider too. The mechanism, session and login sections also
+observe every provider.
+
+p11scope does not record who made a call. A later version will show it. In
+JSON, `layer_totals.logical` is every call at every provider (the sum of
+`functions[].calls`), `layer_totals.forwarding` is zero, every
+`functions[].forwarding_layer` is false and `layer_totals.made_by_recorded` is
+false. `inventory` writes all entries as `logical_entries`, with
+`forwarding_entries` 0 and `made_by_recorded` false.
+
+A wrapper such as `pkcs11-spy` often builds its function table at run time, so
+without a manifest or pre-arm it can be attached late or never; its calls then
+appear only at the provider behind it ([KI-02](known-limitations.md#ki-02)).
+
+`--forwarding-module <path-or-name>` is still accepted, has no effect and
+prints a note. It will be removed in a later release.
 
 The commands above begin with **passive diagnostics**. A scanned table
 whose standard layout the scan itself proves — an exact `"PKCS 11"`
@@ -899,7 +870,7 @@ attached before release.
 `--manifest`, `--max-scan-pids` and `--track-short-lived`, and on
 `inventory`, `inspect` and `doctor`. It combines
 with `--exclude-module` (a listed file matched by an exclusion is
-refused) and `--forwarding-module`.
+refused).
 
 ### Attaching to an existing Kubernetes pod
 
@@ -1725,8 +1696,7 @@ Limits that matter in pods:
   (NSS FIPS `FC_*` wrappers calling their `C_*` implementation, NSS
   Update/Final nested inside single-shot calls, kryoptic tail-jump
   exports) — as a separate, labelled count per function. Profile and
-  metrics totals always count application calls only; the internal count
-  never enters them. The fold is unconditional — a nested
+  metrics totals never include them. The fold is unconditional — a nested
   same-provider call still counts once, at the outermost entry
   the application called. A nested length endpoint under a
   kindless outer (a `C_VerifySignature*` over a `C_Verify`

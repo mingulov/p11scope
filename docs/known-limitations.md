@@ -207,7 +207,8 @@ below retain their historical context.
 
 When a tool loads `p11-kit-proxy.so`, `p11scope run` counts the calls
 that reach the real providers exactly. The calls the tool makes into the
-proxy itself can be missed for a whole run on some hosts. The report
+proxy itself can be missed for a whole run on some hosts, and are then
+not part of the total. The report
 then lists the proxy as skipped and reads PARTIAL. To count every call,
 point the tool at the real provider instead of the proxy, for example
 `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
@@ -220,7 +221,9 @@ Since: v0.7.1 in some runs. Fix: planned with the rework of discovery.
 A wrapper such as `pkcs11-spy.so` can be attached after a short tool has
 already made its calls. The wrapper then shows zero calls with a
 late-discovery note and no gap row. Calls on the provider behind it are
-exact. Name the wrapper with `--prearm-module` when its first use matters.
+exact. The total is then short by the wrapper's own calls; when the wrapper
+is attached, the total counts a passed-on call at the wrapper and again at
+the provider behind it. Name the wrapper with `--prearm-module` when its first use matters.
 
 Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 
@@ -494,7 +497,8 @@ limit, not as evidence of an ia32 live-canary pass.
 <a id="ki-28"></a>
 ### KI-28: With the p11-kit proxy, some `run` captures can show zero calls
 
-With the p11-kit proxy, some `run` captures can show zero calls.
+With the p11-kit proxy, some `run` captures can show zero calls, both at
+the proxy and in the total.
 v0.7.1 behaves the same. A fix is planned with the rework of discovery.
 
 Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
@@ -1915,11 +1919,11 @@ decided after all providers in every scope and admitted by what it
 publishes: only tables with publication evidence (a live
 `C_GetFunctionList` / `C_GetInterface(List)` return, interface linkage,
 a manifest, or export agreement) attach, taking no heuristic slots, so
-the layer can never crowd out a real provider. Calls it forwards are
-counted at the attached backend providers, named with counts on the
-gap line; calls the layer answered itself, including its errors,
-appear only on the separate forwarding line, and one layer call that
-reaches several providers counts at each. When nothing is published
+the layer can never crowd out a real provider. Calls made to its
+functions without hooks are not counted; each attached provider counts
+the calls it receives. A total is the sum over all providers, so a call
+passed on from one provider to another counts at each; p11scope does not
+yet record who made a call. When nothing is published
 yet, a named gap says so and the capture continues. An operator-named
 layer (`--module
 <path>`) is the sole exception: it keeps a reserve-capped

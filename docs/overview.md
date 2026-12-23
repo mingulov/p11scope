@@ -310,7 +310,7 @@ what you see.
 | SoftHSM2 2.7 | Source-verified only | Same `C_GetFunctionList`-only exports as 2.6 (`nm -D`; `tests/fixtures/real-providers/README.md`); no recorded live cell yet |
 | Kryoptic | Tested on v0.6.0 | `run` and `profile --pid` sign flows PASS on Fedora 7.2.9 in the [v0.6.0 qualification](../CHANGELOG.md#qualification-of-this-release-2) |
 | p11-kit-trust | Tested on v0.6.0 | Real-provider `trust list` cell, Fedora + Ubuntu pins |
-| p11-kit proxy | Partly | Forwarding-layer accounting is implemented and documented in the [operator's guide](usage.md); calls into the proxy itself can be missed, see [KI-01](known-limitations.md#ki-01) |
+| p11-kit proxy | Partly | The proxy counts as a provider of its own, see the [operator's guide](usage.md); calls into the proxy itself can be missed, see [KI-01](known-limitations.md#ki-01) |
 | OpenSC with a token | Not yet | No reader or virtual-reader path (W3-2 finding 4, `scripts/qualify-real-providers.sh`) |
 | opencryptoki | Not yet | Cells exist but carry no pins yet |
 | tpm2-pkcs11, NSS softoken, wolfPKCS11, BouncyHsm, FreeHSM, Haskoki, cloud/hardware HSMs | Not yet | No recorded runs; compat waves pending |
@@ -453,14 +453,10 @@ report format.
   closure array) is decided after every provider and admitted by what it
   publishes: only tables the application actually received attach, taking
   no heuristic slots, so the layer can never crowd out a real provider.
-  Calls it forwards are counted at the attached backend providers, named
-  with counts on the gap line; calls the layer answered itself, including
-  its errors, appear only on the separate forwarding line, and one layer
-  call that reaches several providers counts at each. Single-table
-  forwarding shims (such as `pkcs11-spy`) are corroborated providers, not
-  closure arrays: declare them with `--forwarding-module <path-or-name>`
-  for the same split, else their calls count per layer with a `Possible
-  forwarding` hint when two layers coincide. An operator-named
+  Calls made to its functions without hooks are not counted. Every attached
+  provider, a single-table wrapper such as `pkcs11-spy` included, counts its
+  own calls, and a total is the sum over all of them, so a call passed on
+  from one provider to another counts at each. An operator-named
   layer (`--module <path>`) is the sole exception: it keeps a
   reserve-capped leading-templates prefix, because a remote client's
   tables are handed out before any export probe can observe the return.

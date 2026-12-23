@@ -31,18 +31,30 @@ versioned separately and are opaque, exact dispatch keys.
 ### Changed
 
 - The tested kernel matrix moves from Linux 7.4-rc3 to 7.4.
+- Totals are the sum over all providers. A proxy or a wrapper (p11-kit,
+  `pkcs11-spy`) keeps all its calls in the total; a call that is passed on
+  from one provider to another counts at each, and a report with more than
+  one provider says so. The separate "forwarding layer" lines and the
+  "Possible forwarding" hint are gone. In JSON `layer_totals.logical` is all
+  calls, `forwarding` is zero and `made_by_recorded` is false. Who made each
+  call will be shown in a later version.
+- `--forwarding-module` has no effect any more. It is still accepted, prints
+  a note, and will be removed in a later release.
 
 ### Fixed
 
 #### Wrong data
 
+- As soon as any other provider had a call, all calls of p11-kit-like
+  providers left the total: with a local token and a remote one through
+  p11-kit it showed about half of the calls. No provider leaves the total now.
 - In NSS FIPS mode each application call counts once: a provider table
   entry that calls another probed entry of the same provider object
   (the FC_* wrapper calling its C_* implementation) no longer counts
   twice under one canonical name. A nested same-provider call on the
   same thread attributes to the outermost entry the application
   called; calls through different tables or providers still count
-  separately, and proxy-to-backend forwarding still splits at render.
+  separately.
   The fold is unconditional: a nested same-provider call still
   counts once, at the outermost entry the application called. A
   nested length endpoint under a kindless outer (a

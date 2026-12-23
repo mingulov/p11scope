@@ -813,3 +813,43 @@ fn terminal_discovery_fatal_after_gap_names_and_counts_once() {
         "the fatal's identity rides the report: {skips:?}"
     );
 }
+
+/// The program shows but the record of its exec never comes, and the time for
+/// the start runs out meanwhile. The program runs, so it is left alone.
+#[test]
+fn a_missing_exec_record_does_not_kill_the_program_at_the_start_deadline() {
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    child
+        .release_until_recorded(deadline, || None, || Some(false))
+        .unwrap();
+    assert!(Instant::now() > deadline, "the start deadline passed in the wait");
+    assert!(child.exec_confirmed && child.released && child.still_running());
+    child.terminate_and_reap().unwrap();
+}
+
+/// An operator stop while only the record is missing is the ordinary stop of
+/// a running program: it gets the signal and ends by itself.
+#[test]
+fn a_stop_during_the_wait_for_the_exec_record_is_graceful() {
+    let signals = SignalState::new();
+    let mut child = spawn("/bin/sleep", &["60"]);
+    let mut asked = 0;
+    let recorded = || {
+        asked += 1;
+        if asked == 3 {
+            signals.observe(libc::SIGTERM);
+        }
+        Some(false)
+    };
+    let deadline = Instant::now() + EXEC_HANDOFF_TIMEOUT;
+    let error = child
+        .release_until_recorded(deadline, || signals.first_signal(), recorded)
+        .unwrap_err();
+    assert!(matches!(error, ExecHandoffError::Cancelled(libc::SIGTERM)), "{error}");
+    assert!(child.exec_confirmed && child.still_running());
+    assert_eq!(
+        settle_after_signal_with_grace(&mut child, &signals, TERM_GRACE).unwrap(),
+        ChildOutcome::Exited(128 + libc::SIGTERM)
+    );
+}

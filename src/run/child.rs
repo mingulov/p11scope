@@ -283,7 +283,6 @@ impl OwnedChild {
                 }
                 ExecDrain::EmptyEof => {
                     self.await_new_program(old, deadline, &mut cancelled, &mut recorded)?;
-                    self.exec_confirmed = true;
                     if let Some(signal) = cancelled() {
                         return Err(ExecHandoffError::Cancelled(signal));
                     }

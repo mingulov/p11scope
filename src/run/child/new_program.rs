@@ -112,6 +112,26 @@ fn look_error(source: io::Error) -> ExecHandoffError {
     }
 }
 
+fn await_record(
+    mut cancelled: impl FnMut() -> Option<i32>,
+    mut recorded: impl FnMut() -> Option<bool>,
+) -> Result<(), ExecHandoffError> {
+    let end = Instant::now() + RECORD_TIME;
+    while recorded() == Some(false) {
+        if let Some(signal) = cancelled() {
+            return Err(ExecHandoffError::Cancelled(signal));
+        }
+        if Instant::now() >= end {
+            emit_capture_diagnostic(
+                "p11scope: the kernel's record of the start of the command did not arrive",
+            );
+            break;
+        }
+        std::thread::sleep(LOOK_AGAIN);
+    }
+    Ok(())
+}
+
 impl OwnedChild {
     pub(super) fn look_at_program(&mut self) -> Result<ProgramLook, ExecHandoffError> {
         #[cfg(test)]
@@ -121,10 +141,11 @@ impl OwnedChild {
         ProgramLook::of(self.pid).map_err(look_error)
     }
 
-    /// Waits until `/proc` shows a whole program, the same one in two looks,
-    /// and until the record of the exec is there, when `recorded` expects one.
-    /// Without the record it must be another program than `old`. Keeps what it
-    /// saw.
+    /// Waits until `/proc` shows a whole program, the same one in two looks.
+    /// Without the record of the exec it must be another program than `old`.
+    /// That confirms the exec. Then waits for the record, when `recorded`
+    /// expects one: the program runs, so neither the end of this wait nor a
+    /// cancellation in it is a reason to kill it.
     pub(super) fn await_new_program(
         &mut self,
         old: ProgramLook,
@@ -132,7 +153,6 @@ impl OwnedChild {
         mut cancelled: impl FnMut() -> Option<i32>,
         mut recorded: impl FnMut() -> Option<bool>,
     ) -> Result<(), ExecHandoffError> {
-        let mut shown_at = None;
         loop {
             let look = self.look_at_program()?;
             // An exec that an ended process made is recorded already.
@@ -150,15 +170,11 @@ impl OwnedChild {
                 && self.look_at_program()? == look
             {
                 self.program = Some(look);
-                if record != Some(false) {
-                    return Ok(());
-                }
-                if shown_at.get_or_insert_with(Instant::now).elapsed() >= RECORD_TIME {
-                    emit_capture_diagnostic(
-                        "p11scope: the kernel's record of the start of the command did not arrive",
-                    );
-                    return Ok(());
-                }
+                self.exec_confirmed = true;
+                return match record {
+                    Some(false) => await_record(cancelled, recorded),
+                    _ => Ok(()),
+                };
             }
             if let Some(signal) = cancelled() {
                 return Err(ExecHandoffError::Cancelled(signal));

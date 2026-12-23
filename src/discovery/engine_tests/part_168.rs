@@ -79,6 +79,39 @@ fn many_starts_at_the_end_of_a_capture_are_all_worked_off() {
     }
 }
 
+/// A pressure pass serves one process, so it is not the last look at all of
+/// them, not even in the last part.
+#[test]
+fn a_pressure_pass_is_not_the_last_look_at_all_processes() {
+    for in_service in [true, false] {
+        let (mut engine, _scope) = u07_engine(&[], &[]);
+        engine.tick.owe_final_look();
+        engine.tick.note_final_drain(FinalDrain::LastPart);
+        engine.pressure.pressure_service_active = in_service;
+        u07_tick(&mut engine, &mut ScriptedSession::default(), &mut true);
+        assert_eq!(engine.tick.missed_final_look(), in_service);
+    }
+}
+
+/// More living processes start near the end than the drain can work off. When
+/// it stops before its last look at all of them, the report says so.
+#[test]
+fn many_living_starts_at_the_end_of_a_capture_are_looked_at_or_named() {
+    let sleeps = e06_spawn_sleeps(500);
+    let pids: Vec<u32> = sleeps.iter().map(SystemScopeChildGuard::pid).collect();
+    let (mut engine, scope) = u07_engine(&[], &[]);
+    let mut session = ScriptedSession::default();
+    u07_tick(&mut engine, &mut session, &mut true);
+    u07_name_members(scope.path(), &pids);
+    session.dequeues.extend(
+        pids.iter().map(|pid| Ok(Some(crate::events::DiscoveryItem::Record(exec_record_for(*pid))))),
+    );
+    session.dequeues.push_back(Ok(None));
+    engine.drain_discovery_terminal_from(&mut session).expect("the drain");
+    assert!(engine.pressure.passes() > 0, "the queue was full");
+    assert_eq!(final_look_rows(&engine), 1);
+}
+
 fn final_look_rows(engine: &Engine) -> usize {
     let counters = &engine.publish.counters;
     counters

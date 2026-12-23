@@ -563,7 +563,7 @@
             entry.file = TableHandle::for_test(Arc::new(std::fs::File::open(file).unwrap()));
             entry.function_starts = Arc::from(vec![OFFSET]);
             entry.exports = Arc::from(vec![(export.to_string(), OFFSET)]);
-            let (bound, _) = bind_scanned_modules_strict(&[scanned.clone()], &mut pinned);
+            let (bound, _) = bind_scanned_modules_strict(std::slice::from_ref(scanned), &mut pinned);
             bound[0].scanned.tables[0].entries.len()
         };
         let binds = |file: &std::path::Path, export: &str| bound_as(&scanned, file, export);

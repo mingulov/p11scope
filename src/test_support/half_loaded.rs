@@ -34,7 +34,7 @@ struct list second = LIST((void *)C_GetFunctionList);
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 #ifdef MANY_MORE
 #define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
-void *more[] __attribute__((section(".data.z"), visibility("hidden"))) = { HUNDRED HUNDRED HUNDRED HUNDRED HUNDRED };
+void *more[] __attribute__((section(".data1"), visibility("hidden"))) = { HUNDRED HUNDRED HUNDRED HUNDRED HUNDRED };
 #endif
 "#;
 

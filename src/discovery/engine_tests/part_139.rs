@@ -170,9 +170,9 @@ fn a_waiting_table_gap_is_named_unless_a_complete_rescan_came() {
     for tick in 0..=u64::from(UNFINISHED_TABLES_RETRIES) {
         engine.tick.inventory_tick_serial = tick;
         own = vec![gap.clone()];
-        engine.owe_table_rescan(ProcessViewId(9), &[module.clone()], false, &mut own, 0);
+        engine.owe_table_rescan(ProcessViewId(9), std::slice::from_ref(&module), false, &mut own, 0);
     }
-    assert_eq!(own, [gap.clone()]);
+    assert_eq!(own, std::slice::from_ref(&gap));
     engine.release_view_id(ProcessViewId(9));
     assert_eq!(filed(&engine), 0);
 }

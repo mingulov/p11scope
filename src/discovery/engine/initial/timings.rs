@@ -41,6 +41,9 @@ owned_state! {
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub(in crate::discovery::engine) struct CausalTimings {
         modules: BTreeMap<PinnedTimingKey, ModuleTiming>,
+        /// The longest time between a call that reported new functions and
+        /// the last of their hooks.
+        reported_ns: Option<u64>,
         invalidated: bool,
     }
 }
@@ -105,6 +108,13 @@ impl CausalTimings {
         );
     }
 
+    /// A call at `reported_ns` made functions known whose last hook was in
+    /// place at `hooked_ns`. Calls to them in between were not counted. This
+    /// is known even of a module whose first attach had no such event.
+    pub(in crate::discovery::engine) fn note_reported(&mut self, reported_ns: u64, hooked_ns: u64) {
+        self.reported_ns = self.reported_ns.max(hooked_ns.checked_sub(reported_ns));
+    }
+
     pub(in crate::discovery::engine) fn lose(&mut self, module: &PinnedTimingKey) {
         Self::clear(self.modules.entry(module.clone()).or_default());
     }
@@ -129,6 +139,7 @@ impl CausalTimings {
                     .attach_complete_ns?
                     .checked_sub(timing.first_causal_ns?)
             })
+            .chain(self.reported_ns)
             .max()
             .map(|ns| ns / 1_000_000)
     }

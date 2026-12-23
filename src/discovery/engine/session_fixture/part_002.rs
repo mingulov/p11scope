@@ -428,6 +428,7 @@ impl EngineSession for ScriptedSession {
         if let Some(physical) = physical {
             return physical;
         }
+        let mut completed = Vec::new();
         if let Some(stamp) = self.stamp_attached_slots {
             for slot in slots
                 .iter()
@@ -435,6 +436,7 @@ impl EngineSession for ScriptedSession {
             {
                 self.scripted_stamps.entry(slot.index).or_insert(stamp);
                 self.scripted_links.insert(slot.index);
+                completed.push((slot.index, Some(stamp)));
             }
         }
         Ok((
@@ -443,7 +445,7 @@ impl EngineSession for ScriptedSession {
                 .filter(|slot| self.fail_target_slots.contains(&slot.index))
                 .map(|slot| slot.index)
                 .collect(),
-            Vec::new(),
+            completed,
         ))
     }
 

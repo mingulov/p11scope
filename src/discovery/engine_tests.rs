@@ -200,6 +200,7 @@ include!("engine_tests/part_166.rs");
 include!("engine_tests/part_167.rs");
 include!("engine_tests/part_168.rs");
 include!("engine_tests/part_171.rs");
+include!("engine_tests/part_170.rs");
 
 #[path = "engine_tests/prearm_health.rs"]
 mod prearm_health;

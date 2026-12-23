@@ -634,6 +634,7 @@ impl Engine {
                 }
             };
         self.record_apply_timing(&outcome);
+        self.record_reported_timing(&outcome, &observed, hook_ts_ns);
         self.queue_apply_outcome(&outcome, pending_views);
         Ok(DiscoveryRecordOutcome::applied(
             outcome.changed,

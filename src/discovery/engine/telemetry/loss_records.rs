@@ -110,6 +110,28 @@ impl Engine {
         }
     }
 
+    /// Times the hooks that a call at `reported_ns` brought to its provider.
+    /// A hook that failed or has no time leaves the interval unknown.
+    pub(in crate::discovery::engine) fn record_reported_timing(
+        &mut self,
+        outcome: &ApplyOutcome,
+        provider: &BTreeSet<PinnedTimingKey>,
+        reported_ns: u64,
+    ) {
+        if !outcome.static_failures.is_disjoint(provider) {
+            return;
+        }
+        let hooked: Option<Vec<u64>> = outcome
+            .static_completions
+            .iter()
+            .filter(|(modules, _)| !modules.is_disjoint(provider))
+            .map(|(_, hooked_ns)| *hooked_ns)
+            .collect();
+        if let Some(last) = hooked.and_then(|hooked| hooked.into_iter().max()) {
+            self.timings.note_reported(reported_ns, last);
+        }
+    }
+
     pub(in crate::discovery::engine) fn record_malformed_discovery(&mut self, malformed: u64) {
         if malformed == 0 {
             return;

@@ -98,8 +98,8 @@ fn pat_bindings(pat: &syn::Pat) -> BTreeSet<String> {
 }
 
 /// Whether an expression reads a watched collection (or part of
-/// one) at its root: a [`FIELDS`] member or a watched local, seen
-/// through method chains (any arguments), indexing, `&`, `*`,
+/// one) at its root: a [`FIELDS`] member, its zero-argument accessor
+/// or a watched local, seen through method chains (any arguments), indexing, `&`, `*`,
 /// parentheses and `?`. A scalar answer ([`SCALARS`]) ends it.
 fn reads_watched(expr: &syn::Expr, locals: &BTreeSet<String>) -> bool {
     match expr {
@@ -113,8 +113,9 @@ fn reads_watched(expr: &syn::Expr, locals: &BTreeSet<String>) -> bool {
                 && locals.contains(&path.path.segments[0].ident.to_string())
         }
         syn::Expr::MethodCall(call) => {
-            !SCALARS.contains(&call.method.to_string().as_str())
-                && reads_watched(&call.receiver, locals)
+            let method = call.method.to_string();
+            (call.args.is_empty() && FIELDS.contains(&method.as_str()))
+                || (!SCALARS.contains(&method.as_str()) && reads_watched(&call.receiver, locals))
         }
         syn::Expr::Index(index) => reads_watched(&index.expr, locals),
         syn::Expr::Reference(reference) => reads_watched(&reference.expr, locals),
@@ -511,6 +512,9 @@ fn births_walk_check_refuses_planted_walks() {
     // A destructuring alias walked by a `for` loop.
     let destructured = "fn planted(&self, key: u64) {\n    if let Some(rows) = self.observed.get(&key) {\n        for row in rows {\n            let _ = row;\n        }\n    }\n}";
     assert_eq!(planted(destructured), vec![("for-in rows".to_string(), 3)]);
+    // The same alias, bound through the collection's accessor.
+    let through = "fn planted(&self, key: u64) {\n    if let Some(rows) = self.domains.image_keys().get(&key) {\n        for row in rows {\n            let _ = row;\n        }\n    }\n}";
+    assert_eq!(planted(through), vec![("for-in rows".to_string(), 3)]);
     // An accessor walked across lines, and a walk inside a macro.
     let accessor = "fn planted(o: &Observation) -> usize {\n    o\n        .partitions()\n        .iter()\n        .count()\n}";
     assert_eq!(planted(accessor), vec![("partitions.iter".to_string(), 4)]);

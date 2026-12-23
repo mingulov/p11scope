@@ -145,6 +145,19 @@ fn late_calls(engine: &Engine, session: &mut crate::attach::Session, pid: u32) -
     calls
 }
 
+/// Takes the call events that wait and counts them for each process.
+fn reported_calls(session: &mut crate::attach::Session) -> BTreeMap<u32, u64> {
+    let mut calls = BTreeMap::new();
+    let drain = session.event_drain().expect("the event drain");
+    let _ = drain.poll(None, |event| {
+        if event.event_type == p11scope_ebpf_common::event_type::CALL {
+            *calls.entry((event.pid_tgid >> 32) as u32).or_default() += 1;
+        }
+        std::ops::ControlFlow::Continue(())
+    });
+    calls
+}
+
 /// Planned hooks of the second provider: how many, and how many are attached.
 fn late_hooks(engine: &Engine, session: &crate::attach::Session) -> (usize, usize) {
     let planned: Vec<_> = engine

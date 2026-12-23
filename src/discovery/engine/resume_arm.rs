@@ -365,10 +365,18 @@ impl Engine {
                 continue;
             };
             let pid = self.view_table.views()[position].pid();
-            if self.pressure_view_shielded(pid) {
+            if self.pressure_view_shielded(pid)
+                && (self.pressure.in_service()
+                    || self.pressure.head_parked()
+                    || self.loader_view_has_live_context(view))
+            {
                 // A pressure episode protects this pid: leave it alone
                 // and serve past it. The intent stays queued — the
-                // shield is transient, the owed arm is not lost.
+                // shield is transient, the owed arm is not lost. The
+                // tick of a starved frame shields every pid that a waiting
+                // record names. As long as records keep waiting that is
+                // each such tick, so a view without a context is armed all
+                // the same: there is none that its records depend on.
                 continue;
             }
             let admission = self.view_table.views()[position].view_admission();

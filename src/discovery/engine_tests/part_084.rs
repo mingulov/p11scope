@@ -188,6 +188,66 @@ fn deferring_frames_still_admit_a_late_provider_within_the_bound() {
     assert!(admitted(&fixture.engine), "the admitted provider stays");
 }
 
+/// A process without a loader context is armed by the forced tick although
+/// its own records wait. The arm takes none of them: they keep their order,
+/// the next frame with time applies each once, and the process has one
+/// context and one hook for each function.
+#[test]
+fn records_that_wait_during_an_early_arm_are_applied_after_it_in_order() {
+    let mut fixture = RefreshFairnessFixture::new();
+    let pid = fixture.children[0].pid();
+    let engine = &mut fixture.engine;
+    let view = engine.view_table.views[0].id();
+    assert!(engine.loader_registry.ids_for_view(view).is_empty());
+    engine.record_resume_arm(view);
+    engine.frame.frame_work_budget_ns = 0;
+    let first_ns = crate::attach::monotonic_ns().unwrap();
+    // The function list of the provider, returned again and again.
+    let table = engine.publish.modules[0].scanned.tables[0].address;
+    let mut session = ScriptedSession::default();
+    for frame in 0..3 {
+        let mut record = exec_record_for(pid);
+        record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+        record.symbol_id = engine.inputs.hooks().id("C_GetFunctionList").unwrap();
+        record.table_ptr = table;
+        record.hook_ts_ns = first_ns + frame;
+        session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
+        engine.drain_discovery_from(&mut session).unwrap();
+        let armed = engine.loader_registry.ids_for_view(view).len();
+        assert_eq!(armed, usize::from(frame == 2), "only the forced tick arms");
+    }
+    let waiting: Vec<_> = engine
+        .intake
+        .pending()
+        .iter()
+        .filter(|queued| queued.record.kind == DISCOVERY_KIND_FUNCTION_LIST_RETURN)
+        .map(|queued| queued.record.hook_ts_ns)
+        .collect();
+    assert_eq!(waiting, [first_ns, first_ns + 1, first_ns + 2]);
+
+    engine.frame.frame_work_budget_ns = u64::MAX;
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert_eq!(engine.pending_discovery_records_for_test(), 0);
+    let applied: Vec<_> = engine
+        .apply_knobs
+        .dispatched_for_test
+        .iter()
+        .filter(|(kind, _)| *kind == DISCOVERY_KIND_FUNCTION_LIST_RETURN)
+        .map(|(_, ts)| *ts)
+        .collect();
+    assert_eq!(applied, waiting, "each record once and in order");
+    assert_eq!(engine.loader_registry.ids_for_view(view).len(), 1);
+    let plan = &engine.publish.plan;
+    let targets: BTreeSet<_> = plan
+        .slots
+        .iter()
+        .filter(|slot| plan.is_active(slot.index))
+        .map(|slot| (slot.object_path.clone(), slot.file_offset))
+        .collect();
+    let active = plan.slots.iter().filter(|slot| plan.is_active(slot.index));
+    assert_eq!(active.count(), targets.len(), "no function is hooked twice");
+}
+
 /// Clean-tail starvation accounting: a live frame whose inventory tick is
 /// blocked by a parked pressure head counts toward the starvation bound
 /// even when the frame's tail record pass dispatches cleanly — a deferred

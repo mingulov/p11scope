@@ -209,6 +209,61 @@ fn stride_skips_shielded_views_but_serves_the_rest() {
     );
 }
 
+/// The forced tick of a starved frame shields every process that a waiting
+/// record names. While records keep waiting that is every such tick, so a
+/// view without a loader context is armed all the same; one with a context
+/// waits, as in an episode.
+#[test]
+fn a_starved_tick_arms_a_view_whose_records_wait() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (child, view) = retained_sleeper_view(&mut engine, 54);
+    engine.pressure.pressure_protection = PressureProtection {
+        pids: BTreeSet::from([child.pid()]),
+        block_all: false,
+    };
+    for with_context in [false, true] {
+        if with_context {
+            let prepared = engine
+                .loader_registry
+                .preflight(LoaderContextSpec {
+                    view,
+                    loader: PinnedObjectId(9),
+                    mapping: None,
+                    hook: scopekit_elf::SymbolFact {
+                        virtual_address: 0x2100,
+                        file_offset: 0x2100,
+                    },
+                    state_address: None,
+                })
+                .expect("preflight a test context");
+            let id = engine
+                .loader_registry
+                .prepare(prepared)
+                .expect("prepare it");
+            engine
+                .loader_registry
+                .mark_attached(id)
+                .expect("mark attached");
+        }
+        engine.record_resume_arm(view);
+        let before = engine.arm_outcomes().len();
+        let deadline = engine.frame.begin_starvation_tick();
+        engine
+            .serve_resume_arm_stride(
+                &mut ScriptedSession::default(),
+                &mut true,
+                &mut PendingViewRetirements::new(),
+                &mut PauseClosure::new(true),
+                &mut BTreeSet::new(),
+            )
+            .unwrap();
+        engine.frame.end_starvation_tick(deadline);
+        let served = engine.arm_outcomes().len() - before;
+        assert_eq!(served > 0, !with_context, "with a context: {with_context}");
+        assert_eq!(engine.resume_arm.is_queued(view), with_context);
+    }
+}
+
 /// Devin 4: exploratory eviction never strands the sole owner of
 /// deferred arm work — the intent-covered view survives while its
 /// otherwise-identical twin evicts, and the intent stays queued.

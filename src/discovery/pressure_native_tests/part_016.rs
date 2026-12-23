@@ -75,7 +75,31 @@ impl BlockedTwin {
         // the latch observes admission, completion and removal across it
         // exactly like a suffix tick. No uncensored window remains
         // between the last suffix tick and kill start.
+        // Hooks sit in the provider file, so a call is counted when it is made
+        // and not when the reports before it are worked off.
+        let waiting = engine.intake.pending().len();
+        let mut reported = vec![reported_calls(session)];
         population.release2_and_wait_ledgers(WHAT);
+        reported.push(reported_calls(session));
+        for (burst, reported) in reported.iter().enumerate() {
+            let mut short = Vec::new();
+            for child in population.children.iter().filter(|child| child.role != "head") {
+                let ledgers = parse_provider_ledgers(&child.log_text(), WHAT);
+                let made: u64 = ledgers[burst].functions.iter().map(|(_, calls, _)| *calls).sum();
+                let seen = reported.get(&child.pid()).copied().unwrap_or(0);
+                if seen != made {
+                    short.push((child.pid(), made, seen));
+                }
+            }
+            println!(
+                "t8: {WHAT}: burst {}: {} calls counted; {} processes differ (pid, made, counted): {:?}",
+                burst + 1,
+                reported.values().sum::<u64>(),
+                short.len(),
+                short.iter().take(8).collect::<Vec<_>>()
+            );
+        }
+        println!("t8: {WHAT}: {waiting} records waited at the second burst");
         let gap_floor = engine.refresh_queue.refresh_ledger().len();
         engine
             .drain_discovery(session)

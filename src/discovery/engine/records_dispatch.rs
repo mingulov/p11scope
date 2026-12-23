@@ -215,6 +215,10 @@ impl Engine {
             return Ok(DiscoveryRecordOutcome::applied(false, true));
         }
         let record = queued.record;
+        #[cfg(test)]
+        self.apply_knobs
+            .dispatched_for_test
+            .push((record.kind, record.hook_ts_ns));
         self.note_group_record(&record);
         match record.kind {
             DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => {

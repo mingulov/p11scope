@@ -70,6 +70,9 @@ owned_state! {
         /// The look that found the handle table full, how many did so in a
         /// row, and the frames since the last one.
         look_shortage: Option<(PendingLoaderScanKey, u32, u32)>,
+        /// The last look that a used-up allowance ended: the next looks begin
+        /// after it.
+        last_cut_look: Option<PendingLoaderScanKey>,
         /// Loader-arm attempts driven by inventory (`arm_loader_or_partial`
         /// calls) — the hook half of the same oracle.
         loader_arms: u64,
@@ -203,13 +206,15 @@ impl LoaderState {
             })
     }
 
-    /// These looks, beginning after the process that found the table full.
+    /// These looks, beginning after the process that found the table full or
+    /// whose look was cut last, so that it cannot keep the others waiting.
     pub(in crate::discovery::engine) fn looks_in_turn(
         &self,
         due: BTreeSet<PendingLoaderScanKey>,
     ) -> Vec<PendingLoaderScanKey> {
         let mut looks: Vec<_> = due.into_iter().collect();
-        if let Some((last, ..)) = self.look_shortage {
+        let short = self.look_shortage.map(|(last, ..)| last);
+        if let Some(last) = short.or(self.last_cut_look) {
             let next = looks.partition_point(|key| *key <= last);
             looks.rotate_left(next);
         }
@@ -338,6 +343,7 @@ impl LoaderState {
             pending_loader_arm_scans: BTreeSet::new(),
             look_turn: LookTurn::Free,
             look_shortage: None,
+            last_cut_look: None,
             loader_arms: 0,
             initial_arming_pending: false,
             #[cfg(test)]

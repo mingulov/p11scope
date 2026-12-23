@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine/loader/loader_arm.rs
 
+use super::validated_scan::{LOOK_INCOMPLETE, LOOK_SUBJECT};
 use super::*;
 
 impl Engine {
@@ -124,7 +125,27 @@ impl Engine {
             // The proof settles before any deferral check: a failed proof is
             // decided here (never dropped by a later break), and a fatal
             // proof ends the capture even when the frame is spent.
-            let authority = match self.loader_arm_scan_authority(position, key) {
+            let proof = self.loader_arm_scan_authority(position, key);
+            // The allowance ended inside the proof, which says nothing about
+            // the process: the look stays owed, unless that happened too
+            // often.
+            if self.budget.waits_for_next_pass()
+                && matches!(
+                    proof,
+                    AuthorityOutcome::Proven(_)
+                        | AuthorityOutcome::Failed(LoaderStepError::PerProcess(_))
+                )
+                && !self.exit_proven(key.view)
+            {
+                self.loader.last_cut_look = Some(key);
+                if !self.retry_cut_scan(pid) {
+                    self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
+                    self.loader.pending_loader_arm_scans.remove(&key);
+                }
+                complete = false;
+                break;
+            }
+            let authority = match proof {
                 AuthorityOutcome::Proven(authority) => authority,
                 // Named mismatch (absent, tombstoned, changed, unproven
                 // binding): nothing to scan, silent as before; the proof
@@ -152,12 +173,6 @@ impl Engine {
                         }
                         self.loader.pending_loader_arm_scans.remove(&key);
                         continue;
-                    }
-                    // The allowance ended inside the proof, which says
-                    // nothing about the process: the look stays owed.
-                    if self.budget.waits_for_next_pass() {
-                        complete = false;
-                        break;
                     }
                     self.mark_partial(
                         "post-arm provider discovery",
@@ -212,6 +227,7 @@ impl Engine {
                 && !self.exit_proven(key.view)
                 && self.retry_cut_scan(pid)
             {
+                self.loader.last_cut_look = Some(key);
                 complete = false;
                 changed |= looked.is_ok_and(|outcome| outcome.changed());
                 break;

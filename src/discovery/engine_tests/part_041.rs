@@ -525,7 +525,7 @@ fn typed_per_process_boundary_is_mechanical() {
         &["    fn ", "    pub(super) fn "],
     );
     let matched = svc
-        .find("match self.loader_arm_scan_authority(position, key)")
+        .find("match proof {")
         .expect("the service matches the proof");
     let deferred = svc
         .find("session.mutation_stopped()\n            {\n                complete = false;")

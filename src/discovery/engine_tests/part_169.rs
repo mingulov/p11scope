@@ -234,6 +234,53 @@ fn a_look_that_was_cut_too_often_is_named_and_dropped() {
     assert!(unfinished_look_rows(&engine) >= 1);
 }
 
+/// Whenever its look comes first, the proof before it takes the whole
+/// allowance. The process behind it has its look in the next pass, and a look
+/// that is always cut like this is named and dropped in the end.
+#[test]
+fn a_process_with_a_costly_proof_does_not_keep_the_others_waiting() {
+    let (mut fixture, mut engine, mut session, costly) = loader_arm_catchup_route();
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .view_table
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let position = engine.view_table.views.len() - 1;
+    engine
+        .arm_loader_for_view(position, &mut session, &mut true, &mut PendingViewRetirements::new())
+        .unwrap();
+    let peer = PendingLoaderScanKey {
+        view: ProcessViewId(1),
+        context: engine.loader_registry.ids_for_view(ProcessViewId(1))[0],
+    };
+    engine.loader.pending_loader_arm_scans.insert(peer);
+    let owed = |engine: &Engine, key| engine.loader.pending_loader_arm_scans.contains(key);
+    let mut pass = |engine: &mut Engine| {
+        engine.budget = CaptureWorkBudget::default();
+        let due = engine.loader.pending_loader_arm_scans.clone();
+        if engine.loader.looks_in_turn(due)[0] == costly {
+            engine.loader.authority_entered_for_test = Some(Box::new(|engine| {
+                engine.budget.charge(u64::MAX);
+            }));
+        }
+        service_arm_catchup_only(engine, &mut session, true, false)
+    };
+
+    assert!(!pass(&mut engine).required_complete());
+    assert!(owed(&engine, &costly) && owed(&engine, &peer));
+    pass(&mut engine);
+    assert!(!owed(&engine, &peer), "the next pass begins with the other process");
+    // With nobody before it, it comes first in every pass.
+    engine.loader.pending_loader_arm_scans.insert(costly);
+    let mut passes = 0;
+    while owed(&engine, &costly) {
+        pass(&mut engine);
+        passes += 1;
+        assert!(passes < 20, "a proof that is always cut ends");
+    }
+    assert_eq!(unfinished_look_rows(&engine), 1);
+}
+
 /// While no library handle is free, looks try again after longer and longer
 /// pauses, each time beginning with the next process.
 #[test]

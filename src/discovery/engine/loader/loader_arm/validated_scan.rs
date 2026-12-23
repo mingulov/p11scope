@@ -4,8 +4,8 @@
 
 use super::*;
 
-const LOOK_SUBJECT: &str = "post-arm provider discovery";
-const LOOK_INCOMPLETE: &str = "the one-shot loader-arm catch-up scan did not complete";
+pub(super) const LOOK_SUBJECT: &str = "post-arm provider discovery";
+pub(super) const LOOK_INCOMPLETE: &str = "the one-shot loader-arm catch-up scan did not complete";
 
 impl Engine {
     /// A look that was stopped before it was applied. The scan ran, so its

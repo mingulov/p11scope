@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn inspect_changed_generation_is_unknown() {
-        for change in 0..6 {
+        for change in 0..5 {
             let mut r = reader("/usr/bin/app");
             let pending = begin_application(&mut r);
             match change {
@@ -317,7 +317,6 @@ mod tests {
                 1 => r.exe.as_mut().unwrap().dev += 1,
                 2 => r.exe.as_mut().unwrap().mtime_secs += 1,
                 3 => r.exe.as_mut().unwrap().mtime_nanos += 1,
-                4 => r.exe.as_mut().unwrap().path = Some("/usr/bin/successor".into()),
                 _ => r.start = Some(101),
             }
             let result = finish_application(pending, &mut r);
@@ -334,6 +333,21 @@ mod tests {
                 "Unknown executable (PID 4242)"
             );
         }
+    }
+
+    /// The program's file renamed or deleted between the two samples is
+    /// still that program: it is observed, under the path read first.
+    #[test]
+    fn inspect_renamed_program_file_stays_observed_under_its_first_path() {
+        let mut r = reader("/usr/bin/app");
+        let pending = begin_application(&mut r);
+        r.exe.as_mut().unwrap().path = Some("/usr/bin/renamed".into());
+        let result = finish_application(pending, &mut r);
+        assert_eq!(
+            application_json(&result)["application"]["path"],
+            "/usr/bin/app"
+        );
+        assert_eq!(application_label(&result, 4242), "app (PID 4242)");
     }
 
     #[test]

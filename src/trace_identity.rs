@@ -293,7 +293,9 @@ mod tests {
         assert_eq!(proof.usage(), (0, 0));
     }
 
-    // Catches replacing the first same-key receipt after a link rename.
+    // A same-key receipt under another name is the same program after a
+    // rename: the first name stays. One of another file withholds both.
+    // Catches replacing the first receipt, or naming either of two files.
     #[test]
     fn trace_identity_conflicting_receipt_withholds_name() {
         let (proof, first, conflicting) = verified_conflicting_fixture();
@@ -305,8 +307,17 @@ mod tests {
         let mut store = TraceIdentityStore::new(proof.clone());
         assert_eq!(store.admit(first), Ok(()));
         assert_eq!(store.lookup(key, 20).path(), Some("/owned/fixture"));
+        assert_eq!(store.admit(conflicting), Ok(()));
+        assert_eq!(store.lookup(key, 20).path(), Some("/owned/fixture"));
+        assert_eq!(proof.usage(), (1, 14));
+        drop(store);
+        assert_eq!(proof.usage(), (0, 0));
+
+        let (proof, first, conflicting) = verified_conflicting_fixture();
+        let mut store = TraceIdentityStore::new(proof.clone());
+        assert_eq!(store.admit(first), Ok(()));
         assert_eq!(
-            store.admit(conflicting),
+            store.admit(conflicting.of_another_file_for_test()),
             Err(TraceIdentityUnknown::ExecChanged)
         );
         assert_eq!(proof.usage(), (1, 14));

@@ -35,7 +35,9 @@ impl ModuleId {
 /// never merges two images. `path` is for display and no part of the
 /// identity: the link text of a running program changes when its file is
 /// deleted or replaced, or a folder above it is renamed. An exec of the
-/// same file is invisible here; the native exec witness sees it.
+/// same file is invisible here; the native exec witness sees it. The
+/// inventory and inspect drop the kernel's deleted marker from the path;
+/// a trace shows the link text as it was first read.
 #[derive(Debug, Clone)]
 pub(crate) struct ExeIdentity {
     pub dev: u64,

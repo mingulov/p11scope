@@ -36,6 +36,12 @@ impl VerifiedTraceSeed {
     pub(crate) fn identity(&self) -> &ExeIdentity {
         &self.seed.identity
     }
+    /// The same receipt as if its sample had read another file.
+    #[cfg(test)]
+    pub(crate) fn of_another_file_for_test(mut self) -> Self {
+        self.seed.identity.ino += 1;
+        self
+    }
 }
 
 #[derive(Default, Debug)]

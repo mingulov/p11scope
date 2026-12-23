@@ -495,7 +495,7 @@ pub(super) fn sample_identity(
         ino: before.ino,
         mtime_secs: before.mtime_secs,
         mtime_nanos: before.mtime_nanos,
-        path: Some(ExeIdentity::display_path(path)),
+        path: Some(path),
     })
 }
 
